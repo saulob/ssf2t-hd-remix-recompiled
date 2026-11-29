@@ -144,6 +144,8 @@ If the game does not start or crashes, please open an [issue](https://github.com
 
 ## Building it yourself
 
+To build the base game on an Apple silicon Mac, follow the [macOS build instructions](docs/macos-design.md#build-the-base-game).
+
 The recompiled C++ is generated from your own game files, so the repository does not contain it. The TRG launcher is included in `third_party\trg-launcher`.
 
 1. Install Visual Studio with the C++ and LLVM/Clang components.

@@ -80,6 +80,8 @@ online::Identity ResolveIdentity() {
 const char* PlatformName() {
 #if defined(_WIN32)
   return "Windows";
+#elif defined(__APPLE__)
+  return "macOS";
 #else
   return "Linux";
 #endif

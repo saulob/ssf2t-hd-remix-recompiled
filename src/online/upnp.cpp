@@ -55,9 +55,8 @@ bool WaitSocket(SocketHandle socket_handle, bool write, int timeout_ms) {
 // One HTTP/1.1 request to a LAN address; the status code, or 0 when it failed.
 int Http(const Endpoint& to, const std::string& request, std::string& body) {
   body.clear();
-  const SocketHandle socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  const SocketHandle socket_handle = OpenNonBlockingTcpSocket(AF_INET);
   if (socket_handle == kNoSocket) return 0;
-  SetNonBlocking(socket_handle);
   const sockaddr_in address = ToSockaddr(to);
   int status = 0;
   if (connect(socket_handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 || WouldBlock(LastSocketError())) {

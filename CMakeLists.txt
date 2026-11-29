@@ -6,9 +6,13 @@ project(ssf2t_hd_remix VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Where tools/codegen.ps1 unpacks the pinned SDK.
+# Platform-specific location for the pinned SDK.
 if(WIN32)
     set(SSF2T_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/win-amd64")
+elseif(APPLE)
+    set(SSF2T_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/mac-arm64")
+    set(rexglue_DIR "${SSF2T_SDK_DIR}/lib/cmake/rexglue")
+    configure_file(packaging/macos/Info.plist.in macos-Info.plist @ONLY)
 else()
     set(SSF2T_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/linux-amd64")
 endif()
@@ -347,6 +351,12 @@ if(WIN32)
             set_property(TARGET ssf2t_hd_remix APPEND PROPERTY LINK_DEPENDS "${SSF2T_SDK_DIR}/bin/${_sdk_dll}.dll")
         endif()
     endforeach()
+elseif(APPLE)
+    # The SDK helper stages these on link. Track the inputs so changes relink
+    # the host and stage the updated files, including the runtime-loaded plugin.
+    set_property(TARGET ssf2t_hd_remix APPEND PROPERTY LINK_DEPENDS
+        "$<TARGET_FILE:rex::gpu-xenos>" "$<TARGET_FILE:rex::vulkan-loader>"
+        "$<TARGET_FILE:rex::moltenvk>" "${REXGLUE_MOLTENVK_ICD}")
 else()
     add_custom_command(TARGET ssf2t_hd_remix POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
@@ -368,19 +378,38 @@ if(WIN32)
     set(SSF2T_REXGLUE_STAGED -Staged)
 else()
     find_program(SSF2T_BASH bash REQUIRED)
-    set(SSF2T_REXGLUE_CHECK "${SSF2T_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/build-patched-rexruntime.sh"
+    set(_runtime_script build-patched-rexruntime.sh)
+    if(APPLE)
+        set(_runtime_script build-patched-rexruntime-macos.sh)
+    endif()
+    set(SSF2T_REXGLUE_CHECK "${SSF2T_BASH}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/${_runtime_script}"
         --check "${SSF2T_SDK_DIR}" --config $<CONFIG>)
     set(SSF2T_REXGLUE_STAGED --staged)
 endif()
 get_property(_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-if(NOT _multi_config AND NOT CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo|Release)$")
+if(APPLE AND (_multi_config OR NOT CMAKE_BUILD_TYPE STREQUAL "Release"))
+    message(FATAL_ERROR "Configure macOS with the mac-arm64-release preset")
+elseif(NOT _multi_config AND NOT CMAKE_BUILD_TYPE MATCHES "^(Debug|RelWithDebInfo|Release)$")
     message(FATAL_ERROR "Set CMAKE_BUILD_TYPE to Debug, RelWithDebInfo or Release (tools/build.ps1 does)")
 endif()
 add_custom_target(ssf2t_rexglue_check COMMAND ${SSF2T_REXGLUE_CHECK} VERBATIM)
 add_dependencies(ssf2t_hd_remix ssf2t_rexglue_check)
+if(APPLE)
+    set(_mac_vulkan_dest "$<TARGET_FILE_DIR:ssf2t_hd_remix>/vulkan")
+    set(_mac_vulkan_stage
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_mac_vulkan_dest}/lib" "${_mac_vulkan_dest}/share/vulkan/icd.d"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::vulkan-loader>"
+            "$<TARGET_FILE:rex::moltenvk>" "${_mac_vulkan_dest}/lib"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${REXGLUE_MOLTENVK_ICD}" "${_mac_vulkan_dest}/share/vulkan/icd.d"
+    )
+    set(_test_runtime_rpath "@executable_path")
+else()
+    set(_test_runtime_rpath "$ORIGIN")
+endif()
 add_custom_target(ssf2t_rexglue_staging ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE:rex::gpu-xenos>"
         "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
+    ${_mac_vulkan_stage}
     COMMAND ${SSF2T_REXGLUE_CHECK} ${SSF2T_REXGLUE_STAGED} "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
     VERBATIM
 )
@@ -816,7 +845,7 @@ add_custom_command(TARGET ssf2t_achievement_metadata_tests POST_BUILD
     VERBATIM
 )
 if(NOT WIN32)
-    set_target_properties(ssf2t_achievement_metadata_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    set_target_properties(ssf2t_achievement_metadata_tests PROPERTIES BUILD_RPATH "${_test_runtime_rpath}")
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_achievement_metadata_tests)
 
@@ -951,7 +980,7 @@ add_custom_command(TARGET ssf2t_active_log_tests POST_BUILD
     VERBATIM
 )
 if(NOT WIN32)
-    set_target_properties(ssf2t_active_log_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    set_target_properties(ssf2t_active_log_tests PROPERTIES BUILD_RPATH "${_test_runtime_rpath}")
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_active_log_tests)
 
@@ -980,7 +1009,7 @@ add_custom_command(TARGET ssf2t_log_filter_tests POST_BUILD
     VERBATIM
 )
 if(NOT WIN32)
-    set_target_properties(ssf2t_log_filter_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    set_target_properties(ssf2t_log_filter_tests PROPERTIES BUILD_RPATH "${_test_runtime_rpath}")
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_log_filter_tests)
 

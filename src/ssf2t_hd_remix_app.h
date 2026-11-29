@@ -72,6 +72,10 @@ class SuperStreetFighterApp : public rex::ReXApp {
   // ready show the launcher, and Play restarts the program if the files it installs call for the other image.
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
     SetApplicationId();
+#if defined(__APPLE__)
+    RestoreMacRelaunchDirectory();
+    ConfigureMacVulkan();
+#endif
     const GuestVersion guest = SelectGuest(CheckGameFiles(DefaultGameDataRoot())).value_or(GuestVersion::kBase013);
     InstallGuestFunctionTable(GuestImageConfig(guest).func_mappings);
     return std::make_unique<SuperStreetFighterApp>(ctx, guest);
@@ -89,10 +93,10 @@ class SuperStreetFighterApp : public rex::ReXApp {
       rex::cvar::SetFlagFromCommandLine("log_file", Utf8(*inherited));
       InstallCrashReports();
     }
-    // ReXGlue writes its logs beside the executable, which is read-only inside an AppImage.
-    const bool appimage = port_folder != rex::filesystem::GetExecutableFolder();
-    if (appimage && rex::cvar::GetFlagByName("log_file").empty()) {
-      const std::filesystem::path logs = LogsFolder(port_folder, paths.user_data_root, {}, appimage);
+    // Store logs beside the macOS app bundle or AppImage.
+    const bool packaged = port_folder != rex::filesystem::GetExecutableFolder();
+    if (packaged && rex::cvar::GetFlagByName("log_file").empty()) {
+      const std::filesystem::path logs = LogsFolder(port_folder, paths.user_data_root, {}, packaged);
       if (const std::filesystem::path file = NextLogFile(logs, "ssf2t_hd_remix"); !file.empty()) {
         rex::cvar::SetFlagByName("log_file", Utf8(file));
       }
@@ -419,7 +423,16 @@ class SuperStreetFighterApp : public rex::ReXApp {
 
   // The cache folder ReXGlue derived from the system root follows the user data root unless it was set explicitly.
   void ChooseUserData(rex::PathConfig& paths, const std::filesystem::path& port_folder) {
-    user_data_ = SelectUserData({port_folder, paths.user_data_root, !REXCVAR_GET(user_data_root).empty()});
+    const bool explicit_root = !REXCVAR_GET(user_data_root).empty();
+    std::filesystem::path system = paths.user_data_root;
+#if defined(__APPLE__)
+    if (!explicit_root) {
+      if (const auto mac_root = MacUserDataRoot(); !mac_root.empty()) {
+        system = mac_root;
+      }
+    }
+#endif
+    user_data_ = SelectUserData({port_folder, system, explicit_root});
     if (user_data_.root == paths.user_data_root) {
       return;
     }

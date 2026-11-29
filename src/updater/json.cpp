@@ -5,6 +5,11 @@
 #include <cstddef>
 #include <limits>
 
+#if defined(__APPLE__)
+#include <cerrno>
+#include <xlocale.h>
+#endif
+
 namespace trg::update::json {
 namespace {
 
@@ -378,9 +383,21 @@ class Parser {
         value.is_integer_ = true;
       }
     }
+#if defined(__APPLE__)
+    // macOS 13.3 has no floating-point from_chars. The token already passed the JSON grammar.
+    const std::string input(token);
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = strtod_l(input.c_str(), &end, LC_C_LOCALE);
+    // strtod_l also sets ERANGE for representable subnormal values.
+    const bool out_of_range =
+        errno == ERANGE && (parsed == 0.0 || std::abs(parsed) == std::numeric_limits<double>::max());
+    if (end != input.data() + input.size() || out_of_range || !std::isfinite(parsed)) {
+#else
     double parsed = 0.0;
     const auto result = std::from_chars(token.data(), token.data() + token.size(), parsed, std::chars_format::general);
     if (result.ec != std::errc() || result.ptr != token.data() + token.size() || !std::isfinite(parsed)) {
+#endif
       return Fail("invalid JSON number");
     }
     value.number_ = parsed;

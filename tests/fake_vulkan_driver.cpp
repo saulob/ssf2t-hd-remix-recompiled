@@ -46,7 +46,15 @@ std::vector<FakeDevice> Devices() {
   return devices;
 }
 
-VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo*, const VkAllocationCallbacks*, VkInstance* instance) {
+VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks*, VkInstance* instance) {
+#if defined(__APPLE__)
+  if (!(info->flags & VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR) || info->enabledExtensionCount != 1 ||
+      std::strcmp(info->ppEnabledExtensionNames[0], VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME) != 0) {
+    return VK_ERROR_EXTENSION_NOT_PRESENT;
+  }
+#else
+  (void)info;
+#endif
   const char* fail = std::getenv("SSF2T_FAKE_VULKAN_FAIL");
   if (fail != nullptr && std::strcmp(fail, "create") == 0) {
     return VK_ERROR_INCOMPATIBLE_DRIVER;

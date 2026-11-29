@@ -13,6 +13,7 @@
 #include "updater/update_platform.h"
 
 namespace ssf2t {
+#if !defined(__APPLE__)
 namespace {
 
 constexpr const char* kReleasesUrl =
@@ -54,17 +55,19 @@ std::optional<std::string> TestVariable(const char* name) {
 }
 
 }  // namespace
+#endif
 
 trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_dir) {
+  trg::update::UpdateConfig config;
+  config.current_version = SSF2T_PORT_VERSION;
+  config.install_dir = install_dir;
+#if !defined(__APPLE__)
   using trg::update::SemanticVersion;
   using trg::update::UpdatePackageKind;
 
-  trg::update::UpdateConfig config;
-  config.current_version = SSF2T_PORT_VERSION;
   config.releases_url = kReleasesUrl;
   config.download_url_prefix = kDownloadUrlPrefix;
   config.user_agent = std::string("SSF2THDRemix-Updater/") + SSF2T_PORT_VERSION;
-  config.install_dir = install_dir;
   config.restart_arguments = UpdateRestartArguments(trg::update::CurrentProcessArguments());
 
 #if defined(_WIN32)
@@ -112,6 +115,7 @@ trg::update::UpdateConfig MakeUpdateConfig(const std::filesystem::path& install_
   if (const std::optional<std::string> hash = TestVariable("SSF2T_UPDATE_TEST_ASSET_SHA256"); hash) {
     config.sha256_override = *hash;
   }
+#endif
   return config;
 }
 

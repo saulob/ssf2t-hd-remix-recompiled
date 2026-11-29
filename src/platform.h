@@ -14,11 +14,18 @@ namespace ssf2t {
 std::string Utf8(const std::filesystem::path& path);
 std::filesystem::path PathFromUtf8(const std::string& utf8);
 
-// The folder the player sees the port in: the executable's, or the AppImage's.
+// The folder containing the executable, macOS app bundle, or AppImage.
 std::filesystem::path PortFolder();
 
+#if defined(__APPLE__)
+std::filesystem::path MacAppBundle(const std::filesystem::path& executable_folder);
+void RestoreMacRelaunchDirectory();
+std::filesystem::path MacUserDataRoot();
+void ConfigureMacVulkan();
+#endif
+
 // Caches the current run's log file and installs the crash handlers (the unhandled exception filter on Windows,
-// fatal signal handlers on Linux) that append a CRASH REPORT block to it.
+// fatal signal handlers on Linux and macOS) that append a CRASH REPORT block to it.
 void InstallCrashReports();
 
 // The architecture this build runs as ("x86-64", "arm64", ...), for the startup log line.
@@ -40,8 +47,7 @@ void ApplyWindowIcon();
 // be set before the window is created. A no-op on Windows.
 void SetApplicationId();
 
-// Linux: tells the player, in a window that needs no GPU, that graphics could not start; the SDK only logs it. A no-op
-// on Windows.
+// Shows a message when Vulkan can't start. The dialog doesn't require a GPU.
 void ReportGraphicsFailure();
 
 struct GraphicsFallbackInfo {
@@ -50,8 +56,7 @@ struct GraphicsFallbackInfo {
   bool game_files_ready = false;
 };
 
-// Linux: the launcher's window when graphics cannot start, drawn on an SDL surface with no GPU. It shows the game
-// files and graphics status; Play reports the graphics failure. Returns when the player closes it. A no-op on Windows.
+// Shows the game files and graphics status on an SDL surface when Vulkan can't start. Returns after the window closes.
 void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info);
 
 // True while Shift is held. On Linux SDL only knows the keyboard once a window has focus.

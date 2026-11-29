@@ -102,6 +102,21 @@ void TestUnreadableCommandLine() {
   CHECK(!MakeRelaunchCommand({}, nullptr, "", kSkipLauncher).has_value());
 }
 
+#if defined(__APPLE__)
+void TestMacBundleArguments() {
+  std::printf("macOS bundle arguments\n");
+  const std::vector<std::string> args{
+      "--game_data_root=game files", "--user_data_root=profile data", "", "literal ;& $()", kSkipLauncher};
+  const auto command = MakeMacBundleRelaunchCommand("/tmp/Test Game.app", args, "/tmp/custom work directory");
+  const std::vector<std::string> expected{
+      "/usr/bin/open", "-n", "-a", "/tmp/Test Game.app", "--env",
+      "SSF2T_RELAUNCH_CWD=/tmp/custom work directory", "--args",
+      "--game_data_root=game files", "--user_data_root=profile data", "", "literal ;& $()", kSkipLauncher};
+  CHECK(command.executable == "/usr/bin/open");
+  CHECK(command.argv == expected);
+}
+#endif
+
 void TestWiring() {
   std::printf("relaunch wiring\n");
   const std::string platform = ReadFile(std::string(SSF2T_SRC_DIR) + "/platform.cpp");
@@ -128,6 +143,9 @@ int main() {
   TestArguments();
   TestWorkingDirectory();
   TestUnreadableCommandLine();
+#if defined(__APPLE__)
+  TestMacBundleArguments();
+#endif
   TestWiring();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

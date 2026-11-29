@@ -1,0 +1,27 @@
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -49,7 +49,7 @@
+         vulkan-headers vulkan-memory-allocator
+         spirv-headers spirv-tools glslang
+     )
+-    if(APPLE)
++    if(APPLE AND NOT REXGLUE_MAC_SDK)
+         list(APPEND REQUIRED_SUBMODULES vulkan-loader moltenvk)
+     endif()
+ endif()
+@@ -201,7 +201,14 @@
+     set(VMA_ENABLE_INSTALL ON CACHE BOOL "" FORCE)
+     add_subdirectory(vulkan-memory-allocator)
+ 
+-    if(APPLE)
++    if(APPLE AND REXGLUE_MAC_SDK)
++        add_library(Vulkan::Loader SHARED IMPORTED GLOBAL)
++        set_target_properties(Vulkan::Loader PROPERTIES
++            IMPORTED_LOCATION "${REXGLUE_MAC_SDK}/lib/libvulkan.1.dylib")
++        add_library(MoltenVK::MoltenVK SHARED IMPORTED GLOBAL)
++        set_target_properties(MoltenVK::MoltenVK PROPERTIES
++            IMPORTED_LOCATION "${REXGLUE_MAC_SDK}/lib/libMoltenVK.dylib")
++    elseif(APPLE)
+         # Build the loader and MoltenVK revisions shipped by the pinned SDK.
+         # They remain runtime-loaded; no Vulkan implementation is linked into
+         # rexglue itself.

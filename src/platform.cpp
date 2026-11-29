@@ -12,8 +12,14 @@
 
 #include "trg/platform.h"
 #else
+#if defined(__APPLE__)
+#include <cerrno>
+#include <crt_externs.h>
+#include <pwd.h>
+#include <sys/wait.h>
+#else
 #include <fstream>
-
+#endif
 #include <spawn.h>
 #include <unistd.h>
 
@@ -30,6 +36,10 @@
 #include "relaunch_command.h"
 #include "session_log.h"
 #include "window_host.h"
+
+#if defined(__APPLE__)
+#include "updater/update_platform.h"
+#endif
 
 #if defined(_WIN32)
 // The NVIDIA Optimus and AMD switchable graphics drivers run programs exporting these on the
@@ -120,6 +130,9 @@ struct FontFamily {
 };
 // The first family whose regular face exists wins.
 constexpr FontFamily kFontFamilies[] = {
+#if defined(__APPLE__)
+    {"/System/Library/Fonts/Supplemental/Arial.ttf", nullptr, "/System/Library/Fonts/Supplemental/Arial Bold.ttf"},
+#else
     {"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
      "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"},
     {"/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
@@ -138,6 +151,7 @@ constexpr FontFamily kFontFamilies[] = {
      "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"},
     {"/usr/share/fonts/liberation/LiberationSans-Regular.ttf", nullptr,
      "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"},
+#endif
 };
 
 
@@ -151,6 +165,49 @@ SDL_Window* LauncherWindow() {
   SDL_free(windows);
   return window;
 }
+
+std::vector<char*> SpawnArguments(RelaunchCommand& command) {
+  std::vector<char*> argv;
+  argv.reserve(command.argv.size() + 1);
+  for (std::string& arg : command.argv) {
+    argv.push_back(arg.data());
+  }
+  argv.push_back(nullptr);
+  return argv;
+}
+
+#if defined(__APPLE__)
+bool RelaunchMacBundle(const std::filesystem::path& bundle, const std::vector<std::string>& args, std::string& error) {
+  std::error_code ec;
+  const auto cwd = std::filesystem::current_path(ec);
+  auto command = MakeMacBundleRelaunchCommand(bundle.string(), args, cwd.string());
+  auto argv = SpawnArguments(command);
+
+  pid_t pid = 0;
+  if (const int code = posix_spawn(&pid, command.executable.c_str(), nullptr, nullptr, argv.data(), *_NSGetEnviron());
+      code != 0) {
+    error = "could not start open (" + std::to_string(code) + ")";
+    return false;
+  }
+
+  // Wait for LaunchServices to accept the launch before exiting the current instance.
+  int status = 0;
+  pid_t result;
+  do {
+    result = waitpid(pid, &status, 0);
+  } while (result < 0 && errno == EINTR);
+  if (result < 0) {
+    error = "could not read the result from open (" + std::to_string(errno) + ")";
+    return false;
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    error = WIFEXITED(status) ? "open exited with status " + std::to_string(WEXITSTATUS(status))
+                             : "open terminated by signal " + std::to_string(WTERMSIG(status));
+    return false;
+  }
+  return true;
+}
+#endif
 
 #endif
 
@@ -166,7 +223,7 @@ std::filesystem::path PathFromUtf8(const std::string& utf8) {
 }
 
 const char* ArchitectureName() {
-#if defined(_M_ARM64)
+#if defined(_M_ARM64) || defined(__aarch64__)
   return "arm64";
 #elif defined(_M_X64) || defined(__x86_64__)
   return "x86-64";
@@ -185,6 +242,42 @@ const char* GraphicsBackendName() {
 #endif
 }
 
+#if defined(__APPLE__)
+void RestoreMacRelaunchDirectory() {
+  // LaunchServices starts the app in /. Keep relative command-line paths valid after a restart.
+  if (const char* directory = std::getenv(kMacRelaunchDirectoryEnv)) {
+    if (chdir(directory) != 0) {
+      REXLOG_WARN("Relaunch could not restore the working directory ({})", errno);
+    }
+    unsetenv(kMacRelaunchDirectoryEnv);
+  }
+}
+
+std::filesystem::path MacUserDataRoot() {
+  const char* home = std::getenv("HOME");
+  if (!home || !*home) {
+    const passwd* account = getpwuid(getuid());
+    home = account ? account->pw_dir : nullptr;
+  }
+  return home && *home ? std::filesystem::path(home) / "Library" / "Application Support" / "ssf2t_hd_remix"
+                       : std::filesystem::path{};
+}
+
+void ConfigureMacVulkan() {
+  // The launcher can enumerate adapters before ReXGlue configures its Vulkan instance.
+  const char* driver_files = std::getenv("VK_DRIVER_FILES");
+  if (driver_files && *driver_files) {
+    return;
+  }
+  const std::filesystem::path manifest =
+      rex::filesystem::GetExecutableFolder() / "vulkan" / "share" / "vulkan" / "icd.d" / "MoltenVK_icd.json";
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(manifest, ec)) {
+    setenv("VK_DRIVER_FILES", manifest.c_str(), 1);
+  }
+}
+#endif
+
 void InstallCrashReports() {
   const std::filesystem::path file = ActiveLogFile();
   if (file.empty()) {
@@ -196,6 +289,8 @@ void InstallCrashReports() {
   InstallCrashReporting(Utf8(ec ? file : absolute).c_str());
 #if defined(_WIN32)
   REXLOG_INFO("Windows crash reporting enabled for current log.");
+#elif defined(__APPLE__)
+  REXLOG_INFO("macOS crash reporting enabled for current log.");
 #else
   REXLOG_INFO("Linux crash reporting enabled for current log.");
 #endif
@@ -411,10 +506,16 @@ constexpr Color kText{0xf0, 0xf0, 0xf0};
 
 constexpr const char* kGraphicsFailureLines[] = {
     "The graphics system could not start.",
+#if defined(__APPLE__)
+    "Check that the Vulkan loader and MoltenVK are installed",
+    "in the vulkan folder beside the game executable.",
+    "The current game log has the details.",
+#else
     "The game needs a working Vulkan graphics driver,",
     "such as Mesa (AMD and Intel) or the NVIDIA driver.",
     "Install or update it and start the game again.",
     "The log folder next to the AppImage has the details.",
+#endif
     "Press a key or click to close.",
 };
 constexpr int kGraphicsFailureWidth = 520;
@@ -613,9 +714,13 @@ void DrawLauncherWithoutGraphics(SDL_Window* window, const SoftwareText& text, S
 }
 
 SDL_Surface* LoadApplicationIcon() {
+#if defined(__APPLE__)
+  return nullptr;
+#else
   const std::filesystem::path icon_file = rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" /
                                           "hicolor" / "256x256" / "apps" / "ssf2t_hd_remix.png";
   return SDL_LoadPNG(Utf8(icon_file).c_str());
+#endif
 }
 
 }  // namespace
@@ -720,9 +825,7 @@ void ApplyWindowIcon() {
   if (!window) {
     return;
   }
-  const std::filesystem::path icon_file = rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" /
-                                          "hicolor" / "256x256" / "apps" / "ssf2t_hd_remix.png";
-  if (SDL_Surface* icon = SDL_LoadPNG(Utf8(icon_file).c_str())) {
+  if (SDL_Surface* icon = LoadApplicationIcon()) {
     SDL_SetWindowIcon(window, icon);
     SDL_DestroySurface(icon);
   }
@@ -786,14 +889,31 @@ void CheckWindowDisplay(void*, int) {}
 
 bool RelaunchSelf(std::wstring_view extra_args) {
   BeginSessionLogHandoff();
+  std::string extra;
+  for (const wchar_t c : extra_args) {
+    extra += char(c);  // ASCII flags
+  }
+#if defined(__APPLE__)
+  const std::filesystem::path executable = trg::update::CurrentExecutablePath();
+  std::vector<std::string> args = trg::update::CurrentProcessArguments();
+  args.push_back(std::move(extra));
+  std::string error;
+  if (!executable.empty()) {
+    const auto bundle = MacAppBundle(executable.parent_path());
+    const bool launched = bundle.empty() ? trg::update::LaunchApplication(executable, args, {}, error)
+                                         : RelaunchMacBundle(bundle, args, error);
+    if (launched) {
+      return true;
+    }
+  }
+  REXLOG_ERROR("Relaunch failed: {}", error.empty() ? "cannot read this process's executable path" : error);
+  CancelSessionLogHandoff();
+  return false;
+#else
   std::vector<std::string> args;
   std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
   for (std::string arg; std::getline(cmdline, arg, '\0');) {
     args.push_back(arg);
-  }
-  std::string extra;
-  for (const wchar_t c : extra_args) {
-    extra += char(c);  // ASCII flags
   }
   std::error_code ec;
   const std::string self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
@@ -803,11 +923,7 @@ bool RelaunchSelf(std::wstring_view extra_args) {
     CancelSessionLogHandoff();
     return false;
   }
-  std::vector<char*> argv;
-  for (std::string& arg : command->argv) {
-    argv.push_back(arg.data());
-  }
-  argv.push_back(nullptr);
+  auto argv = SpawnArguments(*command);
   pid_t pid = 0;
   if (const int error = posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ);
       error != 0) {
@@ -816,6 +932,7 @@ bool RelaunchSelf(std::wstring_view extra_args) {
     return false;
   }
   return true;
+#endif
 }
 
 #endif

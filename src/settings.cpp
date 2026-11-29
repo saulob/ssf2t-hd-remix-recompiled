@@ -65,7 +65,8 @@ REXCVAR_DEFINE_STRING(ssf2t_fight_area, "original", "SSF2T",
                       "Fight area chosen in the launcher: original or fill_16_9 "
                       "(removes the side bars of fights, Character Select and VS)");
 REXCVAR_DEFINE_STRING(ssf2t_graphics_adapter, "auto", "SSF2T",
-                      "Graphics card: auto, or the index d3d12_adapter (Windows) or vulkan_device (Linux) takes (applied at start)");
+                      "Graphics card: auto, or the index d3d12_adapter (Windows) or vulkan_device (Linux and macOS) "
+                      "takes (applied at start)");
 REXCVAR_DEFINE_STRING(ssf2t_language, "en-US", "SSF2T",
                       "Game language: en-US, fr-FR, de-DE, it-IT, es-ES or pt-BR (sets user_language at start)");
 REXCVAR_DEFINE_STRING(ssf2t_player_1_name, "Player 1", "SSF2T", "Name shown in-game for local player 1");
@@ -475,7 +476,7 @@ void ApplyInternalRenderPath() {
 void ApplyGraphicsAdapter() {
   const std::string setting = REXCVAR_GET(ssf2t_graphics_adapter);
 #if !defined(_WIN32)
-  // Until a card is chosen in the launcher the loader's and Mesa's own device selection stands.
+  // Use the Vulkan loader's default until the player chooses a card.
   if (!ParseGraphicsAdapter(setting)) {
     return;
   }

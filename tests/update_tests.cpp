@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -13,6 +14,7 @@
 #include "update_restart_arguments.h"
 #include "updater/github_release.h"
 #include "updater/install_transaction.h"
+#include "updater/json.h"
 #include "updater/sha256.h"
 #include "updater/third_party/miniz/miniz.h"
 #include "updater/update_job.h"
@@ -124,6 +126,20 @@ void TestVersions() {
   CHECK(!ParseVersion("1.0.0-"));
   CHECK(!ParseVersion("v"));
   CHECK(ParseVersion("V0.4.1").has_value());
+}
+
+void TestJsonNumbers() {
+  std::printf("JSON numbers\n");
+  const auto decimal = json::Parse("-1.25e2");
+  CHECK(decimal && decimal->AsNumber() == -125.0 && !decimal->AsInt64());
+  const auto integer = json::Parse("9223372036854775807");
+  CHECK(integer && integer->AsInt64() == std::numeric_limits<int64_t>::max());
+  const auto subnormal = json::Parse("5e-324");
+  CHECK(subnormal && subnormal->AsNumber() == std::numeric_limits<double>::denorm_min());
+  CHECK(!json::Parse("1e-400"));
+  CHECK(!json::Parse("1e309"));
+  CHECK(!json::Parse("1,25"));
+  CHECK(!json::Parse("1.25tail"));
 }
 
 void TestReleases() {
@@ -668,6 +684,7 @@ void TestAppImageTarget() {
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   TestVersions();
+  TestJsonNumbers();
   TestReleases();
   TestSha256();
   TestZipAndStaging();

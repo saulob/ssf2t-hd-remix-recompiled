@@ -8,6 +8,9 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #include "online/websocket.h"
 
@@ -50,10 +53,14 @@ std::string WithHost(const std::string& url, const std::string& host) {
 }
 
 void TestLoaderSource() {
-  std::printf("the OpenSSL loader names both supported libraries and is not linked\n");
+  std::printf("the OpenSSL loader selects the platform library at runtime\n");
   const std::string source = ReadFile(std::string(SSF2T_SRC_DIR) + "/online/websocket_posix.cpp");
+#if defined(__APPLE__)
+  CHECK(Has(source, "libssl.3.dylib"));
+#else
   CHECK(Has(source, "\"libssl.so.3\""));
   CHECK(Has(source, "\"libssl.so.1.1\""));
+#endif
   CHECK(Has(source, "dlopen(name, RTLD_NOW | RTLD_LOCAL)"));
   CHECK(Has(source, "SSL_CTX_set_default_verify_paths"));
   CHECK(Has(source, "SSL_VERIFY_PEER"));
@@ -61,22 +68,32 @@ void TestLoaderSource() {
   CHECK(!Has(source, "#include <openssl/"));
 }
 
+bool OpenSslLoaded() {
+#if defined(__APPLE__)
+  for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+    const char* path = _dyld_get_image_name(i);
+    if (path && Has(path, "/libssl.3.dylib")) return true;
+  }
+  return false;
+#else
+  const std::string maps = ReadFile("/proc/self/maps");
+  return Has(maps, "libssl.so.3") || Has(maps, "libssl.so.1.1");
+#endif
+}
+
 void TestTrustedCertificate(const std::string& url, const std::string& ca) {
   std::printf("a certificate the system configuration trusts is accepted\n");
   TrustOnly(ca);
   std::string error;
   HttpResult health;
+  CHECK(!OpenSslLoaded());
   CHECK(http_get(url, "/health", 5000, health, &error));
   CHECK(health.status == 200);
   CHECK(Has(health.body, "\"status\":\"ok\""));
   auto socket = WebSocket::connect(url, 5000, &error);
   CHECK(socket != nullptr);
-  if (socket) {
-    socket->close();
-  }
-  const std::string maps = ReadFile("/proc/self/maps");
-  CHECK(Has(maps, "libssl.so.3") || Has(maps, "libssl.so.1.1"));
-  CHECK(!Has(maps, "libcrypto.so") || Has(maps, "libssl.so"));
+  if (socket) socket->close();
+  CHECK(OpenSslLoaded());
 }
 
 void TestRefusals(const std::string& url, const std::string& ca) {

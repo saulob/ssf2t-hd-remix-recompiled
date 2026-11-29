@@ -49,6 +49,10 @@ double SecondsSince(Clock::time_point start) { return std::chrono::duration<doub
 void WakeWord(uint32_t* word) {
 #if defined(_WIN32)
   WakeByAddressAll(word);
+#elif defined(__APPLE__)
+  if (__builtin_available(macOS 14.4, *)) {
+    os_sync_wake_by_address_all(word, sizeof(*word), OS_SYNC_WAKE_BY_ADDRESS_SHARED);
+  }
 #else
   syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
 #endif
@@ -105,6 +109,11 @@ void CheckImage(const char* variant, const char* poll, const GpuWaitSites& sites
 
 void TestGeneratedCode() {
   CheckImage("base", "0x839a14b8", Base013GpuFence::kSites);
+#if defined(__APPLE__)
+  if (!std::filesystem::is_directory(std::filesystem::path(SSF2T_SOURCE_DIR) / "generated" / "tu")) {
+    return;
+  }
+#endif
   CheckImage("tu", "0x839a1c10", TitleUpdate023GpuFence::kSites);
 }
 
@@ -214,8 +223,18 @@ int main() {
   TestHardwareAddress();
   TestWordWait();
   TestHealth();
+#if defined(__APPLE__)
+  if (__builtin_available(macOS 14.4, *)) {
+    TestBlock();
+    TestBlockIsNotBusy();
+  } else {
+    uint32_t word = 1;
+    CHECK(BlockWhileWordHolds(&word, 1, kGpuWaitBlockMs) == GpuBlockResult::kFailed);
+  }
+#else
   TestBlock();
   TestBlockIsNotBusy();
+#endif
   TestWiring();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;

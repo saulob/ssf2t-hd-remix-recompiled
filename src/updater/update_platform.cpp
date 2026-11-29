@@ -29,7 +29,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#else
 extern char** environ;
+#endif
 #endif
 
 #include "updater/sha256.h"
@@ -225,6 +230,13 @@ bool ApplyAppImageUpdate(const std::filesystem::path&, const std::filesystem::pa
 
 std::vector<std::string> CurrentProcessArguments() {
   std::vector<std::string> result;
+#if defined(__APPLE__)
+  char* const* argv = *_NSGetArgv();
+  const int argc = *_NSGetArgc();
+  for (int i = 1; i < argc; ++i) {
+    result.emplace_back(argv[i]);
+  }
+#else
   FILE* file = std::fopen("/proc/self/cmdline", "rb");
   if (!file) {
     return result;
@@ -246,10 +258,26 @@ std::vector<std::string> CurrentProcessArguments() {
       start = i + 1;
     }
   }
+#endif
   return result;
 }
 
 std::filesystem::path CurrentExecutablePath() {
+#if defined(__APPLE__)
+  uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  if (size == 0) {
+    return {};
+  }
+  std::vector<char> buffer(size);
+  if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+    return {};
+  }
+  const std::filesystem::path path(buffer.data());
+  std::error_code ec;
+  const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+  return ec ? path : canonical;
+#else
   std::vector<char> buffer(1024);
   for (;;) {
     const ssize_t length = readlink("/proc/self/exe", buffer.data(), buffer.size());
@@ -261,9 +289,14 @@ std::filesystem::path CurrentExecutablePath() {
     }
     buffer.resize(buffer.size() * 2);
   }
+#endif
 }
 
 bool HasOriginalAppImage(std::filesystem::path& path) {
+#if defined(__APPLE__)
+  (void)path;
+  return false;
+#else
   const char* appimage = std::getenv("APPIMAGE");
   const char* appdir = std::getenv("APPDIR");
   if (!appimage || !*appimage || !appdir || !*appdir) {
@@ -276,6 +309,7 @@ bool HasOriginalAppImage(std::filesystem::path& path) {
   std::error_code ec;
   path = std::filesystem::weakly_canonical(candidate, ec);
   return !ec;
+#endif
 }
 
 bool LaunchApplication(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
@@ -292,9 +326,13 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
   argv.push_back(nullptr);
   std::vector<std::string> environment;
   std::vector<char*> envp;
+#if defined(__APPLE__)
+  char** child_environment = *_NSGetEnviron();
+#else
   char** child_environment = environ;
+#endif
   if (clear_update_test_environment) {
-    for (char** entry = environ; entry && *entry; ++entry) {
+    for (char** entry = child_environment; entry && *entry; ++entry) {
       const std::string_view text(*entry);
       const size_t equals = text.find('=');
       const std::string_view name = text.substr(0, equals);
@@ -337,6 +375,13 @@ bool WaitForProcess(unsigned long pid, int timeout_ms, std::string& error) {
   return false;
 }
 
+#if defined(__APPLE__)
+bool ApplyAppImageUpdate(const std::filesystem::path&, const std::filesystem::path&,
+                         const std::vector<std::string>&, std::string& error) {
+  error = "Automatic updates are only available in the Linux AppImage build.";
+  return false;
+}
+#else
 bool ApplyAppImageUpdate(const std::filesystem::path& downloaded, const std::filesystem::path& appimage,
                          const std::vector<std::string>& arguments, std::string& error) {
   error.clear();
@@ -438,6 +483,7 @@ bool ApplyAppImageUpdate(const std::filesystem::path& downloaded, const std::fil
   std::filesystem::remove(backup, ec);
   return true;
 }
+#endif
 
 #endif
 

@@ -18,9 +18,14 @@
 #include <execinfo.h>
 #include <fcntl.h>
 #include <signal.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <sys/ucontext.h>
+#else
 #include <sys/syscall.h>
-#include <time.h>
 #include <ucontext.h>
+#endif
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -382,7 +387,12 @@ void CacheLogFile(const char* utf8_log_file) {
   }
 }
 #else
-constexpr const char* kArchitecture = "x86-64";
+constexpr const char* kArchitecture =
+#if defined(__aarch64__)
+    "arm64";
+#else
+    "x86-64";
+#endif
 constexpr const char* kGameVersion = SSF2T_CRASH_GAME_VERSION;
 constexpr int kFatalSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
 
@@ -441,14 +451,39 @@ void FillReport(CrashReport& report, int signal, const siginfo_t* info, const vo
   report.signal_number = signal;
   report.code = CodeForSignal(signal, info->si_code);
   report.address = reinterpret_cast<uint64_t>(info->si_addr);
+#if defined(__APPLE__)
+  report.thread_id = pthread_mach_thread_np(pthread_self());
+#else
   report.thread_id = static_cast<uint32_t>(syscall(SYS_gettid));
+#endif
   report.process_id = static_cast<uint32_t>(getpid());
   report.product = kProduct;
   report.architecture = kArchitecture;
   report.game_version = kGameVersion;
   report.build_config = kBuildConfig;
   report.uptime_ms = g_process_start_ms != 0 ? MonotonicMs() - g_process_start_ms : 0;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+  if (const auto* user = static_cast<const ucontext_t*>(context); user && user->uc_mcontext) {
+    const auto& registers = user->uc_mcontext->__ss;
+    report.has_context = true;
+    report.instruction_pointer = __darwin_arm_thread_state64_get_pc(registers);
+    report.stack_pointer = __darwin_arm_thread_state64_get_sp(registers);
+    report.frame_pointer = __darwin_arm_thread_state64_get_fp(registers);
+    report.address = report.instruction_pointer;
+    if (signal == SIGSEGV) {
+      const uint32_t syndrome = user->uc_mcontext->__es.__esr;
+      const uint32_t exception_class = (syndrome >> 26) & 0x3E;
+      constexpr uint32_t kInstructionAbort = 0x20;
+      constexpr uint32_t kDataAbort = 0x24;
+      constexpr uint32_t kWrite = 1 << 6;
+      if (exception_class == kInstructionAbort || exception_class == kDataAbort) {
+        report.parameter_count = 2;
+        report.parameters[0] = exception_class == kInstructionAbort ? 8 : ((syndrome & kWrite) != 0 ? 1 : 0);
+        report.parameters[1] = reinterpret_cast<uint64_t>(info->si_addr);
+      }
+    }
+  }
+#elif defined(__x86_64__) && !defined(__APPLE__)
   if (const auto* user = static_cast<const ucontext_t*>(context); user != nullptr) {
     const auto& registers = user->uc_mcontext.gregs;
     report.has_context = true;
@@ -584,7 +619,12 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   Separator(writer, report);
 
   Prefix(writer, report);
-  writer.Text(report.signal_number != 0 ? "Linux fatal signal\n" : "Windows unhandled exception\n");
+#if defined(__APPLE__)
+  constexpr const char* kSignalHeader = "macOS fatal signal\n";
+#else
+  constexpr const char* kSignalHeader = "Linux fatal signal\n";
+#endif
+  writer.Text(report.signal_number != 0 ? kSignalHeader : "Windows unhandled exception\n");
   if (report.signal_number != 0) {
     Prefix(writer, report);
     writer.Text("Signal: ");
