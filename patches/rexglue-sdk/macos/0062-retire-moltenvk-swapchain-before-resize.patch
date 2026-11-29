@@ -1,0 +1,25 @@
+--- a/src/ui/vulkan/vulkan_presenter.cpp
++++ b/src/ui/vulkan/vulkan_presenter.cpp
+@@ -764,16 +764,17 @@
+   // awaiting completion of the usage of the swapchain and the surface on the
+   // GPU.
+   if (paint_context_.vulkan_surface != VK_NULL_HANDLE) {
++    // MoltenVK 1.4.1 can reset the Metal drawable to 1x1 when completing old
++    // presents. Retire them before the replacement sets its drawable size.
+     VkSwapchainKHR old_swapchain = paint_context_.PrepareForSwapchainRetirement();
++    if (old_swapchain != VK_NULL_HANDLE) {
++      dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
++    }
+     bool surface_unusable;
+     paint_context_.swapchain = PaintContext::CreateSwapchainForVulkanSurface(
+         vulkan_device_, paint_context_.vulkan_surface, new_surface_width, new_surface_height,
+-        old_swapchain, paint_context_.present_queue_family, new_swapchain_format,
++        VK_NULL_HANDLE, paint_context_.present_queue_family, new_swapchain_format,
+         paint_context_.swapchain_extent, paint_context_.swapchain_is_fifo, surface_unusable);
+-    // Destroy the old swapchain that may be retired now.
+-    if (old_swapchain != VK_NULL_HANDLE) {
+-      dfn.vkDestroySwapchainKHR(device, old_swapchain, nullptr);
+-    }
+     if (paint_context_.swapchain == VK_NULL_HANDLE) {
+       // Couldn't create the swapchain for the existing surface - start over.
+       paint_context_.DestroySwapchainAndVulkanSurface();
