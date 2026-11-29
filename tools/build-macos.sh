@@ -2,7 +2,6 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-sdk="$root/tools/rexglue/mac-arm64"
 runtime="$root/tools/build-patched-rexruntime-macos.sh"
 preset=mac-arm64-release
 build="$root/out/build/$preset"
@@ -23,8 +22,8 @@ command -v ninja >/dev/null || fail "Ninja is required"
 
 bash "$root/tools/check-guest-code.sh" "$root" --base-dir "$root/generated/base" ||
   fail "Import the base game, then run python3 tools/codegen-base.py"
-if ! bash "$runtime" --check "$sdk"; then
-  bash "$runtime" "$sdk"
+if ! bash "$runtime" --check; then
+  bash "$runtime"
 fi
 
 cd "$root"

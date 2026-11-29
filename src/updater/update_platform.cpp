@@ -318,12 +318,7 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
   storage.reserve(arguments.size() + 1);
   storage.push_back(Utf8Path(executable));
   storage.insert(storage.end(), arguments.begin(), arguments.end());
-  std::vector<char*> argv;
-  argv.reserve(storage.size() + 1);
-  for (std::string& argument : storage) {
-    argv.push_back(argument.data());
-  }
-  argv.push_back(nullptr);
+  auto argv = SpawnPointers(storage);
   std::vector<std::string> environment;
   std::vector<char*> envp;
 #if defined(__APPLE__)
@@ -342,11 +337,7 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
       }
       environment.emplace_back(text);
     }
-    envp.reserve(environment.size() + 1);
-    for (std::string& entry : environment) {
-      envp.push_back(entry.data());
-    }
-    envp.push_back(nullptr);
+    envp = SpawnPointers(environment);
     child_environment = envp.data();
   }
   pid_t pid = 0;

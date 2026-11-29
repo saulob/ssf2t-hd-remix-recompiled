@@ -6,6 +6,19 @@
 
 namespace trg::update {
 
+#if !defined(_WIN32)
+// posix_spawn borrows the strings for argv and envp until it returns.
+inline std::vector<char*> SpawnPointers(std::vector<std::string>& strings) {
+  std::vector<char*> pointers;
+  pointers.reserve(strings.size() + 1);
+  for (std::string& value : strings) {
+    pointers.push_back(value.data());
+  }
+  pointers.push_back(nullptr);
+  return pointers;
+}
+#endif
+
 unsigned long CurrentProcessId();
 std::vector<std::string> CurrentProcessArguments();
 std::filesystem::path CurrentExecutablePath();

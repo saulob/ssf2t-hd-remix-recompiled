@@ -692,18 +692,20 @@ InstallMessage DescribeInstall(InstallStatus status) {
     case InstallStatus::kIncomplete:
       return {Tr("Game files missing"), Tr("The package does not contain the game files this port needs.")};
     case InstallStatus::kNotGamePackage:
-      if (!kBuiltGuests.title_update) return {Tr("Not the game package"), InstallBaseGameHelp()};
       return {Tr("Not the game package"),
-              Tr("This package is neither the game nor its Title Update. Install the Xbox Live Arcade game package, or "
-              "Title Update #1.")};
+              kBuiltGuests.title_update
+                  ? Tr("This package is neither the game nor its Title Update. Install the Xbox Live Arcade game package, or "
+                       "Title Update #1.")
+                  : InstallBaseGameHelp()};
     case InstallStatus::kWrongTitleUpdate:
-      if (!kBuiltGuests.title_update) return {Tr("Unsupported Title Update"), InstallBaseGameHelp()};
       return {Tr("Unsupported Title Update"),
-              Tr("This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to "
-              "version 0.0.2.3.")};
+              kBuiltGuests.title_update
+                  ? Tr("This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to "
+                       "version 0.0.2.3.")
+                  : InstallBaseGameHelp()};
     case InstallStatus::kSelectedTitleUpdate:
-      if (!kBuiltGuests.title_update) return {Tr("This is a Title Update package"), InstallBaseGameHelp()};
-      return {Tr("This is a Title Update package"), Tr("Use Install Title Update to install it.")};
+      return {Tr("This is a Title Update package"),
+              kBuiltGuests.title_update ? Tr("Use Install Title Update to install it.") : InstallBaseGameHelp()};
     case InstallStatus::kSelectedGamePackage:
       return {Tr("This is the Xbox Live Arcade game package"), Tr("Use Install Game to install it.")};
   }

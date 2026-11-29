@@ -37,7 +37,7 @@
 #include "session_log.h"
 #include "window_host.h"
 
-#if defined(__APPLE__)
+#if !defined(_WIN32)
 #include "updater/update_platform.h"
 #endif
 
@@ -166,22 +166,12 @@ SDL_Window* LauncherWindow() {
   return window;
 }
 
-std::vector<char*> SpawnArguments(RelaunchCommand& command) {
-  std::vector<char*> argv;
-  argv.reserve(command.argv.size() + 1);
-  for (std::string& arg : command.argv) {
-    argv.push_back(arg.data());
-  }
-  argv.push_back(nullptr);
-  return argv;
-}
-
 #if defined(__APPLE__)
 bool RelaunchMacBundle(const std::filesystem::path& bundle, const std::vector<std::string>& args, std::string& error) {
   std::error_code ec;
   const auto cwd = std::filesystem::current_path(ec);
   auto command = MakeMacBundleRelaunchCommand(bundle.string(), args, cwd.string());
-  auto argv = SpawnArguments(command);
+  auto argv = trg::update::SpawnPointers(command.argv);
 
   pid_t pid = 0;
   if (const int code = posix_spawn(&pid, command.executable.c_str(), nullptr, nullptr, argv.data(), *_NSGetEnviron());
@@ -923,7 +913,7 @@ bool RelaunchSelf(std::wstring_view extra_args) {
     CancelSessionLogHandoff();
     return false;
   }
-  auto argv = SpawnArguments(*command);
+  auto argv = trg::update::SpawnPointers(command->argv);
   pid_t pid = 0;
   if (const int error = posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ);
       error != 0) {
