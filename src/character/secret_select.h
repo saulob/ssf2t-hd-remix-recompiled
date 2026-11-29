@@ -51,13 +51,6 @@ constexpr SecretCells ResolveSecretCells(const SecretCellInputs& in) {
 
 SecretCells SecretCellsFor(uint8_t game_mode);
 
-// The same rule the matching chooser applies to the guest's own unlock query: online, an unavailable Akuma is locked
-// whatever the player's save says, because the peers' saves differ.
-constexpr uint32_t AkumaUnlockFor(bool online_select, bool available, uint32_t original) {
-  if (available) return 1u;
-  return online_select ? 0u : original;
-}
-
 // A fighter the match did not negotiate. The Ultra fighters ride on guest ids, so the guest character alone says nothing.
 enum class SelectionVerdict : uint8_t { kAccepted, kAkuma, kEvilRyu, kViolentKen };
 

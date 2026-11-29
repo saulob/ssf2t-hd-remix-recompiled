@@ -124,15 +124,6 @@ void TestLocalSelectFollowsTheLocalOptionAndOnlineFollowsTheNegotiation() {
   CHECK(OnlineSelectMode(3) && !OnlineSelectMode(0) && !OnlineSelectMode(1) && !OnlineSelectMode(2));
 }
 
-void TestOnlineAkumaUnlockIgnoresTheSave() {
-  CHECK(AkumaUnlockFor(false, false, 0) == 0);
-  CHECK(AkumaUnlockFor(false, false, 1) == 1);
-  CHECK(AkumaUnlockFor(false, true, 0) == 1);
-  CHECK(AkumaUnlockFor(true, true, 0) == 1);
-  CHECK(AkumaUnlockFor(true, false, 1) == 0);
-  CHECK(AkumaUnlockFor(true, false, 0) == 0);
-}
-
 void TestSelectionIsValidatedPerSide() {
   const SecretSet none;
   const SecretSet akuma{true, false};
@@ -279,7 +270,6 @@ int main() {
   TestTheServicesAnswerCanOnlyShrink();
   TestStatusExplainsWhy();
   TestLocalSelectFollowsTheLocalOptionAndOnlineFollowsTheNegotiation();
-  TestOnlineAkumaUnlockIgnoresTheSave();
   TestSelectionIsValidatedPerSide();
   TestReportsKeepRyuAndEvilRyuApart();
   TestEveryPairingOfSecretAndNormalFightersIsAccepted();

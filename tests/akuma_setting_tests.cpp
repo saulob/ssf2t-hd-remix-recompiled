@@ -12,7 +12,6 @@
 #include "character/akuma.h"
 #include "character/akuma_navigation.h"
 #include "character/akuma_portrait.h"
-#include "character/akuma_select.h"
 #include "netplay/fight_snapshot.h"
 
 namespace {
@@ -62,17 +61,12 @@ int main() {
   Check(!kDefaultEnableAkuma, "Akuma defaults to Off");
   Check(std::string_view(kEnableAkumaLabel) == "Enable Akuma", "Akuma launcher label");
 
-  Check(AkumaUnlockResult(true, 0) == 1, "On unlocks Akuma when the original check fails");
-  Check(AkumaUnlockResult(true, 1) == 1, "On keeps an unlocked Akuma unlocked");
-  Check(AkumaUnlockResult(false, 0) == 0, "Off leaves the secret lock untouched");
-  Check(AkumaUnlockResult(false, 1) == 1, "Off keeps an earned unlock");
-
   for (const bool enabled : {true, false}) {
     SelectState p1;
     p1.live = kBlanka;
     Check(p1.Live() == kBlanka && p1.latch == 0, "starting on Blanka is a normal selection");
     Check(p1.Portrait() == kBlanka, "Blanka portrait stays Blanka");
-    Check((AkumaUnlockResult(enabled, 0) != 0) == enabled, "cell visibility follows the setting only");
+    Check(AkumaPortraitVisible(enabled, true, p1.live, 0) == enabled, "cell visibility follows the setting only");
 
     p1.Move(kRight);
     Check(p1.live == kGuile, "Blanka -> Guile");
@@ -82,7 +76,7 @@ int main() {
     p1.Move(kDown);
     Check(p1.live == kGuile && p1.latch == 0, "leaving Akuma clears the latch");
     Check(p1.Portrait() == kGuile, "portrait returns to the normal fighter");
-    Check((AkumaUnlockResult(enabled, 0) != 0) == enabled, "cell visibility unchanged after leaving Akuma");
+    Check(AkumaPortraitVisible(enabled, true, p1.live, 0) == enabled, "cell visibility unchanged after leaving Akuma");
   }
 
   SelectState p1;

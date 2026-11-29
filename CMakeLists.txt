@@ -192,7 +192,6 @@ set(SSF2T_SOURCES
     src/aspect_render.cpp
     src/character/akuma.cpp
     src/character/akuma_bug_fixes.cpp
-    src/character/akuma_select.cpp
     src/character/akuma_navigation.cpp
     src/character/select_activity.cpp
     src/character/akuma_portrait.cpp
@@ -495,7 +494,7 @@ target_include_directories(ssf2t_window_placement_tests PRIVATE src)
 add_dependencies(ssf2t_runtime_tests ssf2t_window_placement_tests)
 
 add_executable(ssf2t_akuma_setting_tests EXCLUDE_FROM_ALL tests/akuma_setting_tests.cpp
-    src/character/akuma_select.cpp src/character/akuma_portrait.cpp src/updater/third_party/miniz/miniz.c)
+    src/character/akuma_portrait.cpp src/updater/third_party/miniz/miniz.c)
 target_include_directories(ssf2t_akuma_setting_tests PRIVATE src "${SSF2T_SDK_DIR}/include" "${_trg_dir}/include")
 add_dependencies(ssf2t_runtime_tests ssf2t_akuma_setting_tests)
 

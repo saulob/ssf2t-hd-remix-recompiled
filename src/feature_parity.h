@@ -53,13 +53,13 @@ struct Feature {
 inline constexpr Feature kFeatures[] = {
     {"Akuma",
      "Move::kHdStyle,Move::kLive,Move::kMode,Move::kPad,Move::kSelected,Move::kSpecial,Select::kConfirmResult,"
-     "Select::kHdStyle,Select::kLive,Select::kOnlineAkumaGate,Select::kSpecial,UltraHooks::kUnlockAkuma1,"
+     "Select::kHdStyle,Select::kLive,Select::kOnlineAkumaGate,Select::kSpecial,UltraHooks::kCommitAkuma1,"
      "UltraHooks::kDrawRoster1,"
      "UltraHooks::kNavigateSelect1",
-     "UltraHooks::kUnlockAkuma1,UltraHooks::kNavigateSelect1,UltraHooks::kDrawRoster1",
+     "UltraHooks::kCommitAkuma1,UltraHooks::kNavigateSelect1,UltraHooks::kDrawRoster1",
      "kEnableAkumaSetting", "", "", "", "",
      "src/character/akuma.cpp,src/character/akuma_navigation.cpp,src/character/select_activity.cpp,"
-     "src/character/akuma_portrait.cpp,src/character/akuma_select.cpp",
+     "src/character/akuma_portrait.cpp",
      "", "", "", "", "tests/secret_select_tests.cpp", "kEnableAkumaLabel"},
     {"Akuma bug fixes",
      "AkumaFixes::kFighterBlock,AkumaFixes::kHdStyle,AkumaFixes::kInitFighter1,AkumaFixes::kRemixFighterData,"
