@@ -9,6 +9,8 @@
 #endif
 #include <windows.h>
 #include <bcrypt.h>
+#elif defined(__APPLE__)
+#include <stdlib.h>
 #else
 #include <sys/random.h>
 #endif
@@ -18,6 +20,9 @@ namespace ssf2t::online {
 bool RandomBytes(void* out, size_t size) {
 #if defined(_WIN32)
   return BCRYPT_SUCCESS(BCryptGenRandom(nullptr, static_cast<PUCHAR>(out), ULONG(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+#elif defined(__APPLE__)
+  arc4random_buf(out, size);
+  return true;
 #else
   auto* p = static_cast<uint8_t*>(out);
   while (size) {

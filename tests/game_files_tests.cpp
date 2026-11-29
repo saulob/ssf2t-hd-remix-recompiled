@@ -150,16 +150,24 @@ void TestExecutableVersion(const fs::path& real_xex, const fs::path& real_xexp) 
   fs::remove_all(dir);
 }
 
+GameCheck Check(GameFiles state, GuestVersion guest = GuestVersion::kBase013) {
+  GameCheck check;
+  check.state = state;
+  check.guest = guest;
+  return check;
+}
+
 void TestInstallMessages() {
+  CHECK(Contains(GamePackageHelp(), "Install Title Update"));
   InstallResult game;
   InstallResult update;
   update.title_update = true;
-  CHECK(DescribeInstalled(game, GameFiles::kReady).title == "Game package installed");
-  CHECK(DescribeInstalled(game, GameFiles::kReady).text == "Press Play to start the game.");
-  CHECK(DescribeInstalled(update, GameFiles::kReady).text == "Press Play to start the game.");
-  CHECK(DescribeInstalled(update, GameFiles::kMissing).title == "Title Update #1 installed");
-  CHECK(Contains(DescribeInstalled(update, GameFiles::kMissing).text, "game package"));
-  CHECK(Contains(DescribeInstalled(update, GameFiles::kUpdateOnly).text, "game package"));
+  CHECK(DescribeInstalled(game, Check(GameFiles::kReady)).title == "Game package installed");
+  CHECK(DescribeInstalled(game, Check(GameFiles::kReady)).text == "Press Play to start the game.");
+  CHECK(DescribeInstalled(update, Check(GameFiles::kReady)).text == "Press Play to start the game.");
+  CHECK(DescribeInstalled(update, Check(GameFiles::kMissing)).title == "Title Update #1 installed");
+  CHECK(Contains(DescribeInstalled(update, Check(GameFiles::kMissing)).text, "game package"));
+  CHECK(Contains(DescribeInstalled(update, Check(GameFiles::kUpdateOnly)).text, "game package"));
   CHECK(Contains(DescribeInstall(InstallStatus::kWrongTitleUpdate).text, kTitleUpdateVersion));
 
   // The install-failure message includes the detected version, not only the expected one, once known.
@@ -219,13 +227,6 @@ void TestPlayCardText() {
   wrong_update.xexp_version = "0.0.2.5";
   CHECK(DescribePlayCard(wrong_update).title == "Different Title Update");
   CHECK(Contains(DescribePlayCard(wrong_update).detail, "0.0.2.5"));
-}
-
-GameCheck Check(GameFiles state, GuestVersion guest = GuestVersion::kBase013) {
-  GameCheck check;
-  check.state = state;
-  check.guest = guest;
-  return check;
 }
 
 // The button labels for every installation state.

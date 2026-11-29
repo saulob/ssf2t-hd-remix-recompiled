@@ -77,6 +77,7 @@ std::string GameFilesLogText(const GameCheck& check);
 
 // What the Play page says about files that are not ready: what was found and what this port needs.
 std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host = kBuiltGuests);
+const char* GamePackageHelp(HostGuests host = kBuiltGuests);
 
 struct PlayCardText {
   std::string title;   // status and, once known, the installed revision's identity
@@ -151,7 +152,7 @@ InstallMessage DescribeInstall(InstallStatus status);
 // Adds the detected and expected versions to kWrongVersion/kWrongTitleUpdate, when known.
 InstallMessage DescribeInstall(const InstallResult& result);
 // After a successful install: what was installed and what, if anything, is still needed.
-InstallMessage DescribeInstalled(const InstallResult& result, GameFiles files);
+InstallMessage DescribeInstalled(const InstallResult& result, const GameCheck& files);
 
 struct RemoveResult {
   bool removed = false;

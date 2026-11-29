@@ -86,6 +86,25 @@ int LastSocketError() {
 #endif
 }
 
+SocketHandle OpenNonBlockingTcpSocket(int family) {
+#if defined(_WIN32) || defined(__APPLE__)
+  const SocketHandle fd = socket(family, SOCK_STREAM, IPPROTO_TCP);
+  if (fd == kNoSocket) return fd;
+  bool ready = SetNonBlocking(fd);
+#if defined(__APPLE__)
+  // OpenSSL writes directly to the fd, so suppress SIGPIPE on the socket.
+  const int on = 1;
+  ready = ready && fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
+          setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) == 0;
+#endif
+  if (ready) return fd;
+  CloseSocket(fd);
+  return kNoSocket;
+#else
+  return socket(family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, IPPROTO_TCP);
+#endif
+}
+
 bool WouldBlock(int error) {
 #ifdef _WIN32
   return error == WSAEWOULDBLOCK || error == WSAEINPROGRESS;

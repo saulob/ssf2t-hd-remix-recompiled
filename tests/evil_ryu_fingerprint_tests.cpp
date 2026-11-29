@@ -280,7 +280,7 @@ struct ClassicAkumaBuild {
   uint32_t prompt;
   uint32_t prompt_end;
   uint32_t confirm;
-  uint32_t unlock;
+  uint32_t is_full_version;
   uint32_t asset_request;
   uint32_t rule_flag;
   uint32_t portrait_load;
@@ -353,7 +353,8 @@ void TestClassicAkuma(const std::vector<uint8_t>& image, const ClassicAkumaBuild
   Check(CallsIn(image, build.tick, build.tick_end, build.commit) == 1, "the window call is the tick's one commit call");
   Check(CallsIn(image, build.tick, build.tick_end, build.confirm) == 1, "the tick confirms through the hooked function");
   Check(CallsIn(image, build.prompt, build.prompt_end, build.commit) == 1, "the guest's own prompt calls the commit");
-  Check(CallsIn(image, build.commit, build.commit_end, build.unlock) == 1, "the commit asks the unlock the port answers");
+  Check(CallsIn(image, build.commit, build.commit_end, build.is_full_version) == 1,
+        "the Akuma commit checks the full-game license");
   Check(CallsIn(image, build.commit, build.commit_end, build.asset_request) == 1, "the commit requests the fighter");
   Check(CallsIn(image, build.commit, build.commit_end, build.rule_flag) == 1, "the commit reads the mirror rule");
   Check(CallsIn(image, build.commit, build.commit_end, build.portrait_load) == 1, "the commit loads the portrait");

@@ -17,6 +17,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -405,13 +408,22 @@ std::string ReadText(const std::filesystem::path& file) {
 
 // Runs this executable as the child mode; returns the wait status, or -1.
 int RunChild(const char* mode, const std::filesystem::path& log) {
+#if defined(__APPLE__)
+  char executable[4096];
+  uint32_t size = sizeof(executable);
+  if (_NSGetExecutablePath(executable, &size) != 0) {
+    return -1;
+  }
+#else
+  const char* executable = "/proc/self/exe";
+#endif
   const pid_t child = fork();
   if (child < 0) {
     return -1;
   }
   if (child == 0) {
     alarm(30);
-    execl("/proc/self/exe", "ssf2t_crash_report_tests", "--child", mode, log.c_str(), static_cast<char*>(nullptr));
+    execl(executable, "ssf2t_crash_report_tests", "--child", mode, log.c_str(), static_cast<char*>(nullptr));
     _exit(127);
   }
   int status = -1;
@@ -457,13 +469,21 @@ void TestRealSegmentationFaultAppendsToActiveLog() {
   const std::string text = ReadText(log);
   CHECK(Has(text, "run started"));
   CHECK(CountOf(text, "CRASH REPORT") == 1);
+#if defined(__APPLE__)
+  CHECK(Has(text, "macOS fatal signal"));
+#else
   CHECK(Has(text, "Linux fatal signal"));
+#endif
   CHECK(Has(text, "Signal: 11"));
   CHECK(Has(text, "Exception code: 0xC0000005 (ACCESS_VIOLATION)"));
   CHECK(Has(text, "Memory access: write"));
   CHECK(Has(text, "Referenced address: 0x0000000000001234"));
   CHECK(Has(text, "Product: Super Street Fighter II Turbo HD Remix"));
+#if defined(__aarch64__)
+  CHECK(Has(text, "Build: RelWithDebInfo arm64"));
+#else
   CHECK(Has(text, "Build: RelWithDebInfo x86-64"));
+#endif
   CHECK(Has(text, "Faulting module:"));
   CHECK(Has(text, "Thread ID:"));
   CHECK(Has(text, "Process ID:"));

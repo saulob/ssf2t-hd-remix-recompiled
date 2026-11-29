@@ -12,6 +12,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <cerrno>
+#include <os/os_sync_wait_on_address.h>
 #else
 #include <cerrno>
 #include <ctime>
@@ -71,6 +74,20 @@ inline GpuBlockResult BlockWhileWordHolds(const uint32_t* word, uint32_t seen, u
     return GpuBlockResult::kReturned;
   }
   return GetLastError() == ERROR_TIMEOUT ? GpuBlockResult::kTimedOut : GpuBlockResult::kFailed;
+#elif defined(__APPLE__)
+  if (__builtin_available(macOS 14.4, *)) {
+    if (timeout_ms == 0) {
+      return __atomic_load_n(word, __ATOMIC_ACQUIRE) == seen ? GpuBlockResult::kTimedOut : GpuBlockResult::kReturned;
+    }
+    if (os_sync_wait_on_address_with_timeout(const_cast<uint32_t*>(word), seen, sizeof(seen),
+                                             OS_SYNC_WAIT_ON_ADDRESS_SHARED, OS_CLOCK_MACH_ABSOLUTE_TIME,
+                                             uint64_t(timeout_ms) * 1000000) >= 0 ||
+        errno == EINTR) {
+      return GpuBlockResult::kReturned;
+    }
+    return errno == ETIMEDOUT ? GpuBlockResult::kTimedOut : GpuBlockResult::kFailed;
+  }
+  return GpuBlockResult::kFailed;
 #else
   const timespec timeout = {time_t(timeout_ms / 1000), long(timeout_ms % 1000) * 1000000L};
   if (syscall(SYS_futex, word, FUTEX_WAIT_PRIVATE, seen, &timeout, nullptr, 0) == 0) {

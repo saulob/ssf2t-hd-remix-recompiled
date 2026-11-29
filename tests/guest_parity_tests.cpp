@@ -95,6 +95,8 @@ void TestHooksHaveCounterparts() {
   std::map<std::string, std::multiset<std::string>> update_bodies;
   std::map<std::string, std::set<uint32_t>> seen[2];
   for (const Hook& hook : hooks) {
+    const uint32_t is_full_version = hook.update ? 0x823C9C60 : 0x823C9668;
+    Check(hook.address != is_full_version, hook.file + " overrides the guest IsFullVersion license query");
     (hook.update ? update_bodies : base_bodies)[hook.file].insert(hook.body);
     Check(seen[hook.update][hook.file].insert(hook.address).second,
           hook.file + " hooks " + Hex(hook.address) + " twice for " + (hook.update ? "TU023" : "Base013"));

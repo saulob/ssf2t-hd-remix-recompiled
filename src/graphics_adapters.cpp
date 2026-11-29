@@ -126,6 +126,7 @@ GraphicsAdapterDetails EffectiveGraphicsAdapter(int configured_index) {
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <memory>
 
 #include <vulkan/vulkan_core.h>
 
@@ -155,11 +156,11 @@ int DeviceTypeRank(VkPhysicalDeviceType type) {
 // rasterizers are left out like WARP on Windows; the best hardware device comes first.
 std::vector<VulkanDeviceRecord> EnumerateVulkanDevices(const char* library_name) {
   std::vector<VulkanDeviceRecord> devices;
-  void* const library = dlopen(library_name, RTLD_NOW | RTLD_LOCAL);
-  if (library == nullptr) {
+  const std::unique_ptr<void, decltype(&dlclose)> library(dlopen(library_name, RTLD_NOW | RTLD_LOCAL), dlclose);
+  if (!library) {
     return devices;
   }
-  const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
+  const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library.get(), "vkGetInstanceProcAddr"));
   const auto create = get_proc ? reinterpret_cast<PFN_vkCreateInstance>(get_proc(nullptr, "vkCreateInstance")) : nullptr;
   if (create == nullptr) {
     return devices;
@@ -170,6 +171,12 @@ std::vector<VulkanDeviceRecord> EnumerateVulkanDevices(const char* library_name)
   VkInstanceCreateInfo info{};
   info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
   info.pApplicationInfo = &application;
+#if defined(__APPLE__)
+  const char* extension = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+  info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+  info.enabledExtensionCount = 1;
+  info.ppEnabledExtensionNames = &extension;
+#endif
   VkInstance instance = VK_NULL_HANDLE;
   if (create(&info, nullptr, &instance) != VK_SUCCESS || instance == VK_NULL_HANDLE) {
     return devices;
@@ -208,7 +215,11 @@ std::vector<VulkanDeviceRecord> EnumerateVulkanDevices(const char* library_name)
   return devices;
 }
 
+#if defined(__APPLE__)
+constexpr char kVulkanLoader[] = "@executable_path/vulkan/lib/libvulkan.1.dylib";
+#else
 constexpr char kVulkanLoader[] = "libvulkan.so.1";
+#endif
 
 }  // namespace
 

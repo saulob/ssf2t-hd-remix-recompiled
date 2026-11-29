@@ -218,8 +218,10 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     bug_report_page_ = std::make_unique<BugReportPage>(
         BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), paths_.user_dir, {paths_.game_dir, PortFolder()}});
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
+#if !defined(__APPLE__)
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     updater_->StartCheck();
+#endif
     if (WindowFullscreen()) {
       restore_when_windowed_ = true;
       RequestFullscreen(false);
@@ -263,7 +265,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     launcher_->SetPixelRatio(g_font_density);
     const trg::Result result = launcher_->Frame();
     ImGui::EndDisabled();
-    if (result == trg::Result::kNone && !starting_) {
+    if (updater_ && result == trg::Result::kNone && !starting_) {
       HandleUpdateAction(
           trg::update::DrawUpdateBanner(updater_->snapshot(), launcher_->config().theme, g_fonts));
     }
@@ -679,11 +681,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
         }
       }
       ui.EndRows();
-      ui.Help(
-          "Title ID: 584108A4. This port requires your own Xbox Live Arcade game package (Install Game). "
-          "Title Update #1 is optional (Install Title Update) and plays the updated game version 0.0.2.3; "
-          "removing it returns to version 0.0.1.3. Settings, saves and achievements are kept either way. No game "
-          "files or Title Update files are included with this port.");
+      ui.Help(GamePackageHelp());
     }
     ui.LauncherVisibilityRow("ssf2t_launcher");
     ui.EndRows();
@@ -708,9 +706,11 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
                              : "Select the Super Street Fighter II Turbo HD Remix Title Update #1 package";
     const std::string picked = trg::BrowseForFile(title, {{"Xbox 360 package", "*"}});
     if (picked.empty()) {
+#if defined(__linux__)
       if (trg::FileDialogUnavailable()) {
         launcher_->SetStatus("Could not open the file picker. Install xdg-desktop-portal, zenity, or kdialog.", 8.0);
       }
+#endif
       return;
     }
     install_failure_.clear();
@@ -772,7 +772,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
     const InstallResult& result = outcome->result;
     const InstallMessage message =
-        result.ok() ? DescribeInstalled(result, outcome->files.state) : DescribeInstall(result);
+        result.ok() ? DescribeInstalled(result, outcome->files) : DescribeInstall(result);
     if (result.ok() || result.status == InstallStatus::kCancelled) {
       if (result.ok()) {
         SetGameFiles(outcome->files);

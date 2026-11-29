@@ -30,11 +30,27 @@
             "displayName": "Linux AMD64 Debug",
             "inherits": "linux-base",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "mac-arm64-release",
+            "displayName": "macOS ARM64 Release",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "13.3",
+                "SSF2T_TITLE_UPDATE_IMAGE": "OFF"
+            },
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
         }
     ],
     "buildPresets": [
         { "name": "linux-amd64-release", "configurePreset": "linux-amd64-release" },
         { "name": "linux-amd64-relwithdebinfo", "configurePreset": "linux-amd64-relwithdebinfo" },
-        { "name": "linux-amd64-debug", "configurePreset": "linux-amd64-debug" }
+        { "name": "linux-amd64-debug", "configurePreset": "linux-amd64-debug" },
+        { "name": "mac-arm64-release", "configurePreset": "mac-arm64-release", "jobs": 4 }
     ]
 }

@@ -18,6 +18,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "online/net_addr.h"
 #include "online/random.h"
 #include "online/websocket_frame.h"
 
@@ -26,8 +27,7 @@ namespace {
 
 using ws::Base64;
 
-// libssl is loaded at run time: an AppImage cannot carry a GPL-compatible copy, and distributions ship either
-// libssl.so.3 or libssl.so.1.1. Both export these functions with the same signatures.
+// Load OpenSSL on the first TLS connection. Offline play needs no TLS library.
 struct SSL_CTX;
 struct SSL;
 struct SSL_METHOD;
@@ -61,7 +61,12 @@ struct OpenSsl {
 const OpenSsl* LoadOpenSsl() {
   static const OpenSsl* loaded = [] () -> const OpenSsl* {
     void* library = nullptr;
-    for (const char* name : {"libssl.so.3", "libssl.so.1.1", "libssl.so"}) {
+#if defined(__APPLE__)
+    const char* names[] = {"@executable_path/libssl.3.dylib", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib"};
+#else
+    const char* names[] = {"libssl.so.3", "libssl.so.1.1", "libssl.so"};
+#endif
+    for (const char* name : names) {
       if ((library = dlopen(name, RTLD_NOW | RTLD_LOCAL))) break;
     }
     if (!library) return nullptr;
@@ -86,7 +91,9 @@ const OpenSsl* LoadOpenSsl() {
     take(table.SSL_read, "SSL_read");
     take(table.SSL_write, "SSL_write");
     take(table.SSL_get_error, "SSL_get_error");
-    return complete ? &table : nullptr;
+    if (complete) return &table;
+    dlclose(library);
+    return nullptr;
   }();
   return loaded;
 }
@@ -106,7 +113,7 @@ int Connect(const WsUrl& url, int timeout_ms, std::string* error) {
   }
   int fd = -1;
   for (const addrinfo* p = found; p && fd < 0; p = p->ai_next) {
-    fd = socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, p->ai_protocol);
+    fd = net::OpenNonBlockingTcpSocket(p->ai_family);
     if (fd < 0) continue;
     if (::connect(fd, p->ai_addr, p->ai_addrlen) != 0 && errno != EINPROGRESS) {
       ::close(fd), fd = -1;
@@ -296,26 +303,25 @@ std::unique_ptr<PosixSocket> OpenStream(const WsUrl& parts, int timeout_ms, std:
   if (parts.tls) {
     const OpenSsl* lib = LoadOpenSsl();
     if (!lib) {
-      if (error) *error = "TLS is unavailable: this system has no libssl.so.3 or libssl.so.1.1";
+      if (error) *error = "TLS is unavailable: a supported OpenSSL library could not be loaded";
       ::close(fd);
       return nullptr;
     }
     context = lib->SSL_CTX_new(lib->TLS_client_method());
-    if (context) {
-      lib->SSL_CTX_ctrl(context, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION, nullptr);
-      lib->SSL_CTX_set_default_verify_paths(context);
+    if (context && lib->SSL_CTX_ctrl(context, SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION, nullptr) == 1 &&
+        lib->SSL_CTX_set_default_verify_paths(context) == 1) {
       lib->SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nullptr);
       ssl = lib->SSL_new(context);
     }
-    if (!ssl) {
+    if (!ssl || lib->SSL_set_fd(ssl, fd) != 1 ||
+        lib->SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, const_cast<char*>(parts.host.c_str())) != 1 ||
+        lib->SSL_set1_host(ssl, parts.host.c_str()) != 1) {
       if (error) *error = "TLS is unavailable";
+      if (ssl) lib->SSL_free(ssl);
       if (context) lib->SSL_CTX_free(context);
       ::close(fd);
       return nullptr;
     }
-    lib->SSL_set_fd(ssl, fd);
-    lib->SSL_ctrl(ssl, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_host_name, const_cast<char*>(parts.host.c_str()));
-    lib->SSL_set1_host(ssl, parts.host.c_str());
   }
   auto socket = std::make_unique<PosixSocket>(fd, context, ssl);
   if (ssl) {

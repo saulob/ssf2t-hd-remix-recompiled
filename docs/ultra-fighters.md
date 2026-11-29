@@ -101,7 +101,7 @@ Every hook starts with `if (!UltraFightersEnabled()) return original(...)`, so w
 
 A fighter whose required packages are not valid is never offered, locally or online. See [Runtime package requirements](#runtime-package-requirements).
 
-**One availability rule.** `SecretCellsFor(game_mode)` (`ResolveSecretCells` in `character/secret_select.h`) answers which secret cells exist, and the roster, navigation, confirm and the Akuma unlock all ask it, so a drawn cell is always a usable cell. The HD style is deliberately not an input: Classic (style byte 0) and Remix offer the same cells in every mode, and the style only decides how a pick is committed.
+Character Select uses `SecretCellsFor(game_mode)` to draw secret fighters, move the cursor, and confirm a selection. Classic and Remix offer the same cells. The style determines how the game commits the fighter. In an Online Match, both players must enable Akuma to select him, including through the original three-punch sequence. The guest's `IsFullVersion()` function checks the game license independently.
 
 | Game mode byte | Menu item | Grid | Availability |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Classic uses the same grids as Remix and the same action hooks, but its own Ryu 
 
 Training selects both sides in turn from one controller, the guest copying the pad across. Player 1's cell stays through the dummy's turn because the select session has no gap, and a Training reset re-resolves the identity from the same request. A new Character Select clears it.
 
-**Akuma in Classic.** The guest has no cursor route to him in Classic: its move tables have no Akuma entry and its commit (`sub_82240870` / TU `sub_822409A0`) ignores the live cell. The cell therefore feeds the guest's own secret, the same way in every mode. While hovering, `live` is 32 and the special byte set, as in Remix, with the selected-cell word written too because the Classic cursor step drops id 32 unless the hover already says Akuma. On confirm, `ConfirmSelect` gives the guest the Ryu slot and opens the secret's window (`+162` = 2, `+161` = 0). On the next tick the guest's own window call commits; `CommitAkuma` only supplies, for that one call, the three punches and the online session word (`0x83C24DB0` / TU `0x83C25128`) that online Classic otherwise refuses without, since the negotiated set already decided. The commit picks Classic Akuma from the style. The Start and three punches secret is untouched.
+**Akuma in Classic.** The guest has no cursor route to him in Classic: its move tables have no Akuma entry and its commit (`sub_82240870` / TU `sub_822409A0`) ignores the live cell. The cell therefore feeds the guest's own secret, the same way in every mode. While hovering, `live` is 32 and the special byte set, as in Remix, with the selected-cell word written too because the Classic cursor step drops id 32 unless the hover already says Akuma. On confirm, `ConfirmSelect` gives the guest the Ryu slot and opens the secret's window (`+162` = 2, `+161` = 0). On the next tick the guest's own window call commits; `CommitAkuma` only supplies, for that one call, the three punches and the online session word (`0x83C24DB0` / TU `0x83C25128`) that online Classic otherwise refuses without, since the negotiated set already decided. The commit picks Classic Akuma from the style. In local play, you can still select Akuma with Start and three punches.
 
 **Navigation** (`UltraNavigation::Resolve`, tried before the Akuma navigation):
 

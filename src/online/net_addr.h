@@ -51,6 +51,7 @@ uint32_t ParseIp(const std::string& text);
 bool SocketsReady();
 void CloseSocket(SocketHandle socket);
 bool SetNonBlocking(SocketHandle socket);
+SocketHandle OpenNonBlockingTcpSocket(int family);
 int LastSocketError();
 bool WouldBlock(int error);
 

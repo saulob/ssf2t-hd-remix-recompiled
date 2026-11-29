@@ -1,0 +1,29 @@
+--- a/src/graphics/guest_wake.cpp
++++ b/src/graphics/guest_wake.cpp
+@@ -1,10 +1,13 @@
+ #include <atomic>
++#include <cstdint>
+ 
+ #include <rex/graphics/guest_wake.h>
+ #include <rex/platform.h>
+ 
+ #if REX_PLATFORM_WIN32
+ #include <windows.h>
++#elif REX_PLATFORM_MAC
++#include <os/os_sync_wait_on_address.h>
+ #elif REX_PLATFORM_LINUX
+ #include <climits>
+ #include <linux/futex.h>
+@@ -19,6 +22,12 @@
+   // The store being announced must be ordered before the wake looks for waiters.
+   std::atomic_thread_fence(std::memory_order_seq_cst);
+   WakeByAddressAll(const_cast<void*>(host_address));
++#elif REX_PLATFORM_MAC
++  if (__builtin_available(macOS 14.4, *)) {
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    os_sync_wake_by_address_all(const_cast<void*>(host_address), sizeof(uint32_t),
++                                OS_SYNC_WAKE_BY_ADDRESS_SHARED);
++  }
+ #elif REX_PLATFORM_LINUX
+   std::atomic_thread_fence(std::memory_order_seq_cst);
+   syscall(SYS_futex, host_address, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);

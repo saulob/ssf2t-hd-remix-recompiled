@@ -339,6 +339,15 @@ InstallResult InstallTitleUpdate(stfs::Package& pkg, const std::filesystem::path
   return result;
 }
 
+const char* InstallBaseGameHelp() {
+  return Tr("Click Install Game and select your original Super Street Fighter II Turbo HD Remix Xbox Live Arcade package.");
+}
+
+bool NeedsUpdateRemoval(const GameCheck& check, HostGuests host) {
+  return !host.title_update && (check.state == GameFiles::kUpdateUnsupported ||
+                                (check.state == GameFiles::kReady && check.guest == GuestVersion::kTitleUpdate023));
+}
+
 }  // namespace
 
 std::string FormatXexVersion(uint32_t value) {
@@ -491,9 +500,24 @@ std::string GameFilesLogText(const GameCheck& check) {
   return text + ")";
 }
 
+const char* GamePackageHelp(HostGuests host) {
+  if (!host.title_update) {
+    return Tr("This copy plays version 0.0.1.3 (title ID 584108A4) from your original Xbox Live Arcade game package.");
+  }
+  return Tr("Title ID: 584108A4. This port requires your own Xbox Live Arcade game package (Install Game). "
+            "Title Update #1 is optional (Install Title Update) and plays the updated game version 0.0.2.3; "
+            "removing it returns to version 0.0.1.3. Settings, saves and achievements are kept either way. No game "
+            "files or Title Update files are included with this port.");
+}
+
 std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host) {
-  const std::string needed = std::string(Tr("This port needs game version ")) + kXexVersion +
-                             Tr("; Title Update #1 (") + kTitleUpdateVersion + Tr(") is optional.");
+  if (NeedsUpdateRemoval(check, host)) {
+    return std::string(Tr("This copy of the program cannot run the installed Title Update. Click Remove Title "
+                          "Update to play game version ")) + kXexVersion + ".";
+  }
+  std::string needed = std::string(Tr("This port needs game version ")) + kXexVersion;
+  if (host.title_update) needed += std::string(Tr("; Title Update #1 (")) + kTitleUpdateVersion + Tr(") is optional.");
+  else needed += ".";
   const auto crc = [](uint32_t value) { return value != 0 ? ", CRC32 " + Hex32(value) : std::string(); };
   switch (check.state) {
     case GameFiles::kUnsupported:
@@ -507,19 +531,18 @@ std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host) {
                                          : Tr("updates the game to ") + check.xexp_version + crc(check.xexp_crc32)) +
              Tr(". Click Remove Title Update, or install the supported Title Update #1 over it. ") + needed;
     case GameFiles::kUpdateOnly:
+      if (!host.title_update) {
+        return Tr("Click Remove Title Update, then click Install Game and select your original Xbox Live Arcade package.");
+      }
       return std::string(Tr("The Title Update is installed and will be kept. Click Install Game and select the "
                             "Xbox Live Arcade game package. ")) +
              needed;
     case GameFiles::kMissing:
+      if (!host.title_update) return InstallBaseGameHelp();
       return Tr("This port requires your own Super Street Fighter II Turbo HD Remix Xbox Live Arcade game package, "
                 "installed with Install Game. Title Update #1 is optional and is installed with Install Title "
                 "Update.");
     case GameFiles::kReady:
-      if (check.guest == GuestVersion::kTitleUpdate023 && !host.title_update) {
-        return std::string(Tr("This copy of the program cannot run the installed Title Update. Click Remove Title "
-                              "Update to play game version ")) +
-               kXexVersion + ".";
-      }
       break;
   }
   return {};
@@ -527,16 +550,17 @@ std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host) {
 
 PlayCardText DescribePlayCard(const GameCheck& check, HostGuests host) {
   const std::string title_id = Hex32(kTitleId);
+  if (NeedsUpdateRemoval(check, host)) {
+    return {Tr("Title Update not playable here"),
+            std::string(Tr("Remove it to play GAME VER ")) + kXexVersion + Tr(" \xC2\xB7 TITLE ID ") + title_id};
+  }
   switch (check.state) {
     case GameFiles::kReady:
-      if (check.guest == GuestVersion::kTitleUpdate023 && !host.title_update) {
-        return {Tr("Title Update not playable here"),
-                std::string(Tr("Remove it to play GAME VER ")) + kXexVersion + Tr(" \xC2\xB7 TITLE ID ") + title_id};
-      }
       return {check.guest == GuestVersion::kTitleUpdate023 ? Tr("Ready to play \xC2\xB7 Title Update #1")
                                                            : Tr("Ready to play"),
               std::string(Tr("GAME VER ")) + GuestExecutableVersion(check.guest) + Tr(" \xC2\xB7 TITLE ID ") + title_id};
     case GameFiles::kUpdateOnly:
+      if (!host.title_update) break;
       return {Tr("Game package needed"),
               std::string(Tr("Title Update #1 installed \xC2\xB7 GAME VER target ")) + kTitleUpdateVersion};
     case GameFiles::kUnsupported:
@@ -551,7 +575,8 @@ PlayCardText DescribePlayCard(const GameCheck& check, HostGuests host) {
     case GameFiles::kMissing:
       break;
   }
-  return {Tr("Game package needed"), Tr("Install the game package to play. Title Update #1 is optional.")};
+  return {Tr("Game package needed"), host.title_update ? Tr("Install the game package to play. Title Update #1 is optional.")
+                                                       : Tr("Install the game package to play.")};
 }
 
 GameButtons DescribeGameButtons(const GameCheck& check, HostGuests host) {
@@ -668,14 +693,19 @@ InstallMessage DescribeInstall(InstallStatus status) {
       return {Tr("Game files missing"), Tr("The package does not contain the game files this port needs.")};
     case InstallStatus::kNotGamePackage:
       return {Tr("Not the game package"),
-              Tr("This package is neither the game nor its Title Update. Install the Xbox Live Arcade game package, or "
-              "Title Update #1.")};
+              kBuiltGuests.title_update
+                  ? Tr("This package is neither the game nor its Title Update. Install the Xbox Live Arcade game package, or "
+                       "Title Update #1.")
+                  : InstallBaseGameHelp()};
     case InstallStatus::kWrongTitleUpdate:
       return {Tr("Unsupported Title Update"),
-              Tr("This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to "
-              "version 0.0.2.3.")};
+              kBuiltGuests.title_update
+                  ? Tr("This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to "
+                       "version 0.0.2.3.")
+                  : InstallBaseGameHelp()};
     case InstallStatus::kSelectedTitleUpdate:
-      return {Tr("This is a Title Update package"), Tr("Use Install Title Update to install it.")};
+      return {Tr("This is a Title Update package"),
+              kBuiltGuests.title_update ? Tr("Use Install Title Update to install it.") : InstallBaseGameHelp()};
     case InstallStatus::kSelectedGamePackage:
       return {Tr("This is the Xbox Live Arcade game package"), Tr("Use Install Game to install it.")};
   }
@@ -691,17 +721,20 @@ InstallMessage DescribeInstall(const InstallResult& result) {
   } else if (result.status == InstallStatus::kWrongTitleUpdate) {
     message.text += std::string(Tr("\nDetected game version: ")) +
                      (result.xexp_version.empty() ? std::string(Tr("unknown")) : result.xexp_version) +
-                     Tr("\nExpected game version: ") + kTitleUpdateVersion;
+                     Tr("\nExpected game version: ") + (kBuiltGuests.title_update ? kTitleUpdateVersion : kXexVersion);
   }
   return message;
 }
 
-InstallMessage DescribeInstalled(const InstallResult& result, GameFiles files) {
+InstallMessage DescribeInstalled(const InstallResult& result, const GameCheck& files) {
   const std::string title = result.title_update ? Tr("Title Update #1 installed") : Tr("Game package installed");
-  switch (files) {
+  switch (files.state) {
     case GameFiles::kReady:
+      if (!SelectGuest(files)) return {title, DescribeGameFilesProblem(files)};
       return {title, Tr("Press Play to start the game.")};
     case GameFiles::kUpdateOnly:
+      if (!kBuiltGuests.title_update) return {title, DescribeGameFilesProblem(files)};
+      [[fallthrough]];
     case GameFiles::kMissing:
       return {title, Tr("Now install the Xbox Live Arcade game package the same way.")};
     case GameFiles::kUnsupported:
@@ -728,8 +761,9 @@ InstallMessage DescribeRemoved(const RemoveResult& result) {
     return {Tr("Title Update #1 not installed"), Tr("There was nothing to remove.")};
   }
   if (result.files.state == GameFiles::kReady) {
-    return {Tr("Title Update #1 removed"), std::string(Tr("The game is back to version ")) + kXexVersion +
-                                               Tr(". Click Install Title Update to reinstall it.")};
+    std::string text = std::string(Tr("The game is back to version ")) + kXexVersion;
+    text += kBuiltGuests.title_update ? Tr(". Click Install Title Update to reinstall it.") : ".";
+    return {Tr("Title Update #1 removed"), text};
   }
   return {Tr("Title Update #1 removed"), Tr("Install the game package to play.")};
 }

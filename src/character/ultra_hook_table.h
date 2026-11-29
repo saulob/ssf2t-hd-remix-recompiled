@@ -9,7 +9,7 @@ namespace ssf2t::character {
 
 struct Base013UltraHooks {
   static constexpr uint32_t kTrackHalfCircle1 = 0x82264F78;
-  static constexpr uint32_t kUnlockAkuma1 = 0x823C9668;
+  static constexpr uint32_t kCommitAkuma1 = 0x82240870;
   static constexpr uint32_t kNavigateSelect1 = 0x82243D78;
   static constexpr uint32_t kPlayerCharacterIndex1 = 0x823C8E80;
   static constexpr uint32_t kAnnounceWinnerName1 = 0x82342148;
@@ -55,7 +55,7 @@ struct Base013UltraHooks {
 
 struct TitleUpdate023UltraHooks {
   static constexpr uint32_t kTrackHalfCircle1 = 0x822653E8;
-  static constexpr uint32_t kUnlockAkuma1 = 0x823C9C60;
+  static constexpr uint32_t kCommitAkuma1 = 0x822409A0;
   static constexpr uint32_t kNavigateSelect1 = 0x82243DE0;
   static constexpr uint32_t kPlayerCharacterIndex1 = 0x823C9478;
   static constexpr uint32_t kAnnounceWinnerName1 = 0x82342048;
