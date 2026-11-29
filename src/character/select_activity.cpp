@@ -135,10 +135,10 @@ uint8_t CharacterSelectJoinedSides() { return g_joined_sides.load(std::memory_or
   REX_EXTERN(__imp__##name); \
   REX_HOOK_RAW(name) { ssf2t::character::TouchSelect<ssf2t::character::S>(ctx, base, __imp__##name); }
 
-#define SSF2T_SELECT_AKUMA_HOOK(name, Handler, G, S) \
+#define SSF2T_SELECT_CONFIRM_HOOK(name, G, S) \
   REX_EXTERN(__imp__##name); \
   REX_HOOK_RAW(name) { \
-    ssf2t::character::Handler<ssf2t::netplay::G, ssf2t::character::S>(ctx, base, __imp__##name); \
+    ssf2t::character::ConfirmSelect<ssf2t::netplay::G, ssf2t::character::S>(ctx, base, __imp__##name); \
   }
 
 REX_EXTERN(__imp__base013_sub_8223DF78);
@@ -146,7 +146,7 @@ REX_HOOK_RAW(base013_sub_8223DF78) {
   ssf2t::character::EnterSelect<ssf2t::netplay::Base013Netplay, ssf2t::character::Base013Select>(
       ctx, base, __imp__base013_sub_8223DF78);
 }
-SSF2T_SELECT_AKUMA_HOOK(base013_sub_82240F78, ConfirmSelect, Base013Netplay, Base013Select)
+SSF2T_SELECT_CONFIRM_HOOK(base013_sub_82240F78, Base013Netplay, Base013Select)
 REX_EXTERN(__imp__base013_sub_82240870);
 REX_HOOK_RAW(base013_sub_82240870) {
   ssf2t::character::CommitAkuma<ssf2t::netplay::Base013Netplay, ssf2t::character::Base013Select>(
@@ -160,7 +160,7 @@ REX_HOOK_RAW(tu023_sub_8223E0A8) {
   ssf2t::character::EnterSelect<ssf2t::netplay::TitleUpdate023Netplay, ssf2t::character::TitleUpdate023Select>(
       ctx, base, __imp__tu023_sub_8223E0A8);
 }
-SSF2T_SELECT_AKUMA_HOOK(tu023_sub_822410A8, ConfirmSelect, TitleUpdate023Netplay, TitleUpdate023Select)
+SSF2T_SELECT_CONFIRM_HOOK(tu023_sub_822410A8, TitleUpdate023Netplay, TitleUpdate023Select)
 REX_EXTERN(__imp__tu023_sub_822409A0);
 REX_HOOK_RAW(tu023_sub_822409A0) {
   ssf2t::character::CommitAkuma<ssf2t::netplay::TitleUpdate023Netplay, ssf2t::character::TitleUpdate023Select>(

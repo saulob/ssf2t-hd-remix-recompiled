@@ -61,12 +61,11 @@ int main() {
   Check(!kDefaultEnableAkuma, "Akuma defaults to Off");
   Check(std::string_view(kEnableAkumaLabel) == "Enable Akuma", "Akuma launcher label");
 
-  for (const bool enabled : {true, false}) {
+  {
     SelectState p1;
     p1.live = kBlanka;
     Check(p1.Live() == kBlanka && p1.latch == 0, "starting on Blanka is a normal selection");
     Check(p1.Portrait() == kBlanka, "Blanka portrait stays Blanka");
-    Check(AkumaPortraitVisible(enabled, true, p1.live, 0) == enabled, "cell visibility follows the setting only");
 
     p1.Move(kRight);
     Check(p1.live == kGuile, "Blanka -> Guile");
@@ -76,7 +75,6 @@ int main() {
     p1.Move(kDown);
     Check(p1.live == kGuile && p1.latch == 0, "leaving Akuma clears the latch");
     Check(p1.Portrait() == kGuile, "portrait returns to the normal fighter");
-    Check(AkumaPortraitVisible(enabled, true, p1.live, 0) == enabled, "cell visibility unchanged after leaving Akuma");
   }
 
   SelectState p1;
@@ -94,12 +92,13 @@ int main() {
   memory.bytes[ssf2t::netplay::kCharacterOffset] = 0;
   Check(ssf2t::netplay::FighterCharacter(memory, 0) == 16, "hidden flag is Akuma 16");
 
-  Check(!AkumaPortraitVisible(false, true, 0, 0), "Off draws no overlay");
   Check(!AkumaPortraitVisible(false, true, kAkumaLive, 0), "Off draws no overlay with Akuma selected");
   Check(!AkumaPortraitVisible(true, false, 0, 0), "On outside Character Select draws no overlay");
-  for (const uint8_t live : {uint8_t(0), uint8_t(1), kBlanka, kGuile}) {
-    Check(AkumaPortraitVisible(true, true, live, 0), "a normal P1 fighter keeps the overlay");
-    Check(AkumaPortraitVisible(true, true, 0, live), "a normal P2 fighter keeps the overlay");
+  for (const bool enabled : {true, false}) {
+    for (const uint8_t live : {uint8_t(0), uint8_t(1), kBlanka, kGuile}) {
+      Check(AkumaPortraitVisible(enabled, true, live, 0) == enabled, "P1's overlay follows the Akuma setting");
+      Check(AkumaPortraitVisible(enabled, true, 0, live) == enabled, "P2's overlay follows the Akuma setting");
+    }
   }
   Check(!AkumaPortraitVisible(true, true, kAkumaLive, 0), "P1 on Akuma hides the overlay");
   Check(!AkumaPortraitVisible(true, true, 0, kAkumaLive), "P2 on Akuma hides the overlay");

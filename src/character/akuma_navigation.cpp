@@ -43,7 +43,6 @@ AkumaNavigation g_navigation;
 
 struct PendingMove {
   bool valid = false;
-  bool available = false;
   int side = 0;
   uint8_t live = 0;
   NavDirection direction = NavDirection::kUp;
@@ -51,21 +50,18 @@ struct PendingMove {
 };
 
 template <typename G, typename S>
-PendingMove ReadMove(const PPCContext& ctx, const uint8_t* base) {
+PendingMove ReadMove(const uint8_t* base, bool akuma) {
   PendingMove move;
   const uint8_t pad = *GuestHost(base, S::kPad);
-  const bool up = (pad & kUpBit) != 0;
-  const bool down = !up && (pad & kDownBit) != 0;
-  if (ctx.r3.u32 != 0 || (!up && !down)) return move;
+  if ((pad & (kUpBit | kDownBit)) == 0) return move;
   const uint8_t mode = *GuestHost(base, S::kMode);
-  move.available = SecretCellsFor(mode).akuma;
-  if (!move.available && !OnlineSelectMode(mode)) return move;
+  if (!akuma && !OnlineSelectMode(mode)) return move;
   const uint32_t work = LoadBE32(GuestHost(base, G::kFightWork + 4), 0);
-  if (work < 0x10000 || work >= 0xFFFF0000u) return move;
+  if (!netplay::PlausibleGuestPointer(work)) return move;
   move.side = *GuestHost(base, work + kSideOffset);
   if (move.side < 0 || move.side > 1) return move;
   move.live = *GuestHost(base, S::kLive + move.side);
-  move.direction = up ? NavDirection::kUp : NavDirection::kDown;
+  move.direction = (pad & kUpBit) ? NavDirection::kUp : NavDirection::kDown;
   move.layout = SelectLayoutForMode(mode);
   move.valid = true;
   return move;
@@ -73,39 +69,30 @@ PendingMove ReadMove(const PPCContext& ctx, const uint8_t* base) {
 
 // The Classic move table sends every direction from id 32 to Ryu, so the host keeps the side on the cell.
 template <typename G, typename S>
-int ClassicAkumaSide(const PPCContext& ctx, const uint8_t* base) {
-  if (!ClassicStyle(*GuestHost(base, S::kHdStyle)) || !SecretCellsFor(*GuestHost(base, G::kGameMode)).akuma) {
-    return kNoColumn;
-  }
+int ClassicAkumaSide(const uint8_t* base) {
+  if (!ClassicStyle(*GuestHost(base, S::kHdStyle))) return kNoColumn;
   const uint32_t work = LoadBE32(GuestHost(base, G::kFightWork + 4), 0);
-  if (ctx.r3.u32 != 0 || work < 0x10000 || work >= 0xFFFF0000u) return kNoColumn;
+  if (!netplay::PlausibleGuestPointer(work)) return kNoColumn;
   const int side = *GuestHost(base, work + kSideOffset);
   if (side < 0 || side > 1 || *GuestHost(base, S::kLive + side) != kAkumaSelect) return kNoColumn;
   return side;
 }
 
 template <typename G, typename S>
-void NavigateAkuma(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
-  const PendingMove move = ReadMove<G, S>(ctx, base);
-  const int held_side = ClassicAkumaSide<G, S>(ctx, base);
+void NavigateAkuma(PPCContext& ctx, uint8_t* base, PPCFunc* original, bool akuma) {
+  const PendingMove move = ReadMove<G, S>(base, akuma);
+  const int held_side = akuma ? ClassicAkumaSide<G, S>(base) : kNoColumn;
   original(ctx, base);
-  const uint8_t hd_style = *GuestHost(base, S::kHdStyle);
-  const bool classic = ClassicStyle(hd_style);
-  uint8_t next = 0;
-  // The guest's Remix table still moves from Honda to Akuma when the peers haven't enabled him.
-  if (move.valid && !move.available && *GuestHost(base, S::kLive + move.side) == kAkumaSelect) {
-    next = BottomRowAt(move.layout, NativeAkumaColumn(move.layout));
-    *(base + S::kLive + move.side) = next;
-    *(base + S::kSpecial + move.side) = 0;
-    StoreBE16(base, S::kSelected, next);
-    return;
-  }
-  if (move.valid && g_navigation.Resolve(move.available, move.layout, move.side, move.live, move.direction, next)) {
-    *(base + S::kLive + move.side) = next;
-    *(base + S::kSpecial + move.side) = next == kAkumaSelect ? 1 : 0;
-    // The cursor step sends live back unless the hover says Akuma, and the hover follows this byte within the tick.
-    if (classic) StoreBE16(base, S::kSelected, next);
-    return;
+  if (move.valid) {
+    // The guest's Remix table still moves from Honda to Akuma when the peers haven't enabled him.
+    const bool blocked = !akuma && *GuestHost(base, S::kLive + move.side) == kAkumaSelect;
+    uint8_t next = kVersusBottomRow[kHondaColumn];
+    if (blocked || g_navigation.Resolve(akuma, move.layout, move.side, move.live, move.direction, next)) {
+      *(base + S::kLive + move.side) = next;
+      *(base + S::kSpecial + move.side) = next == kAkumaSelect ? 1 : 0;
+      if (blocked || ClassicStyle(*GuestHost(base, S::kHdStyle))) StoreBE16(base, S::kSelected, next);
+      return;
+    }
   }
   if (held_side == kNoColumn) return;
   *(base + S::kLive + held_side) = kAkumaSelect;
@@ -123,14 +110,12 @@ bool ReadUltraDirection(uint8_t pad, PadDirection& direction) {
 
 // Returns true when an Ultra cell consumed the move and the guest handler must not run.
 template <typename G, typename S>
-bool NavigateUltra(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
-  const uint8_t game_mode = *GuestHost(base, G::kGameMode);
-  const SecretCells cells = SecretCellsFor(game_mode);
-  if ((!cells.evil_ryu && !cells.violent_ken) || ctx.r3.u32 != 0) return false;
+bool NavigateUltra(PPCContext& ctx, uint8_t* base, PPCFunc* original, const SecretCells& cells) {
+  if (!cells.evil_ryu && !cells.violent_ken) return false;
   PadDirection direction;
   if (!ReadUltraDirection(*GuestHost(base, S::kPad), direction)) return false;
   const uint32_t work = LoadBE32(GuestHost(base, G::kFightWork + 4), 0);
-  if (work < 0x10000 || work >= 0xFFFF0000u) return false;
+  if (!netplay::PlausibleGuestPointer(work)) return false;
   const int side = *GuestHost(base, work + kSideOffset);
   if (side < 0 || side > 1) return false;
 
@@ -145,8 +130,10 @@ bool NavigateUltra(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
 
 template <typename G, typename S>
 void NavigateSelect(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
-  if (NavigateUltra<G, S>(ctx, base, original)) return;
-  NavigateAkuma<G, S>(ctx, base, original);
+  if (ctx.r3.u32 != 0) return original(ctx, base);
+  const SecretCells cells = SecretCellsFor(*GuestHost(base, S::kMode));
+  if (NavigateUltra<G, S>(ctx, base, original, cells)) return;
+  NavigateAkuma<G, S>(ctx, base, original, cells.akuma);
 }
 
 }  // namespace
