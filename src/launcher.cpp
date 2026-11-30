@@ -376,14 +376,14 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
 
   void CheckSentReports() {
     const std::string& url = Online().url();
-    auto& page = report_pages_[url];
-    if (!page) {
+    auto page = report_pages_.find(url);
+    if (page == report_pages_.end()) {
       const auto profile = online::LobbyProfileDirectory(paths_.user_dir, url);
-      page = std::make_unique<BugReportPage>(
-          BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), profile, {paths_.game_dir, PortFolder()}});
-      page->CheckReports(BugContext());
+      page = report_pages_.try_emplace(
+          url, BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), profile, {paths_.game_dir, PortFolder()}}).first;
+      page->second.CheckReports(BugContext());
     }
-    bug_report_page_ = page.get();
+    bug_report_page_ = &page->second;
   }
 
   BugReportContext BugContext() {
@@ -1215,7 +1215,7 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::map<std::pair<LauncherPage, int>, std::unique_ptr<rex::ui::ImmediateTexture>> page_icons_;
   std::unique_ptr<trg::Launcher> launcher_;
   OnlinePage online_page_;
-  std::map<std::string, std::unique_ptr<BugReportPage>> report_pages_;
+  std::map<std::string, BugReportPage> report_pages_;
   BugReportPage* bug_report_page_ = nullptr;
   std::optional<ReportFacts> bug_facts_;
   PlayAttemptDetector play_attempt_;

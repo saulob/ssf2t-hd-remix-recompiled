@@ -190,10 +190,9 @@ void OnlinePage::Draw(trg::Ui& ui) {
 }
 
 void OnlinePage::DrawNetwork(trg::Ui& ui, const online::Snapshot& state) {
-  const auto network = LauncherNetwork(ui.settings());
+  const auto address = ui.settings().Get(kOnlineUrlSetting, online::kDefaultServiceUrl);
   enum { kOfficial, kLocal, kCustom };
-  const int active = network.url == online::kDefaultServiceUrl ? kOfficial
-                     : network.url == online::kLocalServiceUrl ? kLocal : kCustom;
+  int active = address == online::kDefaultServiceUrl ? kOfficial : address == online::kLocalServiceUrl ? kLocal : kCustom;
   const char* detail = "Choose where to meet other players.";
   if (active == kLocal) detail = "Uses a lobby running on this computer.";
   if (state.connection == online::Connection::kOnline) detail = "Connected to the lobby.";
@@ -206,19 +205,20 @@ void OnlinePage::DrawNetwork(trg::Ui& ui, const online::Snapshot& state) {
   const int choice = ui.Segmented("lobby-server", {"Official", "This computer", "Custom"}, editing_url_ ? kCustom : active);
   if (choice == kOfficial || choice == kLocal) {
     ui.settings().Set(kOnlineUrlSetting, choice == kOfficial ? online::kDefaultServiceUrl : online::kLocalServiceUrl);
+    active = choice;
     editing_url_ = false;
   }
-#ifdef __APPLE__
-  if (!editing_url_ && (choice == kLocal || (choice < 0 && active == kLocal))) DrawLocalLobby(ui);
-#endif
   bool focus = choice == kCustom;
-  if (active == kCustom && !editing_url_ && choice < 0) {
-    focus = ui.ButtonRow("Server address", network.url.c_str(), "Edit address");
+  if (active == kCustom && !editing_url_) {
+    focus = ui.ButtonRow("Server address", address.c_str(), "Edit address");
   }
   if (focus) {
-    if (active == kCustom) std::snprintf(lobby_url_, sizeof lobby_url_, "%s", network.url.c_str());
+    if (active == kCustom) std::snprintf(lobby_url_, sizeof lobby_url_, "%s", address.c_str());
     editing_url_ = true;
   }
+#ifdef __APPLE__
+  if (active == kLocal && !editing_url_) DrawLocalLobby(ui);
+#endif
   if (editing_url_) {
     ui.Row("Server address", "Paste the lobby link from your host.");
     if (focus) ImGui::SetKeyboardFocusHere();
@@ -240,12 +240,13 @@ void OnlinePage::DrawNetwork(trg::Ui& ui, const online::Snapshot& state) {
 
   ui.EndRows();
   if (ImGui::TreeNodeEx(Tr("Advanced network settings"), ImGuiTreeNodeFlags_SpanAvailWidth)) {
-    if (ImGui::IsItemToggledOpen()) std::snprintf(stun_servers_, sizeof stun_servers_, "%s", network.stun.c_str());
+    const auto saved_stun = ui.settings().Get(kOnlineStunSetting, online::net::kDefaultStunServers);
+    if (ImGui::IsItemToggledOpen()) std::snprintf(stun_servers_, sizeof stun_servers_, "%s", saved_stun.c_str());
     ui.Row("STUN servers", "Separate servers with commas. Enter off to disable STUN.");
     const bool enter = ImGui::InputTextWithHint("##stun", online::net::kDefaultStunServers, stun_servers_,
                                                 sizeof stun_servers_, ImGuiInputTextFlags_EnterReturnsTrue);
     const std::string stun = *stun_servers_ ? stun_servers_ : online::net::kDefaultStunServers;
-    if (stun != network.stun && (ImGui::Button(Tr("Use servers")) || enter)) ui.settings().Set(kOnlineStunSetting, stun);
+    if (stun != saved_stun && (ImGui::Button(Tr("Use servers")) || enter)) ui.settings().Set(kOnlineStunSetting, stun);
     ui.Toggle("UPnP", "Try port mapping during the connection test.", kOnlineUpnpSetting, true);
     ui.EndRows();
     ImGui::TreePop();

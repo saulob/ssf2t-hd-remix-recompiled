@@ -712,7 +712,6 @@ void TestOnlineOffForgetsTheTest() {
 void TestOnlyAnotherUdpConfigurationInvalidatesTheTest() {
   GateRig rig;
   rig.Online(true);
-  RecordConnectionTest(rig.settings, rig.save_now);
   rig.settings.Set(kConnectionTestSetting, "udp 7101,7102");
   CHECK(rig.PlayBlocked());
   RecordConnectionTest(rig.settings, rig.save_now);

@@ -28,7 +28,7 @@ node_sha=e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d
 cache="$root/out/downloads"
 archive="$cache/$node_release.tar.gz"
 mkdir -p "$cache" "$candidate/Contents/Helpers" "$resources/lobby"
-if [[ ! -f "$archive" ]] || [[ "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" != "$node_sha" ]]; then
+if [[ ! -f "$archive" ]] || ! echo "$node_sha  $archive" | shasum -a 256 --check --status; then
   curl --fail --location --retry 3 "https://nodejs.org/dist/$node_version/$node_release.tar.gz" -o "$stage/node.tar.gz"
   echo "$node_sha  $stage/node.tar.gz" | shasum -a 256 --check --status
   mv "$stage/node.tar.gz" "$archive"

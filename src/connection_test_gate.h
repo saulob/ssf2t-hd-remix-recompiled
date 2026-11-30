@@ -33,7 +33,7 @@ inline online::NetworkSettings LauncherNetwork(const trg::SettingsStore& setting
 
 inline std::string ConnectionTestConfiguration(const trg::SettingsStore& settings) {
   const auto network = LauncherNetwork(settings);
-  const std::string key = OnlineUdpConfiguration();
+  static const std::string key = OnlineUdpConfiguration();
   static const online::NetworkSettings defaults;
   if (network == defaults) return key;
   return key + " url=" + network.url + " stun=" + network.stun + " upnp=" + (network.upnp ? "1" : "0");
