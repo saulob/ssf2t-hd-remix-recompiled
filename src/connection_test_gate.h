@@ -7,6 +7,7 @@
 
 #include "netplay_setting.h"
 #include "online_setting.h"
+#include "online/network_settings.h"
 #include "trg/settings.h"
 
 namespace ssf2t {
@@ -24,20 +25,33 @@ inline std::string OnlineUdpConfiguration() {
   return "udp " + std::to_string(kNetplayHostPort) + "," + std::to_string(kNetplayJoinPort);
 }
 
-// With Online play on, PLAY waits for a Connection test finished on this UDP configuration, whatever its result.
-inline bool ConnectionTestNeeded(const trg::SettingsStore& settings, bool testing,
-                                 const std::string& configuration = OnlineUdpConfiguration()) {
+inline online::NetworkSettings LauncherNetwork(const trg::SettingsStore& settings) {
+  return {settings.Get(kOnlineUrlSetting, online::kDefaultServiceUrl),
+          settings.Get(kOnlineStunSetting, online::net::kDefaultStunServers),
+          settings.GetBool(kOnlineUpnpSetting, true)};
+}
+
+inline std::string ConnectionTestConfiguration(const trg::SettingsStore& settings) {
+  const auto network = LauncherNetwork(settings);
+  static const std::string key = OnlineUdpConfiguration();
+  static const online::NetworkSettings defaults;
+  if (network == defaults) return key;
+  return key + " url=" + network.url + " stun=" + network.stun + " upnp=" + (network.upnp ? "1" : "0");
+}
+
+// A completed test applies to the selected network settings and gameplay ports.
+inline bool ConnectionTestNeeded(const trg::SettingsStore& settings, bool testing) {
   if (!settings.GetBool(kOnlineEnabledSetting, kDefaultOnlineEnabled)) return false;
-  return testing || settings.Get(kConnectionTestSetting) != configuration;
+  return testing || settings.Get(kConnectionTestSetting) != ConnectionTestConfiguration(settings);
 }
 
 using SaveSettingNow = std::function<bool(std::string_view key, const std::string& value)>;
 
 // Written to the player file at once as well, so closing the launcher without Save keeps it. Nothing with Online play
 // off: a test then proves nothing for the next time it is turned on.
-inline bool RecordConnectionTest(trg::SettingsStore& settings, const SaveSettingNow& save_now,
-                                 const std::string& configuration = OnlineUdpConfiguration()) {
+inline bool RecordConnectionTest(trg::SettingsStore& settings, const SaveSettingNow& save_now) {
   if (!settings.GetBool(kOnlineEnabledSetting, kDefaultOnlineEnabled)) return false;
+  const std::string configuration = ConnectionTestConfiguration(settings);
   settings.Set(kConnectionTestSetting, configuration);
   return !save_now || save_now(kConnectionTestSetting, configuration);
 }

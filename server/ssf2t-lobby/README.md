@@ -154,7 +154,7 @@ reads as "no Lobby" and stops asking. The protocol number stays 3 and no other o
   the dashboard's abuse table); malformed requests spend nothing. Neither operation writes to SQL, rewrites a presence or
   player row, or broadcasts to anyone: the clients poll, only while their Lobby page is open, every 30 s.
 - **Local**: `local/server.js` runs the same hub, so two local instances can test visibility, listing,
-  compatibility (start one with `SSF2T_LOBBY=ws://127.0.0.1:8791/` on each), adding a friend from the Lobby and
+  compatibility (select **This computer** in each launcher), adding a friend from the Lobby and
   disappearance after Off or a closed connection.
 
 ### Bug reports (optional, protocol 3 unchanged)
@@ -282,7 +282,9 @@ npx wrangler secret put SSF2T_DASHBOARD_TOKEN
 
 ## Local
 
-No dependencies and no Cloudflare account are needed (Node 22.13 or newer, for `node:sqlite`).
+On macOS, open **Online > This computer** and click **Start local lobby**. The app includes the server and its runtime.
+
+To run the server from a development checkout, use Node 22.13 or later.
 
 ```
 cd server/ssf2t-lobby
@@ -290,7 +292,8 @@ node --test "test/*.test.js"        # protocol, friends, Player Match, matches, 
 node local/server.js                # ws://127.0.0.1:8791/ (add --db <file> to keep players and friends)
 ```
 
-To point game instances at it, set `SSF2T_LOBBY=ws://127.0.0.1:8791/` in the environment of each.
+To connect to a running local server, open **Online > Lobby server** in each launcher.
+Select **This computer**. Select **Save** to keep the address for your next launch.
 
 The local server files, reads and answers bug reports like the Worker (`test/incidents.test.js` covers the protocol, the storage,
 the limits and the admin routes, including a full-size report over a real WebSocket), so the launcher's Bug Report page can be
@@ -317,4 +320,4 @@ Check it:
 curl https://ssf2t-lobby.saulobenigno.workers.dev/health
 ```
 
-The game's default address is `kDefaultServiceUrl` in `src/online/online_service.h`.
+The game's default address is `kDefaultServiceUrl` in `src/online/network_settings.h`.

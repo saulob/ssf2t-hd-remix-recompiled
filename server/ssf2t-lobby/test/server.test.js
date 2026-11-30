@@ -57,6 +57,11 @@ class Socket {
   }
 }
 
+test('a second host rejects an occupied port before opening its database', async () => {
+  await assert.rejects(startLobbyServer({ port: server.port, db: 'missing-directory/lobby.sqlite' }),
+    { code: 'EADDRINUSE' });
+});
+
 test('health endpoint reports service, protocol, status and relay support only', async () => {
   const response = await fetch(`http://${base}/health`);
   assert.equal(response.status, 200);

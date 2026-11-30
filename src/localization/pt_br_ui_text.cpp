@@ -418,6 +418,39 @@ New friend request	Novo pedido de amizade
  wants to be your friend	 quer ser seu amigo
      Accept	     Aceitar
 Decline	Recusar
+Lobby server	Servidor do lobby
+Local lobby	Lobby local
+Start local lobby	Iniciar lobby local
+Stop local lobby	Parar lobby local
+Only players on this Mac can connect.	Apenas jogadores neste Mac podem se conectar.
+Running on this Mac. You can close the launcher.	Em execução neste Mac. Você pode fechar o inicializador.
+Checking local lobby...	Verificando o lobby local...
+Starting local lobby...	Iniciando o lobby local...
+Stopping local lobby...	Parando o lobby local...
+A local lobby is already running outside the launcher.	Um lobby local já está em execução fora do inicializador.
+Another service is using port 8791. Close it to start a local lobby.	Outro serviço está usando a porta 8791. Feche-o para iniciar um lobby local.
+Could not manage the local lobby. Check local-lobby.log in your user data folder.	Não foi possível gerenciar o lobby local. Consulte local-lobby.log na pasta de dados do usuário.
+Try again	Tentar novamente
+Official	Oficial
+Custom	Personalizado
+Choose where to meet other players.	Escolha onde encontrar outros jogadores.
+Uses a lobby running on this computer.	Usa um lobby em execução neste computador.
+Connected to the lobby.	Conectado ao lobby.
+Could not connect to the lobby.	Não foi possível conectar ao lobby.
+Waiting to connect to the local lobby.	Aguardando conexão com o lobby local.
+Edit address	Editar endereço
+Paste the lobby link from your host.	Cole o link do lobby fornecido pelo anfitrião.
+Use address	Usar endereço
+Advanced network settings	Configurações avançadas de rede
+Use servers	Usar servidores
+Try port mapping during the connection test.	Testar o mapeamento de portas durante o teste de conexão.
+This computer	Este computador
+Server address	Endereço do servidor
+STUN servers	Servidores STUN
+Separate servers with commas. Enter off to disable STUN.	Separe os servidores com vírgulas. Digite off para desativar o STUN.
+UPnP	UPnP
+Select Use address to switch lobbies.	Selecione Usar endereço para trocar de lobby.
+Enter a WebSocket address without spaces or fragments.	Insira um endereço WebSocket sem espaços ou fragmentos.
 Your friend code	Seu código de amigo
 Not available right now	Indisponível no momento
 Secret characters	Personagens secretos

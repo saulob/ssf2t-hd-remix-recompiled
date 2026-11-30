@@ -17,6 +17,7 @@
 #include "online/protocol.h"
 #include "online/stun.h"
 #include "online/upnp.h"
+#include "online/websocket.h"
 
 using namespace ssf2t::online;
 
@@ -726,9 +727,12 @@ void TestAgainstTheRealService(const std::string& url) {
   CHECK(Detail(ready, "health ok; sign-in ok"));
 
   request.stun = "off";
-  const ConnectionReport limited = RunConnectionTest(request);
-  CHECK(!limited.ready && limited.verdict == "Limited: some players may not be able to connect to you");
-  CHECK(Find(limited, "Online service")->mark == Mark::kOk);
+  const ConnectionReport without_stun = RunConnectionTest(request);
+  const bool offers_relay = Find(ready, "Relay") != nullptr;
+  CHECK(without_stun.ready == offers_relay);
+  CHECK(without_stun.verdict == (offers_relay ? "Ready for online play"
+                                              : "Limited: some players may not be able to connect to you"));
+  CHECK(Find(without_stun, "Online service")->mark == Mark::kOk);
 
   request.guest = "not-a-game-image";
   const ConnectionReport refused = RunConnectionTest(request);
@@ -793,6 +797,12 @@ void TestRelayMakesOnlinePlayReady() {
 
 int main() {
   std::printf("online connection tests\n");
+  std::string error;
+  CHECK(LobbyUrlFromInput(" https://lobby.example.test\r\n", error) == "wss://lobby.example.test/" && error.empty());
+  CHECK(LobbyUrlFromInput("http://192.168.1.5:8791/", error) == "ws://192.168.1.5:8791/");
+  CHECK(LobbyUrlFromInput("wss://example.test/lobby", error) == "wss://example.test/lobby");
+  CHECK(LobbyUrlFromInput("https://", error).empty() && !error.empty());
+  CHECK(LobbyUrlFromInput("   ", error).empty() && error.empty());
   TestRelayMakesOnlinePlayReady();
   TestReadyOnlyWhenTheServiceAndDirectConnectionsAreVerified();
   TestServiceProblems();

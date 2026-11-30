@@ -215,8 +215,6 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     sponsor_icon_ = LoadLauncherImage(paths_.immediate_drawer, "sponsor-heart.png", true);
     trg::SetTranslator(&TranslateLauncherText);
     localization::SetActiveLanguage(settings_.Get(kLanguageSetting, kDefaultLanguage));
-    bug_report_page_ = std::make_unique<BugReportPage>(
-        BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), paths_.user_dir, {paths_.game_dir, PortFolder()}});
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
 #if !defined(__APPLE__)
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
@@ -376,12 +374,16 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
     }
   }
 
-  // Once, when the launcher opens: only the receipts of reports already sent leave the PC, nothing new is uploaded.
   void CheckSentReports() {
-    if (std::exchange(sent_reports_checked_, true)) {
-      return;
+    const std::string& url = Online().url();
+    auto page = report_pages_.find(url);
+    if (page == report_pages_.end()) {
+      const auto profile = online::LobbyProfileDirectory(paths_.user_dir, url);
+      page = report_pages_.try_emplace(
+          url, BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), profile, {paths_.game_dir, PortFolder()}}).first;
+      page->second.CheckReports(BugContext());
     }
-    bug_report_page_->CheckReports(BugContext());
+    bug_report_page_ = &page->second;
   }
 
   BugReportContext BugContext() {
@@ -557,6 +559,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   trg::LauncherConfig MakeConfig() {
     trg::LauncherConfig c;
     c.settings = &settings_;
+#ifdef __APPLE__
+    online_page_.SetLobbyProfile(paths_.user_dir);
+#endif
     online_page_.SetSaveNow(
         [this](std::string_view key, const std::string& value) { return settings_.SaveNow({{std::string(key), value}}); });
     // PLAY saves in RequestPlay, so a failed save keeps the launcher open.
@@ -1210,9 +1215,9 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
   std::map<std::pair<LauncherPage, int>, std::unique_ptr<rex::ui::ImmediateTexture>> page_icons_;
   std::unique_ptr<trg::Launcher> launcher_;
   OnlinePage online_page_;
-  std::unique_ptr<BugReportPage> bug_report_page_;
+  std::map<std::string, BugReportPage> report_pages_;
+  BugReportPage* bug_report_page_ = nullptr;
   std::optional<ReportFacts> bug_facts_;
-  bool sent_reports_checked_ = false;
   PlayAttemptDetector play_attempt_;
   ImGuiGamepad gamepad_;
   bool nav_taken_ = false;

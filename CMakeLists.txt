@@ -351,6 +351,7 @@ if(WIN32)
         endif()
     endforeach()
 elseif(APPLE)
+    target_sources(ssf2t_hd_remix PRIVATE src/local_lobby_macos.cpp)
     # The SDK helper stages these on link. Track the inputs so changes relink
     # the host and stage the updated files, including the runtime-loaded plugin.
     set_property(TARGET ssf2t_hd_remix APPEND PROPERTY LINK_DEPENDS

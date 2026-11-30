@@ -24,18 +24,18 @@ inline std::string OnlineTabTitle(const std::string& label, OnlineTab tab, size_
   return label + (counted ? " (" + std::to_string(friend_requests) + ")" : "") + "###tab";
 }
 
-// Sections of the Online page, in order: with Online play off only its switch, otherwise the tabs and the selected one.
+// Sections of the Online page, in order: with Online play off its switch and network settings, otherwise the tabs and the selected one.
 enum class OnlineSection {
-  kOnlinePlay, kTabs, kOnlineName, kFriendCode, kConnectionTest, kPingDisplay, kSecretCharacters, kFriendRequests,
+  kOnlinePlay, kTabs, kNetwork, kOnlineName, kFriendCode, kConnectionTest, kPingDisplay, kSecretCharacters, kFriendRequests,
   kFriends, kLobby
 };
 
 inline std::vector<OnlineSection> OnlinePageSections(bool online_on, OnlineTab tab, size_t friend_requests) {
-  if (!online_on) return {OnlineSection::kOnlinePlay};
+  if (!online_on) return {OnlineSection::kOnlinePlay, OnlineSection::kNetwork};
   std::vector<OnlineSection> sections{OnlineSection::kOnlinePlay, OnlineSection::kTabs};
   switch (tab) {
     case OnlineTab::kSettings:
-      sections.insert(sections.end(), {OnlineSection::kOnlineName, OnlineSection::kFriendCode,
+      sections.insert(sections.end(), {OnlineSection::kNetwork, OnlineSection::kOnlineName, OnlineSection::kFriendCode,
                                        OnlineSection::kConnectionTest, OnlineSection::kPingDisplay,
                                        OnlineSection::kSecretCharacters});
       break;

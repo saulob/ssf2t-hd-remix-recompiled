@@ -2,11 +2,9 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
-#include <string_view>
 #include <thread>
 
 #include <rex/cvar.h>
@@ -32,6 +30,9 @@ REXCVAR_DEFINE_BOOL(ssf2t_online_lobby_visible, ssf2t::kDefaultOnlineLobby, "SSF
                     "Lists this player in the public Lobby so other players can send a friend request");
 REXCVAR_DEFINE_BOOL(ssf2t_online_ping_display, ssf2t::kDefaultOnlinePing, "SSF2T",
                     "Shows the round trip to the other player during an online fight");
+REXCVAR_DEFINE_STRING(ssf2t_online_url, ssf2t::online::kDefaultServiceUrl, "SSF2T", "Lobby WebSocket address");
+REXCVAR_DEFINE_STRING(ssf2t_online_stun, ssf2t::online::net::kDefaultStunServers, "SSF2T", "STUN servers or off");
+REXCVAR_DEFINE_BOOL(ssf2t_online_upnp, true, "SSF2T", "Try UPnP port mapping during the connection test");
 REXCVAR_DEFINE_STRING(ssf2t_online_connection_test, "", "SSF2T",
                       "UDP configuration of the last Connection test finished with Online play on, written by the "
                       "launcher; empty: none since Online play was turned on");
@@ -65,7 +66,7 @@ const char* GuestName(GuestVersion guest) {
   return guest == GuestVersion::kTitleUpdate023 ? online::kGuestTu023 : online::kGuestBase013;
 }
 
-online::Identity ResolveIdentity() {
+online::Identity ResolveIdentity(const std::string& url) {
   for (int attempt = 0; attempt < kLockAttempts && !g_lock; ++attempt) {
     if (attempt) std::this_thread::sleep_for(kLockRetry);
     g_lock = online::InstanceLock::TryAcquire(g_user_dir);
@@ -74,7 +75,7 @@ online::Identity ResolveIdentity() {
     REXLOG_INFO("online second instance on this user folder: temporary identity");
     return online::MakeEphemeralIdentity();
   }
-  return online::LoadOrCreateIdentity(g_user_dir);
+  return online::LoadOrCreateIdentity(online::LobbyProfileDirectory(g_user_dir, url));
 }
 
 const char* PlatformName() {
@@ -100,9 +101,9 @@ online::SecretCapabilities LocalSecretCapabilities() {
 
 online::ServiceConfig MakeConfig() {
   online::ServiceConfig config;
-  if (const char* url = std::getenv(kOnlineServiceEnv); url && *url) config.url = url;
-  if (const char* stun = std::getenv(kStunServersEnv); stun && *stun) config.stun = stun;
-  if (const char* upnp = std::getenv(kUpnpEnv); upnp && *upnp) config.upnp = std::string_view(upnp) != "0";
+  config.url = REXCVAR_GET(ssf2t_online_url);
+  config.stun = REXCVAR_GET(ssf2t_online_stun);
+  config.upnp = REXCVAR_GET(ssf2t_online_upnp);
   config.guest = GuestName(g_guest);
   config.build = netplay::kNetplayBuild;
   config.version = SSF2T_PORT_VERSION;

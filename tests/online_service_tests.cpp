@@ -145,6 +145,7 @@ struct UdpRig {
 struct Rig {
   std::vector<std::shared_ptr<ChannelState>> channels;
   std::vector<std::string> logs;
+  std::vector<std::string> identity_urls;
   int test_calls = 0;
   bool test_throws = false;
   ConnectionReport test_result;
@@ -164,7 +165,8 @@ struct Rig {
     config.platform = "Windows";
     config.synchronous_probes = true;
     config.lan = {"127.0.0.1", "192.168.1.5"};
-    config.identity = [ephemeral, token] {
+    config.identity = [this, ephemeral, token](const std::string& url) {
+      identity_urls.push_back(url);
       Identity id;
       id.token = token;
       id.player_id = DerivePlayerId(token);
@@ -1187,6 +1189,20 @@ void TestConnectionTestRunsOnlyWhenEnabled() {
   for (const std::string& line : rig.logs) CHECK(!Contains(line, kToken));
 }
 
+
+void TestChangeNetworkDuringConnectionTest() {
+  Rig rig;
+  rig.Enable();
+  rig.Tick();
+  rig.service->TestConnection();
+  rig.service->SetNetwork({kLocalServiceUrl, "off", false});
+  rig.Tick();
+  CHECK(!rig.service->snapshot().test && !rig.service->snapshot().testing);
+  CHECK(rig.channels.back()->url == kLocalServiceUrl);
+  rig.service->TestConnection();
+  CHECK(rig.test_request.url == kLocalServiceUrl && rig.test_request.stun == "off" && !rig.test_request.upnp);
+  CHECK((rig.identity_urls == std::vector<std::string>{"wss://example.test/", kLocalServiceUrl}));
+}
 
 void TestTemporaryIdentityGetsASuffix() {
   Rig rig(kGuestBase013, true);
@@ -3170,6 +3186,7 @@ int main() {
   TestFatalSignInErrorsDoNotRetryAtOnce();
   TestMalformedServerMessagesAreIgnored();
   TestConnectionTestRunsOnlyWhenEnabled();
+  TestChangeNetworkDuringConnectionTest();
   TestEveryConnectionReportCountsAsFinished();
   TestTemporaryIdentityGetsASuffix();
   TestFriendRowTexts();

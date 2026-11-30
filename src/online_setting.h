@@ -36,11 +36,10 @@ inline constexpr char kInfiniteTimeOnlineNotice[] = "Infinite Time is disabled w
 constexpr bool InfiniteTimeActive(bool setting, bool online_enabled) { return setting && !online_enabled; }
 constexpr bool InfiniteTimeToggleAllowed(bool online_enabled) { return !online_enabled; }
 
-// Developer only: another online service, for example the local one (server/ssf2t-lobby/local/server.js).
-inline constexpr char kOnlineServiceEnv[] = "SSF2T_LOBBY";
-// Developer only: STUN servers ("host:port,host:port" or "off") and UPnP ("0" or "1") of the Connection test.
-inline constexpr char kStunServersEnv[] = "SSF2T_STUN";
-inline constexpr char kUpnpEnv[] = "SSF2T_UPNP";
+inline constexpr char kOnlineUrlSetting[] = "ssf2t_online_url";
+inline constexpr char kOnlineStunSetting[] = "ssf2t_online_stun";
+inline constexpr char kOnlineUpnpSetting[] = "ssf2t_online_upnp";
+
 // Developer only: shows the Netplay Test and Netplay Determinism Test controls in the launcher.
 inline constexpr char kDeveloperControlsEnv[] = "SSF2T_DEVELOPER";
 

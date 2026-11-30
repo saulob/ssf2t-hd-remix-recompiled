@@ -22,16 +22,13 @@
 
 namespace ssf2t::online {
 
-inline constexpr char kDefaultServiceUrl[] = "wss://ssf2t-lobby.saulobenigno.workers.dev/";
-
 // From this side's endpoint advertisement (and again from its first punch): how long a direct path may take before a
 // match that has the service's relay falls back to it.
 inline constexpr double kDirectProbeWindowSeconds = 2.5;
 // A direct path that starts punching late still gets this long before the host falls back to the relay.
 inline constexpr double kMinPunchSeconds = 1.5;
 
-struct ServiceConfig {
-  std::string url = kDefaultServiceUrl;
+struct ServiceConfig : NetworkSettings {
   std::string guest = kGuestBase013;
   int build = 1;
   std::string version;   // the port version friends see
@@ -39,11 +36,9 @@ struct ServiceConfig {
   uint16_t host_port = 7001;
   uint16_t join_port = 7002;
   std::vector<std::string> lan;  // this PC's own addresses, offered to a peer on the same network
-  std::function<Identity()> identity;
+  std::function<Identity(const std::string& url)> identity;
   std::function<void(const std::string&)> log;
   ChannelFactory open_channel = OpenLobbyLink;
-  std::string stun = net::kDefaultStunServers;
-  bool upnp = true;
   std::function<ConnectionReport(const ConnectionTestRequest&)> test = RunConnectionTest;
   // The early-bound gameplay socket. Every match learns its public endpoint from it and proves the peer's endpoint
   // over it. Null means signaling only: the configured ports are advertised and the peer is used as signaled.
@@ -184,6 +179,7 @@ class OnlineService {
   OnlineService& operator=(const OnlineService&) = delete;
 
   void SetGuest(const std::string& guest, int build);
+  void SetNetwork(const NetworkSettings& network);
   void Apply(const UserSettings& settings);
   // Every frame, from whichever thread is presenting.
   void Update(double now);
