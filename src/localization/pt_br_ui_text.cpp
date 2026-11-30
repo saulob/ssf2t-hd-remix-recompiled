@@ -13,15 +13,13 @@ Language, and what the window shows while you play.	Idioma e o que a janela most
 Online	Online
 Add friends and see who is online. Play them from Multiplayer > Online Match.	Adicione amigos e veja quem está online. Jogue com eles em Multijogador > Partida Online.
 Achievements	Conquistas
-Your achievements on this PC.	Suas conquistas neste PC.
+Achievements you earn on this device.	Conquistas que você ganha neste dispositivo.
 Controls	Controles
 Controller and keyboard.	Controle e teclado.
 About	Sobre
 About this port, and where your files and settings live.	Sobre este port e onde ficam seus arquivos e configurações.
 Play applies the changes. Save keeps them without starting.	Jogar aplica as alterações. Salvar guarda sem iniciar.
 Enter  Play     Alt+F4  Quit     Ctrl+S  Save	Enter  Jogar     Alt+F4  Sair     Ctrl+S  Salvar
-PC PORT   ·   	PORT PARA PC   ·   
-BY SAULOB	POR SAULOB
 Settings saved. Starting game...	Configurações salvas. Iniciando o jogo...
 Could not restart the game. Press Play to try again.	Não foi possível reiniciar o jogo. Pressione Jogar para tentar novamente.
 Wait for the current install to finish.	Aguarde a instalação atual terminar.
@@ -144,7 +142,7 @@ Maximum 15 characters.	Máximo de 15 caracteres.
 Name is too long for the game (15-byte limit).	O nome é longo demais para o jogo (limite de 15 bytes).
 That name has a character that cannot be used.	Esse nome tem um caractere que não pode ser usado.
 Online play	Jogo online
-Lets the game's own Online Match menu create and join matches. Players meet through the online service; the fight itself runs directly between your PCs.	Permite que o menu Partida Online do próprio jogo crie e entre em partidas. Os jogadores se encontram pelo serviço online; a luta em si roda diretamente entre os seus PCs.
+Create or join a match from Multiplayer > Online Match.	Crie ou entre em uma partida em Multijogador > Partida Online.
 Online name	Nome online
 What other players see: up to 16 letters, digits, - or _.	O que os outros jogadores veem: até 16 letras, dígitos, - ou _.
 Ping display	Exibição do ping
@@ -209,7 +207,7 @@ Save	Salvar
 PLAY	JOGAR
 Settings saved.	Configurações salvas.
 Could not save the settings.	Não foi possível salvar as configurações.
-Super Street Fighter II Turbo HD Remix for Xbox Live Arcade, statically recompiled to run natively on PC with the ReXGlue SDK. No game code or assets are included: the game runs from your own game files.	Super Street Fighter II Turbo HD Remix para Xbox Live Arcade, recompilado estaticamente para rodar nativamente no PC com o ReXGlue SDK. Nenhum código ou recurso do jogo está incluído: o jogo roda a partir dos seus próprios arquivos.
+SauloB developed this port of the Xbox Live Arcade game with the ReXGlue SDK. To play, install your own game files.	SauloB desenvolveu esta versão do jogo do Xbox Live Arcade com o ReXGlue SDK. Para jogar, instale seus próprios arquivos do jogo.
 Game files	Arquivos do jogo
 Where the game data is read from.	De onde os dados do jogo são lidos.
 Open game folder	Abrir pasta do jogo
@@ -264,13 +262,13 @@ Free up space next to the game files and try again.	Libere espaço junto aos arq
 Could not write the game files	Não foi possível gravar os arquivos do jogo
 Check that the game folder is writable and not in use.	Verifique se a pasta do jogo permite gravação e não está em uso.
 Different version of the game	Versão diferente do jogo
-This port requires the supported Super Street Fighter II Turbo HD Remix Xbox Live Arcade release, game version 0.0.1.3.	Esta versão para PC exige a edição compatível do Super Street Fighter II Turbo HD Remix para Xbox Live Arcade, versão do jogo 0.0.1.3.
+This port requires the supported Super Street Fighter II Turbo HD Remix Xbox Live Arcade release, game version 0.0.1.3.	Esta versão exige a edição compatível do Super Street Fighter II Turbo HD Remix para Xbox Live Arcade, versão do jogo 0.0.1.3.
 Game files missing	Arquivos do jogo ausentes
-The package does not contain the game files this port needs.	O pacote não contém os arquivos do jogo de que esta versão para PC precisa.
+The package does not contain the game files this port needs.	O pacote não contém os arquivos do jogo de que esta versão precisa.
 Not the game package	Não é o pacote do jogo
 This package is neither the game nor its Title Update. Install the Xbox Live Arcade game package, or Title Update #1.	Este pacote não é o jogo nem o seu Title Update. Instale o pacote do jogo do Xbox Live Arcade ou o Title Update #1.
 Unsupported Title Update	Title Update não compatível
-This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to version 0.0.2.3.	Esta versão para PC é compatível com o Title Update #1 do Super Street Fighter II Turbo HD Remix, que atualiza o jogo para a versão 0.0.2.3.
+This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which updates the game to version 0.0.2.3.	Esta versão é compatível com o Title Update #1 do Super Street Fighter II Turbo HD Remix, que atualiza o jogo para a versão 0.0.2.3.
 This is a Title Update package	Este é um pacote de Title Update
 Use Install Title Update to install it.	Use Instalar Title Update para instalá-lo.
 This is the Xbox Live Arcade game package	Este é o pacote do jogo do Xbox Live Arcade
@@ -301,7 +299,7 @@ Different Title Update	Title Update diferente
 TITLE UPDATE 	TITLE UPDATE 
  · TARGET 	 · ALVO 
 Install the game package to play. Title Update #1 is optional.	Instale o pacote do jogo para jogar. O Title Update #1 é opcional.
-This port needs game version 	Esta versão para PC precisa da versão do jogo 
+This port needs game version	Esta versão precisa da versão do jogo
 ; Title Update #1 (	; o Title Update #1 (
 ) is optional.	) é opcional.
 The installed default.xex is 	O default.xex instalado é 
@@ -313,7 +311,7 @@ is not a supported Title Update	não é um Title Update compatível
 updates the game to 	atualiza o jogo para a versão 
 . Click Remove Title Update, or install the supported Title Update #1 over it. 	. Clique em Remover Title Update ou instale por cima o Title Update #1 compatível. 
 The Title Update is installed and will be kept. Click Install Game and select the Xbox Live Arcade game package. 	O Title Update está instalado e será mantido. Clique em Instalar Jogo e selecione o pacote do jogo do Xbox Live Arcade. 
-This port requires your own Super Street Fighter II Turbo HD Remix Xbox Live Arcade game package, installed with Install Game. Title Update #1 is optional and is installed with Install Title Update.	Esta versão para PC exige o seu próprio pacote do jogo Super Street Fighter II Turbo HD Remix do Xbox Live Arcade, instalado com Instalar Jogo. O Title Update #1 é opcional e é instalado com Instalar Title Update.
+This port requires your own Super Street Fighter II Turbo HD Remix Xbox Live Arcade game package, installed with Install Game. Title Update #1 is optional and is installed with Install Title Update.	Esta versão exige o seu próprio pacote do jogo Super Street Fighter II Turbo HD Remix do Xbox Live Arcade, instalado com Instalar Jogo. O Title Update #1 é opcional e é instalado com Instalar Title Update.
 This copy of the program cannot run the installed Title Update. Click Remove Title Update to play game version 	Esta cópia do programa não consegue executar o Title Update instalado. Clique em Remover Title Update para jogar a versão do jogo 
 The game executable loaded as version 	O executável do jogo foi carregado como versão 
 , but the installed game files call for version 	, mas os arquivos do jogo instalados exigem a versão 
@@ -686,9 +684,6 @@ Sagat's Scar	A Cicatriz do Sagat
 Defeated Sagat with Ryu's fierce shoryuken.	Derrotou o Sagat com o Shoryuken forte do Ryu.
 Defeat Sagat with Ryu's fierce shoryuken.	Derrote o Sagat com o Shoryuken forte do Ryu.
 Achievement Unlocked	Conquista Desbloqueada
-Sponsor on GitHub	Patrocinar no GitHub
-This open source PC port is maintained and developed in my free time. If you enjoy the project and would like to support its continued development, you can sponsor my work on GitHub.	Este port para PC de código aberto é mantido e desenvolvido no meu tempo livre. Se você gosta do projeto e quer apoiar seu desenvolvimento contínuo, pode patrocinar meu trabalho pelo GitHub.
-Support is completely optional and helps support ongoing improvements and future projects.	O apoio é totalmente opcional e ajuda no desenvolvimento de melhorias e novos projetos.
 Bug Report	Relatar bug
 Size	Tamanho
 Last written	Última gravação
@@ -730,7 +725,7 @@ Report sent successfully	Relatório enviado com sucesso
 Report ID:	ID do relatório:
 Copy report ID	Copiar ID do relatório
 Report ID copied.	ID do relatório copiado.
-The report was sent, but it could not be added to My reports on this PC.	O relatório foi enviado, mas não pôde ser adicionado a Meus relatórios neste PC.
+The report was sent, but it could not be added to My reports on this device.	O relatório foi enviado, mas não pôde ser adicionado a Meus relatórios neste dispositivo.
 Too many reports were sent recently	Muitos relatórios foram enviados recentemente
 Daily report limit reached	Limite diário de relatórios atingido
 Please try again later	Tente novamente mais tarde
@@ -750,8 +745,8 @@ Runtime	Ambiente de execução
 Log shortened to its end	Log reduzido ao trecho final
 Log after privacy filtering	Log depois do filtro de privacidade
 My reports	Meus relatórios
-No reports sent from this PC	Nenhum relatório enviado por este PC
-Only reports sent from this PC are listed here.	Somente relatórios enviados por este PC aparecem aqui.
+No reports sent from this device	Nenhum relatório enviado por este dispositivo
+Only reports sent from this device are listed here.	Somente relatórios enviados por este dispositivo aparecem aqui.
 Checking...	Verificando...
 Refresh	Atualizar
 Could not check for updates. The last known status is shown.	Não foi possível verificar. O último status conhecido é mostrado.
@@ -772,9 +767,9 @@ Loading...	Carregando...
 Hide report	Ocultar relatório
 What was sent	O que foi enviado
 Could not load the report. Try again in a moment.	Não foi possível carregar o relatório. Tente de novo em instantes.
-Remove from this PC	Remover deste PC
+Remove from this device	Remover deste dispositivo
 Removes it from this list only. The report stays with the developer.	Remove apenas desta lista. O relatório continua com o desenvolvedor.
-Remove this report from this PC?	Remover este relatório deste PC?
+Remove this report from this device?	Remover este relatório deste dispositivo?
 Open	Aberto
 Investigating	Investigando
 Fixed	Corrigido

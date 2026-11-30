@@ -854,9 +854,9 @@ void TestPageFollowsTheSharedLayout() {
   for (const char* text :
        {"\"Selected log\"", "\"Last written\"", "\"Size\"", "\"View selected log\"", "\"My reports\"", "\"Refresh\"",
         "\"Checking...\"", "\"View details\"", "\"Hide details\"", "\"What was sent\"", "\"Hide report\"",
-        "\"Remove from this PC\"", "\"Remove this report from this PC?\"", "\"Remove\"", "\"Cancel\"",
+        "\"Remove from this device\"", "\"Remove this report from this device?\"", "\"Remove\"", "\"Cancel\"",
         "\"Fixed in version\"", "\"Message from developer\"", "\"Status updated\"", "\"Send this log\"",
-        "\"No reports sent from this PC\"", "\"A report has an update\"",
+        "\"No reports sent from this device\"", "\"A report has an update\"",
         "\"What were you doing, what went wrong, and does it happen every time?\"",
         "\"This report is no longer available online.\""}) {
     CHECK(Has(page, text));

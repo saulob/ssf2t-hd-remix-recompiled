@@ -8,8 +8,7 @@ inline constexpr char kOnlineEnabledSetting[] = "ssf2t_online_enabled";
 inline constexpr bool kDefaultOnlineEnabled = false;
 inline constexpr char kOnlineEnabledLabel[] = "Online play";
 inline constexpr char kOnlineEnabledHelp[] =
-    "Lets the game's own Online Match menu create and join matches. Players meet through the online service; the "
-    "fight itself runs directly between your PCs.";
+    "Create or join a match from Multiplayer > Online Match.";
 
 inline constexpr char kOnlineNameSetting[] = "ssf2t_online_name";
 inline constexpr char kDefaultOnlineNameValue[] = "Player";

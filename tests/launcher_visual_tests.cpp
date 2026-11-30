@@ -240,8 +240,7 @@ void TestFooterShortcutsAreUnchanged() {
   CHECK(Has(launcher, "c.hints = \"Enter  Play     Alt+F4  Quit     Ctrl+S  Save\";"));
   CHECK(Has(launcher, "c.note = \"Play applies the changes. Save keeps them without starting.\";"));
   CHECK(Has(launcher, "c.save_on_play = false;"));
-  CHECK(Has(launcher, "c.sponsor = {\"Sponsor on GitHub\", kSponsorUrl,"));
-  CHECK(Has(launcher, "constexpr char kSponsorUrl[] = \"https://github.com/sponsors/saulob\";"));
+  CHECK(!Has(launcher, "c.sponsor") && !Has(launcher, "ui.SponsorCard("));
   CHECK(Has(launcher, "c.fonts.size = trg::layout::kTextBody;"));
   CHECK(Has(launcher, "const ImVec4 kAccent = ImVec4(1.00f, 0.52f, 0.08f, 1.0f);"));
 }

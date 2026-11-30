@@ -15,7 +15,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Super Street Fighter II Turbo HD Remix (PC port)"
+            VALUE "FileDescription", "Super Street Fighter II Turbo HD Remix"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "InternalName", "ssf2t_hd_remix"
             VALUE "OriginalFilename", "ssf2t_hd_remix.exe"

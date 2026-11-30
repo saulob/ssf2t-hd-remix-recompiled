@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Super Street Fighter II Turbo HD Remix
-Comment=Super Street Fighter II Turbo HD Remix for Xbox 360, native PC port
+Comment=Play the Xbox 360 game on Linux
 Exec=ssf2t_hd_remix
 Icon=ssf2t_hd_remix
 Categories=Game;

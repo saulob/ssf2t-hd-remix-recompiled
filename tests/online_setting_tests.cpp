@@ -559,8 +559,7 @@ void TestOnlineNameFieldMatchesItsHelp() {
 void TestOnlinePageWording() {
   CHECK(std::string_view(kOnlineEnabledLabel) == "Online play");
   CHECK(std::string_view(kOnlineEnabledHelp) ==
-        "Lets the game's own Online Match menu create and join matches. Players meet through the online service; the "
-        "fight itself runs directly between your PCs.");
+        "Create or join a match from Multiplayer > Online Match.");
   CHECK(std::string_view(kOnlinePingLabel) == "Ping display");
   CHECK(std::string_view(kOnlinePingHelp) ==
         "Shows the round trip to the other player in game. F3 switches it while playing.");

@@ -730,8 +730,8 @@ void TestBugReportPageName() {
   ssf2t::localization::SetActiveLanguage("pt-BR");
   Check(std::string_view(ssf2t::Tr("Bug Report")) == "Relatar bug", "the Bug Report page is Relatar bug in pt-BR");
   for (const char* english : {"Size", "Last written", "View selected log", "Selected log", "My reports", "Refresh",
-                              "View details", "Hide details", "What was sent", "Hide report", "Remove from this PC",
-                              "Remove this report from this PC?", "Message from developer", "New reply",
+                              "View details", "Hide details", "What was sent", "Hide report", "Remove from this device",
+                              "Remove this report from this device?", "Message from developer", "New reply",
                               "A report has a new reply", "The developer replied to one of your reports."}) {
     Check(std::string_view(ssf2t::Tr(english)) != english, std::string("'") + english + "' is translated");
   }
