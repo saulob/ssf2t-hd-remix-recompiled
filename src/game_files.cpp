@@ -515,7 +515,7 @@ std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host) {
     return std::string(Tr("This copy of the program cannot run the installed Title Update. Click Remove Title "
                           "Update to play game version ")) + kXexVersion + ".";
   }
-  std::string needed = std::string(Tr("This port needs game version ")) + kXexVersion;
+  std::string needed = std::string(Tr("This port needs game version")) + " " + kXexVersion;
   if (host.title_update) needed += std::string(Tr("; Title Update #1 (")) + kTitleUpdateVersion + Tr(") is optional.");
   else needed += ".";
   const auto crc = [](uint32_t value) { return value != 0 ? ", CRC32 " + Hex32(value) : std::string(); };

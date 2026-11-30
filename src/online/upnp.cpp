@@ -202,7 +202,7 @@ std::string MappingArgs(uint16_t external, uint16_t internal, uint32_t lan_ip, u
 bool FindGateway(Gateway& gateway, std::string& detail) {
   const uint32_t lan = DefaultRouteIp();
   if (!lan || !IsLan(lan)) {
-    detail = lan ? "this PC is not behind a home router" : "no network route";
+    detail = lan ? "this device is not behind a home router" : "no network route";
     return false;
   }
   for (const HttpUrl& location : Discover(lan)) {

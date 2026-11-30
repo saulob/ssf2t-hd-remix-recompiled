@@ -429,7 +429,7 @@ void MyReports::Draw(trg::Ui& ui, const BugReportContext& context) {
   Collect();
   DrawHeader(ui, context);
   if (history_.reports().empty()) {
-    ui.Paragraph("No reports sent from this PC");
+    ui.Paragraph("No reports sent from this device");
     return;
   }
   DrawReports(ui, context);
@@ -458,7 +458,7 @@ void MyReports::DrawHeader(trg::Ui& ui, const BugReportContext& context) {
     if (ImGui::Button(Tr(check_ ? "Checking..." : "Refresh"), ImVec2(width, 0))) Refresh(context, true);
     ImGui::EndDisabled();
   }
-  ui.Help("Only reports sent from this PC are listed here.");
+  ui.Help("Only reports sent from this device are listed here.");
   if (check_failed_) HelpLine(ui.theme().warn_dot, Tr("Could not check for updates. The last known status is shown."));
   if (no_support_) HelpLine(ui.theme().warn_dot, Tr("The online service cannot update report statuses yet."));
 }
@@ -563,7 +563,7 @@ void MyReports::DrawSentReport(trg::Ui& ui) {
 
 bool MyReports::ConfirmRemoval(trg::Ui& ui) {
   const float scale = ui.scale();
-  if (ImGui::Button(Tr("Remove from this PC"))) ImGui::OpenPopup("##remove");
+  if (ImGui::Button(Tr("Remove from this device"))) ImGui::OpenPopup("##remove");
   bool confirmed = false;
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * scale, 20 * scale));
   const bool open = ImGui::BeginPopupModal("##remove", nullptr,
@@ -572,7 +572,7 @@ bool MyReports::ConfirmRemoval(trg::Ui& ui) {
   ImGui::PopStyleVar();
   if (!open) return false;
   ImGui::PushFont(ui.fonts().semibold, 0.0f);
-  ImGui::TextUnformatted(Tr("Remove this report from this PC?"));
+  ImGui::TextUnformatted(Tr("Remove this report from this device?"));
   ImGui::PopFont();
   ImGui::Dummy(ImVec2(320 * scale, 6 * scale));
   if (ui.AccentButton("Remove", ImVec2(150 * scale, 0))) {
@@ -806,7 +806,7 @@ void BugReportPage::DrawResult(trg::Ui& ui) {
         ImGui::SetClipboardText(result_->ticket.c_str());
         ui.SetStatus("Report ID copied.");
       }
-      if (!sent_report_remembered_) ui.Help("The report was sent, but it could not be added to My reports on this PC.");
+      if (!sent_report_remembered_) ui.Help("The report was sent, but it could not be added to My reports on this device.");
       break;
     }
     case BugReportOutcome::kRecentLimit:
