@@ -188,6 +188,13 @@ budget_ms=2500`, `relay establishment begin ... relay_budget_remaining_ms= absol
 `relay closed reason=`, and one `match transport summary` per match. The service logs `relay attach`, `relay ready`,
 `relay forward` (first three per direction), `relay drop reason=` (bounded) and `relay close reason=`.
 
+## Start a local lobby on macOS
+
+Open **Online**, select **This computer**, and click **Start local lobby**. To join, turn on **Online play**.
+The lobby accepts connections from this Mac at `ws://127.0.0.1:8791/`. You can run it offline.
+The lobby keeps running when you close the launcher. To end the session, click **Stop local lobby**.
+The launcher keeps players and friendships in `local-lobby.sqlite` in your user data folder.
+
 ## Testing two instances on one PC
 
 ```
@@ -196,8 +203,9 @@ tools\online-instance.ps1 -Name b      # terminal 2
 ```
 
 Each instance has its own user folder (`build\online-instances\<name>\user_data`: settings, online identity, saves) and
-logs (`build\online-instances\<name>\logs`), on the production service (`SSF2T_LOBBY` selects another one, such as
-the local server). Display and graphics settings are copied once
+logs (`build\online-instances\<name>\logs`). To select a server for either instance, open **Online > Lobby server**.
+Select **This computer** for a running local lobby. To join another lobby, select **Custom**, paste its link, and select **Use address**.
+Select **Save** to keep your choice. Display and graphics settings are copied once
 from `build\user_data`; the identity is not. `-PrepareOnly` sets the folders up without starting the game.
 `-Akuma On|Off` and `-EvilRyu On|Off` set the instance's Enable Akuma and Enable Evil Ryu and Violent Ken options (new
 instances start Off), for the secret-character matrix: `tools\online-instance.ps1 -Name a -Akuma On -EvilRyu On`.

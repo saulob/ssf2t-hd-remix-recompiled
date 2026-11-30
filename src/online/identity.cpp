@@ -3,6 +3,7 @@
 #include <fstream>
 #include <system_error>
 
+#include "online/network_settings.h"
 #include "online/random.h"
 #include "updater/sha256.h"
 
@@ -58,6 +59,11 @@ std::string DerivePlayerId(const std::string& token) {
     if (i == 3) id += '-';
   }
   return id;
+}
+
+fs::path LobbyProfileDirectory(const fs::path& user_dir, const std::string& url) {
+  if (url == kDefaultServiceUrl) return user_dir;
+  return user_dir / "lobbies" / trg::update::Sha256Hex(url);
 }
 
 Identity LoadOrCreateIdentity(const fs::path& user_dir) {

@@ -684,7 +684,7 @@ struct Rig {
     config.platform = "Windows";
     config.synchronous_probes = true;
     config.fight_telemetry = telemetry;
-    config.identity = [] {
+    config.identity = [](const std::string&) {
       Identity id;
       id.token = kToken;
       id.player_id = DerivePlayerId(kToken);

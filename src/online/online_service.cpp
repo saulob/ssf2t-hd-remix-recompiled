@@ -91,6 +91,21 @@ void OnlineService::SetGuest(const std::string& guest, int build) {
   config_.build = build;
 }
 
+void OnlineService::SetNetwork(const NetworkSettings& network) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  NetworkSettings& current = config_;
+  if (current == network) return;
+  Disable();
+  if (current.url != network.url) {
+    identity_ = {};
+    identity_loaded_ = false;
+    capabilities_ = {};
+  }
+  stun_lookup_.reset();
+  stun_servers_.reset();
+  current = network;
+}
+
 void OnlineService::Apply(const UserSettings& settings) {
   std::lock_guard<std::mutex> lock(mutex_);
   const bool was_enabled = settings_.enabled;
@@ -1591,7 +1606,7 @@ void OnlineService::NoteGuestWaitComplete(bool connected) {
 bool OnlineService::EnsureIdentity() {
   if (!identity_loaded_) {
     identity_loaded_ = true;
-    identity_ = config_.identity ? config_.identity() : Identity{};
+    identity_ = config_.identity ? config_.identity(config_.url) : Identity{};
     if (!identity_.ok()) Log("online identity unavailable " + identity_.error);
   }
   return identity_.ok();

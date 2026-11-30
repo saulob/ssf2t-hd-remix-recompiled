@@ -192,9 +192,9 @@ void TestNoDebugOverlayText() {
   CHECK(Has(ReadFile(std::filesystem::path(SSF2T_SOURCE_DIR) / "docs/online.md"), "**F3** shows or hides it"));
 }
 
-void TestOnlineOffShowsOnlyTheSwitch() {
+void TestNetworkSettingsAvailableBeforeSignIn() {
   for (const OnlineTab tab : kOnlineTabs) {
-    CHECK(OnlinePageSections(false, tab, 3) == std::vector<OnlineSection>{OnlineSection::kOnlinePlay});
+    CHECK((OnlinePageSections(false, tab, 3) == std::vector<OnlineSection>{OnlineSection::kOnlinePlay, OnlineSection::kNetwork}));
   }
 }
 
@@ -218,7 +218,7 @@ void TestOnlineTabsAreSettingsFriendsLobby() {
 
 void TestSettingsTabHoldsTheSettings() {
   CHECK((OnlinePageSections(true, OnlineTab::kSettings, 2) ==
-         std::vector<OnlineSection>{OnlineSection::kOnlinePlay, OnlineSection::kTabs, OnlineSection::kOnlineName,
+         std::vector<OnlineSection>{OnlineSection::kOnlinePlay, OnlineSection::kTabs, OnlineSection::kNetwork, OnlineSection::kOnlineName,
                                     OnlineSection::kFriendCode, OnlineSection::kConnectionTest,
                                     OnlineSection::kPingDisplay, OnlineSection::kSecretCharacters}));
 }
@@ -384,7 +384,7 @@ void TestLobbyKeepsProtocolThreeAndCannotTakeTheServiceOffline() {
 
 void TestSettingsAndFriendsTabsAreUnchangedByTheLobby() {
   CHECK((OnlinePageSections(true, OnlineTab::kSettings, 0) ==
-         std::vector<OnlineSection>{OnlineSection::kOnlinePlay, OnlineSection::kTabs, OnlineSection::kOnlineName,
+         std::vector<OnlineSection>{OnlineSection::kOnlinePlay, OnlineSection::kTabs, OnlineSection::kNetwork, OnlineSection::kOnlineName,
                                     OnlineSection::kFriendCode, OnlineSection::kConnectionTest,
                                     OnlineSection::kPingDisplay, OnlineSection::kSecretCharacters}));
   CHECK((OnlinePageSections(true, OnlineTab::kFriends, 1) ==
@@ -439,7 +439,7 @@ void TestLauncherHasAnOnlinePageWithoutTechnicalControls() {
                             "Remove"}) {
     CHECK(Has(page, shown));
   }
-  for (const char* hidden : {"7001", "7002", "wss://", "workers.dev", "token", "Host", "Join", "IP address",
+  for (const char* hidden : {"7001", "7002", "workers.dev", "token", "Host", "Join", "IP address",
                              "Challenge", "challenge", "Disconnect", "wants to play", "Waiting for"}) {
     CHECK(!Has(page, hidden));
   }
@@ -496,12 +496,11 @@ void TestConnectionTestPageShowsTheReport() {
     CHECK(Has(test, label));
   }
   CHECK(!Has(test, "localhost") && !Has(test, "127.0.0.1"));
-  // STUN, UPnP and router details go to the log, not the page.
+  // The connection test writes probe details to the log.
   CHECK(Has(ReadSource("online/online_service.cpp"),
             "for (const std::string& detail : finished->details) Log(\"online connection test \" + detail);"));
   for (const char* logged : {"\"STUN \" + host", "upnp + status.detail", "double NAT or "}) CHECK(Has(test, logged));
-  CHECK(Has(ReadSource("online/stun.h"), "stun.cloudflare.com:3478,stun.l.google.com:19302"));
-  CHECK(Has(ReadSource("online/online_service.h"), "wss://ssf2t-lobby.saulobenigno.workers.dev/"));
+  CHECK(std::string_view(ssf2t::online::net::kDefaultStunServers) == "stun.cloudflare.com:3478,stun.l.google.com:19302");
 }
 
 void TestLocalAndOnlineNamesAreSeparate() {
@@ -594,7 +593,6 @@ void TestNetplayTestControlsAreDeveloperOnly() {
   const size_t names = launcher.find("ui.Section(kPlayerNamesTitle");
   CHECK(gate != std::string::npos && gate < role && role < peer && peer < names);
   CHECK(std::string_view(kDeveloperControlsEnv) == "SSF2T_DEVELOPER");
-  CHECK(std::string_view(kOnlineServiceEnv) == "SSF2T_LOBBY");
 }
 
 void TestPlayerMatchAssignmentDrivesTheSessionNotTheDeveloperSetting() {
@@ -715,13 +713,22 @@ void TestOnlyAnotherUdpConfigurationInvalidatesTheTest() {
   GateRig rig;
   rig.Online(true);
   RecordConnectionTest(rig.settings, rig.save_now);
-  CHECK(ConnectionTestNeeded(rig.settings, false, "udp 7101,7102"));
+  rig.settings.Set(kConnectionTestSetting, "udp 7101,7102");
+  CHECK(rig.PlayBlocked());
+  RecordConnectionTest(rig.settings, rig.save_now);
   for (const auto& [key, value] : std::vector<std::pair<const char*, const char*>>{
            {kOnlineNameSetting, "Renamed"}, {kOnlinePingSetting, "true"}, {"ssf2t_show_fps", "true"},
            {"resolution_scale", "2"}, {"fullscreen", "true"}, {"mnk_mode", "true"},
            {"ssf2t_show_render_resolution", "true"}}) {
     rig.settings.Set(key, value);
     ForgetConnectionTestWhenOff(rig.settings);
+    CHECK(!rig.PlayBlocked());
+  }
+  for (const auto& [key, value] : std::vector<std::pair<const char*, const char*>>{
+           {kOnlineUrlSetting, ssf2t::online::kLocalServiceUrl}, {kOnlineStunSetting, "off"}, {kOnlineUpnpSetting, "false"}}) {
+    rig.settings.Set(key, value);
+    CHECK(rig.PlayBlocked());
+    RecordConnectionTest(rig.settings, rig.save_now);
     CHECK(!rig.PlayBlocked());
   }
   // Friends live on the online service and the game image (Base013/TU023) is not part of it either.
@@ -914,9 +921,7 @@ void TestGameplaySocketLifecycleIsUntouched() {
 }
 
 void TestDefaultServiceAddressAndVersionSource() {
-  const std::string service = ReadSource("online/online_service.h");
-  CHECK(Has(service, "wss://ssf2t-lobby.saulobenigno.workers.dev/"));
-  CHECK(!Has(service, "dcp-lobby"));
+  CHECK(std::string_view(ssf2t::online::kDefaultServiceUrl) == "wss://ssf2t-lobby.saulobenigno.workers.dev/");
   const std::string runtime = ReadSource("online_runtime.cpp");
   CHECK(Has(runtime, "config.version = SSF2T_PORT_VERSION;"));
   CHECK(!Has(runtime, "0.2.2"));
@@ -936,7 +941,7 @@ int main() {
   TestInfiniteTimeIsLockedOutWhileOnline();
   TestOnlyInfiniteTimeIsLockedAndVisualSettingsStayAvailable();
   TestPingDisplayRules();
-  TestOnlineOffShowsOnlyTheSwitch();
+  TestNetworkSettingsAvailableBeforeSignIn();
   TestOnlineTabsAreSettingsFriendsLobby();
   TestSettingsTabHoldsTheSettings();
   TestFriendsTabHoldsTheFriendOperations();

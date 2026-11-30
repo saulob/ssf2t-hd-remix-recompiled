@@ -21,6 +21,22 @@ ditto "$build/vulkan" "$resources/vulkan"
 for resource in ssf2t_hd_remix.toml assets vulkan; do
   ln -s "../Resources/$resource" "$executable_dir/$resource"
 done
+# Bundle Node so the local lobby also works on a Mac without developer tools.
+node_version=v22.23.5
+node_release="node-$node_version-darwin-arm64"
+node_sha=e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d
+cache="$root/out/downloads"
+archive="$cache/$node_release.tar.gz"
+mkdir -p "$cache" "$candidate/Contents/Helpers" "$resources/lobby"
+if [[ ! -f "$archive" ]] || [[ "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" != "$node_sha" ]]; then
+  curl --fail --location --retry 3 "https://nodejs.org/dist/$node_version/$node_release.tar.gz" -o "$stage/node.tar.gz"
+  echo "$node_sha  $stage/node.tar.gz" | shasum -a 256 --check --status
+  mv "$stage/node.tar.gz" "$archive"
+fi
+tar -xzf "$archive" -C "$stage" "$node_release/bin/node" "$node_release/LICENSE"
+mv "$stage/$node_release/bin/node" "$candidate/Contents/Helpers/node"
+mv "$stage/$node_release/LICENSE" "$resources/lobby/NODE-LICENSE"
+cp -R "$root/server/ssf2t-lobby/"{package.json,src,local} "$resources/lobby/"
 codesign --sign - "$candidate"
 codesign --verify --deep --strict "$candidate"
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Development service: the Worker's hub over node:http and node:sqlite, without Cloudflare.
 //   node server/ssf2t-lobby/local/server.js [--host 127.0.0.1] [--port 8791] [--db <file>|:memory:] [--verbose]
-// Instances reach it with SSF2T_LOBBY=ws://127.0.0.1:8791/ in their environment. Loopback clients are exempt from the
+// Select This computer in the launcher to connect to the default port. Loopback clients are exempt from the
 // per-address limits. With a --db file, players and friendships survive restarts; matches and presence never do.
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,11 +16,8 @@ import { upgrade } from './ws.js';
 
 const describe = (text) => text.replace(/"token":"[0-9a-f]+"/g, '"token":"<hidden>"').slice(0, 300);
 
-export function startLobbyServer({ host: address = '127.0.0.1', port = 8791, db = ':memory:', verbose = false,
+export async function startLobbyServer({ host: address = '127.0.0.1', port = 8791, db = ':memory:', verbose = false,
   log = () => {} } = {}) {
-  const host = new LocalHost(sqliteStore(db), { log });
-  const hub = new Hub(host, { local: true });
-  host.onAlarm = () => hub.alarm();
   let stopped = false;
 
   const server = createServer((req, res) => {
@@ -30,6 +28,20 @@ export function startLobbyServer({ host: address = '127.0.0.1', port = 8791, db 
     res.end(JSON.stringify(found ? { service: SERVICE, protocol: PROTOCOL, status: 'ok', worker_build: WORKER_BUILD,
       relay_supported: true, relay_max_payload: RELAY.maxPayload } : { error: 'not_found' }));
   });
+
+  // Claim the port before the hub clears stale matches in the database.
+  await once(server.listen(port, address), 'listening');
+  let host;
+  let hub;
+  try {
+    host = new LocalHost(sqliteStore(db), { log });
+    hub = new Hub(host, { local: true });
+    host.onAlarm = () => hub.alarm();
+  } catch (error) {
+    server.close();
+    host?.sql.close();
+    throw error;
+  }
 
   server.on('upgrade', (req, socket) => {
     const ip = req.socket.remoteAddress?.replace(/^::ffff:/, '') ?? '';
@@ -64,25 +76,21 @@ export function startLobbyServer({ host: address = '127.0.0.1', port = 8791, db 
     host.conns.add(conn);
   });
 
-  return new Promise((resolve) => {
-    server.listen(port, address, () => {
-      resolve({
-        port: server.address().port,
-        hub,
-        host,
-        close: () => new Promise((done) => {
-          stopped = true;
-          if (host.timer) clearTimeout(host.timer);
-          for (const conn of host.conns) conn.close(1001, 'server stopping');
-          server.close(() => {
-            host.sql.close();
-            done();
-          });
-          server.closeAllConnections?.();
-        }),
+  return {
+    port: server.address().port,
+    hub,
+    host,
+    close: () => new Promise((done) => {
+      stopped = true;
+      if (host.timer) clearTimeout(host.timer);
+      for (const conn of host.conns) conn.close(1001, 'server stopping');
+      server.close(() => {
+        host.sql.close();
+        done();
       });
-    });
-  });
+      server.closeAllConnections();
+    }),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -97,5 +105,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const log = (text) => console.log(`${new Date().toISOString().slice(11, 23)} ${text}`);
   const started = await startLobbyServer({ host: values.host, port: Number(values.port), db: values.db,
     verbose: values.verbose, log });
+  process.once('SIGTERM', () => started.close());
   log(`ssf2t lobby on ws://${values.host}:${started.port}/ (database ${values.db}); Ctrl+C stops it`);
 }

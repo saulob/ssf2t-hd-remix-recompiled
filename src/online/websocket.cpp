@@ -9,6 +9,9 @@ bool parse_ws_url(const std::string& url, WsUrl& out, std::string* error) {
     if (error) *error = why;
     return false;
   };
+  for (unsigned char c : url) {
+    if (c <= 0x20 || c == 0x7f || c == '#') return fail("Enter a WebSocket address without spaces or fragments.");
+  }
   std::string rest;
   if (url.rfind("ws://", 0) == 0) {
     out.tls = false, rest = url.substr(5);
@@ -35,6 +38,18 @@ bool parse_ws_url(const std::string& url, WsUrl& out, std::string* error) {
       return fail("the online service address has an invalid host");
   out.host = authority;
   return true;
+}
+
+std::string LobbyUrlFromInput(std::string input, std::string& error) {
+  error.clear();
+  const auto first = input.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return {};
+  input = input.substr(first, input.find_last_not_of(" \t\r\n") - first + 1);
+  if (input.starts_with("https://") || input.starts_with("http://")) input.replace(0, 4, "ws");
+  WsUrl parsed;
+  if (!parse_ws_url(input, parsed, &error)) return {};
+  if (parsed.path == "/" && !input.ends_with('/')) input += '/';
+  return input;
 }
 
 }  // namespace ssf2t::online

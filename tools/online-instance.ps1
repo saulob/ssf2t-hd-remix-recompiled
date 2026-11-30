@@ -104,7 +104,7 @@ $secretLine = foreach ($key in 'ssf2t_enable_akuma', 'ssf2t_enable_ultra_fighter
 Write-Host "  secret options: $($secretLine -join ' ')"
 Write-Host "  logs folder:    $logs"
 Write-Host "  log file:       $logFile"
-Write-Host "  online service: $(if ($env:SSF2T_LOBBY) { "SSF2T_LOBBY override $env:SSF2T_LOBBY" } else { 'production' })"
+Write-Host "  online service: configure Lobby server on the launcher Online page"
 
 if ($PrepareOnly) { return }
 

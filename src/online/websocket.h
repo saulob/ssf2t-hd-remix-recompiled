@@ -19,6 +19,9 @@ struct WsUrl {
 // False with the reason for anything but ws://host[:port][/path] or wss://...
 bool parse_ws_url(const std::string& url, WsUrl& out, std::string* error);
 
+// Accepts a pasted HTTP(S) or WebSocket lobby link. Empty input leaves the error empty.
+std::string LobbyUrlFromInput(std::string input, std::string& error);
+
 class WebSocket {
 public:
   virtual ~WebSocket() = default;

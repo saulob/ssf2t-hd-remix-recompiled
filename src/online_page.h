@@ -1,5 +1,10 @@
 #pragma once
 
+#ifdef __APPLE__
+#include <filesystem>
+#include <memory>
+#include <SDL3/SDL_process.h>
+#endif
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,7 +39,22 @@ class OnlinePage {
   // Writes a finished Connection test to the player file at once.
   void SetSaveNow(SaveSettingNow save_now) { save_now_ = std::move(save_now); }
 
+#ifdef __APPLE__
+  void SetLobbyProfile(const std::filesystem::path& profile) { lobby_profile_ = profile; }
+#endif
+
  private:
+#ifdef __APPLE__
+  void DrawLocalLobby(trg::Ui& ui);
+  void RunLobbyAction(const char* action);
+  std::filesystem::path lobby_profile_;
+  std::unique_ptr<SDL_Process, decltype(&SDL_DestroyProcess)> lobby_action_{nullptr, SDL_DestroyProcess};
+  enum class LocalLobby { kChecking = -1, kStopped = 0, kRunning = 10, kExternal = 11, kOccupied = 12, kFailed = 13 };
+  LocalLobby local_lobby_ = LocalLobby::kChecking;
+  const char* lobby_progress_ = nullptr;
+  double next_lobby_check_ = 0;
+#endif
+  void DrawNetwork(trg::Ui& ui, const online::Snapshot& state);
   void DrawTabs(trg::Ui& ui, size_t friend_requests);
   void DrawFriendRequests(trg::Ui& ui, const online::Snapshot& state);
   void DrawFriendCode(trg::Ui& ui, const online::Snapshot& state);
@@ -51,6 +71,9 @@ class OnlinePage {
   SaveSettingNow save_now_;
   OnlineTabSelection tabs_;
   ConnectionTestAttention attention_;
+  char lobby_url_[2048] = {};
+  char stun_servers_[2048] = {};
+  bool editing_url_ = false;
   int recorded_tests_ = 0;
   char add_code_[kFriendCodeFieldSize] = {};
   FriendCodeField add_field_{[this](const FieldLog& log) { return ReadClipboardText(owner_window_, log); }};

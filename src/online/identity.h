@@ -22,6 +22,9 @@ struct Identity {
 // Must match playerIdFor in server/ssf2t-lobby/src/protocol.js.
 std::string DerivePlayerId(const std::string& token);
 
+// The official service keeps the existing profile. Each custom lobby gets its own identity and report history.
+std::filesystem::path LobbyProfileDirectory(const std::filesystem::path& user_dir, const std::string& url);
+
 // Reads <user_dir>/online_identity.ini, creating it on first use. An existing file is never overwritten.
 Identity LoadOrCreateIdentity(const std::filesystem::path& user_dir);
 

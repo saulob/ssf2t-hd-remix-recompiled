@@ -48,7 +48,7 @@ struct Client {
     config.version = "0.2.2";
     config.platform = "Windows";
     config.lan = {"127.0.0.1"};
-    config.identity = [fill] {
+    config.identity = [fill](const std::string&) {
       Identity id;
       id.token = std::string(64, fill);
       id.player_id = DerivePlayerId(id.token);

@@ -9,6 +9,7 @@
 
 #include "online/identity.h"
 #include "online/instance.h"
+#include "online/network_settings.h"
 
 using namespace ssf2t::online;
 namespace fs = std::filesystem;
@@ -140,6 +141,14 @@ void TestOnlineNameCleaning() {
 
 int main() {
   TestIdentityIsCreatedOnceAndKept();
+  const fs::path root = FreshDir("ssf2t_lobby_profiles");
+  CHECK(LobbyProfileDirectory(root, kDefaultServiceUrl) == root);
+  const auto local = LobbyProfileDirectory(root, kLocalServiceUrl);
+  const auto other = LobbyProfileDirectory(root, "wss://example.org/");
+  const Identity local_id = LoadOrCreateIdentity(local);
+  CHECK(local_id.ok() && LoadOrCreateIdentity(other).token != local_id.token);
+  CHECK(LoadOrCreateIdentity(root).token != local_id.token && LoadExistingIdentity(local).token == local_id.token);
+  fs::remove_all(root);
   TestExistingIdentityIsReadWithoutCreatingOne();
   TestDamagedIdentityIsReportedNotReplaced();
   TestEphemeralIdentityIsNeverWritten();
