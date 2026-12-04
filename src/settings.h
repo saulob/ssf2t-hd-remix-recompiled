@@ -18,6 +18,7 @@ REXCVAR_DECLARE(bool, ssf2t_skip_intro);
 REXCVAR_DECLARE(bool, ssf2t_show_fps);
 REXCVAR_DECLARE(bool, ssf2t_show_render_resolution);
 REXCVAR_DECLARE(bool, ssf2t_show_frame_counter);
+REXCVAR_DECLARE(bool, ssf2t_show_move_overlay);
 REXCVAR_DECLARE(bool, ssf2t_msaa_compatibility);
 REXCVAR_DECLARE(bool, detailed_logging);
 REXCVAR_DECLARE(std::string, ssf2t_graphics_adapter);

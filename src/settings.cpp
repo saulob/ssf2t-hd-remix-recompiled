@@ -56,6 +56,8 @@ REXCVAR_DEFINE_BOOL(ssf2t_show_render_resolution, false, "SSF2T",
                     "Show the render resolution in the window title");
 REXCVAR_DEFINE_BOOL(ssf2t_show_frame_counter, false, "SSF2T",
                     "Show the frame counter in the corner (F2 toggles it)");
+REXCVAR_DEFINE_BOOL(ssf2t_show_move_overlay, false, "SSF2T",
+                    "Show each fighter's current move during a fight (F5 toggles it)");
 REXCVAR_DEFINE_BOOL(ssf2t_msaa_compatibility, false, "SSF2T",
                     "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose "
                     "native 2x MSAA misrenders (sets native_2x_msaa)");
@@ -126,6 +128,7 @@ std::vector<std::string> GameSettingKeys() {
       "ssf2t_show_fps",
       "ssf2t_show_render_resolution",
       "ssf2t_show_frame_counter",
+      "ssf2t_show_move_overlay",
       "detailed_logging",
       "mnk_mode",
   };

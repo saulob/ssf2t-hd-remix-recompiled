@@ -180,7 +180,7 @@ inline const char* KeyboardKeyName(ImGuiKey key) {
 
 // Whether the port already handles this key itself. Such a key may not be a gameplay binding, so a
 // press does not reach the game and the port action at once. The list is the keys with a live
-// listener (F2 frame counter, F3 ping display, F7 achievements, F10 Infinite Time, F11 fullscreen)
+// listener (F2 frame counter, F3 ping display, F5 move overlay, F7 achievements, F10 Infinite Time, F11 fullscreen)
 // plus Escape, F4, F9 and F12, which stay reserved and unbound.
 inline bool KeyboardBindingIsReserved(ImGuiKey key) {
   switch (key) {
@@ -188,6 +188,7 @@ inline bool KeyboardBindingIsReserved(ImGuiKey key) {
     case ImGuiKey_F2:
     case ImGuiKey_F3:
     case ImGuiKey_F4:
+    case ImGuiKey_F5:
     case ImGuiKey_F7:
     case ImGuiKey_F9:
     case ImGuiKey_F10:

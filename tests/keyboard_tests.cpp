@@ -146,7 +146,7 @@ void TestCapture() {
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_UpArrow, true, false, false) == "Shift+Up");
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_A, false, true, false) == "Ctrl+A");
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_S, false, false, true) == "Alt+S");
-  CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_F5, true, true, true) == "Shift+Ctrl+Alt+F5");
+  CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_F6, true, true, true) == "Shift+Ctrl+Alt+F6");
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_Keypad0, false, false, false) == "Numpad0");
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_Equal, false, false, false) == "Plus");
   CHECK(ssf2t::KeyboardBindingFor(ImGuiKey_Semicolon, false, false, false) == "Semicolon");
@@ -171,7 +171,7 @@ void TestRejection() {
     CHECK(ssf2t::KeyboardBindingFor(key, false, false, false).empty());
   }
   // Reserved: the port and the SDK already use these while playing.
-  for (ImGuiKey key : {ImGuiKey_F2, ImGuiKey_F3, ImGuiKey_F4, ImGuiKey_F7, ImGuiKey_F9, ImGuiKey_F10, ImGuiKey_F11,
+  for (ImGuiKey key : {ImGuiKey_F2, ImGuiKey_F3, ImGuiKey_F4, ImGuiKey_F5, ImGuiKey_F7, ImGuiKey_F9, ImGuiKey_F10, ImGuiKey_F11,
                        ImGuiKey_F12, ImGuiKey_Escape}) {
     CHECK(ssf2t::KeyboardBindingIsReserved(key));
     CHECK(ssf2t::KeyboardBindingFor(key, false, false, false).empty());

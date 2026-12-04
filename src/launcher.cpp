@@ -977,6 +977,8 @@ class LauncherDialog final : public rex::ui::ImGuiDialog {
               "ssf2t_show_render_resolution", false, "Off", "On");
     ui.Toggle("Frame counter", "Shows the game's frame rate in the corner. F2 switches it while playing.",
               "ssf2t_show_frame_counter", false, "Hidden", "Shown");
+    ui.Toggle("Move overlay", "Shows each fighter's current move during a fight. F5 switches it while playing.",
+              "ssf2t_show_move_overlay", false, "Hidden", "Shown");
     ui.Toggle(character::kEnableAkumaLabel, character::kEnableAkumaHelp, character::kEnableAkumaSetting,
               character::kDefaultEnableAkuma, "Off", "On");
     ui.Toggle(character::kAkumaBugFixesLabel, character::kAkumaBugFixesHelp, character::kAkumaBugFixesSetting,

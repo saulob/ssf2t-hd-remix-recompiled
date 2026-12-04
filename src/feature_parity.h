@@ -182,6 +182,8 @@ inline constexpr Feature kFeatures[] = {
     {"Title bar and frame counter", "", "", "ssf2t_show_fps,ssf2t_show_render_resolution,ssf2t_show_frame_counter", "",
      "", "", "F2=src/frame_counter.cpp", "src/frame_counter.cpp,src/window_title.h", "", "", "", "",
      "tests/window_host_tests.cpp", "Frame rate in title,Render resolution in title,Frame counter"},
+    {"Move overlay", "", "", "ssf2t_show_move_overlay", "", "", "", "F5=src/move_overlay.cpp",
+     "src/move_overlay.cpp,src/move_overlay.h,src/game_font.cpp,src/game_font.h", "", "", "", "", "tests/move_overlay_tests.cpp", "Move overlay"},
     {"Skip intro",
      "SkipIntro::kXmlDocumentParse,SkipIntro::kBootLogoStep,SkipIntro::kBootLogoState,SkipIntro::kBootLogoFinished,"
      "SkipIntro::kCapcomLogo,SkipIntro::kBackboneLogo,SkipIntro::kTextureRefCount,SkipIntro::kTextureRelease",

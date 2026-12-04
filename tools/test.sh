@@ -267,6 +267,7 @@ SUITES=(
   "localization pt-BR: real game string tables and fonts|ssf2t_localization_tests game|$A_LOC;$A_B13;$A_TU;$A_HOOK"
   "localization pt-BR: runtime literals of both guest images and their reachability|ssf2t_localization_tests runtime|$A_LOC;$A_B13;$A_TU;$A_HOOK"
   "fight area|ssf2t_fight_area_tests|$A_HOOK;$A_DISP"
+  "move overlay|ssf2t_move_overlay_tests|$A_DISP;$A_KEYS"
   "infinite time|ssf2t_infinite_time_tests|$A_HOOK;$A_KEYS;$A_SET"
   "wire bytes (tests/wire-vectors.txt)|ssf2t_wire_parity_tests|$A_WIRE;$A_NET;$A_RELAY"
   "platform parity|ssf2t_platform_parity_tests|$A_PLAT;$A_PKG;$A_CTRL"

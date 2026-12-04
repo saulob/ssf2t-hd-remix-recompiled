@@ -233,6 +233,8 @@ set(SSF2T_SOURCES
     src/diagnostics.cpp
     src/fight_area_hook.cpp
     src/frame_counter.cpp
+    src/game_font.cpp
+    src/move_overlay.cpp
     src/game_files.cpp
     src/gpu_fence_wait.cpp
     src/graphics_adapters.cpp
@@ -679,6 +681,13 @@ add_executable(ssf2t_fight_area_tests EXCLUDE_FROM_ALL tests/fight_area_tests.cp
 target_include_directories(ssf2t_fight_area_tests PRIVATE src)
 target_compile_definitions(ssf2t_fight_area_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(ssf2t_runtime_tests ssf2t_fight_area_tests)
+
+# Move overlay: the label for each fighter state, the special names and the game font reader. Headless.
+add_executable(ssf2t_move_overlay_tests EXCLUDE_FROM_ALL tests/move_overlay_tests.cpp src/game_font.cpp
+    src/updater/third_party/miniz/miniz.c)
+target_include_directories(ssf2t_move_overlay_tests PRIVATE src)
+target_compile_definitions(ssf2t_move_overlay_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_dependencies(ssf2t_runtime_tests ssf2t_move_overlay_tests)
 
 # Graphics card setting: values, persistence, registration and, on Windows, the DXGI adapter order. Headless.
 add_executable(ssf2t_graphics_adapter_tests EXCLUDE_FROM_ALL tests/graphics_adapter_tests.cpp src/graphics_adapters.cpp)

@@ -36,6 +36,7 @@
 #include "character/violent_ken_data.h"
 #include "diagnostics.h"
 #include "frame_counter.h"
+#include "move_overlay.h"
 #include "invite_ui.h"
 #include "message_box_ui.h"
 #include "game_files.h"
@@ -296,6 +297,7 @@ class SuperStreetFighterApp : public rex::ReXApp {
     if (window() && imgui_drawer()) {
       CreateFrameCounter(imgui_drawer());
       CreatePingDisplay(imgui_drawer());
+      CreateMoveOverlay(imgui_drawer(), immediate_drawer(), game_data_root(), guest_);
       CreateInviteUi(imgui_drawer(),
                      [this](std::function<void()> work) { app_context().CallInUIThreadDeferred(std::move(work)); });
       CreateMessageBoxUi(imgui_drawer(),

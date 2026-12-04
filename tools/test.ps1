@@ -195,6 +195,7 @@ $Suites = @(
     @('localization pt-BR: real game string tables and fonts', 'localization game', 'Localization pt-BR', 'Base013', 'TU023', 'Hooks and patches'),
     @('localization pt-BR: runtime literals of both guest images and their reachability', 'localization runtime', 'Localization pt-BR', 'Base013', 'TU023', 'Hooks and patches'),
     @('fight area', 'fight_area', 'Hooks and patches', 'Display / Graphics'),
+    @('move overlay', 'move_overlay', 'Overlays / hotkeys', 'Display / Graphics'),
     @('infinite time', 'infinite_time', 'Hooks and patches', 'Overlays / hotkeys', 'Settings'),
     # Platforms and wire formats
     @('wire bytes (tests/wire-vectors.txt)', 'wire_parity', 'Online protocol', 'Direct / Relay', 'Windows platform paths', 'Linux platform paths', 'Online parity'),

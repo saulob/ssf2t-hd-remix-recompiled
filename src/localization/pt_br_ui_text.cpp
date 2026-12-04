@@ -117,6 +117,8 @@ Render resolution in title	Resolução de render no título
 Shows the game's render resolution in the window title	Mostra a resolução de render do jogo no título da janela
 Frame counter	Contador de quadros
 Shows the game's frame rate in the corner. F2 switches it while playing.	Mostra a taxa de quadros do jogo no canto da tela. F2 alterna durante o jogo.
+Move overlay	Golpe atual
+Shows each fighter's current move during a fight. F5 switches it while playing.	Mostra o golpe atual de cada lutador durante a luta. F5 alterna durante o jogo.
 Hidden	Oculto
 Shown	Visível
 Infinite Time	Tempo Infinito
