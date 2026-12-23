@@ -76,6 +76,13 @@ $CommandLine = (@('.\tools\test.ps1') + @($PSBoundParameters.GetEnumerator() | F
             if ($_.Value -is [Management.Automation.SwitchParameter]) { "-$($_.Key)" } else { "-$($_.Key) $($_.Value -join ',')" } })) -join ' '
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
 $Filter = @($Filter | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })
+# GitHub issues #19 and #26: every suite that covers a way into online play or the purchase screen.
+$FilterAliases = @{
+    'issues-19-26' = @('online_access', 'game_license', 'player_match', 'online_service', 'online_connection',
+        'online_integration', 'online_menu', 'online_setting', 'online_game_socket', 'guest_ui', 'log_filter',
+        'localization', 'global_feature_parity', 'platform_parity', 'game_files')
+}
+$Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
 $JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
 $IncludeWindows = $Platform -ne 'Linux'
@@ -147,6 +154,12 @@ $Suites = @(
     @('debug hotkeys removed (F1, F4-F8 dispatch gone, real inputs wired)', 'debug_hotkeys_removed', 'Base013', 'TU023'),
     @('console removed (Backtick bind, key reservation, logging kept)', 'console_removed', 'Overlays / hotkeys'),
     @('skip intro (setting, launcher row, gameflow patch, hooks of both builds)', 'skip_intro', 'Base013', 'TU023', 'Hooks and patches', 'Settings'),
+    @('game license and online access (issues 19 and 26, both builds)', 'game_license', 'Base013', 'TU023', 'Player Match', 'Settings'),
+    @('issues 19 and 26 mutation: removing the license fix is caught', 'game_license_fix_removed_mutant', 'Base013', 'TU023', 'Settings'),
+    @('issues 19 and 26 mutation: unlocking the trial is caught', 'game_license_trial_unlocked_mutant', 'Base013', 'TU023', 'Settings'),
+    @('issues 19 and 26 mutation: ignoring Online play off is caught', 'player_match_online_off_mutant', 'Base013', 'TU023', 'Player Match'),
+    @('issues 19 and 26 mutation: ignoring the license record is caught', 'game_license_record_ignored_mutant', 'Base013', 'TU023', 'Settings'),
+    @('issues 19 and 26 mutation: installing a trial package is caught', 'game_files_trial_package_mutant', 'Base013', 'TU023'),
     @('akuma bug fixes (setting, Remix frame patches on both builds, Classic and online safety, rejection)', 'akuma_bug_fixes', 'Base013', 'TU023', 'Hooks and patches', 'Settings'),
     @('versus cpu (opponent model, lobby patches, guest AI path on both images, hooks)', 'versus_cpu', 'Local multiplayer', 'Base013', 'TU023', 'Hooks and patches'),
     @('character moves page, winner quotes and legacy text lines', 'character_moves', 'Base013', 'TU023'),
@@ -455,6 +468,26 @@ Add-Step (New-SuiteStep -Id 'windows/online_integration' -Name 'online integrati
         if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
         & $SuiteReady $step
     })
+
+# The recompiled game code itself, with the port's hooks, against the local lobby; --defect runs reintroduce a
+# regression and pass only when the checks catch it.
+foreach ($image in 'base013', 'tu023') {
+    $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+    foreach ($case in @(
+            @('', 'issues 19 and 26: licenses, menus, sign-in, matches and invites on the recompiled game'),
+            @('license-from-settings-file', 'issues 19 and 26: the lost license of 0.4.0 is caught'),
+            @('trial-always-full', 'issues 19 and 26: an unlocked trial is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/online_access_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Player Match', 'Direct / Relay', 'Online protocol', 'Settings' -Target 'ssf2t_online_access_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) `
+                -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+                param($step)
+                if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+                & $SuiteReady $step
+            })
+    }
+}
 
 # ---- Linux, inside WSL -----------------------------------------------------------------------------------------
 

@@ -15,6 +15,10 @@ inline constexpr uint32_t kTitleId = 0x584108A4;
 inline constexpr uint32_t kGameContentType = 0x000D0000;
 inline constexpr uint32_t kTitleUpdateContentType = 0x000B0000;
 
+inline constexpr uint32_t kFullLicense = 1;
+// Written by the installer beside the game files: the license mask of the package they came from.
+inline constexpr char kLicenseRecord[] = "ssf2t_license.txt";
+
 // Two recompiled images ship in the executable: default.xex alone (0.0.1.3) and default.xex with the Title Update
 // applied (0.0.2.3). ReXGlue applies default.xexp beside default.xex whenever it loads it.
 inline constexpr char kXexVersion[] = "0.0.1.3";
@@ -72,6 +76,9 @@ std::string ExecutableVersion(const std::filesystem::path& file);
 // The one readiness check: launcher state, install verification and the clean-start decision all use it.
 GameCheck CheckGameFiles(const std::filesystem::path& game_dir);
 
+// Empty when there is no readable record, as in installs that predate it.
+std::optional<uint32_t> ReadLicenseRecord(const std::filesystem::path& game_dir);
+
 // A support log line about the game files that carries no folder: names, versions, sizes, CRC32s and state.
 std::string GameFilesLogText(const GameCheck& check);
 
@@ -113,6 +120,7 @@ enum class InstallStatus {
   kWrongTitleUpdate,
   kSelectedTitleUpdate,
   kSelectedGamePackage,
+  kTrialPackage,
 };
 
 // Which package a package button accepts.

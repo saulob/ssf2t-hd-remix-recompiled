@@ -60,7 +60,7 @@ The game runs at its original speed of 60 updates per second.
 | Version | `0.0.1.3` (Base013) | updates `0.0.1.3` to `0.0.2.3` (TU023) |
 | File the port uses | `default.xex`: 3,932,160 bytes, CRC32 `B734F075`, SHA-256 `6E1C2F9ED7D1102A311A5F5626563527EDA5F85B2FBE8DB8405B866DED3F31EE` | `default.xexp`: 2,166,784 bytes, CRC32 `38DE2310`, SHA-256 `A2E8E66B482C5D3A0D3A5D3F67A3CECB7A12CE1F6189196694FD3E765910606C` |
 
-The launcher tells the two packages apart by their content type, checks the Title ID, and checks `default.xex` and `default.xexp` after extracting them. Any other version is refused with the version that was found, because the port supports exactly these two versions of the game code.
+The launcher tells the two packages apart by their content type, checks the Title ID, and checks `default.xex` and `default.xexp` after extracting them. Any other version is refused with the version that was found, because the port supports exactly these two versions of the game code. A game package without a full license (a trial) is refused, and the game folder is left as it was. The installer records the package license in `game/ssf2t_license.txt`; installs made before that record existed keep working without reinstalling.
 
 ## Installing
 
@@ -162,6 +162,8 @@ The recompiled C++ is generated from your own game files, so the repository does
    ```
 
    `-SkipLinux`, `-SkipRuntime`, `-Config` and `-BuildDir` work as before.
+
+   Every change that fixes an issue or a bug report adds a regression test to that gate; see [CONTRIBUTING.md](CONTRIBUTING.md).
 6. `.\tools\package-release.ps1` (PowerShell 7, and MSYS2 CLANG64 for the update helper) makes the release ZIP in `dist\`. It refuses to package a runtime that does not match the patches and publishes nothing. See [docs/release.md](docs/release.md).
 
 ## Sponsoring

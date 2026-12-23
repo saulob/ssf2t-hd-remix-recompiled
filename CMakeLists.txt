@@ -253,6 +253,7 @@ set(SSF2T_SOURCES
     src/localization/ui_text.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
+    src/game_license.cpp
     src/log_filter.cpp
     src/log_path.cpp
     src/modal_dialog.cpp
@@ -729,6 +730,71 @@ target_include_directories(ssf2t_player_match_tests PRIVATE src)
 target_compile_options(ssf2t_player_match_tests PRIVATE -Wall -Wextra)
 add_dependencies(ssf2t_runtime_tests ssf2t_player_match_tests)
 
+add_executable(ssf2t_game_license_tests EXCLUDE_FROM_ALL tests/game_license_tests.cpp src/game_license.cpp
+    src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+target_include_directories(ssf2t_game_license_tests PRIVATE src)
+target_compile_definitions(ssf2t_game_license_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+ssf2t_link_test_runtime(ssf2t_game_license_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_game_license_tests)
+
+# Copies src/<source> into mutants/<mutant>, with `old` replaced by `new` when given.
+function(ssf2t_mutant_source mutant source old new)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
+    if(NOT old STREQUAL "")
+        string(FIND "${_text}" "${old}" _at)
+        if(_at EQUAL -1)
+            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${old}")
+        endif()
+        string(REPLACE "${old}" "${new}" _text "${_text}")
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${mutant}/${source}" CONTENT "${_text}" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
+endfunction()
+
+# Issues #19 and #26 mutation checks: each reintroduces one defect and its suite must then fail.
+ssf2t_mutant_source(fix_removed game_license.h "" "")
+ssf2t_mutant_source(fix_removed game_license.cpp "const bool applied = SetSettingText(kLicenseSetting, wanted, rex::SettingLayer::kRuntime) &&"
+    "const bool applied = true ||")
+ssf2t_mutant_source(trial_unlocked game_license.h "? kFullLicense : kNoLicense" "? kFullLicense : kFullLicense")
+ssf2t_mutant_source(trial_unlocked game_license.cpp "" "")
+ssf2t_mutant_source(record_ignored game_license.h "(!record || (*record & kFullLicense))" "true")
+ssf2t_mutant_source(record_ignored game_license.cpp "" "")
+foreach(_mutant fix_removed trial_unlocked record_ignored)
+    set(_name ssf2t_game_license_${_mutant}_mutant_tests)
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_mutant}")
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/game_license_tests.cpp "${_dir}/game_license.cpp"
+        src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(${_name} PRIVATE "${_dir}" src tests)
+    target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_EXPECT_FAILURE)
+    ssf2t_link_test_runtime(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+ssf2t_mutant_source(online_off_ignored player_match.h "if (!online_enabled) return OnlineGate::kOnlineOff;"
+    "if (!online_enabled) return OnlineGate::kOriginal;")
+ssf2t_mutant_source(online_off_ignored player_match.cpp "" "")
+set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_off_ignored")
+add_executable(ssf2t_player_match_online_off_mutant_tests EXCLUDE_FROM_ALL tests/player_match_tests.cpp
+    "${_dir}/player_match.cpp" src/player_match_net.cpp src/online/protocol.cpp src/updater/json.cpp)
+target_include_directories(ssf2t_player_match_online_off_mutant_tests PRIVATE "${_dir}" src)
+target_compile_definitions(ssf2t_player_match_online_off_mutant_tests PRIVATE SSF2T_EXPECT_FAILURE)
+add_dependencies(ssf2t_runtime_tests ssf2t_player_match_online_off_mutant_tests)
+
+# Issues #19 and #26 on both recompiled images: the real hooks and the game's own functions and menus. Headless.
+if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
+    add_executable(ssf2t_online_access_tests EXCLUDE_FROM_ALL tests/online_access_tests.cpp
+        src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/player_match.cpp src/player_match_hook.cpp
+        src/player_match_lobby.cpp src/player_match_net.cpp src/port_settings.cpp src/setting_access.cpp src/stfs.cpp
+        src/updater/third_party/miniz/miniz.c ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+    target_include_directories(ssf2t_online_access_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_online_access_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_online_access_tests)
+    target_link_libraries(ssf2t_online_access_tests PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
+    ssf2t_enable_thinlto(ssf2t_online_access_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
+endif()
+
 add_executable(ssf2t_guest_ui_tests EXCLUDE_FROM_ALL tests/guest_ui_tests.cpp)
 target_include_directories(ssf2t_guest_ui_tests PRIVATE src)
 target_compile_definitions(ssf2t_guest_ui_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -784,6 +850,26 @@ add_executable(ssf2t_game_files_tests EXCLUDE_FROM_ALL tests/game_files_tests.cp
 target_include_directories(ssf2t_game_files_tests PRIVATE src)
 target_compile_definitions(ssf2t_game_files_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(ssf2t_runtime_tests ssf2t_game_files_tests)
+
+ssf2t_mutant_source(trial_package_accepted game_files.cpp
+    "if (is_game_package && !(pkg.license_mask() & kFullLicense)) {" "if (false) {")
+add_executable(ssf2t_game_files_trial_package_mutant_tests EXCLUDE_FROM_ALL tests/game_files_tests.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/trial_package_accepted/game_files.cpp" src/stfs.cpp
+    src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+    src/localization/ui_text.cpp)
+target_include_directories(ssf2t_game_files_trial_package_mutant_tests PRIVATE src)
+target_compile_definitions(ssf2t_game_files_trial_package_mutant_tests PRIVATE
+    SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_EXPECT_FAILURE)
+add_dependencies(ssf2t_runtime_tests ssf2t_game_files_trial_package_mutant_tests)
+
+# Compiles the app itself, which the test suites do not include: it needs a window to run.
+add_library(ssf2t_app_compile_check OBJECT EXCLUDE_FROM_ALL src/main.cpp)
+target_include_directories(ssf2t_app_compile_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(ssf2t_app_compile_check SYSTEM PRIVATE "${SSF2T_TOML_INCLUDE_DIR}")
+target_compile_definitions(ssf2t_app_compile_check PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}"
+    SSF2T_TRG_VERSION="${SSF2T_TRG_VERSION}" SSF2T_BUILD_CONFIG="$<CONFIG>")
+target_link_libraries(ssf2t_app_compile_check PRIVATE ${SSF2T_REXGLUE_LIBS} trg::launcher ${SSF2T_ONLINE_LIBS})
+add_dependencies(ssf2t_game_license_tests ssf2t_app_compile_check)
 
 # Reads the game's achievements from default.xex; skips without game\extracted.
 add_executable(ssf2t_achievement_metadata_tests EXCLUDE_FROM_ALL tests/achievement_metadata_tests.cpp src/launcher_achievements.cpp src/ui_texture.cpp)
@@ -1025,7 +1111,8 @@ endif()
 
 # Suites that link program sources which show text through Tr().
 foreach(_localized_test ssf2t_clipboard_tests ssf2t_friend_field_tests ssf2t_online_menu_tests
-        ssf2t_player_match_net_tests ssf2t_player_match_tests ssf2t_keyboard_tests ssf2t_online_connection_tests
+        ssf2t_player_match_net_tests ssf2t_player_match_tests ssf2t_player_match_online_off_mutant_tests
+        ssf2t_keyboard_tests ssf2t_online_connection_tests
         ssf2t_online_identity_tests ssf2t_online_protocol_tests ssf2t_online_rendezvous_tests ssf2t_online_service_tests)
     if(TARGET ${_localized_test})
         target_sources(${_localized_test} PRIVATE

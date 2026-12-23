@@ -617,7 +617,7 @@ void TestGameRuntimeReconnectsWithoutTheLauncher() {
   const size_t session = app.find("void RunSession() {");
   const size_t skipped = app.find("} else {", session);
   const size_t configured = app.find("ConfigureOnline(user_data_.root, guest_);", skipped);
-  const size_t launched = app.find("if (LaunchTitle()) {", skipped);
+  const size_t launched = app.find("if (StartTitle(game_data_root_, [this] { return LaunchTitle(); })) {", skipped);
   CHECK(session != std::string::npos && skipped != std::string::npos && configured != std::string::npos);
   CHECK(launched != std::string::npos && configured < launched);
   const std::string runtime = ReadSource("online_runtime.cpp");

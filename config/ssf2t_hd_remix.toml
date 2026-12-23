@@ -1,7 +1,5 @@
 # ReXGlue runtime settings, read from <exe dir>/ssf2t_hd_remix.toml.
 # The launcher writes the player's choices to <user data>/settings.toml, which is loaded after this file.
-# Full (purchased) license for XamContentGetLicenseMask; the SDK default 0 means trial.
-license_mask = 1
 
 # Keyboard emulates an Xbox 360 pad, with ReXGlue's default bindings.
 mnk_mode = true

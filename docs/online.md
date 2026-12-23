@@ -55,7 +55,7 @@ conversions differently from 0.10, so a player on an older build cannot be match
 While Online play is signed in, the game sees a title-local Xbox LIVE profile: signed in, multiplayer allowed, the
 Online name as gamer name and a stable XUID derived from the friend code (never from the private token). The profile
 belongs to the controller that chose Online Match. Create Player Match has no Number of Players setting; the lobby is
-always two players. With Online play Off the original `CONNECTION REQUIRED` message stays; with Online play On but the
+always two players. With Online play Off the game shows `ONLINE PLAY IS OFF`; with Online play On but the
 service not signed in, Online Match shows `ONLINE UNAVAILABLE` / `Unable to connect to the online service.`
 
 Names: **Gameplay > Local player names** (Player 1, Player 2) are used only in Local Match. The **Online name** is used

@@ -271,6 +271,8 @@ This port supports Super Street Fighter II Turbo HD Remix Title Update #1, which
 This is a Title Update package	Este é um pacote de Title Update
 Use Install Title Update to install it.	Use Instalar Title Update para instalá-lo.
 This is the Xbox Live Arcade game package	Este é o pacote do jogo do Xbox Live Arcade
+Trial package	Pacote de avaliação
+This package has no full game license. Choose the full game package you own.	Este pacote não tem a licença do jogo completo. Escolha o pacote do jogo completo que você possui.
 Use Install Game to install it.	Use Instalar Jogo para instalá-lo.
 Install failed	Falha na instalação
 \nDetected game version: 	\nVersão detectada do jogo: 
@@ -549,6 +551,8 @@ Limited: direct connections may be blocked by your network	Limitado: as conexõe
 Limited: some players may not be able to connect to you	Limitado: alguns jogadores podem não conseguir se conectar com você
 ONLINE UNAVAILABLE	ONLINE INDISPONÍVEL
 Unable to connect to the online service.	Não foi possível conectar ao serviço online.
+ONLINE PLAY IS OFF	JOGO ONLINE DESATIVADO
+Turn on Online play on the launcher's Online page.	Ative o Jogo online na página Online do launcher.
 Cannot read the release fixture.	Não foi possível ler o arquivo de teste da versão.
 Checking for updates...	Verificando atualizações...
 Downloading update...	Baixando atualização...

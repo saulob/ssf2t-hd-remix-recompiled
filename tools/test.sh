@@ -48,7 +48,15 @@ while [ $# -gt 0 ]; do
     --peer-vectors) [ $# -ge 2 ] || { echo "--peer-vectors needs a file" >&2; exit 2; }; PEER_VECTORS="$(realpath "$2")"; shift ;;
     --list) LIST=1 ;;
     --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
-    --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }; FILTERS+=("$2"); shift ;;
+    --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
+      if [ "$2" = issues-19-26 ]; then
+        FILTERS+=(online_access game_license player_match online_service online_connection online_integration
+          online_menu online_setting online_game_socket guest_ui log_filter localization global_feature_parity
+          platform_parity game_files)
+      else
+        FILTERS+=("$2")
+      fi
+      shift ;;
     --jobs) [[ ${2:-} =~ ^[1-9][0-9]?$ ]] || { echo "--jobs needs a number" >&2; exit 2; }; JOBS="$2"; shift ;;
     --timeout) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || { echo "--timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift ;;
     --log-dir) [ $# -ge 2 ] || { echo "--log-dir needs a folder" >&2; exit 2; }; LOG_DIR="$(realpath -m "$2")"; shift ;;
@@ -209,14 +217,17 @@ start_lobby() {  # port log
   wait_for_port "$1" || { echo "the local lobby did not start:"; cat "$2"; return 1; }
 }
 
-lobby_integration() {
-  local port
+with_lobby() {  # executable args...
+  local port exe="$1"
+  shift
   RANDOM=$BASHPID
   SERVERS=()
   port=$((18000 + RANDOM % 2000))
-  start_lobby "$port" "$TMP/lobby.log" || return 1
-  SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$port/" "$BUILD/ssf2t_online_integration_tests"
+  start_lobby "$port" "$TMP/lobby-$BASHPID.log" || return 1
+  SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$port/" "$BUILD/$exe" "$@"
 }
+
+lobby_integration() { with_lobby ssf2t_online_integration_tests; }
 
 tls_front() {  # name; sets TLS_PORT and TLS_CERT
   local lobby_port
@@ -355,6 +366,12 @@ SUITES=(
   "debug hotkeys removed (F1, F4-F8 dispatch gone, real inputs wired)|ssf2t_debug_hotkeys_removed_tests|$A_B13;$A_TU"
   "console removed (Backtick bind, key reservation, logging kept)|ssf2t_console_removed_tests|$A_KEYS"
   "skip intro (setting, launcher row, gameflow patch, hooks of both builds)|ssf2t_skip_intro_tests|$A_B13;$A_TU;$A_HOOK;$A_SET"
+  "game license and online access (issues 19 and 26, both builds)|ssf2t_game_license_tests|$A_B13;$A_TU;$A_PM;$A_SET"
+  "issues 19 and 26 mutation: removing the license fix is caught|ssf2t_game_license_fix_removed_mutant_tests|$A_B13;$A_TU;$A_SET"
+  "issues 19 and 26 mutation: unlocking the trial is caught|ssf2t_game_license_trial_unlocked_mutant_tests|$A_B13;$A_TU;$A_SET"
+  "issues 19 and 26 mutation: ignoring Online play off is caught|ssf2t_player_match_online_off_mutant_tests|$A_B13;$A_TU;$A_PM"
+  "issues 19 and 26 mutation: ignoring the license record is caught|ssf2t_game_license_record_ignored_mutant_tests|$A_B13;$A_TU;$A_SET"
+  "issues 19 and 26 mutation: installing a trial package is caught|ssf2t_game_files_trial_package_mutant_tests|$A_B13;$A_TU"
   "akuma bug fixes (setting, Remix frame patches on both builds, Classic and online safety, rejection)|ssf2t_akuma_bug_fixes_tests|$A_B13;$A_TU;$A_HOOK;$A_SET"
   "versus cpu (opponent model, lobby patches, guest AI path on both images, hooks)|ssf2t_versus_cpu_tests|$A_B13;$A_TU;$A_HOOK"
   "character moves page, winner quotes and legacy text lines|ssf2t_character_moves_tests|$A_B13;$A_TU"
@@ -667,6 +684,17 @@ done
 INTEGRATION_AREAS="$A_NET;$A_RELAY;$A_PM;$A_MULTI;$A_WORKER"
 TLS_AREAS="$A_WS;$A_NET"
 step online_integration "online integration (C++ client against the local lobby)" "$INTEGRATION_AREAS" 600 1 "~build_suites" ssf2t_online_integration_tests lobby_integration
+for image in base013 tu023; do
+  build_area="$A_B13"
+  [ "$image" = base013 ] || build_area="$A_TU"
+  for case in "|licenses, menus, sign-in, matches and invites on the recompiled game" \
+    "license-from-settings-file|the lost license of 0.4.0 is caught" "trial-always-full|an unlocked trial is caught"; do
+    defect="${case%%|*}"
+    step "online_access_$image${defect:+_$defect}" "issues 19 and 26: ${case#*|} ($image)" \
+      "$build_area;$A_PM;$A_NET;$A_RELAY;$A_SET" 600 1 "~build_suites" ssf2t_online_access_tests \
+      with_lobby ssf2t_online_access_tests "$image" ${defect:+"--defect=$defect"}
+  done
+done
 step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls
 step online_integration_tls "online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)" "$TLS_AREAS;$A_RELAY;$A_PM" 600 1 "~build_suites" ssf2t_online_integration_tests integration_tls
 step wire_vectors "wire vectors this Linux build produces" "$A_WIRE" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_vectors

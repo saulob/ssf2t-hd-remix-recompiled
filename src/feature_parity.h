@@ -218,6 +218,8 @@ inline constexpr Feature kFeatures[] = {
      "", "", "tests/player_name_tests.cpp,tests/keyboard_tests.cpp", "kPlayerNamesTitle"},
     {"Save data and user data", "", "", "", "", "", "", "", "src/user_data.cpp,src/log_path.cpp,src/port_folder.cpp", "", "", "", "",
      "tests/user_data_tests.cpp,tests/log_path_tests.cpp,tests/linux_appimage_tests.cpp"},
+    {"Game license", "", "", "", "", "", "", "", "src/game_license.h,src/game_license.cpp", "", "", "", "",
+     "tests/game_license_tests.cpp,tests/game_files_tests.cpp,tests/online_access_tests.cpp"},
     {"Logging and crash reports", "", "", "detailed_logging", "", "", "", "",
      "src/log_filter.cpp,src/session_log.cpp,src/active_log.cpp,src/diagnostics.cpp,src/crash_report.cpp", "", "",
      "src/crash_report.cpp:HandleUnhandledException", "src/crash_report.cpp:InstallPosixHandlers",

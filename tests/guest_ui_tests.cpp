@@ -107,7 +107,7 @@ struct ImageCase {
 
 // `ori rX,rX,0x27F8` with the 0x20000 already in rX: the accepted-invite word of the net manager.
 bool TouchesAcceptedInvite(uint32_t word) {
-  return (word & 0xFC00FFFF) == (0x60000000 | kAcceptedInviteOffset);
+  return (word & 0xFC00FFFF) == (0x60000000 | (kAcceptedInviteOffset & 0xFFFF));
 }
 
 void CheckImage(const ImageCase& c) {
@@ -149,7 +149,7 @@ void CheckImage(const ImageCase& c) {
   uint32_t decline[4];
   CHECK(ReadWords(image, c.decline_invite + 0x0C, decline, 4));
   CHECK((decline[0] >> 26) == 15 && decline[1] == 0x3D400002 && (decline[2] >> 26) == 14 &&
-        TouchesAcceptedInvite(decline[3]));
+        TouchesAcceptedInvite(decline[3]) && (kAcceptedInviteOffset >> 16) == 2);
   CHECK((decline[0] << 16) + uint32_t(int32_t(int16_t(decline[2] & 0xFFFF))) == c.net_manager);
 }
 

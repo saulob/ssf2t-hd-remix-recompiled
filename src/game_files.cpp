@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -87,6 +88,15 @@ bool EqualsIgnoreAsciiCase(const std::string& a, const char* b) {
     }
   }
   return true;
+}
+
+constexpr char kLicenseKey[] = "license_mask=";
+
+bool WriteLicenseRecord(const std::filesystem::path& game_dir, uint32_t mask) {
+  std::ofstream out(game_dir / kLicenseRecord, std::ios::binary | std::ios::trunc);
+  out << kLicenseKey << mask << '\n';
+  out.close();
+  return !out.fail();
 }
 
 // Renames a case-variant such as Default.xex to default.xex; false when several variants exist.
@@ -248,6 +258,9 @@ InstallResult InstallGame(stfs::Package& pkg, const std::filesystem::path& targe
   }
   if (hooks.progress && !hooks.progress(pkg.total_bytes(), pkg.total_bytes())) {
     return Failure(InstallStatus::kCancelled);
+  }
+  if (!WriteLicenseRecord(staging, pkg.license_mask())) {
+    return Failure(InstallStatus::kWriteFailed, "cannot write " + std::string(kLicenseRecord));
   }
 
   phase(Tr("Finishing..."));
@@ -441,6 +454,20 @@ std::string DescribeLoadedVersionMismatch(GuestVersion selected, const std::stri
          Tr(". Reinstall the game package from the launcher's Play page.");
 }
 
+std::optional<uint32_t> ReadLicenseRecord(const std::filesystem::path& game_dir) {
+  std::ifstream in(game_dir / kLicenseRecord, std::ios::binary);
+  std::string line;
+  if (!std::getline(in, line) || !line.starts_with(kLicenseKey)) {
+    return std::nullopt;
+  }
+  uint32_t mask = 0;
+  const char* value = line.data() + std::strlen(kLicenseKey);
+  if (std::from_chars(value, line.data() + line.size(), mask).ec != std::errc()) {
+    return std::nullopt;
+  }
+  return mask;
+}
+
 std::string GameFilesLogText(const GameCheck& check) {
   if (check.state == GameFiles::kUpdateOnly) {
     std::string text = std::string("Game files: Title Update installed, game package missing (") + kTitleUpdateFile;
@@ -628,6 +655,11 @@ InstallResult InstallFromPackage(const std::filesystem::path& package, const std
   if (kind == InstallKind::kTitleUpdate && !is_update_package) {
     return Failure(InstallStatus::kSelectedGamePackage);
   }
+  if (is_game_package && !(pkg.license_mask() & kFullLicense)) {
+    char detail[32];
+    std::snprintf(detail, sizeof(detail), "license mask %08X", pkg.license_mask());
+    return Failure(InstallStatus::kTrialPackage, detail);
+  }
   read = pkg.LoadFiles();
   if (!read.ok()) {
     return Failure(FromStfs(read.status), read.detail);
@@ -678,6 +710,8 @@ InstallMessage DescribeInstall(InstallStatus status) {
       return {Tr("This is a Title Update package"), Tr("Use Install Title Update to install it.")};
     case InstallStatus::kSelectedGamePackage:
       return {Tr("This is the Xbox Live Arcade game package"), Tr("Use Install Game to install it.")};
+    case InstallStatus::kTrialPackage:
+      return {Tr("Trial package"), Tr("This package has no full game license. Choose the full game package you own.")};
   }
   return {Tr("Install failed"), ""};
 }

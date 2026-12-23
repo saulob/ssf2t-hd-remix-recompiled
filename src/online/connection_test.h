@@ -13,6 +13,22 @@ namespace ssf2t::online {
 
 enum class Connection { kOff, kChecking, kOnline, kOffline, kError };
 
+constexpr const char* ConnectionName(Connection connection) {
+  switch (connection) {
+    case Connection::kOff:
+      return "off";
+    case Connection::kChecking:
+      return "connecting";
+    case Connection::kOnline:
+      return "online";
+    case Connection::kOffline:
+      return "offline";
+    case Connection::kError:
+      return "error";
+  }
+  return "unknown";
+}
+
 struct ConnectionFacts {
   enum class Router { kNone, kMapped, kMappedBehindNat };
   bool identity_ok = true;

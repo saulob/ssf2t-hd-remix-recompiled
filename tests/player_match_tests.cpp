@@ -14,6 +14,13 @@
 namespace {
 
 int g_checks = 0;
+// A mutant build runs these checks against a deliberately broken source, so they must catch it.
+#ifdef SSF2T_EXPECT_FAILURE
+constexpr bool kExpectFailure = true;
+#else
+constexpr bool kExpectFailure = false;
+#endif
+
 int g_failures = 0;
 
 #define CHECK(expr)                                                     \
@@ -65,9 +72,9 @@ void TestOnlineMatchGate() {
   CHECK(DecideOnlineGate(1, true, true) == OnlineGate::kLive);
   // Online play on, service not signed in: the port's ONLINE UNAVAILABLE popup.
   CHECK(DecideOnlineGate(1, true, false) == OnlineGate::kServiceUnavailable);
-  // Online play off: the original gate and its CONNECTION REQUIRED popup.
-  CHECK(DecideOnlineGate(1, false, false) == OnlineGate::kOriginal);
-  CHECK(DecideOnlineGate(1, false, true) == OnlineGate::kOriginal);
+  // Online play off: the port's own popup, never the game's Xbox LIVE advice.
+  CHECK(DecideOnlineGate(1, false, false) == OnlineGate::kOnlineOff);
+  CHECK(DecideOnlineGate(1, false, true) == OnlineGate::kOnlineOff);
   // Leaderboards keep the original gate.
   CHECK(DecideOnlineGate(0, true, false) == OnlineGate::kOriginal);
   CHECK(DecideOnlineGate(0, true, true) == OnlineGate::kOriginal);
@@ -194,7 +201,10 @@ void TestOnlineUnavailableTextFitsTheGamePopup() {
   CHECK(std::string(kOnlineUnavailableMessage) == "Unable to connect to the online service.");
   CHECK(sizeof(kOnlineUnavailableTitle) < kErrorTitleBytes);
   CHECK(sizeof(kOnlineUnavailableMessage) < kErrorMessageBytes);
-  for (const char* banned : {"LIVE", "Xbox", "sign", "CONNECTION REQUIRED"}) {
+  CHECK(sizeof(kOnlineOffTitle) < kErrorTitleBytes && sizeof(kOnlineOffMessage) < kErrorMessageBytes);
+  for (const char* banned : {"LIVE", "Xbox", "sign", "CONNECTION REQUIRED", "purchase", "buy"}) {
+    CHECK(std::strstr(kOnlineOffTitle, banned) == nullptr);
+    CHECK(std::strstr(kOnlineOffMessage, banned) == nullptr);
     CHECK(std::strstr(kOnlineUnavailableTitle, banned) == nullptr);
     CHECK(std::strstr(kOnlineUnavailableMessage, banned) == nullptr);
   }
@@ -347,7 +357,7 @@ void TestEachImageHasItsOwnAddresses() {
         TitleUpdate023PlayerMatch::kDeclineAcceptedInvite == 0x82420E68);
   CHECK(Base013PlayerMatch::kInviteConfirmSignInReturn == 0x823EC49C &&
         TitleUpdate023PlayerMatch::kInviteConfirmSignInReturn == 0x823ECB8C);
-  CHECK(kAcceptedInviteOffset == 0x27F8);
+  CHECK(kAcceptedInviteOffset == 0x227F8);
   CHECK(Base013PlayerMatch::kCreateLobby == 0x823BD588 && TitleUpdate023PlayerMatch::kCreateLobby == 0x823BD540);
   CHECK(kCreateMatchPrivateSlotsOffset == 16 && kCreateMatchPlayersOffset == 12);
   CHECK(Base013PlayerMatch::kInputGetState == 0x839C5180 && TitleUpdate023PlayerMatch::kInputGetState == 0x839C58E0);
@@ -390,5 +400,6 @@ int main() {
   TestSearchResultsLayout();
   TestEachImageHasItsOwnAddresses();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  return g_failures == 0 ? 0 : 1;
+  if (kExpectFailure) std::printf("mutant build: the failures above are expected\n");
+  return g_checks > 0 && (g_failures != 0) == kExpectFailure ? 0 : 1;
 }

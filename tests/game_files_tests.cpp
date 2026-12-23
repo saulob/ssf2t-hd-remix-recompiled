@@ -400,6 +400,7 @@ void TestBaseThenTitleUpdate(const fs::path& game_package, const fs::path& updat
   const fs::path game = root / "game";
   InstallResult base = InstallFromPackage(game_package, game, InstallKind::kGame);
   CHECK(base.ok() && !base.title_update);
+  CHECK(ReadLicenseRecord(game).value_or(0) & kFullLicense);
   CHECK(CheckGameFiles(game).state == GameFiles::kReady);
   CHECK(CheckGameFiles(game).guest == GuestVersion::kBase013);
 
@@ -513,6 +514,67 @@ void TestRemoveTitleUpdateNoOp() {
   fs::remove_all(root);
 }
 
+// A header-only package, which is all the installer reads before it decides about the license.
+fs::path WritePackageHeader(const fs::path& file, uint32_t content_type, uint32_t license_bits, uint32_t license_flags) {
+  std::string header(0x1000, '\0');
+  const auto put = [&header](size_t at, uint32_t value) {
+    for (int i = 0; i < 4; ++i) header[at + size_t(i)] = char(value >> (24 - 8 * i));
+  };
+  header.replace(0, 4, "LIVE");
+  put(0x22C, 0xFFFFFFFF);
+  put(0x230, 0xFFFFFFFF);
+  put(0x234, license_bits);
+  put(0x238, license_flags);
+  put(0x344, content_type);
+  put(0x360, kTitleId);
+  std::ofstream(file, std::ios::binary) << header;
+  return file;
+}
+
+std::string FileText(const fs::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+void TestTrialPackageRefused() {
+  const fs::path root = MakeDir("trial_package");
+  const fs::path game = root / "game";
+  fs::create_directories(game);
+  std::ofstream(game / "default.xex", std::ios::binary) << "installed";
+
+  for (const uint32_t flags : {0u, 1u}) {
+    const fs::path trial = WritePackageHeader(root / "trial", kGameContentType, 0, flags);
+    const InstallResult refused = InstallFromPackage(trial, game, InstallKind::kGame);
+    CHECK(refused.status == InstallStatus::kTrialPackage);
+    CHECK(FileText(game / "default.xex") == "installed");
+    CHECK(!ReadLicenseRecord(game));
+    CHECK(!fs::exists(root / "game-install-temp"));
+  }
+  CHECK(DescribeInstall(InstallStatus::kTrialPackage).title == "Trial package");
+  CHECK(Contains(DescribeInstall(InstallStatus::kTrialPackage).text, "full game package"));
+
+  const fs::path full = WritePackageHeader(root / "full", kGameContentType, 1, 1);
+  const InstallResult accepted = InstallFromPackage(full, game, InstallKind::kGame);
+  CHECK(!accepted.ok() && accepted.status != InstallStatus::kTrialPackage);
+
+  const fs::path update = WritePackageHeader(root / "update", kTitleUpdateContentType, 0, 0);
+  CHECK(InstallFromPackage(update, game, InstallKind::kTitleUpdate).status != InstallStatus::kTrialPackage);
+  fs::remove_all(root);
+}
+
+void TestLicenseRecord() {
+  const fs::path game = MakeDir("license_record");
+  CHECK(!ReadLicenseRecord(game));
+  const auto record = [&game](const char* text) {
+    std::ofstream(game / kLicenseRecord, std::ios::binary | std::ios::trunc) << text;
+    return ReadLicenseRecord(game);
+  };
+  CHECK(record("license_mask=1\n") == 1u);
+  CHECK(record("license_mask=0\r\n") == 0u);
+  for (const char* damaged : {"", "license_mask=", "license_mask=x\n", "something else\n"}) CHECK(!record(damaged));
+  fs::remove_all(game);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -522,6 +584,12 @@ int main(int argc, char** argv) {
   std::error_code ec;
   const bool have_xex = fs::exists(xex, ec);
   const bool have_xexp = fs::exists(xexp, ec);
+  TestTrialPackageRefused();
+#ifdef SSF2T_EXPECT_FAILURE
+  std::printf("%d checks, %d failures\nmutant build: the failures above are expected\n", g_checks, g_failures);
+  return g_checks > 0 && g_failures != 0 ? 0 : 1;
+#endif
+  TestLicenseRecord();
   TestUnsupportedXexStillRejected();
   TestInstallMessages();
   TestPlayCardText();

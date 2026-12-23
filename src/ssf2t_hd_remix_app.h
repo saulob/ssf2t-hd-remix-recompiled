@@ -48,6 +48,7 @@
 #include "invite_ui.h"
 #include "message_box_ui.h"
 #include "game_files.h"
+#include "game_license.h"
 #include "guest_functions.h"
 #include "guest_image.h"
 #include "infinite_time.h"
@@ -245,7 +246,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     } else {
       ConfigureOnline(user_data_.root, guest_);
     }
-    if (LaunchTitle()) {
+    if (StartTitle(game_data_root_, [this] { return LaunchTitle(); })) {
       Run();
     }
   }

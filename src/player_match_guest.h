@@ -166,7 +166,7 @@ struct TitleUpdate023PlayerMatch {
 inline constexpr uint32_t kPlayerListReceivedOffset = 0x22DE9;
 
 // Net manager word that holds an accepted invite until JoinLobbyFromInvite or the decline clears it.
-inline constexpr uint32_t kAcceptedInviteOffset = 0x27F8;
+inline constexpr uint32_t kAcceptedInviteOffset = 0x227F8;
 
 // The menus' input object (pointer at G::kUiInputPointer) answers only the users in its controller mask.
 inline constexpr uint32_t kUiControllerMaskOffset = 8;

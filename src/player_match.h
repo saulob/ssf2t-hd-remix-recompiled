@@ -26,19 +26,23 @@ uint64_t VirtualXuid(std::string_view friend_code);
 constexpr uint32_t LiveUserIndex(uint32_t active_user) { return active_user < 4 ? active_user : 0; }
 constexpr bool LocalUser(uint32_t user) { return user < 4; }
 
-enum class OnlineGate { kOriginal, kLive, kServiceUnavailable };
+enum class OnlineGate { kOriginal, kLive, kOnlineOff, kServiceUnavailable };
 
 // RequestOnlineSignIn(argument): 1 guards Online Match (and invites, which this port never produces), 0 Leaderboards.
 constexpr OnlineGate DecideOnlineGate(int argument, bool online_enabled, bool live_available) {
-  if (argument != 1 || !online_enabled) return OnlineGate::kOriginal;
+  if (argument != 1) return OnlineGate::kOriginal;
+  if (!online_enabled) return OnlineGate::kOnlineOff;
   return live_available ? OnlineGate::kLive : OnlineGate::kServiceUnavailable;
 }
 
 // The guards read `if (RequestOnlineSignIn(1)) { return true; }`; every refusal raises its own popup and returns 0.
 constexpr bool SignInAllowed(uint32_t result) { return result != 0; }
 
-// SetError code of the guest's CONNECTION REQUIRED popup (sign-in state not LIVE).
+// SetError codes of the guest's sign-in popups. CONNECTION REQUIRED is a sign-in state that is not LIVE.
+inline constexpr uint32_t kSignInRequiredError = 13;
 inline constexpr uint32_t kConnectionRequiredError = 14;
+inline constexpr uint32_t kPrivilegeRequiredError = 15;
+inline constexpr uint32_t kGuestProfileError = 16;
 // SetError codes the online match ends with: NETWORK ERROR "Connection lost.", PLAYER LEFT, and no connection.
 inline constexpr uint32_t kNetErrorCode = 1;
 inline constexpr uint32_t kPlayerLeftErrorCode = 2;
@@ -46,6 +50,26 @@ inline constexpr uint32_t kNoConnectionErrorCode = 3;
 
 inline constexpr char kOnlineUnavailableTitle[] = "ONLINE UNAVAILABLE";
 inline constexpr char kOnlineUnavailableMessage[] = "Unable to connect to the online service.";
+inline constexpr char kOnlineOffTitle[] = "ONLINE PLAY IS OFF";
+inline constexpr char kOnlineOffMessage[] = "Turn on Online play on the launcher's Online page.";
+
+// Why Online Match was refused, for the log. `popup` is the SetError code the guest raised, 0 for none.
+constexpr const char* OnlineRefusalReason(OnlineGate gate, uint32_t popup) {
+  if (gate == OnlineGate::kOnlineOff) return "online_off";
+  if (gate == OnlineGate::kServiceUnavailable) return "service_not_signed_in";
+  switch (popup) {
+    case kSignInRequiredError:
+      return "sign_in_required";
+    case kConnectionRequiredError:
+      return "connection_required";
+    case kPrivilegeRequiredError:
+      return "privilege_required";
+    case kGuestProfileError:
+      return "guest_profile";
+    default:
+      return "guest_refused";
+  }
+}
 
 // Online Match is one against one; the lobby sizes above two (Quarter Match) are not offered.
 inline constexpr uint32_t kPlayerMatchSlots = 2;

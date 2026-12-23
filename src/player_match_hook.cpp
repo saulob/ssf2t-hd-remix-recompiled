@@ -14,6 +14,7 @@
 #include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
+#include "game_license.h"
 #include "guest_memory.h"
 #include "input_owner.h"
 #include "invite_lifecycle.h"
@@ -26,6 +27,7 @@
 #include "player_match_lobby.h"
 #include "player_match_net.h"
 #include "port_settings.h"
+#include "setting_access.h"
 #include "title_update_image.h"
 
 namespace {
@@ -294,7 +296,12 @@ struct PlayerMatchHooks {
       REXLOG_INFO("player_match local users refreshed live_user={} xuid={:016X} guest={}",
                   LiveUser<G>(base), CurrentLive().xuid, G::kName);
     }
-    if (gate == ssf2t::OnlineGate::kServiceUnavailable) {
+    if (gate == ssf2t::OnlineGate::kOnlineOff) {
+      ShowPopup(ctx, base, set_error, G::kErrorTitle, G::kErrorMessage, ssf2t::Tr(ssf2t::kOnlineOffTitle),
+                ssf2t::Tr(ssf2t::kOnlineOffMessage));
+      ctx.r3.u64 = 0;
+      popup = "online_off";
+    } else if (gate == ssf2t::OnlineGate::kServiceUnavailable) {
       ShowPopup(ctx, base, set_error, G::kErrorTitle, G::kErrorMessage, ssf2t::Tr(ssf2t::kOnlineUnavailableTitle),
                 ssf2t::Tr(ssf2t::kOnlineUnavailableMessage));
       ctx.r3.u64 = 0;
@@ -313,6 +320,12 @@ struct PlayerMatchHooks {
     REXLOG_INFO("online sign-in request override_result={}", ctx.r3.u32);
     REXLOG_INFO("online sign-in request branch={}", ssf2t::SignInAllowed(ctx.r3.u32) ? "allow" : "deny");
     REXLOG_INFO("online sign-in request popup={}", popup);
+    if (argument == 1 && !ssf2t::SignInAllowed(ctx.r3.u32)) {
+      REXLOG_INFO("online_match refused reason={} service={} license={} guest={}",
+                  ssf2t::OnlineRefusalReason(gate, g_gate_error),
+                  ssf2t::online::ConnectionName(ssf2t::Online().snapshot().connection),
+                  ssf2t::SettingText(ssf2t::kLicenseSetting), G::kName);
+    }
   }
 
   // Only the first of the accept box's per-frame gates reaches the game; the box ignores the result.
