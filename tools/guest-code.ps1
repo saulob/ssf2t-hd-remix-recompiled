@@ -3,11 +3,14 @@
 #   base  default.xex alone                    game version 0.0.1.3  symbols base013_*
 #   tu    default.xex with default.xexp        game version 0.0.2.3  symbols tu023_*
 
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+
 $GuestRoot = Split-Path $PSScriptRoot -Parent
-$GuestSdkVersion = '0.10.0'
+$GuestLayout = Get-RuntimeLayout
 $GuestXexSha256 = '6E1C2F9ED7D1102A311A5F5626563527EDA5F85B2FBE8DB8405B866DED3F31EE'
 $GuestXexpSha256 = 'A2E8E66B482C5D3A0D3A5D3F67A3CECB7A12CE1F6189196694FD3E765910606C'
 $GuestStampName = 'ssf2t-guest.stamp'
+$GuestLargeFunctionBytes = 1MB  # ReXGlue's default max_file_size_bytes
 
 $GuestVariants = @(
     @{ Name = 'base'; Prefix = 'base013_'; Version = '0.0.1.3'; Update = $false },
@@ -17,7 +20,7 @@ $GuestVariants = @(
 # Everything the generator names that two images in one executable would define twice. Imports (__imp__X) stay as is.
 $GuestSymbolPatterns = @(
     '(?<![A-Za-z0-9])sub_[0-9A-F]{8}\b',
-    '(?<![A-Za-z0-9_])(?:xstart|PPCImageConfig|PPCFuncMappings|ssf2t_hd_remix_RegisterFunctions|__(?:save|rest)(?:gprlr|fpr|vmx)_[0-9]+)\b'
+    '(?<![A-Za-z0-9_])(?:xstart|kPPCImageConfig|kPPCFuncMappings|kPPCCallUsage|GetRecompiledModule|ssf2t_hd_remix_RegisterFunctions|__(?:save|rest)(?:gprlr|fpr|vmx)_[0-9]+)\b'
 )
 
 function Get-GuestVariant([string]$Name) {
@@ -40,22 +43,18 @@ function Get-GuestPaths($Variant) {
     }
 }
 
-function Get-TextSha256([string]$Text) {
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))) -replace '-', '').ToLowerInvariant() }
-    finally { $sha.Dispose() }
-}
-
 # Line endings are normalized so the same sources hash alike on Windows and Linux.
 function Get-ConfigSha256([string]$Path) {
     return Get-TextSha256 ([IO.File]::ReadAllText($Path).Replace("`r", ''))
 }
 
-# What the generated code depends on. Equal text means generated\<variant> was written for the current sources.
+# What the generated code depends on; tools/check-guest-code.sh writes the same lines. Equal text means generated\<variant> was written for the current sources.
 function Get-GuestStamp($Variant) {
     $paths = Get-GuestPaths $Variant
     $lines = @(
-        "sdk=$GuestSdkVersion",
+        "sdk=$($GuestLayout.Baseline['SDK_VERSION'])",
+        "sdk-commit=$($GuestLayout.Baseline['SDK_COMMIT'])",
+        "codegen=$(Get-CodegenIdentity $GuestLayout)",
         "prefix=$($Variant.Prefix)",
         "xex=$($GuestXexSha256.ToLowerInvariant())",
         "xexp=$(if ($Variant.Update) { $GuestXexpSha256.ToLowerInvariant() } else { 'none' })",
@@ -71,7 +70,7 @@ function Get-GuestStamp($Variant) {
 function Write-GuestManifest($Variant) {
     $paths = Get-GuestPaths $Variant
     $rootForToml = $GuestRoot.Replace('\', '/')
-    $text = [IO.File]::ReadAllText($paths.ManifestTemplate).Replace('@ROOT@', $rootForToml)
+    $text = [IO.File]::ReadAllText($paths.ManifestTemplate).Replace('@ROOT@', $rootForToml).Replace('@SDK_VERSION@', $GuestLayout.Baseline['SDK_VERSION'])
     New-Item -ItemType Directory -Force $paths.Work | Out-Null
     [IO.File]::WriteAllText($paths.Manifest, $text, (New-Object Text.UTF8Encoding $false))
 }
@@ -99,19 +98,44 @@ function Test-GuestCurrent($Variant) {
 # the image prefixed, and fails if one slipped through.
 function Add-GuestSymbolPrefix([string]$SourceDir, [string]$TargetDir, [string]$Prefix) {
     New-Item -ItemType Directory -Force $TargetDir | Out-Null
-    $utf8 = New-Object Text.UTF8Encoding $false
-    $replacements = @($GuestSymbolPatterns | ForEach-Object { New-Object Text.RegularExpressions.Regex $_, 'Compiled, CultureInvariant' })
-    $leftover = New-Object Text.RegularExpressions.Regex ('^DEFINE_REX_FUNC\((?!' + [regex]::Escape($Prefix) + ')'), 'Compiled, CultureInvariant, Multiline'
-    $files = Get-ChildItem -LiteralPath $SourceDir -File | Where-Object { $_.Extension -in '.h', '.cpp', '.cmake' }
-    foreach ($file in $files) {
-        $target = Join-Path $TargetDir $file.Name
-        if ($file.Extension -eq '.cmake') { Copy-Item -LiteralPath $file.FullName $target -Force; continue }
-        $text = [IO.File]::ReadAllText($file.FullName, $utf8)
-        foreach ($rule in $replacements) { $text = $rule.Replace($text, "$Prefix`$0") }
-        if ($leftover.IsMatch($text)) { throw "$($file.Name): a guest function kept its unprefixed name" }
-        [IO.File]::WriteAllText($target, $text, $utf8)
+    if (-not ('GuestSymbolPrefix' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'GuestSymbolPrefix.cs') }
+    $own = [regex]::Escape($Prefix)
+    $leftover = "^DEFINE_REX_FUNC\((?!$own)\w*"
+    # The other names at file scope; the recompiled parts hold only functions.
+    $globals = "^(?:(?:extern\s+)?const\s+[\w:]+\s+(?!$own)\w+(?:\[\])?\s*[=;]|(?:rex::kernel::RecompiledModule&|void)\s+(?!$own)\w+\()"
+    $files = @(Get-ChildItem -LiteralPath $SourceDir -File | Where-Object { $_.Extension -in '.h', '.cpp', '.cmake' })
+    foreach ($file in $files) { if ($file.Extension -eq '.cmake') { Copy-Item -LiteralPath $file.FullName (Join-Path $TargetDir $file.Name) -Force } }
+    $sources = [string[]]@($files | Where-Object { $_.Extension -ne '.cmake' } | ForEach-Object { $_.FullName })
+    $workers = [Math]::Max(1, [Math]::Min(16, [int][Math]::Floor([Environment]::ProcessorCount / 2)))
+    $kept = [GuestSymbolPrefix]::Run($sources, $TargetDir, $Prefix, [string[]]$GuestSymbolPatterns, $leftover, $globals, $workers)
+    if ($kept) { throw $kept }
+    return $files.Count
+}
+
+# The functions of a generated image whose source is larger than $MinimumBytes, as eight hex digits, in address order.
+function Get-LargeGuestFunctions([string]$Dir, [int]$MinimumBytes = $GuestLargeFunctionBytes) {
+    $marker = "`nDEFINE_REX_FUNC("
+    $large = foreach ($file in Get-ChildItem -LiteralPath $Dir -File -Filter '*_recomp.*.cpp' | Where-Object { $_.Length -gt $MinimumBytes }) {
+        $text = [IO.File]::ReadAllText($file.FullName)
+        $start = $text.IndexOf($marker, [StringComparison]::Ordinal)
+        while ($start -ge 0) {
+            $next = $text.IndexOf($marker, $start + 1, [StringComparison]::Ordinal)
+            $end = if ($next -lt 0) { $text.Length } else { $next }
+            if ($end - $start -gt $MinimumBytes) { $text.Substring($start + $marker.Length, $text.IndexOf(')', $start) - $start - $marker.Length) -replace '^.*sub_', '' }
+            $start = $next
+        }
     }
-    return @($files).Count
+    return @($large | Sort-Object)
+}
+
+# Both inputs are pinned, so another set of large functions means the generator now splits or merges functions differently.
+function Assert-LargeGuestFunctions($Variant, [string]$Dir) {
+    $list = Join-Path (Get-GuestPaths $Variant).Config 'large-functions.txt'
+    $expected = @([IO.File]::ReadAllLines($list) | Where-Object { $_ })
+    $found = @(Get-LargeGuestFunctions $Dir)
+    $changed = @(Compare-Object $expected $found | ForEach-Object { "$(if ($_.SideIndicator -eq '=>') { 'new' } else { 'missing' }) sub_$($_.InputObject)" })
+    if ($changed.Count) { throw "the large functions of the $($Variant.Name) image differ from ${list}: $($changed -join ', ')" }
+    return $found.Count
 }
 
 # Package metadata decides, never the file or folder name: LIVE/PIRS/CON, this title, Title Update content type, and

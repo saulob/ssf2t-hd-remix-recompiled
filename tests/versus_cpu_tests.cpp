@@ -1315,7 +1315,7 @@ void TestSource() {
   CHECK(!Has(hook, "DEBUG_SAULO"));
   CHECK(Has(hook, "ctx.r3.s32 == kCpuActiveQuerySeat") && Has(hook, "ctx.r3.u32 == kRemoveCpuOpponentArgument"));
 
-  CHECK(Has(hook, "kNetplayRoleSetting"));
+  CHECK(Has(hook, "NetplayTestRole(ssf2t::Settings().netplay_role.Get())"));
   CHECK(!Has(hook, "SetGameMode"));
   CHECK(!Has(hook, "kGameMode, "));
   CHECK(!Has(hook, "base[G::kGameMode] ="));

@@ -1,0 +1,18 @@
+diff --git a/src/kernel/module_registry.cpp b/src/kernel/module_registry.cpp
+index f9f1d6538..8a114c364 100644
+--- a/src/kernel/module_registry.cpp
++++ b/src/kernel/module_registry.cpp
+@@ -573,7 +573,12 @@ void ModuleRegistry::UnloadUserModule(X_HANDLE module_handle, bool call_entry) {
+     }
+   }
+ 
+-  if (const std::string& key = module->user.recompiled_key; !key.empty()) {
++  std::string key;
++  {
++    std::lock_guard lock(recompiled_mutex_);
++    key = std::exchange(module->user.recompiled_key, {});
++  }
++  if (!key.empty()) {
+     auto cleared_range = StateOf(runtime_).GetFunctionDispatcher()->UnregisterModule(key);
+     if (cleared_range) {
+       for (const std::vector<X_HANDLE>& handles : {GetKernelModules(), GetUserModules()}) {

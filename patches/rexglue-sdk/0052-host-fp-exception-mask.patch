@@ -1,0 +1,45 @@
+diff --git a/include/rex/ppc/context.h b/include/rex/ppc/context.h
+index db5bbcc5f..e436452c5 100644
+--- a/include/rex/ppc/context.h
++++ b/include/rex/ppc/context.h
+@@ -285,7 +285,10 @@ struct FPSCRRegister {
+    *
+    * @param value The MXCSR on x86 and the FPCR on ARM.
+    */
+-  void SetCSR(u32 value) noexcept { Platform::SetCSR(value); }
++  void SetCSR(u32 value) noexcept {
++    Platform::InitHostExceptions(value);
++    Platform::SetCSR(value);
++  }
+ 
+   /** Restores the guest owned bits of csr from a saved word. */
+   void RestoreGuestBits(u32 saved) noexcept {
+@@ -300,6 +303,8 @@ struct FPSCRRegister {
+    */
+   u32 LoadFromHost() noexcept {
+     csr = GetCSR();
++    Platform::InitHostExceptions(csr);
++    SetCSR(csr);
+     return Platform::kHostToGuest[(csr & kRoundMaskVal) >> kRoundShift];
+   }
+ 
+diff --git a/src/kernel/function_dispatcher.cpp b/src/kernel/function_dispatcher.cpp
+index 078f8c737..60c92a8dc 100644
+--- a/src/kernel/function_dispatcher.cpp
++++ b/src/kernel/function_dispatcher.cpp
+@@ -42,6 +42,7 @@ bool FunctionDispatcher::Run(ThreadState* thread_state, u32 address, std::span<c
+ 
+   auto* ctx = thread_state->GetContext();
+   auto* previous_thread_state = ThreadState::Get();
++  ctx->fpscr.InitHost();
+   ThreadState::Bind(thread_state);
+ 
+   const u32 stack_bytes = args.size() > 8 ? static_cast<u32>(args.size() - 8) * 8 : 0;
+@@ -101,6 +102,7 @@ u64 FunctionDispatcher::RunInterrupt(ThreadState* thread_state, u32 address, u64
+ 
+   auto* ctx = thread_state->GetContext();
+   REX_ASSERT(arg_count <= 5);
++  ctx->fpscr.InitHost();
+   const PPCContext saved = *ctx;
+   const u32 saved_csr = ctx->fpscr.GetCSR();
+ 

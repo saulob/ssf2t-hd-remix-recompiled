@@ -3,9 +3,10 @@
 #include <string>
 #include <string_view>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/character_moves.h"
 #include "character/evil_ryu_results.h"
@@ -15,6 +16,7 @@
 #include "guest_memory.h"
 #include "online_menu.h"
 #include "player_match_guest.h"
+#include "port_settings.h"
 #include "settings.h"
 #include "skip_intro.h"
 #include "title_update_image.h"
@@ -124,7 +126,7 @@ struct OnlineMenuHooks {
         return;
       }
     }
-    if (guest_text && REXCVAR_GET(ssf2t_skip_intro) && StartsLikeGameflowFsm(guest_text)) {
+    if (guest_text && ssf2t::Settings().skip_intro.Get() && StartsLikeGameflowFsm(guest_text)) {
       const auto patched = ssf2t::PatchGameflowIntro(guest_text);
       if (patched && ParsePatched(ctx, base, original, *patched)) {
         return;
@@ -138,7 +140,7 @@ struct OnlineMenuHooks {
     const uint32_t text = ctx.r4.u32;
     const uint32_t original_size = uint32_t(std::strlen(reinterpret_cast<const char*>(GuestPtr(base, text))));
     const uint32_t size = uint32_t(xml.size() + 1);
-    const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
+    const uint32_t copy = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(size);
     if (!copy) return false;
     std::memcpy(GuestPtr(base, copy), xml.c_str(), size);
     ctx.r4.u64 = copy;
@@ -148,7 +150,7 @@ struct OnlineMenuHooks {
       const uint32_t left = std::min<uint32_t>(copy + size - 1 - end, original_size);
       ctx.r3.u64 = text + original_size - left;
     }
-    REX_KERNEL_MEMORY()->SystemHeapFree(copy);
+    REX_RUNTIME()->GetGuestHeap().SystemHeapFree(copy);
     return true;
   }
 

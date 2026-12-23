@@ -1,0 +1,20 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 474ad0158..c28bc7dbd 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -410,6 +410,7 @@ void CommandProcessor::PublishReadPointer(u32 index) {
+     return;
+   }
+   StoreReleaseHost(physical_memory_, read_ptr_writeback_ptr_, index);
++  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, read_ptr_writeback_ptr_, sizeof(u32)));
+   read_ptr_published_ = index;
+   REX_PERF_INC("pm4_read_ptr_writebacks");
+ }
+@@ -452,6 +453,7 @@ void CommandProcessor::WriteRegister(u32 index, u32 value) {
+       u32 scratch_addr = regs.values[std::to_underlying(xenos::Register::SCRATCH_ADDR)];
+       u32 mem_addr = scratch_addr + (scratch_reg * 4);
+       StoreReleaseHost(physical_memory_, mem_addr, value);
++      WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, mem_addr, sizeof(u32)));
+     }
+   } else {
+     switch (index) {

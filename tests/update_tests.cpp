@@ -381,12 +381,12 @@ void TestManifest() {
   outcome = InstallFiles(job, {}, false);
   CHECK(outcome.status == InstallStatus::kInvalidJob);
 
-  WriteFile(job.manifest_file, "ssf2t_hd_remix.exe\nrexruntime.dll\nssf2t_hd_remix.exe\n");
-  WriteFile(job.staging_dir / "rexruntime.dll", "new runtime");
+  WriteFile(job.manifest_file, "ssf2t_hd_remix.exe\nrexkernel.dll\nssf2t_hd_remix.exe\n");
+  WriteFile(job.staging_dir / "rexkernel.dll", "new runtime");
   outcome = InstallFiles(job, {}, false);
   CHECK(outcome.status == InstallStatus::kSuccess);
   CHECK(ReadFile(install / "ssf2t_hd_remix.exe") == "new launcher");
-  CHECK(ReadFile(install / "rexruntime.dll") == "new runtime");
+  CHECK(ReadFile(install / "rexkernel.dll") == "new runtime");
 }
 
 void TestSameVersionReplacement() {
@@ -418,7 +418,7 @@ void TestRollback() {
   const std::filesystem::path staging = job.staging_dir;
   const std::filesystem::path manifest = job.manifest_file;
   WriteFile(install / "ssf2t_hd_remix.exe", "old launcher");
-  WriteFile(install / "rexruntime.dll", "old runtime");
+  WriteFile(install / "rexkernel.dll", "old runtime");
   WriteFile(install / "user_data" / "settings.toml", "player settings");
   WriteFile(install / "user_data" / "584108A4" / "profile.bin", "profile data");
   WriteFile(install / "game" / "default.xex", "game files");
@@ -430,9 +430,9 @@ void TestRollback() {
   auto stage = [&] {
     WriteFile(staging / "ssf2t_hd_remix.exe", "new launcher");
     WriteFile(staging / "trg-updater.exe", "new helper");
-    WriteFile(staging / "rexruntime.dll", "new runtime");
+    WriteFile(staging / "rexkernel.dll", "new runtime");
     WriteFile(staging / "assets" / "new" / "data.png", "new nested file");
-    WriteFile(manifest, "ssf2t_hd_remix.exe\ntrg-updater.exe\nrexruntime.dll\nassets/new/data.png\n");
+    WriteFile(manifest, "ssf2t_hd_remix.exe\ntrg-updater.exe\nrexkernel.dll\nassets/new/data.png\n");
   };
   stage();
 
@@ -451,7 +451,7 @@ void TestRollback() {
   CHECK(failed.status == InstallStatus::kInstallFailedRolledBack);
   CHECK(ReadFile(install / "ssf2t_hd_remix.exe") == "old launcher");
   CHECK(!std::filesystem::exists(install / "trg-updater.exe"));
-  CHECK(ReadFile(install / "rexruntime.dll") == "old runtime");
+  CHECK(ReadFile(install / "rexkernel.dll") == "old runtime");
   CHECK(ReadFile(install / "user_data" / "settings.toml") == "player settings");
   CHECK(ReadFile(install / "user_data" / "584108A4" / "profile.bin") == "profile data");
   CHECK(ReadFile(install / "game" / "default.xex") == "game files");
@@ -466,7 +466,7 @@ void TestRollback() {
   CHECK(success.status == InstallStatus::kSuccess);
   CHECK(ReadFile(install / "ssf2t_hd_remix.exe") == "new launcher");
   CHECK(ReadFile(install / "trg-updater.exe") == "new helper");
-  CHECK(ReadFile(install / "rexruntime.dll") == "new runtime");
+  CHECK(ReadFile(install / "rexkernel.dll") == "new runtime");
   CHECK(ReadFile(install / "assets" / "new" / "data.png") == "new nested file");
   CHECK(ReadFile(install / "user_data" / "settings.toml") == "player settings");
   CHECK(ReadFile(install / "user_data" / "584108A4" / "profile.bin") == "profile data");
@@ -610,7 +610,7 @@ void TestPaths() {
   CHECK(IsProtectedRelativePath("save/a.sav"));
   CHECK(!IsProtectedRelativePath("ssf2t_hd_remix.exe"));
   CHECK(!IsProtectedRelativePath("trg-updater.exe"));
-  CHECK(!IsProtectedRelativePath("rexruntime.dll"));
+  CHECK(!IsProtectedRelativePath("rexkernel.dll"));
   CHECK(!IsProtectedRelativePath("rexgpu-xenos.dll"));
   CHECK(!IsProtectedRelativePath("ssf2t_hd_remix.toml"));
   CHECK(!IsProtectedRelativePath("assets/launcher/header-art.png"));

@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <optional>
 
-#include <rex/input/state_merge.h>
+#include <rex/hid/pad.h>
 
 namespace ssf2t {
 
@@ -56,7 +56,10 @@ class CursorHider {
 // stick, or trigger, so mouse movement is not overridden by input already down.
 class ControllerActivityFilter {
  public:
-  bool Update(const rex::input::X_INPUT_GAMEPAD& gamepad);
+  static constexpr int kTriggerThreshold = 30;
+  static constexpr int kThumbDeadzone = 7849;
+
+  bool Update(const rex::hid::PadState& gamepad);
 
  private:
   uint16_t buttons_ = 0;
@@ -68,18 +71,18 @@ class ControllerActivityFilter {
   bool thumb_ry_ = false;
 };
 
-inline bool ControllerActivityFilter::Update(const rex::input::X_INPUT_GAMEPAD& gamepad) {
-  const uint16_t buttons = static_cast<uint16_t>(gamepad.buttons);
+inline bool ControllerActivityFilter::Update(const rex::hid::PadState& gamepad) {
+  const uint16_t buttons = gamepad.buttons;
   bool started = (buttons & ~buttons_) != 0;
   buttons_ = buttons;
 
   const auto trigger_started = [&started](uint8_t value, bool& was_active) {
-    const bool active = value >= rex::input::kTriggerThreshold;
+    const bool active = value >= kTriggerThreshold;
     started = started || (active && !was_active);
     was_active = active;
   };
-  const auto thumb_started = [&started](rex::be<int16_t> value, bool& was_active) {
-    const bool active = std::abs(static_cast<int>(value.get())) >= rex::input::kThumbDeadzone;
+  const auto thumb_started = [&started](int16_t value, bool& was_active) {
+    const bool active = std::abs(static_cast<int>(value)) >= kThumbDeadzone;
     started = started || (active && !was_active);
     was_active = active;
   };

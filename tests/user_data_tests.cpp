@@ -168,7 +168,8 @@ void TestAppImageDataLivesBesideTheAppImage() {
   CHECK(Has(body, "return std::filesystem::path(appimage).parent_path();"));
   CHECK(!Has(body, "APPDIR"));
   const std::string app = Read(fs::path(SSF2T_SRC_DIR) / "ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "SelectUserData({port_folder,"));
+  CHECK(Has(app, "ChooseUserData(port_folder);"));
+  CHECK(Has(app, "user_data_ = SelectUserData(") && Has(app, "{port_folder, chosen.value_or("));
   CHECK(Has(app, "PortFolder()"));
 }
 

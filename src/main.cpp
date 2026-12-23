@@ -1,3 +1,3 @@
 #include "ssf2t_hd_remix_app.h"
 
-REX_DEFINE_APP(ssf2t_hd_remix, ssf2t::SuperStreetFighterApp::Create)
+REX_DETAIL_ENTRY_POINTS(ssf2t::SuperStreetFighterApp::Main)

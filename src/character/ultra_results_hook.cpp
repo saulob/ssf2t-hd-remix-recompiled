@@ -3,8 +3,9 @@
 #include <cstdio>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_results.h"
 #include "character/fighter_identity.h"
@@ -94,11 +95,11 @@ GuestRow& RowFor(uint32_t slot) {
 
 bool EnsureRow(GuestRow& row) {
   if (row.list) return true;
-  const uint32_t list = REX_KERNEL_MEMORY()->SystemHeapAlloc(kListEntries * 4);
+  const uint32_t list = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kListEntries * 4);
   if (!list) return false;
   for (GuestCells& cells : row.cells) {
-    cells.wins = REX_KERNEL_MEMORY()->SystemHeapAlloc(kCellBytes);
-    cells.losses = REX_KERNEL_MEMORY()->SystemHeapAlloc(kCellBytes);
+    cells.wins = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kCellBytes);
+    cells.losses = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kCellBytes);
     if (!cells.wins || !cells.losses) return false;
   }
   row.list = list;

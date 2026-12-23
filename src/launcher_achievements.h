@@ -2,41 +2,32 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <memory>
 #include <vector>
 
 #include <imgui.h>
 
+#include "achievement_icons.h"
 #include "achievement_list.h"
-
-namespace rex::ui {
-class ImmediateDrawer;
-}  // namespace rex::ui
 
 namespace ssf2t {
 
-// The achievements as ReXGlue's store holds them, read for the launcher. The store needs the game's XDBF, so a
-// runtime without graphics, audio or input loads default.xex just long enough to read it; it must be destroyed
-// before the game's own runtime is built.
+// The achievements for the launcher, read before the title is loaded: the catalog and the icons come from
+// default.xex and the unlocks from the file the title's own store writes.
 class LauncherAchievements {
  public:
   // `language` is the XC_LANGUAGE the strings are read in.
-  LauncherAchievements(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir,
-                       uint32_t language, rex::ui::ImmediateDrawer* immediate_drawer);
-  ~LauncherAchievements();
+  LauncherAchievements(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir, uint32_t language);
 
-  bool ok() const { return ok_; }
+  bool ok() const { return !entries_.empty(); }
   uint32_t language() const { return language_; }
   const std::vector<AchievementEntry>& entries() const { return entries_; }
-  ImTextureID Icon(const rex::system::AchievementInfo& info);
+  // Call it while a dialog draws. Empty until the frame after the icon was first asked for.
+  ImTextureID Icon(const rex::Achievement& info);
 
  private:
-  struct Runtime;
-
-  std::unique_ptr<Runtime> runtime_;
   std::vector<AchievementEntry> entries_;
+  AchievementIconCache icons_;
   uint32_t language_ = 0;
-  bool ok_ = false;
 };
 
 }  // namespace ssf2t

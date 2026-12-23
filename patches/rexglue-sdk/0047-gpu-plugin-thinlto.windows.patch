@@ -1,0 +1,29 @@
+Builds the GPU plugin with ThinLTO in Release on Windows, so the command processor's per-draw path can be inlined
+across its translation units.
+
+diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
+index d4a0d5350..46554735c 100644
+--- a/src/gpu/xenos/CMakeLists.txt
++++ b/src/gpu/xenos/CMakeLists.txt
+@@ -170,6 +170,10 @@ if (WIN32)
+   target_link_libraries(rexgpu-xenos-base PUBLIC dxgi synchronization)
+ endif ()
+ 
++if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++  target_compile_options(rexgpu-xenos-base PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++endif ()
++
+ rexgpu_xenos_library(
+   rexgpu-xenos-null gpu-xenos-null "ReXGlue null Xenos GPU" null/null_xenos_provider.cpp
+   null/null_xenos_graphics_driver.cpp null/null_command_processor.cpp
+@@ -204,6 +208,10 @@ if (REXGLUE_GPU_D3D12)
+     ${REXGPU_XENOS_D3D12_ALL}
+   )
+   target_compile_definitions(rexgpu-xenos-d3d12 PRIVATE REX_GPU_XENOS_STATIC)
++  if (WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
++    target_compile_options(rexgpu-xenos-d3d12 PRIVATE $<$<CONFIG:Release>:-flto=thin>)
++    target_link_options(rexgpu-xenos-d3d12 PRIVATE $<$<CONFIG:Release>:-flto=thin> $<$<CONFIG:Release>:LINKER:/opt:lldlto=3>)
++  endif ()
+   target_link_libraries(
+     rexgpu-xenos-d3d12
+     PRIVATE rexgpu-xenos-base

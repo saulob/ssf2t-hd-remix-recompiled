@@ -1,0 +1,27 @@
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index febd5c3bc..ffc040314 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include <array>
+ #include <cmath>
++#include <cstdio>
+ #include <cstring>
+ #include <format>
+ #include <optional>
+@@ -480,7 +481,13 @@ Result<void> SDL3UIDriver::Initialize(IDriverContext& context) {
+     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, driver.c_str());
+   }
+   if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+-    REXUI_WARN("no video driver, running headless: {}", SDL_GetError());
++    const std::string sdl_error = SDL_GetError();
++    REXUI_WARN("no video driver, running headless: {}", sdl_error);
++    std::fprintf(stderr,
++                 "Warning: Cannot initialize SDL video: %s\nNo display is available. Run from a "
++                 "graphical session (DISPLAY for X11 or WAYLAND_DISPLAY for Wayland must be set).\n",
++                 sdl_error.empty() ? "unknown SDL error" : sdl_error.c_str());
++    std::fflush(stderr);
+     return Ok();
+   }
+   s.video_started = true;

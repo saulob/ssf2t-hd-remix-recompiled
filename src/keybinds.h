@@ -25,7 +25,7 @@ struct KeyboardAction {
 };
 
 // The controls the launcher offers, in page order. Guide is left out: the pad ignores it. The
-// defaults mirror ReXGlue 0.10.0; Reset all settings and Keyboard defaults restore exactly these.
+// defaults are ReXGlue's; Reset all settings and Keyboard defaults restore exactly these.
 inline constexpr std::array<KeyboardAction, 24> kKeyboardActions = {{
     {"keybind_a", "A", "Semicolon,Space"},
     {"keybind_b", "B", "Quote,Backspace"},

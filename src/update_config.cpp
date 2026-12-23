@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #include "platform.h"
 #include "update_restart_arguments.h"

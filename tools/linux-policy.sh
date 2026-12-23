@@ -4,11 +4,17 @@
 # readelf output). Source it after defining fail(); nothing runs until a function is called.
 #
 #   tools/linux-policy.sh --self-test     run the checks against fixtures that must pass and fixtures that must fail
+POLICY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=rexglue-stack.sh
+. "$POLICY_ROOT/tools/rexglue-stack.sh"
 MAX_GLIBC=2.31
 BIN_NAME=ssf2t_hd_remix
 
+RUNTIME_LIBS="$(rexglue_staged_names "$POLICY_ROOT/patches/rexglue-sdk/baseline.env" Release)"  # the ReXGlue libraries of a release
+
 policy_init() {  # root
   local root="$1"
+  [ "$(wc -l <<<"$RUNTIME_LIBS")" -gt 2 ] || fail "patches/rexglue-sdk/baseline.env names no Linux libraries"
   APP_ID="$(sed -nE 's/^[[:space:]]*constexpr char kApplicationId\[\] = "([^"]+)";.*/\1/p' "$root/src/platform.cpp")"
   [[ "$APP_ID" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$ ]] ||
     fail "src/platform.cpp must declare kApplicationId exactly once, as a dotted name on one line (found: '$APP_ID')"
@@ -21,8 +27,7 @@ usr/bin/$BIN_NAME
 usr/bin/$BIN_NAME.toml
 usr/bin/assets/launcher/header-art.png
 usr/bin/assets/launcher/sponsor-heart.png
-usr/bin/librexgpu-xenos.so
-usr/bin/librexruntime.so
+$(sed 's|^|usr/bin/|' <<<"$RUNTIME_LIBS")
 usr/lib/libgcc_s.so.1
 usr/lib/libstdc++.so.6
 usr/share/doc/$BIN_NAME/LICENSE
@@ -101,7 +106,8 @@ scan_appdir() {  # appdir label [extra_paths...]
   grep -qxF "StartupWMClass=$APP_ID" "$appdir/$APP_ID.desktop" || problem "StartupWMClass in $APP_ID.desktop is not $APP_ID"
   grep -qxF "Exec=$BIN_NAME" "$appdir/$APP_ID.desktop" || problem "Exec in $APP_ID.desktop is not $BIN_NAME"
   grep -qaF "$APP_ID" "$appdir/usr/bin/$BIN_NAME" || problem "the program does not contain the application id $APP_ID"
-  for f in $BIN_NAME librexruntime.so librexgpu-xenos.so; do
+  for f in $BIN_NAME $RUNTIME_LIBS; do
+    [ -f "$appdir/usr/bin/$f" ] || continue  # the contents check above names it
     if readelf -d "$appdir/usr/bin/$f" | grep -i renderdoc >/dev/null; then problem "$f links RenderDoc"; fi
     if readelf -S -W "$appdir/usr/bin/$f" | grep -F ' .debug_' >/dev/null; then problem "$f holds debug sections"; fi
     rpath="$(readelf -d "$appdir/usr/bin/$f" | sed -n 's/.*R\(UN\)\?PATH.*\[\(.*\)\]/\2/p')"
@@ -114,7 +120,7 @@ scan_appdir() {  # appdir label [extra_paths...]
   [ -z "$missing" ] || problem "unresolved libraries: $missing"
   [ "$problems" = 0 ] || fail "the $label holds files that must not be released"
   echo "  $label clean"
-  for f in usr/bin/$BIN_NAME usr/bin/librexruntime.so usr/bin/librexgpu-xenos.so usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
+  for f in usr/bin/$BIN_NAME $(sed 's|^|usr/bin/|' <<<"$RUNTIME_LIBS") usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
     glibc="$(readelf --dyn-syms -W "$appdir/$f" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
     echo "  $f needs $glibc"
     [ "$(printf '%s\n' "${glibc#GLIBC_}" "$MAX_GLIBC" | sort -V | tail -1)" = "$MAX_GLIBC" ] ||
@@ -122,7 +128,7 @@ scan_appdir() {  # appdir label [extra_paths...]
   done
 }
 
-# Copies the files the AppImage holds from a build folder (the program, runtime and GPU plugin) and the repository.
+# Copies the files the AppImage holds from a build folder (the program and the ReXGlue libraries) and the repository.
 stage_appdir() {  # appdir bin_dir symbols_dir source_tree
   local appdir="$1" bin="$2" symbols="$3" tree="$4" doc lib src size icons theme component package
   doc="$appdir/usr/share/doc/$BIN_NAME"
@@ -130,8 +136,12 @@ stage_appdir() {  # appdir bin_dir symbols_dir source_tree
   icons="$tree/packaging/icons"
   rm -rf "$appdir" "$symbols"
   mkdir -p "$appdir/usr/bin/assets/launcher" "$appdir/usr/bin/assets/characters" "$appdir/usr/lib" "$doc" "$symbols"
-  cp "$bin/librexruntime.so" "$bin/librexgpu-xenos.so" "$bin/$BIN_NAME.toml" "$appdir/usr/bin/"
-  strip --strip-unneeded "$appdir/usr/bin/librexruntime.so" "$appdir/usr/bin/librexgpu-xenos.so"
+  cp "$bin/$BIN_NAME.toml" "$appdir/usr/bin/"
+  for lib in $RUNTIME_LIBS; do
+    cp -L "$bin/$lib" "$appdir/usr/bin/$lib" || fail "$bin has no $lib"
+    strip --strip-unneeded "$appdir/usr/bin/$lib"
+    chmod 644 "$appdir/usr/bin/$lib"
+  done
   cp "$bin/assets/launcher/header-art.png" "$bin/assets/launcher/sponsor-heart.png" "$appdir/usr/bin/assets/launcher/"
   for package in $CHARACTER_PACKAGES; do
     cp "$bin/assets/characters/$package" "$appdir/usr/bin/assets/characters/"
@@ -165,7 +175,7 @@ stage_appdir() {  # appdir bin_dir symbols_dir source_tree
   cp "$icons/app-icon-256.png" "$appdir/$BIN_NAME.png"
   cp "$icons/app-icon-256.png" "$appdir/.DirIcon"
   chmod 755 "$appdir/AppRun" "$appdir/usr/bin/$BIN_NAME"
-  chmod 644 "$appdir/"*.desktop "$appdir/"*.png "$appdir/.DirIcon" "$appdir/usr/bin/"*.so \
+  chmod 644 "$appdir/"*.desktop "$appdir/"*.png "$appdir/.DirIcon" \
     "$appdir/usr/bin/$BIN_NAME.toml" "$appdir/usr/bin/assets/launcher/header-art.png" "$appdir/usr/bin/assets/launcher/sponsor-heart.png" \
     "$appdir/usr/bin/assets/characters/"* "$appdir/usr/lib/"* "$doc/"*
   find "$theme" -type f -exec chmod 644 {} +
@@ -203,7 +213,7 @@ check_elf_rpath() {  # label rpath_value
 }
 
 # Libraries a program of this project may name. libssl and libcrypto are loaded at run time and must never appear.
-ALLOWED_NEEDED=' libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 librexruntime.so librexgpu-xenos.so '
+ALLOWED_NEEDED=' libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 '"$(tr '\n' ' ' <<<"$RUNTIME_LIBS")"
 check_elf_needed() {  # label needed_list extra_allowed
   local lib bad=0
   for lib in $2; do
@@ -254,7 +264,9 @@ policy_self_test() {
   expect "a developer home in RUNPATH is refused" bad check_elf_rpath fixture '$ORIGIN:/home/dev/ssf2t/lib'
   expect "a build folder in RUNPATH is refused" bad check_elf_rpath fixture '$ORIGIN:/root/ssf2t-linux-build/rexglue/lib'
   expect "a Windows path in RUNPATH is refused" bad check_elf_rpath fixture 'S:/VisualStudio/repos/ssf2t/lib'
-  expect "the system libraries are allowed" ok check_elf_needed fixture 'libc.so.6 libm.so.6 libstdc++.so.6 librexruntime.so'
+  expect "the system libraries are allowed" ok check_elf_needed fixture 'libc.so.6 libm.so.6 libstdc++.so.6 librexkernel.so libSDL3.so.0'
+  expect "the ReXGlue 0.10 runtime is refused" bad check_elf_needed fixture 'libc.so.6 librexruntime.so'
+  expect "another configuration's ReXGlue library is refused" bad check_elf_needed fixture 'libc.so.6 librexkerneld.so'
   expect "libssl at build time is refused" bad check_elf_needed fixture 'libc.so.6 libssl.so.3'
   expect "libcrypto at build time is refused" bad check_elf_needed fixture 'libc.so.6 libcrypto.so.1.1'
   expect "RenderDoc is refused" bad check_elf_needed fixture 'libc.so.6 librenderdoc.so'

@@ -1,0 +1,187 @@
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index 65aef958d..eb3652eeb 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -1042,6 +1042,11 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+                                          transfers);
+       }
+       if (depth_and_color_render_targets[0]) {
++        if (CanDrawWriteDepthStencil(normalized_depth_control)) {
++          u32 draw_start_tiles, draw_length_tiles;
++          GetLastUpdateUsedTiles(0, draw_start_tiles, draw_length_tiles);
++          SetEdramTilesDirty(draw_start_tiles, draw_length_tiles, true);
++        }
+         u32 draw_stencil_bits = GetDrawStencilBits(normalized_depth_control);
+         if (draw_stencil_bits) {
+           u32 draw_start_tiles, draw_length_tiles;
+@@ -1055,6 +1060,7 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+             ((normalized_color_mask >> (4 * i)) & 0b1111)) {
+           u32 draw_start_tiles, draw_length_tiles;
+           GetLastUpdateUsedTiles(1 + i, draw_start_tiles, draw_length_tiles);
++          SetEdramTilesDirty(draw_start_tiles, draw_length_tiles, true);
+           static_cast<D3D12RenderTarget*>(depth_and_color_render_targets[1 + i])
+               ->AddStencilBits(draw_start_tiles, draw_length_tiles, UINT8_MAX);
+         }
+@@ -3410,6 +3416,35 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   return pipelines;
+ }
+ 
++bool D3D12RenderTargetCache::CanDrawWriteDepthStencil(
++    xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const {
++  if (normalized_depth_control.z_enable && normalized_depth_control.z_write_enable) {
++    return true;
++  }
++  if (!normalized_depth_control.stencil_enable) {
++    return false;
++  }
++  const xenos::RegisterFile& regs = GetRegisterFile();
++  if (!regs.Get<xenos::reg::RB_STENCILREFMASK>().stencilwritemask &&
++      !regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF)
++           .stencilwritemask) {
++    return false;
++  }
++  xenos::StencilOp ops[2][3] = {
++      {normalized_depth_control.stencilfail, normalized_depth_control.stencilzfail,
++       normalized_depth_control.stencilzpass},
++      {normalized_depth_control.stencilfail_bf, normalized_depth_control.stencilzfail_bf,
++       normalized_depth_control.stencilzpass_bf}};
++  for (u32 face = 0; face <= static_cast<u32>(normalized_depth_control.backface_enable); ++face) {
++    for (xenos::StencilOp op : ops[face]) {
++      if (op != xenos::StencilOp::kKeep) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
+ u32 D3D12RenderTargetCache::GetDrawStencilBits(
+     xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const {
+   if (!normalized_depth_control.stencil_enable) {
+@@ -5004,6 +5039,29 @@ bool D3D12RenderTargetCache::TryResolveCopyDirectly(const draw_state::ResolveReq
+   return DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+ }
+ 
++bool D3D12RenderTargetCache::ShrinkDumpDispatchToDirtyTiles(
++    u32 dump_base, u32 dump_pitch, ResolveCopyDumpRectangle::Dispatch& dispatch) const {
++  u32 first_row = UINT32_MAX, last_row = 0, first_column = UINT32_MAX, last_column = 0;
++  for (u32 row = 0; row < dispatch.height_tiles; ++row) {
++    u32 row_first_tile = dump_base + dispatch.offset + row * dump_pitch;
++    for (u32 column = 0; column < dispatch.width_tiles; ++column) {
++      if (IsEdramTileDirty(row_first_tile + column)) {
++        first_row = std::min(first_row, row);
++        last_row = row;
++        first_column = std::min(first_column, column);
++        last_column = std::max(last_column, column);
++      }
++    }
++  }
++  if (first_row == UINT32_MAX) {
++    return false;
++  }
++  dispatch.offset += first_row * dump_pitch + first_column;
++  dispatch.width_tiles = last_column - first_column + 1;
++  dispatch.height_tiles = last_row - first_row + 1;
++  return true;
++}
++
+ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_length_used,
+                                                u32 dump_rows, u32 dump_pitch) {
+   REX_PROFILE_SCOPE("gpu");
+@@ -5021,13 +5079,35 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
+     d3d12_rt.SetTemporarySRVDescriptorIndex(UINT32_MAX);
+     d3d12_rt.SetTemporarySRVDescriptorIndexStencil(UINT32_MAX);
+   }
+-  TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+   dump_invocations_.clear();
+   dump_invocations_.reserve(dump_rectangles_.size());
++  for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
++    RenderTargetKey rt_key = rectangle.render_target->GetKey();
++    DumpPipelineKey pipeline_key;
++    pipeline_key.msaa_samples = rt_key.msaa_samples;
++    pipeline_key.resource_format = rt_key.resource_format;
++    pipeline_key.is_depth = rt_key.is_depth;
++    DumpInvocation invocation(rectangle, pipeline_key);
++    ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
++    u32 dispatch_count = rectangle.GetDispatches(dump_pitch, dump_row_length_used, dispatches);
++    for (u32 i = 0; i < dispatch_count; ++i) {
++      if (ShrinkDumpDispatchToDirtyTiles(dump_base, dump_pitch, dispatches[i])) {
++        invocation.dispatches[invocation.dispatch_count++] = dispatches[i];
++      }
++    }
++    if (invocation.dispatch_count) {
++      dump_invocations_.push_back(invocation);
++    }
++  }
++  if (dump_invocations_.empty()) {
++    return true;
++  }
++  TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+   current_temporary_descriptors_cpu_.clear();
+   bool any_sources_32bpp_64bpp[2] = {};
+   u32 rt_sort_index = 0;
+-  for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
++  for (const DumpInvocation& invocation : dump_invocations_) {
++    const ResolveCopyDumpRectangle& rectangle = invocation.rectangle;
+     auto& d3d12_rt = *static_cast<D3D12RenderTarget*>(rectangle.render_target);
+     command_processor_.PushTransitionBarrier(
+         d3d12_rt.GetResource(),
+@@ -5048,11 +5128,6 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
+       current_temporary_descriptors_cpu_.push_back(d3d12_rt.GetDescriptorSRVStencil().GetHandle());
+     }
+     any_sources_32bpp_64bpp[static_cast<size_t>(rt_key.Is64bpp())] = true;
+-    DumpPipelineKey pipeline_key;
+-    pipeline_key.msaa_samples = rt_key.msaa_samples;
+-    pipeline_key.resource_format = rt_key.resource_format;
+-    pipeline_key.is_depth = rt_key.is_depth;
+-    dump_invocations_.emplace_back(rectangle, pipeline_key);
+   }
+   size_t edram_uav_indices[2] = {SIZE_MAX, SIZE_MAX};
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+@@ -5191,10 +5266,8 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
+     constexpr u32 kDumpRootParameterOffsetsBit = static_cast<u32>(1) << kDumpRootParameterOffsets;
+     DumpOffsets offsets;
+     offsets.source_base_tiles = rt_key.base_tiles;
+-    ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
+-    u32 dispatch_count = rectangle.GetDispatches(dump_pitch, dump_row_length_used, dispatches);
+-    for (u32 i = 0; i < dispatch_count; ++i) {
+-      const ResolveCopyDumpRectangle::Dispatch& dispatch = dispatches[i];
++    for (u32 i = 0; i < invocation.dispatch_count; ++i) {
++      const ResolveCopyDumpRectangle::Dispatch& dispatch = invocation.dispatches[i];
+       offsets.dispatch_first_tile = dump_base + dispatch.offset;
+       if (last_offsets != offsets) {
+         last_offsets = offsets;
+@@ -5210,6 +5283,10 @@ bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_lengt
+       command_list.D3DDispatch((dispatch.width_tiles * GetDrawResolutionScaleX())
+                                    << static_cast<u32>(!format_is_64bpp),
+                                dispatch.height_tiles * GetDrawResolutionScaleY(), 1);
++      for (u32 row = 0; row < dispatch.height_tiles; ++row) {
++        SetEdramTilesDirty(dump_base + dispatch.offset + row * dump_pitch, dispatch.width_tiles,
++                           false);
++      }
+     }
+     MarkEDRAMBufferModified();
+   }
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index 39128bac5..bc4543e76 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -571,6 +571,8 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+   struct DumpInvocation {
+     ResolveCopyDumpRectangle rectangle;
+     DumpPipelineKey pipeline_key;
++    ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
++    u32 dispatch_count = 0;
+     DumpInvocation(const ResolveCopyDumpRectangle& rectangle, const DumpPipelineKey& pipeline_key)
+         : rectangle(rectangle), pipeline_key(pipeline_key) {}
+     /** Sorts by pipeline key first to reduce state switches, then by render target and rows. */
+@@ -650,6 +652,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+   static void SetClearedStencilBits(D3D12RenderTarget& render_target,
+                                     const Transfer::Rectangle& rectangle, u32 stencil);
+ 
++  bool ShrinkDumpDispatchToDirtyTiles(u32 dump_base, u32 dump_pitch,
++                                      ResolveCopyDumpRectangle::Dispatch& dispatch) const;
++  bool CanDrawWriteDepthStencil(xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
+   u32 GetDrawStencilBits(xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
+   static bool IsStencilCarryingColorFormat(RenderTargetKey key) {
+     if (key.is_depth) {

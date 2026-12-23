@@ -4,7 +4,7 @@
   Local only: nothing is published, tagged or uploaded.
 
 .DESCRIPTION
-  Builds into build-release\ (the normal build\ folder is not touched), checks that the runtime and GPU plugin are
+  Builds into build-release\ (the normal build\ folder is not touched), checks that the ReXGlue modules are
   the Release files built from this branch's ReXGlue patches, stages exactly the files the program needs, checks the
   staging folder with check-release-folder.ps1, then writes dist\SSF2THDRemix-v<version>-windows-x64.zip and its
   .sha256 file. The ZIP is extracted again and checked, so the artifact itself is verified, not only the staging folder.
@@ -31,12 +31,13 @@ $Root = Split-Path $PSScriptRoot -Parent
 $ReleaseBuild = Join-Path $Root 'build-release'
 $UpdaterBuild = Join-Path $ReleaseBuild 'trg-updater-clang64'
 $Packaging = Join-Path $Root 'packaging'
-$SdkRoot = Join-Path $Root 'tools\rexglue\win-amd64'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
+$Runtime = Get-RuntimeLayout 'Release'
+$RuntimeDlls = @(Get-RuntimeDllNames $Runtime)
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding $false
-$ProgramFiles = @('ssf2t_hd_remix.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'ssf2t_hd_remix.toml')
+$ProgramFiles = @('ssf2t_hd_remix.exe') + $RuntimeDlls + @('ssf2t_hd_remix.toml')
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\launcher\sponsor-heart.png')
 $CheckFolder = Join-Path $PSScriptRoot 'check-release-folder.ps1'
@@ -115,13 +116,13 @@ if (-not $SkipBuild) {
     & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $UpdaterBuild
 }
 
-# tools\rexglue must hold the Release runtime and GPU plugin built from this branch's patches, and the build must use them.
-$runtimeProblems = @(Test-PatchedRuntime $SdkRoot) + @(Test-StagedRuntime $SdkRoot $ReleaseBuild 'Release')
-if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexglue or the release build does not hold the runtime and GPU plugin this branch needs (build without -SkipBuild)' }
+# tools\rexglue must hold the Release runtime built from this branch's patches, and the build must use them.
+$runtimeProblems = @(Test-PatchedRuntime $Runtime) + @(Test-StagedRuntime $Runtime $ReleaseBuild)
+if ($runtimeProblems.Count) { Write-Problems $runtimeProblems; throw 'tools\rexglue or the release build does not hold the ReXGlue runtime this branch needs (build without -SkipBuild)' }
 $cache = Join-Path $ReleaseBuild 'CMakeCache.txt'
 if (-not (Select-String -Path $cache -SimpleMatch 'CMAKE_BUILD_TYPE:STRING=Release' -Quiet)) { throw "$ReleaseBuild is not a Release build" }
 if (-not (Select-String -Path $cache -SimpleMatch 'SSF2T_TITLE_UPDATE_IMAGE:STRING=ON' -Quiet)) { throw "$ReleaseBuild does not contain both game versions (build without -SkipBuild, with default.xexp present)" }
-$stamp = Read-RuntimeStamp $SdkRoot
+$stamp = Read-RuntimeStamp $Runtime
 
 foreach ($leaf in $ProgramFiles) {
     if (-not (Test-Path (Join-Path $ReleaseBuild $leaf))) { throw "Release build output is missing $leaf (run without -SkipBuild)" }
@@ -146,10 +147,10 @@ foreach ($asset in $AssetFiles) {
     Copy-Item -LiteralPath (Join-Path $Root $asset) $AssetDir
 }
 Copy-CharacterPackages (Join-Path $ReleaseBuild 'assets\characters') (Join-Path $Stage 'assets\characters') $CharacterPackages
-foreach ($leaf in @('rexruntime.dll', 'rexgpu-xenos.dll')) {
+foreach ($leaf in $RuntimeDlls) {
     $staged = Get-FileSha256 (Join-Path $Stage $leaf)
-    if ($staged -ne (Get-FileSha256 (Join-Path $SdkRoot "bin\$leaf"))) { throw "$leaf is not the file installed in tools\rexglue" }
-    if ($staged -ne $stamp.Hashes["bin/$leaf"]) { throw "$leaf does not match the hash recorded in $RuntimeStampName" }
+    if ($staged -ne (Get-FileSha256 (Join-Path $Runtime.SdkDir "bin\$leaf"))) { throw "$leaf is not the file installed in tools\rexglue" }
+    if ($staged -ne $stamp.Hashes["bin/$leaf"]) { throw "$leaf does not match the hash recorded in $($Runtime.StampName)" }
 }
 $RootLicense = Join-Path $Root 'LICENSE'
 if (-not (Test-Path -LiteralPath $RootLicense -PathType Leaf)) { throw "Missing project license: $RootLicense" }
@@ -170,15 +171,17 @@ if ($info.ProductVersion -ne $Version -or $info.FileVersion -ne $Version) { $ide
 if ($info.ProductName -ne 'Super Street Fighter II Turbo HD Remix') { $identity += "ssf2t_hd_remix.exe product name is '$($info.ProductName)'" }
 $exeText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe))
 if ($exeText.IndexOf('PerMonitorV2', [StringComparison]::Ordinal) -lt 0) { $identity += 'ssf2t_hd_remix.exe has no PerMonitorV2 manifest' }
-foreach ($debugDll in 'ucrtbased.dll', 'vcruntime140d.dll', 'msvcp140d.dll', 'rexruntimed.dll', 'rexruntimerd.dll', 'rexgpu-xenosd.dll', 'rexgpu-xenosrd.dll') {
-    if ($exeText.IndexOf($debugDll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $identity += "ssf2t_hd_remix.exe refers to $debugDll" }
+$foreignDlls = @('ucrtbased.dll', 'vcruntime140d.dll', 'msvcp140d.dll', 'rexruntime.dll', 'rexruntimed.dll', 'rexruntimerd.dll')
+foreach ($config in 'Debug', 'RelWithDebInfo') { $foreignDlls += @(Get-RuntimeDllNames (Get-RuntimeLayout $config)) }
+foreach ($foreignDll in $foreignDlls) {
+    if ($exeText.IndexOf($foreignDll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $identity += "ssf2t_hd_remix.exe refers to $foreignDll" }
 }
 if ($identity.Count) { Write-Problems $identity; throw 'The executable does not carry the release identity' }
 
 # The update helper runs alone from a temporary folder, so it must not need any runtime library from the installation.
 $helperText = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Join-Path $Stage 'trg-updater.exe')))
 $helper = @()
-foreach ($dependency in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'ucrtbase.dll', 'libc++.dll', 'rexruntime.dll', 'ssf2t_hd_remix.exe') {
+foreach ($dependency in @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'ucrtbase.dll', 'libc++.dll', 'ssf2t_hd_remix.exe') + $RuntimeDlls) {
     if ($helperText.IndexOf($dependency, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $helper += "trg-updater.exe refers to $dependency" }
 }
 if ($helper.Count) { Write-Problems $helper; throw 'trg-updater.exe is not self-contained' }
@@ -226,7 +229,7 @@ Write-Host "  ZIP:       $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1))
 Write-Host "  SHA-256:   $hash"
 Write-Host "  Hash file: $ShaFile"
 Write-Host "  Symbols:   $Symbols (not in the package)"
-Write-Host "  Runtime:   ReXGlue $($stamp.Values['sdk_version']) ($($stamp.Values['sdk_commit'].Substring(0, 12))), patch fingerprint $($stamp.Values['inputs_sha256'].Substring(0, 16))"
+Write-Host "  Runtime:   $(Get-RuntimeSummary $Runtime), commit $($Runtime.Baseline['SDK_COMMIT'].Substring(0, 12))"
 Write-Host "  Contents (inside $Name/):"
 foreach ($entry in $entries) { Write-Host "    $entry" }
 Write-Host ''

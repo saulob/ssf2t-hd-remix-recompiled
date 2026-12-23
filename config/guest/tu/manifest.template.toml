@@ -1,6 +1,6 @@
 [project]
 name = "ssf2t_hd_remix"
-sdk_version = "0.10.0"
+sdk_version = "@SDK_VERSION@"
 game_root = "@ROOT@/out/codegen/tu/input"
 
 [entrypoint]

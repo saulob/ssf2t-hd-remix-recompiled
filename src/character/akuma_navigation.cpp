@@ -1,6 +1,6 @@
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/akuma_navigation.h"
 #include "character/host_rollback.h"

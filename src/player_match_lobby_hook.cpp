@@ -5,17 +5,15 @@
 #include <string>
 #include <string_view>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "online_runtime.h"
 #include "player_match_guest.h"
 #include "player_match_lobby.h"
+#include "port_settings.h"
 #include "title_update_image.h"
-
-REXCVAR_DECLARE(bool, ssf2t_online_enabled);
 
 namespace {
 
@@ -55,7 +53,7 @@ struct LobbyHooks {
   // The game formats its network debug lines into one buffer and discards them.
   static void NetPrintf(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     original(ctx, base);
-    if (!REXCVAR_GET(ssf2t_online_enabled)) return;
+    if (!ssf2t::Settings().online_enabled.Get()) return;
     const char* text = reinterpret_cast<const char*>(base + G::kNetPrintBuffer);
     std::string_view line(text, strnlen(text, kPrintBufferBytes));
     while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.remove_suffix(1);
@@ -75,14 +73,14 @@ struct LobbyHooks {
   static void OpTimerExpired(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     original(ctx, base);
     const uint32_t op = LoadBE32(base, G::kNetManager + ssf2t::kCurrentOpOffset);
-    if (op != ssf2t::online::kWaitForPlayerListOp || !REXCVAR_GET(ssf2t_online_enabled)) return;
+    if (op != ssf2t::online::kWaitForPlayerListOp || !ssf2t::Settings().online_enabled.Get()) return;
     const bool expired = ssf2t::online::WaitTimerExpired(op, ssf2t::Online().GuestWaitState(), ctx.r3.u32 & 0xFF);
     ctx.r3.u64 = expired ? 1 : 0;
   }
 
   static void WaitForPlayerListDone(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     const bool connected = base[G::kNetManager + ssf2t::kPlayerListReceivedOffset] != 0;
-    if (REXCVAR_GET(ssf2t_online_enabled)) ssf2t::Online().NoteGuestWaitComplete(connected);
+    if (ssf2t::Settings().online_enabled.Get()) ssf2t::Online().NoteGuestWaitComplete(connected);
     original(ctx, base);
   }
 

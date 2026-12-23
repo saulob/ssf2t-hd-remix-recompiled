@@ -4,26 +4,26 @@
 
 #include <imgui.h>
 
-#include <rex/ui/imgui_drawer.h>
-#include <rex/ui/immediate_drawer.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/ui/style.h>
+#include <rex/ui/ui_system.h>
 
 #include "localization/ui_text.h"
 
 namespace ssf2t {
 
-AchievementToast::AchievementToast(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer,
-                                   rex::Runtime* runtime)
-    : AchievementNotificationDialog(drawer), icon_cache_(immediate_drawer, runtime) {}
-
-AchievementToast::~AchievementToast() = default;
-
-void AchievementToast::Push(const rex::system::AchievementEvent& event) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  queue_.push_back({event, std::chrono::steady_clock::now()});
+AchievementToast::AchievementToast(rex::ui::IUISystem& ui, rex::kernel::TitleRuntime& title) : ui_(ui) {
+  const auto xdbf = title.GetTitleXDBF();
+  if (!xdbf) return;
+  for (const auto& raw : xdbf->GetAchievements()) icons_.AddFromXdbf(*xdbf, uint32_t(raw.image_id));
 }
 
-void AchievementToast::OnDraw(ImGuiIO& io) {
+void AchievementToast::Push(const rex::Achievement& achievement) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  queue_.push_back({achievement, std::nullopt});
+}
+
+bool AchievementToast::Draw(ImGuiIO& io) {
   const auto now = std::chrono::steady_clock::now();
 
   PendingToast toast;
@@ -42,7 +42,7 @@ void AchievementToast::OnDraw(ImGuiIO& io) {
       }
     }
     if (queue_.empty()) {
-      return;
+      return true;
     }
     toast = queue_.front();
   }
@@ -55,36 +55,39 @@ void AchievementToast::OnDraw(ImGuiIO& io) {
   }
   alpha = std::max(0.0f, std::min(1.0f, alpha));
 
-  const float pad = 16.0f;
-  const float width = 320.0f;
-  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - width - pad, io.DisplaySize.y - 80.0f - pad), ImGuiCond_Always);
-  ImGui::SetNextWindowSize(ImVec2(width, 70.0f), ImGuiCond_Always);
-  const rex::ui::ToastStyle& style = imgui_drawer()->style().toast;
-  ImGui::SetNextWindowBgAlpha(style.background_alpha * alpha);
+  const rex::ui::Metrics& metrics = ui_.GetStyle().metrics;
+  const rex::ui::ToastStyle& style = ui_.GetStyle().toast;
+  const float pad = metrics.toast_padding;
+  const float width = metrics.toast_width;
+  ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - width - pad, io.DisplaySize.y - metrics.toast_stack_height - pad),
+                          ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(width, metrics.toast_height), ImGuiCond_Always);
+  ImGui::SetNextWindowBgAlpha(metrics.window_alpha.toast * alpha);
 
   const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs;
-  const auto faded = [alpha](ImVec4 c) { return ImVec4(c.x, c.y, c.z, c.w * alpha); };
+  const auto faded = [alpha](rex::ui::Color c) { return ToImVec4(c.WithAlpha(c.a * alpha)); };
 
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, style.rounding);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, metrics.toast_rounding);
   ImGui::PushStyleColor(ImGuiCol_Text, faded(style.text));
   if (ImGui::Begin("##ach_toast", nullptr, flags)) {
-    if (rex::ui::ImmediateTexture* icon = icon_cache_.GetIcon(toast.event.achievement)) {
-      ImGui::Image(reinterpret_cast<ImTextureID>(icon), ImVec2(style.icon_size, style.icon_size));
+    if (UiTexture* icon = icons_.GetIcon(toast.achievement)) {
+      ImGui::Image(icon->Ref(), ImVec2(metrics.icon_size, metrics.icon_size));
       ImGui::SameLine();
     }
     ImGui::BeginGroup();
     ImGui::PushStyleColor(ImGuiCol_Text, faded(style.title));
     ImGui::TextUnformatted(Tr("Achievement Unlocked"));
     ImGui::PopStyleColor();
-    ImGui::TextUnformatted(Tr(toast.event.achievement.label).c_str());
+    ImGui::TextUnformatted(Tr(toast.achievement.label).c_str());
     ImGui::SameLine();
-    ImGui::TextDisabled(" (%dG)", static_cast<int>(toast.event.achievement.gamerscore));
+    ImGui::TextDisabled(" (%dG)", static_cast<int>(toast.achievement.gamerscore));
     ImGui::EndGroup();
   }
   ImGui::End();
   ImGui::PopStyleColor();
   ImGui::PopStyleVar();
+  return true;
 }
 
 }  // namespace ssf2t

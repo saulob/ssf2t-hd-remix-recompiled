@@ -4,12 +4,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -19,39 +20,41 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <dlfcn.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/ui/imgui_dialog.h>
+#include <rex/kernel/export.h>
+#include <rex/kernel/xboxkrnl.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 #include <rex/ui/ui_event.h>
-#include <rex/ui/virtual_key.h>
-#include <rex/ui/window.h>
-#include <rex/ui/window_listener.h>
-#include <rex/ui/windowed_app_context.h>
+#include <rex/ui/ui_system.h>
 
 #include "aspect_ratio.h"
 #include "cursor_input.h"
 #include "input_activity.h"
 #include "netplay_runtime.h"
+#include "overlay_rules.h"
 #include "settings.h"
 #include "window_title.h"
 
 namespace {
 
 constexpr double kSampleSeconds = 1.0;
-// Above the app's own input listener (z-order 0), so F11 never reaches the game.
-constexpr size_t kWindowHostZOrder = 1000;
 
 using Clock = std::chrono::steady_clock;
 
 std::atomic<bool> g_active{false};
-rex::ui::Window* g_window = nullptr;
-rex::ui::WindowedAppContext* g_app_context = nullptr;
-std::function<bool()> g_ui_wants_mouse;
+std::atomic<rex::ui::IUISystem*> g_ui{nullptr};
 // UI thread only.
+rex::hid::IInputSystem* g_input = nullptr;
+std::vector<Hotkey> g_hotkeys;
 ssf2t::CursorHider g_cursor;
-// Guarded by the input system's callback lock.
+rex::PointerMode g_pointer_mode = rex::PointerMode::kFree;
+bool g_input_blocked = false;
+
+std::mutex g_filter_mutex;
 std::unordered_map<uint64_t, ssf2t::ControllerActivityFilter> g_controller_filters;
 std::optional<double> g_title_fps;
 std::string g_shown_title;
@@ -63,20 +66,21 @@ uint64_t g_total_frames = 0;
 GuestFrameStats g_stats;
 
 std::optional<std::string> ShownRenderResolution() {
-  if (!REXCVAR_GET(ssf2t_show_render_resolution)) {
+  if (!ssf2t::Settings().show_render_resolution.Get()) {
     return std::nullopt;
   }
-  const int scale = std::max(1, std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str()));
-  return ssf2t::RenderResolutionText(scale, ssf2t::ParseAspectRatio(rex::cvar::GetFlagByName("ssf2t_aspect_ratio")));
+  const int scale = std::max(1, int(ssf2t::Settings().resolution_scale.Get()));
+  return ssf2t::RenderResolutionText(scale, ssf2t::ParseAspectRatio(ssf2t::Settings().aspect_ratio.Get()));
 }
 
 // Composes all title parts together, so one update never drops another.
 void RefreshTitle() {
-  const std::optional<double> fps = REXCVAR_GET(ssf2t_show_fps) ? g_title_fps : std::nullopt;
+  const std::optional<double> fps = ssf2t::Settings().show_fps.Get() ? g_title_fps : std::nullopt;
   std::string title = ssf2t::WindowTitleText(ShownRenderResolution(), fps);
-  if (title != g_shown_title) {
+  rex::ui::IUISystem* ui = g_ui.load();
+  if (ui && title != g_shown_title) {
     g_shown_title = title;
-    g_window->SetTitle(title);
+    (void)ui->GetSettings().title.Set(rex::SettingLayer::kRuntime, title);
   }
 }
 
@@ -107,133 +111,151 @@ void CountGuestFrame() {
   g_stats = {fps, elapsed * 1000.0 / g_sample_frames, g_total_frames};
   g_sample_start = now;
   g_sample_frames = 0;
-  if (g_app_context) {
-    g_app_context->CallInUIThread([fps] { ShowFps(fps); });
+  if (rex::ui::IUISystem* ui = g_ui.load()) {
+    ui->PostTask([fps] { ShowFps(fps); });
   }
 }
 
-bool UiWantsMouse() { return g_ui_wants_mouse && g_ui_wants_mouse(); }
+bool UiWantsMouse() {
+  rex::ui::IUISystem* ui = g_ui.load();
+  return ui && ui->GetImGuiIO().WantCaptureMouse;
+}
 
-void UpdateCursor() {
-  if (!g_window || !g_active.load(std::memory_order_relaxed)) {
+void SetInputBlocked(bool blocked) {
+  if (!g_input || blocked == g_input_blocked) {
     return;
   }
-  const bool visible = g_cursor.visible() || UiWantsMouse();
-  const auto wanted = visible ? rex::ui::Window::CursorVisibility::kVisible
-                              : rex::ui::Window::CursorVisibility::kHidden;
-  if (g_window->GetCursorVisibility() != wanted) {
-    g_window->SetCursorVisibility(wanted);
+  g_input_blocked = blocked;
+  blocked ? g_input->AcquireUIBlock() : g_input->ReleaseUIBlock();
+}
+
+void SetPointer(rex::PointerMode mode) {
+  if (g_input && mode != g_pointer_mode) {
+    g_pointer_mode = mode;
+    g_input->SetPointerMode(mode);
   }
 }
 
-void RestoreCursor() {
-  if (g_window && g_active.load(std::memory_order_relaxed)) {
-    g_window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kVisible);
-  }
-}
-
-void OnControllerActivity(rex::input::DeviceId device, const rex::input::X_INPUT_GAMEPAD& gamepad) {
+void UpdateCursor() {
   if (!g_active.load(std::memory_order_relaxed)) {
     return;
   }
-  const uint64_t id = static_cast<uint64_t>(device);
-  if (!g_controller_filters[id].Update(gamepad)) {
+  const bool ui_wants_mouse = UiWantsMouse();
+  SetPointer(g_cursor.visible() || ui_wants_mouse ? rex::PointerMode::kFree : rex::PointerMode::kHidden);
+  SetInputBlocked(!ssf2t::GameInputActive(g_cursor.overlay_open(), true, ui_wants_mouse));
+}
+
+void OnControllerActivity(rex::hid::PadDeviceID device, bool synthetic, const rex::hid::PadState& state) {
+  if (synthetic || !g_active.load(std::memory_order_relaxed)) {
     return;
   }
-  if (g_app_context) {
-    g_app_context->CallInUIThread([] {
-      if (!g_active.load(std::memory_order_relaxed)) {
-        return;
+  {
+    std::lock_guard lock(g_filter_mutex);
+    if (!g_controller_filters[device.value].Update(state)) {
+      return;
+    }
+  }
+  if (rex::ui::IUISystem* ui = g_ui.load()) {
+    ui->PostTask([] {
+      if (g_active.load(std::memory_order_relaxed)) {
+        g_cursor.ControllerActivity();
+        UpdateCursor();
       }
-      g_cursor.ControllerActivity();
-      UpdateCursor();
     });
   }
 }
 
-class WindowHost final : public rex::ui::WindowListener, public rex::ui::WindowInputListener {
+void ToggleFullscreen() {
+  rex::ui::IUISystem* ui = g_ui.load();
+  // ReXGlue's fullscreen is borderless unless ui.fullscreen_exclusive is set.
+  const bool fullscreen = !ui->IsFullscreen();
+  (void)ui->GetSettings().fullscreen.Set(rex::SettingLayer::kRuntime, fullscreen);
+  REXLOG_INFO("Window mode: {}", fullscreen ? "borderless fullscreen" : "windowed");
+  UpdateCursor();
+}
+
+class WindowHost final : public rex::ui::IUIEventListener {
  public:
-  void OnClosing(rex::ui::UIEvent&) override {
-    rex::input::SetInputActivityCallback(nullptr);
-    RestoreCursor();
-    g_active.store(false, std::memory_order_relaxed);
-  }
-
-  void OnGotFocus(rex::ui::UISetupEvent&) override {
-    g_cursor.SetFocused(true);
-    UpdateCursor();
-  }
-
-  void OnLostFocus(rex::ui::UISetupEvent&) override {
-    g_cursor.SetFocused(false);
-    UpdateCursor();
-  }
-
-  void OnMouseMove(rex::ui::MouseEvent& e) override { NoteMouse(e); }
-  void OnMouseDown(rex::ui::MouseEvent& e) override { NoteMouse(e); }
-  void OnMouseWheel(rex::ui::MouseEvent& e) override { NoteMouse(e); }
-
-  void OnKeyDown(rex::ui::KeyEvent& e) override {
-    if (e.target() != g_window || !g_window->HasFocus()) {
-      return;
-    }
-    if (e.virtual_key() == rex::ui::VirtualKey::kF11) {
-      e.set_handled(true);
-      if (e.prev_state()) {
-        return;
-      }
-      // SetFullscreen(true) is SDL's default fullscreen mode, which is borderless desktop.
-      const bool fullscreen = !g_window->IsFullscreen();
-      g_window->SetFullscreen(fullscreen);
-      REXLOG_INFO("Window mode: {}", fullscreen ? "borderless fullscreen" : "windowed");
+  void OnUIEvent(const rex::ui::UIEvent& event) override {
+    if (event.GetType() == rex::ui::UIEvent::Type::kFocus) {
+      g_cursor.SetFocused(g_ui.load()->IsFocused());
       UpdateCursor();
-      return;
     }
-    if (e.prev_state() || g_cursor.overlay_open()) {
-      return;
+  }
+
+  void OnInputEvent(rex::InputEvent& event) override {
+    using Type = rex::InputEvent::Type;
+    switch (event.type) {
+      case Type::kMotion:
+      case Type::kButtonDown:
+      case Type::kWheel:
+        if (!g_cursor.overlay_open() && !UiWantsMouse()) {
+          g_cursor.MouseActivity();
+        }
+        UpdateCursor();
+        break;
+      case Type::kKeyDown:
+        if (IsHotkey(event.key)) {
+          event.handled = true;
+        } else if (!event.repeat && !g_cursor.overlay_open()) {
+          g_cursor.KeyboardActivity();
+          UpdateCursor();
+        }
+        break;
+      default:
+        break;
     }
-    g_cursor.KeyboardActivity();
-    UpdateCursor();
   }
 
  private:
-  static void NoteMouse(rex::ui::MouseEvent& e) {
-    if (e.target() != g_window || !g_window->HasFocus()) {
-      return;
-    }
-    if (!g_cursor.overlay_open() && !UiWantsMouse()) {
-      g_cursor.MouseActivity();
+  // The keys HotkeyWatcher reads, which must not reach the game as well.
+  static bool IsHotkey(rex::VirtualKey key) {
+    return key == rex::VirtualKey::kF2 || key == rex::VirtualKey::kF3 || key == rex::VirtualKey::kF7 ||
+           key == rex::VirtualKey::kF11;
+  }
+};
+
+// Reads the keys from ImGui, which sees them also while an overlay holds the keyboard and window listeners get none.
+class HotkeyWatcher final : public rex::ui::DialogBase {
+ public:
+  bool Draw(ImGuiIO&) override {
+    if (g_active.load(std::memory_order_relaxed)) {
+      if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
+        ToggleFullscreen();
+      }
+      for (const Hotkey& hotkey : g_hotkeys) {
+        if (ImGui::IsKeyPressed(hotkey.key, false)) {
+          hotkey.press();
+        }
+      }
     }
     UpdateCursor();
+    return true;
   }
 };
 
 WindowHost window_host;
-
-// Runtime overlays are not ModalDialog, so ImGui's mouse capture is checked each frame.
-class CursorSync final : public rex::ui::ImGuiDialog {
- public:
-  explicit CursorSync(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
- protected:
-  void OnDraw(ImGuiIO&) override { UpdateCursor(); }
-};
+HotkeyWatcher hotkey_watcher;
+rex::ScopeGuard g_listener;
+rex::ScopeGuard g_watcher;
 
 }  // namespace
 
-void AttachWindowHost(rex::ui::Window* window, rex::ui::WindowedAppContext& app_context,
-                      std::function<bool()> ui_wants_mouse) {
-  g_window = window;
-  g_app_context = &app_context;
-  g_ui_wants_mouse = std::move(ui_wants_mouse);
+void AttachWindowHost(rex::ui::IUISystem& ui, rex::hid::IInputSystem& input, std::vector<Hotkey> hotkeys) {
+  g_ui = &ui;
+  g_input = &input;
+  g_hotkeys = std::move(hotkeys);
   g_cursor = ssf2t::CursorHider{};
-  g_cursor.SetFocused(window->HasFocus());
-  g_controller_filters.clear();
+  g_cursor.SetFocused(ui.IsFocused());
+  {
+    std::lock_guard lock(g_filter_mutex);
+    g_controller_filters.clear();
+  }
   RefreshTitle();
   g_active.store(true, std::memory_order_relaxed);
-  window->AddListener(&window_host);
-  window->AddInputListener(&window_host, kWindowHostZOrder);
-  rex::input::SetInputActivityCallback(OnControllerActivity);
+  g_listener = ui.AddEventListener(window_host);
+  g_watcher = ui.AddDialog(hotkey_watcher);
+  rex::hid::SetInputActivityCallback(OnControllerActivity);
   UpdateCursor();
 }
 
@@ -245,12 +267,19 @@ void SetCursorOverlayOpen(bool open) {
   UpdateCursor();
 }
 
-DrawableSize CurrentDrawableSize(rex::ui::Window* window) {
-  if (window == nullptr) {
-    return {};
-  }
+void* WindowNativeHandle(rex::ui::IUISystem& ui) {
+  const auto native = ui.GetNativeWindow();
+  return native ? native->window : nullptr;
+}
+
+float WindowContentScale(rex::ui::IUISystem& ui) {
+  const float scale = ui.GetContentScale();
+  return scale > 0.0f ? scale : 1.0f;
+}
+
+DrawableSize CurrentDrawableSize(rex::ui::IUISystem& ui) {
 #if defined(_WIN32)
-  if (const HWND handle = static_cast<HWND>(window->GetNativeWindowHandle()); handle != nullptr) {
+  if (const HWND handle = static_cast<HWND>(WindowNativeHandle(ui)); handle != nullptr) {
     RECT rect{};
     if (GetClientRect(handle, &rect)) {
       const int width = rect.right - rect.left;
@@ -261,25 +290,27 @@ DrawableSize CurrentDrawableSize(rex::ui::Window* window) {
     }
   }
 #endif
-  return {int(window->GetActualPhysicalWidth()), int(window->GetActualPhysicalHeight())};
-}
-
-void CreateCursorSync(rex::ui::ImGuiDrawer* drawer) {
-  new CursorSync(drawer);  // retained by the drawer for the session
-}
-
-// The guest can end without the window receiving OnClosing.
-void DetachWindowHost() {
-  rex::input::SetInputActivityCallback(nullptr);
-  RestoreCursor();
-  g_active.store(false, std::memory_order_relaxed);
-  g_controller_filters.clear();
-  g_ui_wants_mouse = nullptr;
-  {
-    std::lock_guard lock(g_sample_mutex);
-    g_app_context = nullptr;
+  if (!ui.HasWindow()) {
+    return {};
   }
-  g_window = nullptr;
+  const ImVec2 size = ui.GetImGuiIO().DisplaySize;
+  const float scale = WindowContentScale(ui);
+  return {int(size.x * scale + 0.5f), int(size.y * scale + 0.5f)};
+}
+
+void DetachWindowHost() {
+  if (!g_ui.load()) {
+    return;
+  }
+  rex::hid::SetInputActivityCallback(nullptr);
+  g_watcher = {};
+  g_listener = {};
+  SetPointer(rex::PointerMode::kFree);
+  SetInputBlocked(false);
+  g_active.store(false, std::memory_order_relaxed);
+  g_hotkeys.clear();
+  g_input = nullptr;
+  g_ui = nullptr;
 }
 
 GuestFrameStats GetGuestFrameStats() {
@@ -287,18 +318,34 @@ GuestFrameStats GetGuestFrameStats() {
   return g_stats;
 }
 
-// The SDK's VdSwap body, exported by rexruntime.dll. The SDK has no header for it.
-namespace rex::kernel::xboxkrnl {
+namespace {
 
-void VdSwap_entry(mapped_void buffer_ptr, mapped_void fetch_ptr, mapped_void unk2, mapped_void unk3, mapped_void unk4,
-                  mapped_u32 frontbuffer_ptr, mapped_u32 texture_format_ptr, mapped_u32 color_space_ptr,
-                  mapped_u32 width, mapped_u32 height);
+// The SDK's VdSwap. On Linux the hook below, named like it, also takes its place in the SDK's export table, so the
+// original is the next definition after the program's own.
+PPCFunc* OriginalSwap() {
+  PPCFunc* original = nullptr;
+#if defined(_WIN32)
+  for (const rex::kernel::ExportEntry& entry : rex::kernel::GetExports(rex::kernel::ExportModule::kXboxkrnl)) {
+    if (entry.name == "VdSwap") {
+      original = entry.fn;
+    }
+  }
+#else
+  original = reinterpret_cast<PPCFunc*>(dlsym(RTLD_NEXT, "__imp__VdSwap"));
+#endif
+  if (!original) {
+    REXLOG_ERROR("ReXGlue's VdSwap was not found; the game cannot show frames");
+  }
+  return original;
+}
 
-}  // namespace rex::kernel::xboxkrnl
+}  // namespace
 
-// Named like the SDK's export, so REX_EXTERN would call this hook again: the original is called by its entry point.
 REX_HOOK_RAW(__imp__VdSwap) {
-  rex::ppc::HostToGuestFunction<rex::kernel::xboxkrnl::VdSwap_entry>(ctx, base);
+  static PPCFunc* const original = OriginalSwap();
+  if (original) {
+    original(ctx, base);
+  }
   CountGuestFrame();
   ssf2t::PumpNetplayNetwork(base);
 }

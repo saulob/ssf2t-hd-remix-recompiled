@@ -130,6 +130,9 @@ EvilRenderState RenderStateFor(const HostMove& move, bool in_special_class, bool
       case HostMovePhase::kTail:
       case HostMovePhase::kRise:
       case HostMovePhase::kRecovery: return EvilRenderState::kTeleportRecovery;
+      case HostMovePhase::kFreeze:
+      case HostMovePhase::kRiseStartup:
+      case HostMovePhase::kLand: break;
     }
   }
   return unique_pose ? EvilRenderState::kUniquePose : EvilRenderState::kNormal;

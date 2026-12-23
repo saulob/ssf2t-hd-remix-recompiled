@@ -1,0 +1,28 @@
+diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
+index 8a0e57f21..03bfde751 100644
+--- a/src/ui/ui_system.cpp
++++ b/src/ui/ui_system.cpp
+@@ -35,13 +35,6 @@ namespace rex::ui {
+ 
+ namespace {
+ 
+-constexpr rex::ui::OverlayConfig kStandardOverlayEntries[] = {
+-    {"debug", {VirtualKey::kF3}, nullptr},
+-    {"console", {VirtualKey::kOem3}, nullptr},
+-    {"settings", {VirtualKey::kF4}, nullptr},
+-    {"achievements", {VirtualKey::kF7}, nullptr},
+-};
+-
+ void LogMessage(MessageType type, std::string_view title, std::string_view body) {
+   switch (type) {
+     case MessageType::kError:
+@@ -389,9 +382,6 @@ void UISystem::State::OpenWindow() {
+       *console, *console_host, *log_capture, achievements, frame_stats});
+   overlays = std::make_unique<ui::OverlayRegistry>(*imgui, binds, *overlay_context);
+   overlays->SetChangeCallback([this] { SyncOverlayBlock(); });
+-  if (auto added = overlays->Add(kStandardOverlayEntries); !added) {
+-    REXUI_WARN("{}", added.error().message);
+-  }
+   WatchWindowSettings();
+   if (input) {
+     pointer_guard =

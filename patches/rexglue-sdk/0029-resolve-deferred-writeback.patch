@@ -1,0 +1,295 @@
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 92c57eaa3..bdedc0aa5 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -330,6 +330,8 @@ void RenderTargetCache::ShutdownCommon() noexcept {
+ }
+ 
+ void RenderTargetCache::ClearCache() {
++  deferred_resolves_.clear();
++
+   if (!render_targets_.empty()) {
+     std::unordered_set<RenderTargetKey, RenderTargetKey::Hasher> used_render_targets;
+     ForEachEDRAMOwner([&](RenderTargetKey owner) { used_render_targets.emplace(owner); });
+@@ -357,6 +359,99 @@ void RenderTargetCache::BeginFrame() {
+   ResetAccumulatedRenderTargets();
+ }
+ 
++namespace {
++bool GuestRangesOverlap(u32 start_a, u32 length_a, u32 start_b, u32 length_b) {
++  start_a &= 0x1FFFFFFF;
++  start_b &= 0x1FFFFFFF;
++  return start_a < start_b + length_b && start_b < start_a + length_a;
++}
++}  // namespace
++
++RenderTargetCache::DeferredResolve RenderTargetCache::GetResolveWrites(
++    const draw_state::ResolveRequest& resolve_info, draw_state::ResolveCopyShaderIndex copy_shader,
++    const draw_state::ResolveCopyShaderConstants& constants, u32 group_count_x, u32 group_count_y) {
++  DeferredResolve writes = {};
++  writes.extent_start = resolve_info.copy_dest_extent_start;
++  writes.extent_length = resolve_info.copy_dest_extent_length;
++  writes.dest_base = resolve_info.copy_dest_base;
++  writes.copy_shader = copy_shader;
++  writes.copy_constants = constants;
++  writes.group_count_x = group_count_x;
++  writes.group_count_y = group_count_y;
++  resolve_info.GetCopyEDRAMTileSpan(writes.dump_base, writes.dump_row_length_used, writes.dump_rows,
++                                    writes.dump_pitch);
++  return writes;
++}
++
++bool RenderTargetCache::CanDeferResolveWriteback(
++    const draw_state::ResolveTextureCopy& copy, const TextureCache& texture_cache,
++    TextureCache::DeferredResolveTexture texture) const {
++  return settings_.resolve_defer_writeback.Get() && resolve_writeback_deferral_allowed_ &&
++         IsDrawResolutionScaled() &&
++         texture_cache.TextureCoversResolve(texture, copy.width, copy.height);
++}
++
++void RenderTargetCache::PrepareResolveDestination(const DeferredResolve& writes) {
++  for (size_t i = 0; i < deferred_resolves_.size();) {
++    DeferredResolve resolve = deferred_resolves_[i];
++    if (!GuestRangesOverlap(resolve.extent_start, resolve.extent_length, writes.extent_start,
++                            writes.extent_length)) {
++      ++i;
++      continue;
++    }
++    deferred_resolves_[i] = deferred_resolves_.back();
++    deferred_resolves_.pop_back();
++    deferred_resolve_texture_cache_->SetHoldsDeferredResolve(resolve.texture, false);
++    if (resolve.WritesSameAs(writes)) {
++      continue;
++    }
++    if (!MaterializeDeferredResolve(resolve)) {
++      REXGPU_ERROR("RenderTargetCache: Failed to write the memory of a deferred resolve");
++    }
++  }
++}
++
++void RenderTargetCache::AddDeferredResolve(const DeferredResolve& resolve,
++                                           TextureCache& texture_cache) {
++  deferred_resolve_texture_cache_ = &texture_cache;
++  texture_cache.SetHoldsDeferredResolve(resolve.texture, true);
++  deferred_resolves_.push_back(resolve);
++  deferred_resolves_.back().frame = deferred_resolve_frame_;
++}
++
++void RenderTargetCache::MaterializeDeferredResolves(u32 start, u32 length) {
++  for (size_t i = 0; i < deferred_resolves_.size();) {
++    DeferredResolve resolve = deferred_resolves_[i];
++    if (!GuestRangesOverlap(resolve.extent_start, resolve.extent_length, start, length)) {
++      ++i;
++      continue;
++    }
++    deferred_resolves_[i] = deferred_resolves_.back();
++    deferred_resolves_.pop_back();
++    deferred_resolve_texture_cache_->SetHoldsDeferredResolve(resolve.texture, false);
++    if (!MaterializeDeferredResolve(resolve)) {
++      REXGPU_ERROR("RenderTargetCache: Failed to write the memory of a deferred resolve");
++    }
++  }
++}
++
++void RenderTargetCache::MaterializeStaleDeferredResolves() {
++  ++deferred_resolve_frame_;
++  for (size_t i = 0; i < deferred_resolves_.size();) {
++    DeferredResolve resolve = deferred_resolves_[i];
++    if (resolve.frame + 1 >= deferred_resolve_frame_) {
++      ++i;
++      continue;
++    }
++    deferred_resolves_[i] = deferred_resolves_.back();
++    deferred_resolves_.pop_back();
++    deferred_resolve_texture_cache_->SetHoldsDeferredResolve(resolve.texture, false);
++    if (!MaterializeDeferredResolve(resolve)) {
++      REXGPU_ERROR("RenderTargetCache: Failed to write the memory of a deferred resolve");
++    }
++  }
++}
++
+ bool RenderTargetCache::Update(bool is_rasterization_done,
+                                xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                                u32 normalized_color_mask, const Shader& vertex_shader) {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index daf4a775d..51f93381a 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -25,6 +25,7 @@
+ #include <rex/hash.h>
+ #include <rex/assert.h>
+ #include "gpu/xenos/pipeline/shader/shader.h"
++#include "gpu/xenos/pipeline/texture/cache.h"
+ #include <rex/utility.h>
+ #include <rex/xenos/register.h>
+ #include "gpu/xenos/draw_state.h"
+@@ -122,6 +123,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   virtual void BeginFrame();
+ 
++  void SetResolveWritebackDeferralAllowed(bool allowed) {
++    resolve_writeback_deferral_allowed_ = allowed;
++  }
++  void MaterializeDeferredResolves(u32 start, u32 length);
++  void MaterializeStaleDeferredResolves();
++
+   /**
+    * Updates the bound render targets and EDRAM ownership for a draw.
+    *
+@@ -518,6 +525,41 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+                                                   draw_state::ResolveTextureCopy& copy_out,
+                                                   RenderTarget*& source_out);
+ 
++  struct DeferredResolve {
++    u32 extent_start;
++    u32 extent_length;
++    u32 dest_base;
++    draw_state::ResolveCopyShaderIndex copy_shader;
++    draw_state::ResolveCopyShaderConstants copy_constants;
++    u32 group_count_x;
++    u32 group_count_y;
++    u32 dump_base;
++    u32 dump_row_length_used;
++    u32 dump_rows;
++    u32 dump_pitch;
++    RenderTargetKey source_key;
++    TextureCache::DeferredResolveTexture texture;
++    u64 frame;
++
++    bool WritesSameAs(const DeferredResolve& other) const {
++      return extent_start == other.extent_start && extent_length == other.extent_length &&
++             dest_base == other.dest_base && copy_shader == other.copy_shader &&
++             group_count_x == other.group_count_x && group_count_y == other.group_count_y &&
++             !std::memcmp(&copy_constants, &other.copy_constants, sizeof(copy_constants));
++    }
++  };
++  static DeferredResolve GetResolveWrites(const draw_state::ResolveRequest& resolve_info,
++                                          draw_state::ResolveCopyShaderIndex copy_shader,
++                                          const draw_state::ResolveCopyShaderConstants& constants,
++                                          u32 group_count_x, u32 group_count_y);
++  bool CanDeferResolveWriteback(const draw_state::ResolveTextureCopy& copy,
++                                const TextureCache& texture_cache,
++                                TextureCache::DeferredResolveTexture texture) const;
++  void PrepareResolveDestination(const DeferredResolve& writes);
++  void AddDeferredResolve(const DeferredResolve& resolve, TextureCache& texture_cache);
++  virtual bool MaterializeDeferredResolve(const DeferredResolve&) { return false; }
++  TextureCache& deferred_resolve_texture_cache() const { return *deferred_resolve_texture_cache_; }
++
+   /**
+    * Prepares the render targets and transfers for clearing in a resolve. resolve_info comes from
+    * draw_state::GetResolveInfo.
+@@ -555,6 +597,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   std::vector<ResolveCopyDumpRectangle> resolve_texture_copy_rectangles_;
+ 
++  std::vector<DeferredResolve> deferred_resolves_;
++  TextureCache* deferred_resolve_texture_cache_ = nullptr;
++  u64 deferred_resolve_frame_ = 0;
++  bool resolve_writeback_deferral_allowed_ = false;
++
+   DrawExtentEstimator draw_extent_estimator_;
+ 
+   struct OwnershipRange {
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 3938d31b5..ed412fa82 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -101,7 +101,8 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+       break;
+     }
+     Texture* texture = texture_used_first_;
+-    if (texture->GetLastUsageSubmissionIndex() > completed_submission_index) {
++    if (texture->GetLastUsageSubmissionIndex() > completed_submission_index ||
++        texture->HoldsDeferredResolve()) {
+       break;
+     }
+     if (!limit_hard_exceeded &&
+@@ -262,6 +263,15 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+     }
+   }
+ 
++  if (texture_key.scaled_resolve && scaled_resolve_read_callback_) {
++    if (pending_load.load_base) {
++      scaled_resolve_read_callback_(texture_key.base_page << 12, texture.GetGuestBaseSize());
++    }
++    if (pending_load.load_mips) {
++      scaled_resolve_read_callback_(texture_key.mip_page << 12, texture.GetGuestMipsSize());
++    }
++  }
++
+   if (!LoadHostTextureDataFromResidentMemory(texture, pending_load.load_base,
+                                              pending_load.load_mips)) {
+     return false;
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 9fa12dcad..186ed2d0b 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -15,6 +15,7 @@
+ #include <atomic>
+ #include <cstdint>
+ #include <cstring>
++#include <functional>
+ #include <memory>
+ #include <type_traits>
+ #include <unordered_map>
+@@ -88,6 +89,19 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
+   static u32 SwapRedBlueSwizzle(u32 host_swizzle);
+ 
++  void SetScaledResolveReadCallback(std::function<void(u32 start, u32 length)> callback) {
++    scaled_resolve_read_callback_ = std::move(callback);
++  }
++
++  using DeferredResolveTexture = const void*;
++  void SetHoldsDeferredResolve(DeferredResolveTexture texture, bool holds) {
++    static_cast<Texture*>(const_cast<void*>(texture))->SetHoldsDeferredResolve(holds);
++  }
++  bool TextureCoversResolve(DeferredResolveTexture texture, u32 width, u32 height) const {
++    const TextureKey& key = static_cast<const Texture*>(texture)->GetKey();
++    return key.GetWidth() == width && key.GetHeight() == height;
++  }
++
+   void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
+   void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
+     if (first_index > last_index) {
+@@ -218,6 +232,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+     bool IsContentRedBlueSwapped() const { return content_red_blue_swapped_; }
+     void SetContentRedBlueSwapped(bool swapped) { content_red_blue_swapped_ = swapped; }
+ 
++    bool HoldsDeferredResolve() const { return holds_deferred_resolve_; }
++    void SetHoldsDeferredResolve(bool holds) { holds_deferred_resolve_ = holds; }
++
+     /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
+     void MarkAsUsed();
+ 
+@@ -248,6 +265,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+     bool in_usage_list_;
+     bool force_load_3d_tiling_ = false;
+     bool content_red_blue_swapped_ = false;
++    bool holds_deferred_resolve_ = false;
+ 
+     // Accessed within the global critical region to synchronize with shared memory.
+     bool base_outdated_ = false;
+@@ -474,6 +492,8 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+                              u32 max_targets);
+   void EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped);
+ 
++  std::function<void(u32 start, u32 length)> scaled_resolve_read_callback_;
++
+  private:
+   // Trivial, so the request arrays are not cleared on each call.
+   struct PendingTextureLoad {
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 006341598..cb2a96d63 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -108,6 +108,9 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(bool, resolve_copy_into_textures, true,
+               "Copy resolved single-sampled render targets straight into the textures that "
+               "sample the result instead of loading them again from the resolved memory");
++  REX_SETTING(bool, resolve_defer_writeback, true,
++              "With resolution scaling, write the memory of a resolve copied into the one "
++              "texture sampling it only when something else needs that memory");
+   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+ 
+  protected:

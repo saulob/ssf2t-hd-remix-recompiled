@@ -1,0 +1,562 @@
+diff --git a/src/gpu/xenos/draw_state.cpp b/src/gpu/xenos/draw_state.cpp
+index ec87cb5b0..95ccb3916 100644
+--- a/src/gpu/xenos/draw_state.cpp
++++ b/src/gpu/xenos/draw_state.cpp
+@@ -152,13 +152,13 @@ bool IsPixelShaderNeededWithRasterization(const Shader& shader, const xenos::Reg
+ namespace {
+ 
+ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs,
+-                         u32 draw_resolution_scale_x, u32 draw_resolution_scale_y,
++                         u32 host_scale_quarters_x, u32 host_scale_quarters_y,
+                          bool origin_bottom_left, u32 x_max, u32 y_max, bool allow_reverse_z,
+                          xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                          bool convert_z_to_float24, bool full_float24_in_0_to_1,
+                          bool pixel_shader_writes_depth, HostViewport& viewport_info_out) {
+-  REX_ASSERT(draw_resolution_scale_x != 0);
+-  REX_ASSERT(draw_resolution_scale_y != 0);
++  REX_ASSERT(host_scale_quarters_x != 0);
++  REX_ASSERT(host_scale_quarters_y != 0);
+ 
+   auto pa_cl_clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
+   auto pa_cl_vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
+@@ -191,7 +191,9 @@ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs
+     offset_add_xy[1] += 0.5f;
+   }
+ 
+-  u32 xy_max_unscaled[] = {x_max / draw_resolution_scale_x, y_max / draw_resolution_scale_y};
++  u32 host_scale_quarters[] = {host_scale_quarters_x, host_scale_quarters_y};
++  u32 xy_max_unscaled[] = {(x_max << 2) / host_scale_quarters_x,
++                           (y_max << 2) / host_scale_quarters_y};
+   REX_ASSERT(xy_max_unscaled[0] != 0);
+   REX_ASSERT(xy_max_unscaled[1] != 0);
+ 
+@@ -204,8 +206,10 @@ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs
+     for (u32 i = 0; i < 2; ++i) {
+       viewport_info_out.xy_offset[i] = 0;
+       u32 extent_axis_unscaled = std::min(xenos::kTexture2DCubeMaxWidthHeight, xy_max_unscaled[i]);
+-      viewport_info_out.xy_extent[i] =
+-          extent_axis_unscaled * (i ? draw_resolution_scale_y : draw_resolution_scale_x);
++      if (host_scale_quarters[i] & 3) {
++        extent_axis_unscaled &= ~static_cast<u32>(3);
++      }
++      viewport_info_out.xy_extent[i] = (extent_axis_unscaled * host_scale_quarters[i]) >> 2;
+       f32 extent_axis_unscaled_float = static_cast<f32>(extent_axis_unscaled);
+       f32 pixels_to_ndc_axis = 2.0f / extent_axis_unscaled_float;
+       ndc_scale[i] = scale_xy[i] * pixels_to_ndc_axis;
+@@ -219,7 +223,7 @@ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs
+     ndc_offset[2] = offset_z;
+   } else {
+     for (u32 i = 0; i < 2; ++i) {
+-      u32 axis_resolution_scale = i ? draw_resolution_scale_y : draw_resolution_scale_x;
++      u32 axis_scale_quarters = host_scale_quarters[i];
+       f32 offset_axis = offset_base_xy[i] + offset_add_xy[i];
+       f32 scale_axis = scale_xy[i];
+       f32 scale_axis_abs = std::abs(scale_xy[i]);
+@@ -230,15 +234,29 @@ void ComputeHostViewport(bool half_pixel_offset, const xenos::RegisterFile& regs
+           offset_axis - scale_axis_abs, static_cast<f32>(axis_1_int) - axis_max_unscaled_float,
+           axis_max_unscaled_float)));
+       u32 axis_extent_int = axis_1_int > 0 ? static_cast<u32>(axis_1_int - axis_0_int) : 0;
+-      viewport_info_out.xy_offset[i] = axis_0_int * static_cast<i32>(axis_resolution_scale);
+-      viewport_info_out.xy_extent[i] = axis_extent_int * axis_resolution_scale;
++      f32 axis_0_snapped = static_cast<f32>(axis_0_int);
++      f32 axis_extent_snapped = static_cast<f32>(axis_extent_int);
++      if (axis_scale_quarters & 3) {
++        const i32 quarters = static_cast<i32>(axis_scale_quarters);
++        i32 axis_0_host = (axis_0_int * quarters) >> 2;
++        i32 axis_1_host = (axis_1_int * quarters + 3) >> 2;
++        u32 axis_extent_host = axis_extent_int ? static_cast<u32>(axis_1_host - axis_0_host) : 0;
++        viewport_info_out.xy_offset[i] = axis_0_host;
++        viewport_info_out.xy_extent[i] = axis_extent_host;
++        axis_0_snapped = static_cast<f32>(axis_0_host) * 4.0f / static_cast<f32>(axis_scale_quarters);
++        axis_extent_snapped =
++            static_cast<f32>(axis_extent_host) * 4.0f / static_cast<f32>(axis_scale_quarters);
++      } else {
++        viewport_info_out.xy_offset[i] = axis_0_int * static_cast<i32>(axis_scale_quarters >> 2);
++        viewport_info_out.xy_extent[i] = axis_extent_int * (axis_scale_quarters >> 2);
++      }
+       f32 ndc_scale_axis;
+       f32 ndc_offset_axis;
+-      if (axis_extent_int) {
+-        f32 axis_extent_rounded = static_cast<f32>(axis_extent_int);
++      if (viewport_info_out.xy_extent[i]) {
++        f32 axis_extent_rounded = axis_extent_snapped;
+         ndc_scale_axis = scale_axis * 2.0f / axis_extent_rounded;
+         ndc_offset_axis =
+-            (offset_axis - (static_cast<f32>(axis_0_int) + axis_extent_rounded * 0.5f)) * 2.0f /
++            (offset_axis - (axis_0_snapped + axis_extent_rounded * 0.5f)) * 2.0f /
+             axis_extent_rounded;
+       } else {
+         ndc_scale_axis = 1.0f;
+@@ -307,8 +325,20 @@ void GetHostViewport(const XenosSettings& settings, const xenos::RegisterFile& r
+                      xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
+                      bool convert_z_to_float24, bool full_float24_in_0_to_1,
+                      bool pixel_shader_writes_depth, HostViewport& viewport_info_out) {
+-  ComputeHostViewport(settings.half_pixel_offset.Get(), regs, draw_resolution_scale_x,
+-                      draw_resolution_scale_y, origin_bottom_left, x_max, y_max, allow_reverse_z,
++  ComputeHostViewport(settings.half_pixel_offset.Get(), regs, draw_resolution_scale_x << 2,
++                      draw_resolution_scale_y << 2, origin_bottom_left, x_max, y_max,
++                      allow_reverse_z, normalized_depth_control, convert_z_to_float24,
++                      full_float24_in_0_to_1, pixel_shader_writes_depth, viewport_info_out);
++}
++
++void GetHostViewportAtHostScale(const XenosSettings& settings, const xenos::RegisterFile& regs,
++                                u32 host_scale_quarters_x, u32 host_scale_quarters_y,
++                                bool origin_bottom_left, u32 x_max, u32 y_max, bool allow_reverse_z,
++                                xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                                bool convert_z_to_float24, bool full_float24_in_0_to_1,
++                                bool pixel_shader_writes_depth, HostViewport& viewport_info_out) {
++  ComputeHostViewport(settings.half_pixel_offset.Get(), regs, host_scale_quarters_x,
++                      host_scale_quarters_y, origin_bottom_left, x_max, y_max, allow_reverse_z,
+                       normalized_depth_control, convert_z_to_float24, full_float24_in_0_to_1,
+                       pixel_shader_writes_depth, viewport_info_out);
+ }
+@@ -358,7 +388,34 @@ bool HostViewportCache::Get(const XenosSettings& settings, const xenos::Register
+     viewport_out = viewport_;
+     return false;
+   }
+-  ComputeHostViewport(half_pixel_offset, regs, draw_resolution_scale_x, draw_resolution_scale_y,
++  ComputeHostViewport(half_pixel_offset, regs, draw_resolution_scale_x << 2,
++                      draw_resolution_scale_y << 2, origin_bottom_left, x_max, y_max,
++                      allow_reverse_z, normalized_depth_control, convert_z_to_float24,
++                      full_float24_in_0_to_1, pixel_shader_writes_depth, viewport_);
++  key_ = key;
++  valid_ = true;
++  viewport_out = viewport_;
++  return true;
++}
++
++bool HostViewportCache::GetAtHostScale(const XenosSettings& settings,
++                                       const xenos::RegisterFile& regs, u32 host_scale_quarters_x,
++                                       u32 host_scale_quarters_y, bool origin_bottom_left,
++                                       u32 x_max, u32 y_max, bool allow_reverse_z,
++                                       xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                                       bool convert_z_to_float24, bool full_float24_in_0_to_1,
++                                       bool pixel_shader_writes_depth, HostViewport& viewport_out) {
++  const bool half_pixel_offset = settings.half_pixel_offset.Get();
++  HostViewportKey key = MakeHostViewportKey(
++      half_pixel_offset, regs, host_scale_quarters_x, host_scale_quarters_y, origin_bottom_left,
++      x_max, y_max, allow_reverse_z, normalized_depth_control, convert_z_to_float24,
++      full_float24_in_0_to_1, pixel_shader_writes_depth);
++  key.flags |= HostViewportKey::kHostScaleQuarters;
++  if (valid_ && key == key_) {
++    viewport_out = viewport_;
++    return false;
++  }
++  ComputeHostViewport(half_pixel_offset, regs, host_scale_quarters_x, host_scale_quarters_y,
+                       origin_bottom_left, x_max, y_max, allow_reverse_z, normalized_depth_control,
+                       convert_z_to_float24, full_float24_in_0_to_1, pixel_shader_writes_depth,
+                       viewport_);
+@@ -368,6 +425,16 @@ bool HostViewportCache::Get(const XenosSettings& settings, const xenos::Register
+   return true;
+ }
+ 
++void ScaleScissorToHost(Scissor& scissor, u32 host_scale_quarters_x, u32 host_scale_quarters_y) {
++  u32 host_scale_quarters[] = {host_scale_quarters_x, host_scale_quarters_y};
++  for (u32 i = 0; i < 2; ++i) {
++    u32 start = (scissor.offset[i] * host_scale_quarters[i]) >> 2;
++    u32 end = ((scissor.offset[i] + scissor.extent[i]) * host_scale_quarters[i] + 3) >> 2;
++    scissor.offset[i] = start;
++    scissor.extent[i] = end - start;
++  }
++}
++
+ void GetScissor(const xenos::RegisterFile& regs, Scissor& scissor_out,
+                 bool clamp_to_surface_pitch) {
+   auto pa_sc_window_scissor_tl = regs.Get<xenos::reg::PA_SC_WINDOW_SCISSOR_TL>();
+diff --git a/src/gpu/xenos/draw_state.h b/src/gpu/xenos/draw_state.h
+index e0970af2b..0ae8df3ba 100644
+--- a/src/gpu/xenos/draw_state.h
++++ b/src/gpu/xenos/draw_state.h
+@@ -227,6 +227,11 @@ REX_GPU_XENOS_API void GetHostViewport(const XenosSettings& settings,
+                                        bool pixel_shader_writes_depth,
+                                        HostViewport& viewport_info_out);
+ 
++REX_GPU_XENOS_API void GetHostViewportAtHostScale(
++    const XenosSettings& settings, const xenos::RegisterFile& regs, u32 host_scale_quarters_x,
++    u32 host_scale_quarters_y, bool origin_bottom_left, u32 x_max, u32 y_max, bool allow_reverse_z,
++    xenos::reg::RB_DEPTHCONTROL normalized_depth_control, bool convert_z_to_float24,
++    bool full_float24_in_0_to_1, bool pixel_shader_writes_depth, HostViewport& viewport_info_out);
+ /** Every input GetHostViewport reads. A missing field makes a cached host viewport stale. */
+ struct REX_GPU_XENOS_API HostViewportKey {
+   static constexpr u32 kHalfPixelOffset = 1u << 0;
+@@ -236,6 +241,8 @@ struct REX_GPU_XENOS_API HostViewportKey {
+   static constexpr u32 kFullFloat24In0To1 = 1u << 4;
+   static constexpr u32 kPixelShaderWritesDepth = 1u << 5;
+   static constexpr u32 kZEnable = 1u << 6;
++  /** draw_resolution_scale_x and _y hold the host scale in quarters (GetAtHostScale). */
++  static constexpr u32 kHostScaleQuarters = 1u << 7;
+ 
+   u32 pa_cl_clip_cntl;
+   u32 pa_cl_vte_cntl;
+@@ -280,6 +287,14 @@ class REX_GPU_XENOS_API HostViewportCache {
+            xenos::reg::RB_DEPTHCONTROL normalized_depth_control, bool convert_z_to_float24,
+            bool full_float24_in_0_to_1, bool pixel_shader_writes_depth, HostViewport& viewport_out);
+ 
++  /** Get for GetHostViewportAtHostScale, with the host scale in quarters. */
++  bool GetAtHostScale(const XenosSettings& settings, const xenos::RegisterFile& regs,
++                      u32 host_scale_quarters_x, u32 host_scale_quarters_y,
++                      bool origin_bottom_left, u32 x_max, u32 y_max, bool allow_reverse_z,
++                      xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                      bool convert_z_to_float24, bool full_float24_in_0_to_1,
++                      bool pixel_shader_writes_depth, HostViewport& viewport_out);
++
+   /** Makes the next Get compute the viewport. */
+   void Invalidate() { valid_ = false; }
+ 
+@@ -303,6 +318,8 @@ struct REX_GPU_XENOS_API Scissor {
+  * @param scissor_out Receives the scissor.
+  * @param clamp_to_surface_pitch True to clamp the horizontal scissor to the surface pitch.
+  */
++REX_GPU_XENOS_API void ScaleScissorToHost(Scissor& scissor, u32 host_scale_quarters_x,
++                                          u32 host_scale_quarters_y);
+ REX_GPU_XENOS_API void GetScissor(const xenos::RegisterFile& regs, Scissor& scissor_out,
+                                   bool clamp_to_surface_pitch = true);
+ 
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index bdedc0aa5..5352c221d 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -387,7 +387,7 @@ bool RenderTargetCache::CanDeferResolveWriteback(
+     const draw_state::ResolveTextureCopy& copy, const TextureCache& texture_cache,
+     TextureCache::DeferredResolveTexture texture) const {
+   return settings_.resolve_defer_writeback.Get() && resolve_writeback_deferral_allowed_ &&
+-         IsDrawResolutionScaled() &&
++         IsDrawResolutionScaled() && !AreHostRenderTargetsReduced() &&
+          texture_cache.TextureCoversResolve(texture, copy.width, copy.height);
+ }
+ 
+@@ -481,9 +481,8 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+       ((pitch_pixels << msaa_samples_x_log2) + (xenos::kEDRAMTileWidthSamples - 1)) /
+       xenos::kEDRAMTileWidthSamples;
+   if (!interlock_barrier_only) {
+-    u32 pitch_pixels_tile_aligned_scaled = pitch_tiles_at_32bpp *
+-                                           (xenos::kEDRAMTileWidthSamples >> msaa_samples_x_log2) *
+-                                           GetDrawResolutionScaleX();
++    u32 pitch_pixels_tile_aligned_scaled =
++        GuestToHostX(pitch_tiles_at_32bpp * (xenos::kEDRAMTileWidthSamples >> msaa_samples_x_log2));
+     u32 max_render_target_width = GetMaxRenderTargetWidth();
+     if (pitch_pixels_tile_aligned_scaled > max_render_target_width) {
+       REXGPU_FAIL(false,
+@@ -783,10 +782,10 @@ u32 RenderTargetCache::GetRenderTargetHeight(u32 pitch_tiles_at_32bpp,
+   static_assert(!(xenos::kTexture2DCubeMaxWidthHeight % xenos::kEDRAMTileHeightSamples),
+                 "Maximum guest render target height is assumed to always be a multiple "
+                 "of an EDRAM tile height");
+-  u32 max_height_scaled = std::min(xenos::kTexture2DCubeMaxWidthHeight * GetDrawResolutionScaleY(),
++  u32 max_height_scaled = std::min(GuestToHostY(xenos::kTexture2DCubeMaxWidthHeight),
+                                    GetMaxRenderTargetHeight());
+   u32 msaa_samples_y_log2 = static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X);
+-  u32 tile_height_samples_scaled = xenos::kEDRAMTileHeightSamples * GetDrawResolutionScaleY();
++  u32 tile_height_samples_scaled = GuestToHostY(xenos::kEDRAMTileHeightSamples);
+   tile_rows =
+       std::min(tile_rows, (max_height_scaled << msaa_samples_y_log2) / tile_height_samples_scaled);
+   REX_ASSERT(tile_rows != 0);
+@@ -809,12 +808,12 @@ void RenderTargetCache::GetHostDepthStoreRectangleDispatch(
+   rectangle_constant.width_pixels_div_8_minus_1 = (transfer_rectangle.width_pixels >> 3) - 1;
+   rectangle_constant_out = rectangle_constant;
+   // 1 thread group = 64x8 host samples.
+-  u32 pixel_size_x = GetDrawResolutionScaleX()
+-                     << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k4X);
+-  u32 pixel_size_y = GetDrawResolutionScaleY()
+-                     << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X);
+-  group_count_x_out = (transfer_rectangle.width_pixels * pixel_size_x + 63) >> 6;
+-  group_count_y_out = (transfer_rectangle.height_pixels * pixel_size_y) >> 3;
++  u32 host_width_samples = GuestToHostX(transfer_rectangle.width_pixels)
++                           << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k4X);
++  u32 host_height_samples = GuestToHostY(transfer_rectangle.height_pixels)
++                            << static_cast<u32>(msaa_samples >= xenos::MSAASamples::k2X);
++  group_count_x_out = (host_width_samples + 63) >> 6;
++  group_count_y_out = host_height_samples >> 3;
+ }
+ 
+ void RenderTargetCache::GetResolveCopyRectanglesToDump(
+@@ -947,7 +946,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+                 xenos::kTexture2DCubeMaxWidthHeight);
+   }
+   u32 pitch_pixels = pitch_tiles_at_32bpp * (xenos::kEDRAMTileWidthSamples >> msaa_samples_x_log2);
+-  u32 pitch_pixels_scaled = pitch_pixels * GetDrawResolutionScaleX();
++  u32 pitch_pixels_scaled = GuestToHostX(pitch_pixels);
+   u32 max_render_target_width = GetMaxRenderTargetWidth();
+   if (pitch_pixels_scaled > max_render_target_width) {
+     REXGPU_FAIL(false,
+@@ -1551,7 +1550,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+ RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextureCopy(
+     const draw_state::ResolveRequest& resolve_info, draw_state::ResolveTextureCopy& copy_out,
+     RenderTarget*& source_out) {
+-  if (!settings_.resolve_copy_into_textures.Get()) {
++  if (!settings_.resolve_copy_into_textures.Get() || AreHostRenderTargetsReduced()) {
+     return ResolveTextureCopyResult::kDisabled;
+   }
+   if (resolve_info.IsCopyingDepth()) {
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 51f93381a..83eb9dcfa 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -118,6 +118,19 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     return GetDrawResolutionScaleX() > 1 || GetDrawResolutionScaleY() > 1;
+   }
+ 
++  u32 GetHostScaleQuartersX() const { return host_scale_quarters_x_; }
++  u32 GetHostScaleQuartersY() const { return host_scale_quarters_y_; }
++  bool AreHostRenderTargetsReduced() const {
++    return host_scale_quarters_x_ != (draw_resolution_scale_x_ << 2) ||
++           host_scale_quarters_y_ != (draw_resolution_scale_y_ << 2);
++  }
++  u32 GuestToHostX(u32 pixels) const { return (pixels * host_scale_quarters_x_) >> 2; }
++  u32 GuestToHostY(u32 pixels) const { return (pixels * host_scale_quarters_y_) >> 2; }
++  void SetHostScaleQuarters(u32 x, u32 y) {
++    host_scale_quarters_x_ = x;
++    host_scale_quarters_y_ = y;
++  }
++
+   /** Destroys the render targets that no EDRAM ownership range references. */
+   virtual void ClearCache();
+ 
+@@ -160,6 +173,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+         settings_(settings),
+         draw_resolution_scale_x_(draw_resolution_scale_x),
+         draw_resolution_scale_y_(draw_resolution_scale_y),
++        host_scale_quarters_x_(draw_resolution_scale_x << 2),
++        host_scale_quarters_y_(draw_resolution_scale_y << 2),
+         draw_extent_estimator_(register_file, settings, memory) {
+     REX_ASSERT(draw_resolution_scale_x != 0);
+     REX_ASSERT(draw_resolution_scale_y != 0);
+@@ -594,6 +609,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   const XenosSettings& settings_;
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 host_scale_quarters_x_;
++  u32 host_scale_quarters_y_;
+ 
+   std::vector<ResolveCopyDumpRectangle> resolve_texture_copy_rectangles_;
+ 
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator.cpp b/src/gpu/xenos/pipeline/shader/dxbc_translator.cpp
+index 8604d490f..d3dfbdc89 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator.cpp
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator.cpp
+@@ -54,6 +54,8 @@ DXBCShaderTranslator::DXBCShaderTranslator(const XenosSettings& settings,
+       draw_resolution_scale_y_(draw_resolution_scale_y) {
+   REX_ASSERT(draw_resolution_scale_x != 0);
+   REX_ASSERT(draw_resolution_scale_y != 0);
++  host_scale_quarters_x_ = draw_resolution_scale_x << 2;
++  host_scale_quarters_y_ = draw_resolution_scale_y << 2;
+   shader_code_.reserve(8192);
+   shader_object_.reserve(16384);
+ }
+@@ -507,12 +509,12 @@ void DXBCShaderTranslator::StartPixelShader() {
+         uses_register_dynamic_addressing ? PushSystemTemp() : param_gen_interpolator;
+     in_position_used_ |= 0b0011;
+     a_.OpRoundNI(dxbc::Dest::R(param_gen_temp, 0b0011), dxbc::Src::V1D(in_reg_ps_position_));
+-    u32 resolution_scaled_axes = static_cast<u32>(draw_resolution_scale_x_ > 1) |
+-                                 (static_cast<u32>(draw_resolution_scale_y_ > 1) << 1);
++    u32 resolution_scaled_axes = static_cast<u32>(host_scale_quarters_x_ != 4) |
++                                 (static_cast<u32>(host_scale_quarters_y_ != 4) << 1);
+     if (resolution_scaled_axes) {
+       a_.OpMul(dxbc::Dest::R(param_gen_temp, resolution_scaled_axes), dxbc::Src::R(param_gen_temp),
+-               dxbc::Src::LF(1.0f / static_cast<f32>(draw_resolution_scale_x_),
+-                             1.0f / static_cast<f32>(draw_resolution_scale_y_), 1.0f, 1.0f));
++               dxbc::Src::LF(4.0f / static_cast<f32>(host_scale_quarters_x_),
++                             4.0f / static_cast<f32>(host_scale_quarters_y_), 1.0f, 1.0f));
+     }
+     if (shader_modification.pixel.param_gen_point) {
+       a_.OpMov(dxbc::Dest::R(param_gen_temp, 0b0001),
+@@ -553,8 +555,10 @@ void DXBCShaderTranslator::StartPixelShader() {
+         dxbc::Dest::R(system_temp_memexport_enabled_and_em_written_, 0b0001));
+     dxbc::Src memexport_enabled_src(
+         dxbc::Src::R(system_temp_memexport_enabled_and_em_written_, dxbc::Src::kXXXX));
+-    u32 resolution_scaled_axes = static_cast<u32>(draw_resolution_scale_x_ > 1) |
+-                                 (static_cast<u32>(draw_resolution_scale_y_ > 1) << 1);
++    u32 memexport_scale_x = host_scale_quarters_x_ & 3 ? 1 : host_scale_quarters_x_ >> 2;
++    u32 memexport_scale_y = host_scale_quarters_y_ & 3 ? 1 : host_scale_quarters_y_ >> 2;
++    u32 resolution_scaled_axes =
++        static_cast<u32>(memexport_scale_x > 1) | (static_cast<u32>(memexport_scale_y > 1) << 1);
+     if (resolution_scaled_axes) {
+       u32 memexport_condition_temp = PushSystemTemp();
+       in_position_used_ |= resolution_scaled_axes;
+@@ -562,10 +566,10 @@ void DXBCShaderTranslator::StartPixelShader() {
+                 dxbc::Src::V1D(in_reg_ps_position_));
+       a_.OpUDiv(dxbc::Dest::Null(), dxbc::Dest::R(memexport_condition_temp, resolution_scaled_axes),
+                 dxbc::Src::R(memexport_condition_temp),
+-                dxbc::Src::LU(draw_resolution_scale_x_, draw_resolution_scale_y_, 0, 0));
++                dxbc::Src::LU(memexport_scale_x, memexport_scale_y, 0, 0));
+       a_.OpIEq(dxbc::Dest::R(memexport_condition_temp, resolution_scaled_axes),
+                dxbc::Src::R(memexport_condition_temp),
+-               dxbc::Src::LU(draw_resolution_scale_x_ >> 1, draw_resolution_scale_y_ >> 1, 0, 0));
++               dxbc::Src::LU(memexport_scale_x >> 1, memexport_scale_y >> 1, 0, 0));
+       for (u32 i = 0; i < 2; ++i) {
+         if (!(resolution_scaled_axes & (1 << i))) {
+           continue;
+diff --git a/src/gpu/xenos/pipeline/shader/dxbc_translator.h b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+index 8e2aae473..684b90176 100644
+--- a/src/gpu/xenos/pipeline/shader/dxbc_translator.h
++++ b/src/gpu/xenos/pipeline/shader/dxbc_translator.h
+@@ -67,6 +67,11 @@ class DXBCShaderTranslator : public ShaderTranslator {
+ 
+   void SetOptions(const DXBCOptions& options);
+ 
++  void SetHostScaleQuarters(u32 x, u32 y) {
++    host_scale_quarters_x_ = x;
++    host_scale_quarters_y_ = y;
++  }
++
+   union Modification {
+     /**
+      * Layout version in 0xYYYYMMDD form, increased on incompatible changes to invalidate pipeline
+@@ -1085,6 +1090,8 @@ class DXBCShaderTranslator : public ShaderTranslator {
+ 
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 host_scale_quarters_x_;
++  u32 host_scale_quarters_y_;
+ 
+   bool is_depth_only_pixel_shader_ = false;
+ 
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator.cpp b/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
+index 2db47db0f..fe1aa8a50 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator.cpp
+@@ -2661,8 +2661,10 @@ void SPIRVShaderTranslator::StartFragmentShaderBeforeMain() {
+                                     GetCurrentShader().IsColorTargetWritten(0) &&
+                                     !IsExecutionModeEarlyFragmentTests();
+ 
+-  bool memexport_resolution_scaled = GetCurrentShader().GetMemExportEMWritten() &&
+-                                     (draw_resolution_scale_x_ > 1 || draw_resolution_scale_y_ > 1);
++  u32 memexport_scale_x = host_scale_quarters_x_ & 3 ? 1 : host_scale_quarters_x_ >> 2;
++  u32 memexport_scale_y = host_scale_quarters_y_ & 3 ? 1 : host_scale_quarters_y_ >> 2;
++  bool memexport_resolution_scaled =
++      GetCurrentShader().GetMemExportEMWritten() && (memexport_scale_x > 1 || memexport_scale_y > 1);
+   if (edram_fragment_shader_interlock_ || param_gen_needed || memexport_resolution_scaled ||
+       float24_depth_from_fragment_coordinates || alpha_to_coverage_possible) {
+     input_fragment_coordinates_ = builder_->createVariable(spv::NoPrecision, spv::StorageClassInput,
+@@ -2833,8 +2835,10 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
+   }
+ 
+   if (GetCurrentShader().GetMemExportEMWritten()) {
+-    u32 resolution_scaled_axes = static_cast<u32>(draw_resolution_scale_x_ > 1) |
+-                                 (static_cast<u32>(draw_resolution_scale_y_ > 1) << 1);
++    u32 memexport_scale_x = host_scale_quarters_x_ & 3 ? 1 : host_scale_quarters_x_ >> 2;
++    u32 memexport_scale_y = host_scale_quarters_y_ & 3 ? 1 : host_scale_quarters_y_ >> 2;
++    u32 resolution_scaled_axes =
++        static_cast<u32>(memexport_scale_x > 1) | (static_cast<u32>(memexport_scale_y > 1) << 1);
+     if (resolution_scaled_axes) {
+       REX_ASSERT(input_fragment_coordinates_ != spv::NoResult);
+       spv::Id memexport_allowed = spv::NoResult;
+@@ -2851,11 +2855,11 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
+         spv::Id position_mod = builder_->createBinOp(
+             spv::OpUMod, type_uint,
+             builder_->createUnaryOp(spv::OpConvertFToU, type_uint, position),
+-            builder_->makeUintConstant(i ? draw_resolution_scale_y_ : draw_resolution_scale_x_));
++            builder_->makeUintConstant(i ? memexport_scale_y : memexport_scale_x));
+         spv::Id position_is_center =
+             builder_->createBinOp(spv::OpIEqual, type_bool, position_mod,
+-                                  builder_->makeUintConstant(i ? (draw_resolution_scale_y_ >> 1)
+-                                                               : (draw_resolution_scale_x_ >> 1)));
++                                  builder_->makeUintConstant(i ? (memexport_scale_y >> 1)
++                                                               : (memexport_scale_x >> 1)));
+         memexport_allowed = memexport_allowed != spv::NoResult
+                                 ? builder_->createBinOp(spv::OpLogicalAnd, type_bool,
+                                                         memexport_allowed, position_is_center)
+@@ -2926,10 +2930,10 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
+             builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
+                                         id_vector_temp_),
+             spv::NoPrecision));
+-    if (draw_resolution_scale_x_ > 1) {
++    if (host_scale_quarters_x_ != 4) {
+       param_gen_x = builder_->CreateNoContractionBinOp(
+           spv::OpFMul, type_float, param_gen_x,
+-          builder_->makeFloatConstant(1.0f / static_cast<f32>(draw_resolution_scale_x_)));
++          builder_->makeFloatConstant(4.0f / static_cast<f32>(host_scale_quarters_x_)));
+     }
+     param_gen_x = builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_x);
+@@ -2960,10 +2964,10 @@ void SPIRVShaderTranslator::StartFragmentShaderInMain() {
+             builder_->createAccessChain(spv::StorageClassInput, input_fragment_coordinates_,
+                                         id_vector_temp_),
+             spv::NoPrecision));
+-    if (draw_resolution_scale_y_ > 1) {
++    if (host_scale_quarters_y_ != 4) {
+       param_gen_y = builder_->CreateNoContractionBinOp(
+           spv::OpFMul, type_float, param_gen_y,
+-          builder_->makeFloatConstant(1.0f / static_cast<f32>(draw_resolution_scale_y_)));
++          builder_->makeFloatConstant(4.0f / static_cast<f32>(host_scale_quarters_y_)));
+     }
+     param_gen_y = builder_->CreateUnaryBuiltinCall(type_float, ext_inst_glsl_std_450_,
+                                                    GLSLstd450FAbs, param_gen_y);
+diff --git a/src/gpu/xenos/pipeline/shader/spirv_translator.h b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+index 0c11efeed..add0e7d55 100644
+--- a/src/gpu/xenos/pipeline/shader/spirv_translator.h
++++ b/src/gpu/xenos/pipeline/shader/spirv_translator.h
+@@ -402,7 +402,14 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+         native_2x_msaa_no_attachments_(native_2x_msaa_no_attachments),
+         edram_fragment_shader_interlock_(edram_fragment_shader_interlock),
+         draw_resolution_scale_x_(draw_resolution_scale_x ? draw_resolution_scale_x : 1),
+-        draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1) {}
++        draw_resolution_scale_y_(draw_resolution_scale_y ? draw_resolution_scale_y : 1),
++        host_scale_quarters_x_(draw_resolution_scale_x_ << 2),
++        host_scale_quarters_y_(draw_resolution_scale_y_ << 2) {}
++
++  void SetHostScaleQuarters(u32 x, u32 y) {
++    host_scale_quarters_x_ = x;
++    host_scale_quarters_y_ = y;
++  }
+ 
+   u64 GetDefaultVertexShaderModification(u32 dynamic_addressable_register_count,
+                                          Shader::HostVertexShaderType host_vertex_shader_type =
+@@ -1108,6 +1115,8 @@ class SPIRVShaderTranslator : public ShaderTranslator {
+   bool edram_fragment_shader_interlock_;
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
++  u32 host_scale_quarters_x_;
++  u32 host_scale_quarters_y_;
+ 
+   bool is_depth_only_fragment_shader_ = false;
+ 
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index ed412fa82..450d88508 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -80,6 +80,17 @@ bool TextureCache::GetConfigDrawResolutionScale(u32 requested_x, u32 requested_y
+   return clamped_x == config_x && clamped_y == config_y;
+ }
+ 
++void TextureCache::GetConfigInternalRenderScale(const XenosSettings& settings, u32& scale_x_inout,
++                                                u32& scale_y_inout, u32& host_quarters_x_out,
++                                                u32& host_quarters_y_out) {
++  i32 percent = settings.internal_render_scale.Get();
++  u32 quarters_per_scale = percent == 75 ? 3 : (percent == 50 ? 2 : 4);
++  host_quarters_x_out = scale_x_inout * quarters_per_scale;
++  host_quarters_y_out = scale_y_inout * quarters_per_scale;
++  scale_x_inout = (host_quarters_x_out + 3) >> 2;
++  scale_y_inout = (host_quarters_y_out + 3) >> 2;
++}
++
+ void TextureCache::ClearCache() {
+   DestroyAllTextures();
+ }
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 186ed2d0b..f2a7b58f9 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -66,6 +66,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+    */
+   static bool GetConfigDrawResolutionScale(u32 requested_x, u32 requested_y, u32& x_out,
+                                            u32& y_out);
++  static void GetConfigInternalRenderScale(const XenosSettings& settings, u32& scale_x_inout,
++                                           u32& scale_y_inout, u32& host_quarters_x_out,
++                                           u32& host_quarters_y_out);
+   const XenosSettings& GetXenosSettings() const { return settings_; }
+   u32 GetDrawResolutionScaleX() const { return draw_resolution_scale_x_; }
+   u32 GetDrawResolutionScaleY() const { return draw_resolution_scale_y_; }
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index cb2a96d63..616ebde49 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -69,6 +69,9 @@ class XenosSettings : public SettingOwner {
+   REX_SETTING(i32, primitive_processor_cache_min_indices, 4096,
+               "Minimum indices for primitive processor cache", Range{0, 1000000});
+   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
++  REX_SETTING(i32, internal_render_scale, 100,
++              "Percent of the draw resolution the host render targets are drawn at (100, 75 or 50)",
++              Range{50, 100}, kRequiresRestart);
+   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
+               "Fill half pixel offset during resolution scale resolve");
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu, true,

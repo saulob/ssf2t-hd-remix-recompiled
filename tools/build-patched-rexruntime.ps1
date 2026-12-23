@@ -1,57 +1,49 @@
 <#
 .SYNOPSIS
-  Builds ReXGlue's rexruntime and Xenos GPU plugin from the pinned v0.10.0 source with this project's patches
-  and installs them into tools\rexglue\win-amd64, replacing the stock RelWithDebInfo and Release files.
+  Builds the ReXGlue runtime modules of one configuration from the pinned source with this project's patches and installs
+  them into tools\rexglue\<version>\win-amd64, replacing the stock files.
 
 .DESCRIPTION
-  The source is fetched from the official ReXGlue repository (network needed the first time) into -WorkDir,
-  checked against the pinned commit in patches\rexglue-sdk\baseline.env, patched with the patches in
-  patches\rexglue-sdk that apply to Windows (NNNN-name.patch and NNNN-name.windows.patch, in name order), and built.
-  The installed files are recorded with the fingerprint of the baseline, build settings and patches in
-  tools\rexglue\win-amd64\rexruntime-patch.txt, which build.ps1 and package-release.ps1 check.
-  tools\build.ps1 runs this script by itself when that check fails, so it is only needed by hand for the options
-  below. Run tools\codegen.ps1 first so the SDK is in tools\rexglue.
-  Nothing is committed, tagged or published.
+  patches\rexglue-sdk\baseline.env names the ReXGlue version, commit, modules and hashes. The source is fetched from the
+  official repository (network needed the first time) into out\rexglue-sdk-<version>-<commit>, checked against the pinned
+  commit, patched with the patches that apply to Windows (NNNN-name.patch and NNNN-name.windows.patch, in name order), and
+  built. The modules, their import libraries and the SDK headers the patches change are installed together, because the
+  program compiles against those headers; that is why Debug needs the patched build too. The installed files are recorded
+  with everything they were built from in rexruntime-patch-<Config>.txt, which build.ps1, package-release.ps1 and every
+  CMake build check.
+  tools\build.ps1 runs this script by itself when that check fails, so it is only needed by hand for the options below.
 
 .EXAMPLE
-  .\tools\build-patched-rexruntime.ps1                  # build and install the patched runtime and GPU plugin
+  .\tools\build-patched-rexruntime.ps1 -Config Release  # build and install the patched Release modules
   .\tools\build-patched-rexruntime.ps1 -Check -Config Release -Staged build-release   # verify only (the CMake build does)
-  .\tools\build-patched-rexruntime.ps1 -Restore         # put the stock runtime and GPU plugin back (the next build.ps1 patches them again)
+  .\tools\build-patched-rexruntime.ps1 -Restore         # put the stock files back (the next build.ps1 patches them again)
 #>
 param(
-    [string]$WorkDir,     # ReXGlue source and build folder; default: out\rexglue-sdk-src (a short path is safer)
-    [switch]$Check,       # only verify tools\rexglue, and with -Staged the DLLs of -Config in that build folder
+    [string]$WorkDir,     # ReXGlue source and build folder; default: out\rexglue-sdk-<version>-<commit>, or SSF2T_SDK_SOURCE
+    [switch]$Check,       # only verify tools\rexglue, and with -Staged the DLLs in that build folder
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
     [string]$Config = 'Release',
     [string]$Staged,
-    [switch]$Restore,     # reinstall the stock runtime and GPU plugin from the SDK download and exit
+    [switch]$Restore,     # reinstall the stock files of the configuration from the SDK download and exit
     [int]$Jobs = 0
 )
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
-$Baseline = Read-RuntimeBaseline
-$Sdk = Join-Path $Root 'tools\rexglue\win-amd64'
-$SdkZip = Join-Path $Root "tools\rexglue\rexglue-sdk-$($Baseline.SDK_VERSION)-win-amd64.zip"
-$Official = Get-OfficialRuntimeHashes $Baseline
-$WorkDir = if (-not $WorkDir) { Join-Path $Root 'out\rexglue-sdk-src' } elseif ([IO.Path]::IsPathRooted($WorkDir)) { $WorkDir } else { Join-Path $Root $WorkDir }
-$StampPath = Join-Path $Sdk $RuntimeStampName
-
-if (-not (Test-Path (Join-Path $Sdk 'lib\cmake\rexglue'))) { throw 'Missing tools\rexglue (run tools\codegen.ps1 first)' }
+$Layout = Get-RuntimeLayout $Config
+$Baseline = $Layout.Baseline
 
 if ($Check) {
-    # The Debug files stay stock, so only their staged copies are checked.
-    $problems = @()
-    if ($Config -ne 'Debug') { $problems += @(Test-PatchedRuntime $Sdk) }
+    $problems = @(Test-PatchedRuntime $Layout)
     if ($Staged) {
         $stagedDir = if ([IO.Path]::IsPathRooted($Staged)) { $Staged } else { Join-Path $Root $Staged }
-        $problems += @(Test-StagedRuntime $Sdk $stagedDir $Config)
+        $problems += @(Test-StagedRuntime $Layout $stagedDir)
     }
     if (-not $problems.Count) { exit 0 }
     Write-Host "ReXGlue: tools\rexglue or the build folder does not match this branch ($Config):"
     foreach ($problem in $problems) { Write-Host "  $problem" }
-    Write-Host 'Run .\tools\build.ps1, which rebuilds the runtime and GPU plugin and stages them.'
+    Write-Host "Run .\tools\build.ps1 -Config $Config, which rebuilds the runtime and stages it."
     exit 1
 }
 
@@ -78,90 +70,122 @@ function Import-VsEnvironment {
     $env:PATH = "$llvmBin;$cmakeBin;$ninjaBin;$env:PATH"
 }
 
-if ($Restore) {
-    if (-not (Test-Path $SdkZip)) { throw "Missing $SdkZip (run tools\codegen.ps1)" }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $archive = [IO.Compression.ZipFile]::OpenRead($SdkZip)
-    try {
-        foreach ($leaf in $RuntimeFiles) {
-            $entry = $archive.GetEntry("win-amd64/$leaf")
-            if (-not $entry) { throw "$leaf is not in the SDK download" }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $Sdk $leaf), $true)
-            if ((Get-FileSha256 (Join-Path $Sdk $leaf)) -ne $Official[$leaf]) { throw "$leaf does not match the stock ReXGlue release" }
-        }
-    } finally { $archive.Dispose() }
-    Remove-Item -LiteralPath $StampPath -ErrorAction SilentlyContinue
-    Write-Host 'Stock ReXGlue runtime and GPU plugin restored.'
-    return
-}
-
-function Install-PatchedRuntime {
-    $src = $WorkDir
-    $srcCmake = $src.Replace('\', '/')
-    if (-not (Test-Path (Join-Path $src '.git'))) {
-        Write-Host "Fetching ReXGlue $($Baseline.SDK_TAG) from $($Baseline.SDK_REPO) (network) into $src..."
-        New-Item -ItemType Directory -Force (Split-Path $src) | Out-Null
-        Invoke-Native 'git clone' { git clone --branch $Baseline.SDK_TAG --depth 1 --recurse-submodules --shallow-submodules --jobs 8 $Baseline.SDK_REPO $src }
-    }
-    $inputsSha256 = Get-RuntimeInputsSha256
-    $commit = "$(git -C $src rev-parse HEAD)".Trim()
-    if ($commit -ne $Baseline.SDK_COMMIT) { throw "$src is at $commit; expected $($Baseline.SDK_TAG) $($Baseline.SDK_COMMIT) (delete the folder to fetch it again)" }
-
-    # Windows checks out the libmspack symlinks as one-line text files; use copies of their targets.
-    $mspack = Join-Path $src 'thirdparty\libmspack'
-    foreach ($line in (git -C $mspack ls-files -s)) {
+# Windows checks out the libmspack symlinks as one-line text files; use copies of their targets.
+function Repair-SymlinkCopies([string]$Folder) {
+    foreach ($line in (git -C $Folder ls-files -s)) {
         if ($line -notmatch '^120000 \S+ \d\t(.+)$') { continue }
-        $file = Join-Path $mspack $Matches[1]
+        $file = Join-Path $Folder $Matches[1]
         $item = Get-Item -LiteralPath $file
         if ($item.LinkType -or $item.Length -gt 260) { continue }
         $target = Join-Path (Split-Path $file) (Get-Content -LiteralPath $file -Raw).Trim()
         if (Test-Path -LiteralPath $target -PathType Leaf) { Copy-Item -LiteralPath $target $file -Force }
     }
-
-    # Another branch may have left other patches in the tree, in any tracked file.
-    Invoke-Native 'git checkout' { git -C $src checkout -- . }
-    Invoke-Native 'git clean' { git -C $src clean -fdq -- src include tests cmake }
-    $patches = Get-RuntimePatchFiles
-    foreach ($patch in $patches) {
-        & git -C $src apply --check $patch.FullName
-        if ($LASTEXITCODE) { throw "patches\rexglue-sdk\$($patch.Name) no longer applies to ReXGlue $($Baseline.SDK_TAG)" }
-        Invoke-Native "git apply $($patch.Name)" { git -C $src apply $patch.FullName }
-    }
-
-    Import-VsEnvironment
-    # -ffile-prefix-map keeps the build folder out of the runtime's log strings.
-    $flags = "$RuntimeBuildFlags -ffile-prefix-map=$srcCmake=."
-    Push-Location $src
-    try {
-        Invoke-Native 'ReXGlue configure' { cmake --preset win-amd64 "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" }
-        $parallel = @(if ($Jobs -gt 0) { '--parallel'; $Jobs } else { '--parallel' })
-        foreach ($config in $RuntimeBuildConfigs) {
-            Invoke-Native "ReXGlue build ($config)" { cmake --build out/build/win-amd64 --config $config --target $RuntimeBuildTargets @parallel }
-        }
-    } finally { Pop-Location }
-
-    $built = @{}
-    foreach ($leaf in $RuntimeFiles) {
-        $config = if ($leaf -match 'rd\.') { 'RelWithDebInfo' } else { 'Release' }
-        $path = Join-Path $src "out\win-amd64\$config\$(Split-Path $leaf -Leaf)"
-        if (-not (Test-Path $path)) { throw "ReXGlue build output is missing $path" }
-        if ((Get-FileSha256 $path) -eq $Official[$leaf]) { throw "$leaf came out identical to the stock release; the patch was not built in" }
-        $built[$leaf] = $path
-    }
-    foreach ($dll in 'bin/rexruntime.dll', 'bin/rexgpu-xenos.dll') {
-        $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($built[$dll]))
-        foreach ($needle in @($src, $srcCmake)) {
-            if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$(Split-Path $dll -Leaf) embeds the build folder" }
-        }
-    }
-
-    Remove-Item -LiteralPath $StampPath -ErrorAction SilentlyContinue
-    foreach ($leaf in $RuntimeFiles) { Copy-Item -LiteralPath $built[$leaf] (Join-Path $Sdk $leaf) -Force }
-    $lines = Write-RuntimeStamp $Sdk $inputsSha256
-    $problems = Test-PatchedRuntime $Sdk
-    if ($problems.Count) { throw "The installed runtime and GPU plugin do not match the patches: $($problems -join '; ')" }
-    Write-Host 'Patched ReXGlue runtime and GPU plugin installed:'
-    $lines | ForEach-Object { Write-Host "  $_" }
 }
 
-Install-PatchedRuntime
+# Fetches the pinned source if needed and brings it to the pinned commit plus the Windows patches.
+function Initialize-RuntimeSource($Workspace, $Patches) {
+    $src = $Workspace.Path
+    $problem = Get-SdkWorkspaceProblem $Workspace $Baseline
+    if ($problem) { throw $problem }
+    if ($Workspace.State -ne 'ready') {
+        Write-Host "Fetching ReXGlue $($Baseline['SDK_TAG']) from $($Baseline['SDK_REPO']) (network) into $src..."
+        New-Item -ItemType Directory -Force (Split-Path $src) | Out-Null
+        Invoke-Native 'git clone' { git clone --branch $Baseline['SDK_TAG'] --depth 1 --recurse-submodules --shallow-submodules --jobs 8 $Baseline['SDK_REPO'] $src }
+        $commit = Get-SdkWorkspaceHead $src
+        if ($commit -ne $Baseline['SDK_COMMIT']) { throw "$($Baseline['SDK_REPO']) $($Baseline['SDK_TAG']) is $commit; expected $($Baseline['SDK_COMMIT']). $src was left as fetched." }
+    }
+    $series = Get-SdkPatchSeriesStamp $Baseline $Patches
+    if (Test-SdkWorkspacePatched $src $series) { Write-Host 'The ReXGlue source already has the current patches applied'; return }
+
+    Assert-SdkWorkspaceResettable $src
+    $times = Get-SdkWorkspaceFileTimes $src
+    New-Item -ItemType Directory -Force (Split-Path (Get-SdkWorkspaceStampPath $src)) | Out-Null
+    [IO.File]::WriteAllText((Get-SdkWorkspaceStampPath $src), 'incomplete')
+    Invoke-Native 'git checkout' { git -C $src checkout -- . }
+    # Some patches change files of the SDL3 and glslang submodules, which the checkout above does not reset.
+    Invoke-Native 'git submodule update' { git -C $src submodule --quiet update --init --recursive --force --depth 1 }
+    Invoke-Native 'git submodule clean' { git -C $src submodule foreach --quiet --recursive 'git clean -fdq' }
+    Invoke-Native 'git clean' { git -C $src clean -fdq -e out }
+    $drift = @(Get-SdkSubmoduleDrift $src)
+    if ($drift.Count) { throw "$src does not hold the submodules ReXGlue $($Baseline['SDK_TAG']) pins: $($drift -join ', ')" }
+    Repair-SymlinkCopies (Join-Path $src 'thirdparty\libmspack')
+    foreach ($patch in $Patches) {
+        & git -C $src apply --check $patch.Path
+        if ($LASTEXITCODE) { throw "patches\rexglue-sdk\$($patch.Name) no longer applies to ReXGlue $($Baseline['SDK_TAG'])" }
+        Invoke-Native "git apply $($patch.Name)" { git -C $src apply $patch.Path }
+    }
+    Restore-SdkWorkspaceFileTimes $times
+    Write-SdkWorkspaceStamp $src $series
+}
+
+function Build-Runtime([string]$Src) {
+    Import-VsEnvironment
+    # -ffile-prefix-map keeps the build folder out of the runtime's log strings.
+    $flags = "$RuntimeBuildFlags -ffile-prefix-map=$($Src.Replace('\', '/'))=."
+    $targets = Get-RuntimeBuildTargets $Layout
+    $parallel = @(if ($Jobs -gt 0) { '--parallel'; $Jobs } else { '--parallel' })
+    Push-Location $Src
+    try {
+        Invoke-Native 'ReXGlue configure' { cmake --preset $RuntimePreset '-DREXGLUE_BUILD_TESTS=OFF' "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" }
+        Invoke-Native "ReXGlue build ($Config)" { cmake --build "out/build/$RuntimePreset" --config $Config --target $targets @parallel }
+    } finally { Pop-Location }
+}
+
+# The build output of every file of the configuration.
+function Get-BuiltRuntime([string]$Src) {
+    $built = [ordered]@{}
+    foreach ($file in Get-RuntimeFiles $Layout) {
+        $path = Join-Path $Src "out\win-amd64\$Config\$(Split-Path $file.Leaf -Leaf)"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "ReXGlue build output is missing $path" }
+        if ($file.IsPatched -and (Get-FileSha256 $path) -eq $Baseline["SHA256_$($file.Leaf)"]) { throw "$($file.Leaf) came out identical to the stock release; the patches were not built in" }
+        if ($Config -eq 'Release' -and $file.Leaf -like 'bin/*') {
+            $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($path))
+            foreach ($needle in @($Src, $Src.Replace('\', '/'))) {
+                if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$(Split-Path $file.Leaf -Leaf) embeds the build folder" }
+            }
+        }
+        $built[$file.Leaf] = $path
+    }
+    foreach ($leaf in Get-RuntimeHeaders $Layout) {
+        $path = Join-Path $Src $leaf
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The patched source has no $leaf" }
+        $built[$leaf] = $path
+    }
+    return $built
+}
+
+function Restore-StockRuntime {
+    $headers = @(Get-RuntimeHeaders $Layout)
+    $files = @(Get-RuntimeFiles $Layout)
+    Remove-Item -LiteralPath $Layout.StampFile -ErrorAction SilentlyContinue
+    foreach ($file in ($files | Where-Object { $_.StockAbsent })) { Remove-Item -LiteralPath (Join-Path $Layout.SdkDir $file.Leaf) -Force -ErrorAction SilentlyContinue }
+    $stock = @($files | Where-Object { -not $_.StockAbsent } | ForEach-Object { $_.Leaf })
+    Expand-SdkFiles $Layout $stock { param($Leaf) Join-Path $Layout.SdkDir $Leaf }
+    foreach ($leaf in $stock) {
+        if ((Get-FileSha256 (Join-Path $Layout.SdkDir $leaf)) -ne $Baseline["SHA256_$leaf"]) { throw "$leaf does not match the stock ReXGlue release" }
+    }
+    # Headers a patch adds are not in the archive.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($Layout.SdkZip)
+    try { $shipped = @($headers | Where-Object { $archive.GetEntry("win-amd64/$_") }) } finally { $archive.Dispose() }
+    if ($shipped.Count) { Expand-SdkFiles $Layout $shipped { param($Leaf) Join-Path $Layout.SdkDir $Leaf } }
+    foreach ($leaf in ($headers | Where-Object { $shipped -notcontains $_ })) { Remove-Item -LiteralPath (Join-Path $Layout.SdkDir $leaf) -Force -ErrorAction SilentlyContinue }
+    Write-Host "Stock ReXGlue $($Baseline['SDK_VERSION']) $Config runtime and headers restored. The headers are shared, so the other configurations need tools\build.ps1 again too."
+}
+
+Initialize-RexglueSdk $Layout
+if ($Restore) { Restore-StockRuntime; return }
+
+$inputs = Get-RuntimeInputs $Layout
+$patches = @(Get-RuntimePatchFiles $Layout)
+$workspace = Resolve-SdkWorkspace $Root $Baseline $WorkDir
+Write-Host "ReXGlue source: $($workspace.Path) ($($workspace.Origin), $($workspace.State))"
+Initialize-RuntimeSource $workspace $patches
+Build-Runtime $workspace.Path
+$built = Get-BuiltRuntime $workspace.Path
+Remove-Item -LiteralPath $Layout.StampFile -ErrorAction SilentlyContinue
+foreach ($leaf in $built.Keys) { $null = Install-RuntimeFile $built[$leaf] (Join-Path $Layout.SdkDir $leaf) }
+Write-RuntimeStamp $Layout $inputs
+$problems = @(Test-PatchedRuntime $Layout)
+if ($problems.Count) { throw "The installed runtime does not match the patches: $($problems -join '; ')" }
+Write-Host "Patched ReXGlue runtime installed: $(Get-RuntimeSummary $Layout)"

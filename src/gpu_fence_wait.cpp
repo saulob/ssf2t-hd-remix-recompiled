@@ -1,13 +1,16 @@
 #include "gpu_fence_wait.h"
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/logging/log_category.h>
+#include <rex/memory/mapped_ptr.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 
 namespace {
+
+static_assert(rex::memory::detail::PhysicalHostOffset(0xE0000000u) == ssf2t::kPhysicalHeapHostOffset);
 
 using ssf2t::GpuBlockResult;
 using ssf2t::GpuWaitSites;
@@ -32,12 +35,12 @@ bool ViewsAgree(const uint32_t* physical_word, const uint32_t* guest_word) {
 
 bool ResolveWord(uint8_t* base, uint32_t device, uint32_t word_offset, WaitState& state) {
   const uint32_t block = ssf2t::LoadBE32(ssf2t::GuestHost(base, device + ssf2t::kGpuWritebackBlockOffset), 0);
-  rex::system::KernelState* kernel = rex::system::kernel_state();
-  if (!block || (block & 3) || !kernel || !kernel->memory()) {
+  const rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get();
+  if (!block || (block & 3) || !thread || !thread->GetAddressSpace()) {
     return false;
   }
   const uint32_t address = block + word_offset;
-  state.word = kernel->memory()->TranslatePhysical<const uint32_t*>(ssf2t::GpuHardwareAddress(address));
+  state.word = thread->GetAddressSpace()->TranslatePhysical<const uint32_t*>(ssf2t::GpuHardwareAddress(address));
   state.guest_word = reinterpret_cast<const uint32_t*>(ssf2t::GuestHost(base, address));
   return ViewsAgree(state.word, state.guest_word);
 }

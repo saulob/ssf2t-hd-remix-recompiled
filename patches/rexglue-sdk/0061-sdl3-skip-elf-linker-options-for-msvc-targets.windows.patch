@@ -1,0 +1,24 @@
+diff --git a/thirdparty/sdl3/CMakeLists.txt b/thirdparty/sdl3/CMakeLists.txt
+--- a/thirdparty/sdl3/CMakeLists.txt
++++ b/thirdparty/sdl3/CMakeLists.txt
+@@ -663,7 +663,7 @@
+     endif()
+   endif()
+ 
+-  if(NOT OPENBSD)
++  if(NOT OPENBSD AND NOT CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+     cmake_push_check_state()
+     check_linker_flag(C "-Wl,--no-undefined" LINKER_SUPPORTS_WL_NO_UNDEFINED)
+     #FIXME: originally this if had an additional "AND NOT (USE_CLANG AND WINDOWS)"
+diff --git a/thirdparty/sdl3/cmake/macros.cmake b/thirdparty/sdl3/cmake/macros.cmake
+--- a/thirdparty/sdl3/cmake/macros.cmake
++++ b/thirdparty/sdl3/cmake/macros.cmake
+@@ -295,7 +295,7 @@
+ 
+ function(check_linker_supports_version_file VAR)
+   SDL_detect_linker()
+-  if(CMAKE_C_COMPILER_LINKER_ID MATCHES "^(MSVC)$")
++  if(CMAKE_C_COMPILER_LINKER_ID MATCHES "^(MSVC)$" OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+     set(${VAR} FALSE)
+   else()
+     cmake_push_check_state(RESET)

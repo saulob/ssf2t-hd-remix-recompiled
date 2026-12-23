@@ -57,7 +57,7 @@ size_t CountOccurrences(const std::string& text, std::string_view needle) {
 void TestDefaultIsOff() {
   CHECK(!kDefaultInfiniteTime);
   CHECK(std::string_view(kInfiniteTimeSetting) == "ssf2t_infinite_time");
-  CHECK(ReadSource("settings.cpp").find("REXCVAR_DEFINE_BOOL(ssf2t_infinite_time, false, \"SSF2T\"") !=
+  CHECK(ReadSource("port_settings.h").find("REX_SETTING(bool, infinite_time, false,") !=
         std::string::npos);
 }
 
@@ -105,18 +105,20 @@ void TestHeldKeyDoesNotRepeatToggle() {
 void TestF10WiringUsesOneSetting() {
   const std::string settings = ReadSource("settings.cpp");
   CHECK(settings.find("bool ToggleInfiniteTime(GameSettings& settings) {") != std::string::npos);
-  CHECK(settings.find("ToggledInfiniteTime(REXCVAR_GET(ssf2t_infinite_time))") != std::string::npos);
-  CHECK(settings.find("rex::cvar::SetFlagByName(kInfiniteTimeSetting, value);") != std::string::npos);
+  CHECK(settings.find("ToggledInfiniteTime(Settings().infinite_time.Get())") != std::string::npos);
+  CHECK(settings.find("SetSettingText(kInfiniteTimeSetting, value);") != std::string::npos);
   CHECK(settings.find("settings.SaveNow({{kInfiniteTimeSetting, value}});") != std::string::npos);
   CHECK(settings.find("  ApplyInfiniteTime();\n  settings.SaveNow") != std::string::npos);
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(app.find("ShowInfiniteTimeNotice(ToggleInfiniteTime(game_settings_), kInfiniteTimeToggleNoticeSeconds);") !=
         std::string::npos);
-  CHECK(app.find("QueueStartupInfiniteTimeNotice(\n        InfiniteTimeActive(REXCVAR_GET(ssf2t_infinite_time), REXCVAR_GET(ssf2t_online_enabled)));") !=
+  CHECK(app.find("QueueStartupInfiniteTimeNotice(\n        InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get()));") !=
         std::string::npos);
   CHECK(app.find("QueueStartupInfiniteTimeNotice(") == app.rfind("QueueStartupInfiniteTimeNotice("));
-  CHECK(app.find("DetachInfiniteTimeKey();") != std::string::npos);
-  CHECK(app.find("ApplyInfiniteTime();") != std::string::npos);
+  CHECK(app.find("{ImGuiKey_F10, [this] { ToggleInfiniteTimeFromKey(); }}") != std::string::npos);
+  CHECK(app.find("DetachWindowHost();") != std::string::npos);
+  CHECK(app.find("ApplyStartupSettings();") != std::string::npos);
+  CHECK(settings.find("  ApplyFightArea();\n  ApplyInfiniteTime();\n}") != std::string::npos);
 }
 
 void TestPersistenceRoundTrip() {
@@ -271,14 +273,14 @@ void TestStartupReadyRule() {
 void TestStartupUsesFrameCounterVisibility() {
   const std::string ui = ReadSource("infinite_time_ui.cpp");
   CHECK(ui.find("FrameCounterVisible(frame_counter_shown, GetGuestFrameStats())") != std::string::npos);
-  CHECK(ui.find("REXCVAR_GET(ssf2t_show_frame_counter)") != std::string::npos);
+  CHECK(ui.find("Settings().show_frame_counter.Get()") != std::string::npos);
 }
 
 void TestNoticeDoesNotTakeInput() {
   const std::string ui = ReadSource("infinite_time_ui.cpp");
   CHECK(ui.find("set_handled") == std::string::npos);
   CHECK(ui.find("ModalDialog") == std::string::npos);
-  CHECK(ui.find("AddInputListener(g_key.get(), kInputZOrder)") != std::string::npos);
+  CHECK(ui.find("AddEventListener") == std::string::npos);
 }
 
 void TestF10IsTheOnlyKeyAdded() {
@@ -292,12 +294,12 @@ void TestF10IsTheOnlyKeyAdded() {
     CHECK(name.find("cheat") == std::string::npos);
     std::ifstream in(entry.path(), std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (text.find("kF10") != std::string::npos) {
+    if (name != "keybinds.h" && text.find("ImGuiKey_F10") != std::string::npos) {
       ++files_with_f10;
     }
   }
   CHECK(files_with_f10 == 1);
-  CHECK(ReadSource("infinite_time_ui.cpp").find("VirtualKey::kF10") != std::string::npos);
+  CHECK(ReadSource("ssf2t_hd_remix_app.h").find("ImGuiKey_F10") != std::string::npos);
 }
 
 void TestNoCheatsAdded() {

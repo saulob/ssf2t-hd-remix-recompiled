@@ -1,0 +1,103 @@
+XamContentCreate opens existing content that cannot be replaced.
+
+CREATE_ALWAYS and TRUNCATE_EXISTING delete the old content before creating it again. When the delete fails because the
+content is still open or the host leaves it behind, the v0.10.0 runtime opened the existing content and the title kept
+its save; v0.12.0 returned X_ERROR_ACCESS_DENIED, which a title reports as a failed save. ReplaceExisting restores that
+outcome: content that is gone after the delete is created again, content that survives it is opened, and the call logs
+a warning. Shared.
+diff --git a/src/xam/xam_content.cpp b/src/xam/xam_content.cpp
+index 5f7d19b5f..aaa935fbf 100644
+--- a/src/xam/xam_content.cpp
++++ b/src/xam/xam_content.cpp
+@@ -126,6 +126,19 @@ u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device
+ 
+ enum class DispositionState : u8 { kUnknown = 0, kCreate = 1, kOpen = 2 };
+ 
++// Existing content that cannot be deleted is opened as it is, so a failed replace never costs a save.
++DispositionState ReplaceExisting(IContentManager& manager, u64 xuid, std::string_view root_name,
++                                 const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!manager.HasContent(xuid, data)) {
++    return DispositionState::kCreate;
++  }
++  if (manager.DeleteContent(xuid, data) || !manager.HasContent(xuid, data)) {
++    return DispositionState::kCreate;
++  }
++  REXXAM_WARN("XamContentCreate: {} cannot be replaced, opening the existing content", root_name);
++  return DispositionState::kOpen;
++}
++
+ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+                           u32 content_data_size, u32 flags, MappedU32 disposition_ptr,
+                           MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
+@@ -171,12 +184,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+         if (content_manager->CloseContent(root_name)) {
+           REXXAM_DEBUG("XamContentCreate: closed the open {} before recreating it", root_name);
+         }
+-        if (content_manager->HasContent(xuid, content_data) &&
+-            !content_manager->DeleteContent(xuid, content_data)) {
+-          result = kernel::X_ERROR_ACCESS_DENIED;
+-          break;
+-        }
+-        disposition = DispositionState::kCreate;
++        disposition = ReplaceExisting(*content_manager, xuid, root_name, content_data);
+         break;
+       // OPEN_EXISTING
+       case 3:
+@@ -202,11 +210,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+           if (content_manager->CloseContent(root_name)) {
+             REXXAM_DEBUG("XamContentCreate: closed the open {} before truncating it", root_name);
+           }
+-          if (!content_manager->DeleteContent(xuid, content_data)) {
+-            result = kernel::X_ERROR_ACCESS_DENIED;
+-          } else {
+-            disposition = DispositionState::kCreate;
+-          }
++          disposition = ReplaceExisting(*content_manager, xuid, root_name, content_data);
+         }
+         break;
+       default:
+diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
+index b8d64613d..d4d2e6f3c 100644
+--- a/tests/unit/kernel/files_test.cpp
++++ b/tests/unit/kernel/files_test.cpp
+@@ -734,6 +734,40 @@ REX_TEST_CASE("files: XamContentCreate fails when the content header cannot be w
+   });
+ }
+ 
++REX_TEST_CASE("files: XamContentCreate opens existing content that cannot be replaced",
++              "[kernel][files][content]") {
++  KernelFixture fixture;
++  fixture.RunOnGuestThread([&fixture](Caller& c) {
++    constexpr u32 kTitleId = 0x52455831;
++    constexpr u32 kCreateAlways = 2;
++    const u64 xuid = rex::xam::CurrentXAM().GetUserProfile().GetXUID();
++
++    using rex::kernel::XCONTENT_AGGREGATE_DATA;
++    const u32 data = c.Alloc(sizeof(XCONTENT_AGGREGATE_DATA));
++    auto* host =
++        StateOf(c.GetRuntime()).GetAddressSpace()->TranslateVirtual<XCONTENT_AGGREGATE_DATA*>(data);
++    std::memset(static_cast<void*>(host), 0, sizeof(XCONTENT_AGGREGATE_DATA));
++    host->device_id = 1;
++    host->content_type = rex::kernel::XContentType::kSavedGame;
++    std::memcpy(host->file_name_raw, "rexsave", 7);
++    host->xuid = xuid;
++    host->title_id = kTitleId;
++
++    auto& manager = c.GetRuntime().GetContentManager();
++    REQUIRE(manager.CreateContent("held", xuid, *host));
++    const auto save_file = fixture.GetRoot() / std::format("{:016X}", xuid) /
++                           std::format("{:08X}", kTitleId) / std::format("{:08X}", 1u) / "rexsave" /
++                           "slot.bin";
++    std::ofstream(save_file, std::ios::binary) << "progress";
++
++    const u32 root = c.AllocString("save");
++    CHECK(c.XAM("XamContentCreateInternal", {root, data, kCreateAlways, 0, 0, 0, 0, 0}) == 0);
++    CHECK(std::filesystem::exists(save_file));
++    CHECK(manager.CloseContent("save"));
++    CHECK(manager.CloseContent("held"));
++  });
++}
++
+ REX_TEST_CASE("files: content is found under folders whose names differ in case",
+               "[kernel][files][content][case]") {
+   KernelFixture fixture;

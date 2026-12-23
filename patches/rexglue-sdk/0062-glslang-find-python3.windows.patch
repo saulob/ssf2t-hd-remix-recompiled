@@ -1,0 +1,13 @@
+diff --git a/thirdparty/glslang/CMakeLists.txt b/thirdparty/glslang/CMakeLists.txt
+--- a/thirdparty/glslang/CMakeLists.txt
++++ b/thirdparty/glslang/CMakeLists.txt
+@@ -236,7 +236,8 @@
+ 
+ # CMake needs to find the right version of python, right from the beginning,
+ # otherwise, it will find the wrong version and fail later
+-find_host_package(PythonInterp 3 REQUIRED)
++find_host_package(Python3 REQUIRED COMPONENTS Interpreter)
++set(PYTHON_EXECUTABLE "${Python3_EXECUTABLE}")
+ 
+ # Root directory for build-time generated include files
+ set(GLSLANG_GENERATED_INCLUDEDIR "${CMAKE_BINARY_DIR}/include")

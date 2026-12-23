@@ -1,0 +1,19 @@
+diff --git a/src/base/clock.cpp b/src/base/clock.cpp
+index 260648536..a49f1a77a 100644
+--- a/src/base/clock.cpp
++++ b/src/base/clock.cpp
+@@ -212,7 +212,13 @@ void RebaseTickStateLocked() {
+   state.time_den = time_ratio.second;
+   // Read after the sequence is odd, so each reader of the old state read its host tick earlier.
+   const u32 end_sequence = BeginTickWriteLocked();
+-  state.host = Clock::GetHostTickCount();
++  // An x86 reader may check the sequence some instructions before it reads its host tick, so the
++  // change is dated a microsecond later, after any such tick.
++  const u64 marked = Clock::GetHostTickCount();
++  const u64 margin = Clock::GetHostTickFrequency() / 1000000;
++  do {
++    state.host = Clock::GetHostTickCount();
++  } while (state.host - marked <= margin);
+   state.guest = GuestTickFrom(before, state.host);
+   EndTickWriteLocked(state, end_sequence);
+ }

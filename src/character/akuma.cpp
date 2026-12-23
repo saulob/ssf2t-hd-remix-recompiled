@@ -2,20 +2,18 @@
 
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/akuma_select.h"
 #include "character/secret_select.h"
 #include "guest_memory.h"
 #include "netplay/guest_netplay.h"
+#include "port_settings.h"
 #include "title_update_image.h"
 
 namespace ssf2t::character {
 
-REXCVAR_DEFINE_BOOL(ssf2t_enable_akuma, false, "SSF2T",
-                    "Enable the original HD Remix Akuma without the secret input sequence");
-
-bool AkumaEnabled() { return REXCVAR_GET(ssf2t_enable_akuma); }
+bool AkumaEnabled() { return Settings().enable_akuma.Get(); }
 
 namespace {
 

@@ -1,0 +1,73 @@
+The present thread redraws overlays at their own rate while the title produces no frames.
+
+The present thread waited up to 100 ms for a new title frame before every present, and the overlays are drawn only
+during a present. With no title frame to wait for, as in the launcher before the title starts or while the title
+stalls, overlays refreshed ten times a second and every present gap was the full wait. The v0.10.0 presenter repainted on
+the window's own schedule. While the last present drew overlays and the title has produced no frame for 100 ms, the wait is
+now 16 ms. While the title produces frames, or when no overlay is drawn, it is 100 ms as before, so title presentation is
+unchanged. The wait is a timed block, not a poll. Shared.
+diff --git a/src/gpu/present_thread.cpp b/src/gpu/present_thread.cpp
+index f743ad500..3ca1b7895 100644
+--- a/src/gpu/present_thread.cpp
++++ b/src/gpu/present_thread.cpp
+@@ -19,6 +19,7 @@ namespace rex::gpu {
+ namespace {
+ 
+ constexpr u32 kFrameWaitMs = 100;
++constexpr u32 kOverlayFrameWaitMs = 16;
+ constexpr auto kSkipDelay = std::chrono::milliseconds(5);
+ constexpr auto kSleepStep = std::chrono::milliseconds(20);
+ 
+@@ -33,14 +34,38 @@ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_
+   }
+ }
+ 
++// Reports whether the overlay hook drew anything, so the loop knows when overlays need a present of their own.
++class DrawTrackingRenderer final : public IOverlayRenderer {
++ public:
++  explicit DrawTrackingRenderer(IOverlayRenderer& inner) : inner_(inner) {}
++
++  void RenderOverlays(ImDrawData& draw_data) override {
++    drew_ = true;
++    inner_.RenderOverlays(draw_data);
++  }
++
++  bool drew() const { return drew_; }
++
++ private:
++  IOverlayRenderer& inner_;
++  bool drew_ = false;
++};
++
+ }  // namespace
+ 
+ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+   auto next_present = std::chrono::steady_clock::now();
++  auto last_title_frame = next_present;
++  bool overlays_drawn = false;
+   while (!stop.stop_requested()) {
+-    const rex::gpu::FrameStatus status = driver->WaitForFrame(kFrameWaitMs);
++    // Overlays are drawn only during a present, so while the title produces no frames they get a present of their own.
++    const bool title_idle =
++        std::chrono::steady_clock::now() - last_title_frame >= std::chrono::milliseconds(kFrameWaitMs);
++    const rex::gpu::FrameStatus status =
++        driver->WaitForFrame(overlays_drawn && title_idle ? kOverlayFrameWaitMs : kFrameWaitMs);
+     if (status.new_frame) {
+       CountFrame();
++      last_title_frame = std::chrono::steady_clock::now();
+     }
+ 
+     bool resize = false;
+@@ -63,8 +88,11 @@ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+     }
+     {
+       std::lock_guard lock(hook_mutex);
++      overlays_drawn = false;
+       if (overlay_hook) {
+-        overlay_hook(*driver);
++        DrawTrackingRenderer tracked(*driver);
++        overlay_hook(tracked);
++        overlays_drawn = tracked.drew();
+       }
+     }
+     driver->EndPresent();

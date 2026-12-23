@@ -1,0 +1,48 @@
+The SDL3 input driver pumps SDL events without waiting for the UI thread.
+
+GetDeviceRevision, EnumerateDevices and GetDeviceState pumped SDL events through RunOnUIThread, which waits for the UI
+thread, and the input system calls them with its lock held. The UI thread takes that lock when a window event releases
+the UI block, so a focus change that arrived while another thread was inside GetCapabilities left the UI thread waiting
+for the lock and the other thread waiting for the UI thread, and the presentation thread waiting behind both. The pump is
+now queued to the UI thread once at a time and the callers read the state the last pump produced. The queued task owns the
+driver state and skips the pump once the driver stopped, so it is safe after shutdown. Shared.
+diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
+index fa38930b1..8c6b62a4d 100644
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -160,7 +160,7 @@ i32 GetXInputSlot([[maybe_unused]] SDL_Gamepad* gamepad) {
+ 
+ }  // namespace
+ 
+-struct SDL3InputDriver::State {
++struct SDL3InputDriver::State : std::enable_shared_from_this<State> {
+   struct Controller {
+     SDL_Gamepad* sdl = nullptr;
+     PadDeviceID id = kInvalidPadDeviceID;
+@@ -183,6 +183,7 @@ struct SDL3InputDriver::State {
+ 
+   std::atomic<bool> events_up{false};
+   std::atomic<bool> gamepad_up{false};
++  mutable std::atomic<bool> pump_queued{false};
+ 
+   static bool EventWatch(void* userdata, SDL_Event* event);
+   void HandleEvent(const SDL_Event& event);
+@@ -406,7 +407,17 @@ void SDL3InputDriver::State::Pump() const {
+   if (!running || !events_up) {
+     return;
+   }
+-  std::ignore = context->RunOnUIThread([] { SDL_PumpEvents(); });
++  // The caller holds the input system lock, which the UI thread takes while it handles window events, so the pump
++  // must not wait for the UI thread. The task owns the state because it can run after the driver shut down.
++  if (pump_queued.exchange(true, std::memory_order_acq_rel)) {
++    return;
++  }
++  context->PostToUIThread([self = shared_from_this()] {
++    self->pump_queued.store(false, std::memory_order_release);
++    if (self->running && self->events_up) {
++      SDL_PumpEvents();
++    }
++  });
+ }
+ 
+ SDL3InputDriver::SDL3InputDriver() : SettingOwner("hid.sdl") {}

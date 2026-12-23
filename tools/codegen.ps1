@@ -29,9 +29,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'guest-code.ps1')
 
 $root = $GuestRoot
-$sdkZipSha256 = 'AD4485DA853FBE932E9F5DBB643F9B5FE85DC73775EBBAD4DF6879FE6DF0C11B'
-$sdkDir = Join-Path $root 'tools\rexglue'
-$rexglue = Join-Path $sdkDir 'win-amd64\bin\rexglue.exe'
 $xex = Join-Path $root 'game\extracted\default.xex'
 $xexp = Join-Path $root 'game\extracted\default.xexp'
 $titleUpdateOptional = -not $PSBoundParameters.ContainsKey('Variant')
@@ -51,19 +48,10 @@ if ($Check) {
     return
 }
 
-if (-not (Test-Path $rexglue)) {
-    $zip = Join-Path $sdkDir "rexglue-sdk-$GuestSdkVersion-win-amd64.zip"
-    if (-not (Test-Path $zip)) {
-        New-Item -ItemType Directory -Force $sdkDir | Out-Null
-        $url = "https://github.com/rexglue/rexglue-sdk/releases/download/v$GuestSdkVersion/rexglue-sdk-$GuestSdkVersion-win-amd64.zip"
-        Write-Host "Downloading ReXGlue SDK $GuestSdkVersion..."
-        Invoke-WebRequest -Uri $url -OutFile $zip
-    }
-    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sdkZipSha256) { throw "$zip is not the official ReXGlue $GuestSdkVersion release" }
-    Expand-Archive -Path $zip -DestinationPath $sdkDir -Force
-}
-$installed = "$(& $rexglue --version)".Trim()
-if ($installed -ne $GuestSdkVersion) { throw "tools\rexglue has ReXGlue $installed; expected $GuestSdkVersion (delete tools\rexglue to re-download)" }
+Initialize-RexglueSdk $GuestLayout
+$rexglue = Initialize-CodegenTool $GuestLayout
+$installed = ("$(& $rexglue --version)".Trim() -split '\s+')[0]
+if ($installed -ne $GuestLayout.Baseline['SDK_VERSION']) { throw "$rexglue is ReXGlue $installed; expected $($GuestLayout.Baseline['SDK_VERSION'])" }
 
 function Assert-GameFile([string]$Path, [string]$Sha256, [string]$What, [string]$Fix) {
     if (-not (Test-Path $Path)) { throw "$What is needed to generate this image but $Path is missing. $Fix" }
@@ -87,13 +75,14 @@ function Build-GuestImage($Item, $PatchSource) {
     Assert-GuestStaging $Item
 
     $log = Join-Path $paths.Work 'codegen.log'
-    $extra = if ($Force -or @(Get-MissingGuestFiles $paths.Raw).Count) { @('--ignore-stamp') } else { @() }
+    $extra = @(if ($Force -or @(Get-MissingGuestFiles $paths.Raw).Count) { '--ignore-stamp' })
     Push-Location $root
     try {
         # rexglue logs to stderr; in Windows PowerShell 5.1 that would trip 'Stop', so judge by exit code.
         $ErrorActionPreference = 'Continue'
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        & $rexglue codegen @extra $paths.Manifest 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log
+        & $rexglue codegen @extra $paths.Manifest 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log |
+            Where-Object { $_ -notmatch '^Function 0x[0-9A-F]+ is \d+ bytes, exceeds max_file_size_bytes' }
         $exitCode = $LASTEXITCODE
         Write-Host ("codegen exit code {0} after {1:N1} s (log: {2})" -f $exitCode, $timer.Elapsed.TotalSeconds, $log)
         if ($exitCode -ne 0) { throw "codegen failed for the $($Item.Name) image ($exitCode)" }
@@ -101,9 +90,12 @@ function Build-GuestImage($Item, $PatchSource) {
 
     $rawMissing = @(Get-MissingGuestFiles $paths.Raw)
     if ($rawMissing.Count) { throw "ReXGlue output for the $($Item.Name) image is missing $($rawMissing[0])" }
+    $large = Assert-LargeGuestFunctions $Item $paths.Raw
+    Write-Host "$large functions exceed ReXGlue's 1 MiB file target, exactly those in config\guest\$($Item.Name)\large-functions.txt."
     Write-Host "Prefixing guest symbols with $($Item.Prefix)..."
+    $timer.Restart()
     $count = Publish-GuestImage $Item $paths.Raw $paths.Output
-    Write-Host "generated\$($Item.Name): $count files, game version $($Item.Version)"
+    Write-Host ("generated\{0}: {1} files, game version {2}, after {3:N1} s" -f $Item.Name, $count, $Item.Version, $timer.Elapsed.TotalSeconds)
 }
 
 foreach ($name in $Variant) {

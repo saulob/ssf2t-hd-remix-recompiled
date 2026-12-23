@@ -1,0 +1,141 @@
+A packet the command processor shutdown cancels is reported as a cancellation, not as a failed packet.
+
+CommandProcessor::Shutdown clears worker_running_ and joins the worker. A WAIT_REG_MEM still waiting for a value only the
+stopped guest or vblank could write returns false so the worker can end, and the primary ring buffer, indirect buffer and
+single packet loops reported every false return as "failed to execute a packet" and asserted. The wait now marks the
+packet cancelled and logs once what it was polling (register or memory, address, function, value, mask, reference and
+poll count). The loops classify the outcome with ClassifyPacketOutcome: a cancelled wait with the worker stopped is an
+information message, and ExecutePacket stops executing further packets after it. A packet that fails while the
+processor runs, or without a cancelled wait, keeps the error and the assert, so a cancellation cannot hide a failure.
+Worker thread only; no packet result, class layout outside the one flag, or interface version changes. Shared.
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 1a0175085..c0261ca09 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -27,6 +27,7 @@
+ #include <rex/chrono.h>
+ #include "gpu/xenos/command_processor.h"
+ #include "gpu/xenos/guest_wake.h"
++#include "gpu/xenos/packet_cancellation.h"
+ #include "gpu/xenos/xenos_graphics_driver_base.h"
+ #include "gpu/xenos/physical_memory.h"
+ #include "gpu/xenos/xenos_counters.h"
+@@ -174,6 +175,7 @@ bool CommandProcessor::Initialize() {
+   }
+ 
+   worker_running_ = true;
++  packet_cancelled_ = false;
+   auto thread = guest_interrupts_.StartHostThread("GPU Commands", [this](const std::stop_token&) {
+     worker_thread_id_ = std::this_thread::get_id();
+     WorkerThreadMain();
+@@ -719,8 +721,13 @@ u32 CommandProcessor::ExecutePrimaryBuffer(u32 read_index, u32 write_index) {
+   do {
+     primary_packet_start_ = static_cast<u32>(reader.GetReadOffset() / sizeof(u32));
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("primary ring buffer failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (ClassifyPacketOutcome(false, packet_cancelled_, worker_running_) ==
++          PacketOutcome::kCancelledByShutdown) {
++        REXGPU_INFO("primary ring buffer cancelled by the command processor shutdown");
++      } else {
++        REXGPU_ERROR("primary ring buffer failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+     // Between packets every dword up to the read offset has been consumed.
+@@ -750,8 +757,13 @@ void CommandProcessor::ExecuteIndirectBuffer(u32 ptr, u32 count) {
+   reader.SetWriteOffset(count * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("indirect buffer failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (ClassifyPacketOutcome(false, packet_cancelled_, worker_running_) ==
++          PacketOutcome::kCancelledByShutdown) {
++        REXGPU_INFO("indirect buffer cancelled by the command processor shutdown");
++      } else {
++        REXGPU_ERROR("indirect buffer failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+   } while (reader.GetReadCount());
+@@ -767,14 +779,22 @@ void CommandProcessor::ExecutePacket(u32 ptr, u32 count) {
+   reader.SetWriteOffset(count * sizeof(u32));
+   do {
+     if (!ExecutePacket(&reader)) {
+-      REXGPU_ERROR("ExecutePacket failed to execute a packet");
+-      REX_ASSERT_ALWAYS();
++      if (ClassifyPacketOutcome(false, packet_cancelled_, worker_running_) ==
++          PacketOutcome::kCancelledByShutdown) {
++        REXGPU_INFO("packet cancelled by the command processor shutdown");
++      } else {
++        REXGPU_ERROR("ExecutePacket failed to execute a packet");
++        REX_ASSERT_ALWAYS();
++      }
+       break;
+     }
+   } while (reader.GetReadCount());
+ }
+ 
+ bool CommandProcessor::ExecutePacket(memory::RingBuffer* reader) {
++  if (packet_cancelled_) {
++    return false;
++  }
+   const u32 packet = reader->ReadAndSwap<u32>();
+   const u32 packet_type = packet >> 30;
+   if (packet == 0) {
+@@ -1161,6 +1181,12 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+       }
+       ReturnFromWait(is_memory, poll_reg_addr, attempts);
+       if (!worker_running_) {
++        REXGPU_INFO(
++            "WAIT_REG_MEM cancelled by the command processor shutdown: {} {:#x} function={} "
++            "value={:#x} mask={:#x} ref={:#x} after {} polls",
++            is_memory ? "memory" : "register", poll_reg_addr, wait_function, value, mask, ref,
++            attempts);
++        packet_cancelled_ = true;
+         return false;
+       }
+     }
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index 8e59e2f03..282396ff3 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -408,6 +408,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+   rex::log::OncePerKey<xenos::RegisterFile::kRegisterCount> unknown_write_once_;
+ 
+   std::atomic<bool> worker_running_;
++  bool packet_cancelled_ = false;
+   std::unique_ptr<rex::platform::Event> guest_progress_event_ =
+       rex::platform::Event::CreateAutoResetEvent(false);
+   ScopeGuard worker_thread_;
+diff --git a/src/gpu/xenos/packet_cancellation.h b/src/gpu/xenos/packet_cancellation.h
+new file mode 100644
+index 000000000..f5a27f17d
+--- /dev/null
++++ b/src/gpu/xenos/packet_cancellation.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++namespace rex::gpu {
++
++enum class PacketOutcome {
++  kExecuted,
++  kCancelledByShutdown,
++  kFailed,
++};
++
++// A wait the shutdown abandoned is a cancellation, never a success and never a decode failure. While the processor
++// still runs, a packet that did not execute is a real failure.
++constexpr PacketOutcome ClassifyPacketOutcome(bool executed, bool wait_cancelled, bool worker_running) {
++  if (executed) {
++    return PacketOutcome::kExecuted;
++  }
++  if (wait_cancelled && !worker_running) {
++    return PacketOutcome::kCancelledByShutdown;
++  }
++  return PacketOutcome::kFailed;
++}
++
++}  // namespace rex::gpu

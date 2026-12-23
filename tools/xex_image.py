@@ -4,7 +4,7 @@ delta patch game/extracted/default.xexp applied, written to game/analysis/defaul
   python -I tools/xex_image.py                 Title Update image (default.xex + default.xexp)
   python -I tools/xex_image.py --base-only --out game/analysis/default-0.0.1.3.image.bin
 
-Mirrors ReXGlue v0.10.0 (XexModule::ReadImage, XexModule::ApplyPatch and libmspack lzxd), so the result is the image
+Mirrors the XEX loader of ReXGlue (image read, delta patch and libmspack lzxd), so the result is the image
 codegen and the runtime load. Every page is checked against the hash chain of the final XEX security info, and nothing
 is written when a check fails. Standard library only.
 """

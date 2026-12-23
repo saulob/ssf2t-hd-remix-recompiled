@@ -3,9 +3,10 @@
 #include <string_view>
 #include <utility>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/character_moves.h"
 #include "character/cpu_marker.h"
@@ -47,7 +48,7 @@ void ReadTextTable(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint32_t moves = moves_text ? ssf2t::character::PatchMoveListText(table.text) : 0;
   const uint32_t lobby_help = ssf2t::character::PatchLobbyHelpText(table.text);
   if (!english_table && moves == 0 && lobby_help == 0) return;
-  const uint32_t copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(table.text.size() + 1));
+  const uint32_t copy = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(uint32_t(table.text.size() + 1));
   if (copy == 0) {
     REXLOG_WARN("Language: game text not applied, out of guest memory guest={}", G::kName);
     return;
@@ -81,7 +82,7 @@ uint32_t PressStartActivateCopy(uint8_t* base) {
   if (copy != 0) return copy;
   for (const auto& row : ssf2t::localization::PortugueseBrazilGameText().rows) {
     if (row.id != "PRESS_START_ACTIVATE" || row.keep_english) continue;
-    copy = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(row.text.size() + 1));
+    copy = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(uint32_t(row.text.size() + 1));
     if (copy != 0) {
       uint8_t* destination = const_cast<uint8_t*>(ssf2t::GuestHost(base, copy));
       std::memcpy(destination, row.text.c_str(), row.text.size() + 1);

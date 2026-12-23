@@ -1,0 +1,13 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index 3486cd46e..d629e20df 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -347,7 +347,7 @@ void CommandProcessor::WorkerThreadMain() {
+           rex::platform::MaybeYield();
+           loop_count++;
+         } else {
+-          rex::platform::Wait(write_ptr_index_event_.get(), true,
++          rex::platform::Wait(write_ptr_index_event_.get(), false,
+                               std::chrono::milliseconds(poll_background_work ? 1 : 5));
+         }
+         write_ptr_index = write_ptr_index_.load();

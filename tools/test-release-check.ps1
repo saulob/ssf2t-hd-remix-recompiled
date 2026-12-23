@@ -8,6 +8,8 @@ $ReleaseCheck = Join-Path $PSScriptRoot 'check-release-folder.ps1'
 $Root = Split-Path $PSScriptRoot -Parent
 $StageRoot = Join-Path ([IO.Path]::GetTempPath()) 'ssf2t_release_check'
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+$RuntimeDlls = @(Get-RuntimeDllNames (Get-RuntimeLayout 'Release'))
 $Placeholder = [Text.Encoding]::ASCII.GetBytes('placeholder package')
 $PlaceholderHash = (Get-FileHash -InputStream ([IO.MemoryStream]::new($Placeholder)) -Algorithm SHA256).Hash.ToLowerInvariant()
 # The real list of names, with the size and hash of the placeholder every case stages.
@@ -48,15 +50,20 @@ $Cases = [ordered]@{
     'missing updater'    = @{ Path = 'trg-updater.exe'; Delete = $true }
     'updater workspace'  = @{ Path = 'trg-update-1234\job.txt' }
     'updater log'        = @{ Path = 'trg-updater.log' }
+    'old runtime'        = @{ Path = 'rexruntime.dll' }
+    'old GPU plugin'     = @{ Path = 'rexgpu-xenos.dll' }
+    'debug module'       = @{ Path = 'rexkerneld.dll' }
+    'RelWithDebInfo module' = @{ Path = 'rexkernelrd.dll' }
+    'tracy client'       = @{ Path = 'TracyClient.dll' }
     'save data'          = @{ Path = 'savegames.dat' }
-    'user profile path'  = @{ Path = 'rexruntime.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('x C:\Users\someone\source\a.cpp') }
-    'user path 16'       = @{ Path = 'rexgpu-xenos.dll'; Bytes = [Text.Encoding]::Unicode.GetBytes('x D:\Users\someone\a.cpp') }
+    'user profile path'  = @{ Path = 'rexkernel.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('x C:\Users\someone\source\a.cpp') }
+    'user path 16'       = @{ Path = 'rexgpu-xenos-d3d12.dll'; Bytes = [Text.Encoding]::Unicode.GetBytes('x D:\Users\someone\a.cpp') }
     'repos path'         = @{ Path = 'ssf2t_hd_remix.exe'; Bytes = [Text.Encoding]::ASCII.GetBytes('x:/VisualStudio/repos/y/a.cpp') }
-    'xex magic'          = @{ Path = 'rexruntime.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('XEX2....') }
-    'package magic'      = @{ Path = 'rexruntime.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('LIVE....') }
+    'xex magic'          = @{ Path = 'rexkernel.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('XEX2....') }
+    'package magic'      = @{ Path = 'rexkernel.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('LIVE....') }
     'debug marker'       = @{ Path = 'ssf2t_hd_remix.toml'; Bytes = [Text.Encoding]::ASCII.GetBytes('DEBUG_SAULO: x') }
-    'repository path'    = @{ Path = 'rexruntime.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes("path $Root x") }
-    'repository path 16' = @{ Path = 'rexgpu-xenos.dll'; Bytes = [Text.Encoding]::Unicode.GetBytes("path $Root x") }
+    'repository path'    = @{ Path = 'rexkernel.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes("path $Root x") }
+    'repository path 16' = @{ Path = 'rexgpu-xenos-d3d12.dll'; Bytes = [Text.Encoding]::Unicode.GetBytes("path $Root x") }
     'missing character package' = @{ Path = $FirstPackage; Delete = $true }
     'stale character package'   = @{ Path = $FirstPackage; Bytes = [Text.Encoding]::ASCII.GetBytes('placeholder packagf') }
     'unknown character package' = @{ Path = 'assets\characters\other.bin' }
@@ -71,7 +78,9 @@ $Cases = [ordered]@{
     'analysis folder'           = @{ Path = 'analysis\default.image.bin' }
     'build output'              = @{ Path = 'out\codegen\a.bin' }
 }
+foreach ($dll in $RuntimeDlls) { $Cases["missing $dll"] = @{ Path = $dll; Delete = $true } }
 $failures = 0
+if ($RuntimeDlls.Count -lt 19 -or $RuntimeDlls -contains 'rexruntime.dll') { Write-Host "  FAIL the Release module list: $($RuntimeDlls -join ', ')"; $failures++ }
 try {
     New-Item -ItemType Directory -Force $StageRoot | Out-Null
     Set-Content -LiteralPath $FixtureTable -Value @($Packages | ForEach-Object {
@@ -80,7 +89,7 @@ try {
     foreach ($case in $Cases.Keys) {
         $stage = Join-Path $StageRoot ($case -replace '\W', '_')
         New-Item -ItemType Directory -Force $stage | Out-Null
-        foreach ($leaf in 'ssf2t_hd_remix.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'ssf2t_hd_remix.toml', 'README.txt', 'LICENSE') {
+        foreach ($leaf in @('ssf2t_hd_remix.exe', 'trg-updater.exe', 'ssf2t_hd_remix.toml', 'README.txt', 'LICENSE') + $RuntimeDlls) {
             Set-Content -LiteralPath (Join-Path $stage $leaf) -Value 'placeholder'
         }
         New-Item -ItemType Directory -Force (Join-Path $stage 'assets\launcher') | Out-Null

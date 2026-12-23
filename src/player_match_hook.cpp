@@ -8,10 +8,11 @@
 #include <string>
 #include <thread>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/object/notification_broadcaster.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "input_owner.h"
@@ -24,9 +25,8 @@
 #include "player_match_invite.h"
 #include "player_match_lobby.h"
 #include "player_match_net.h"
+#include "port_settings.h"
 #include "title_update_image.h"
-
-REXCVAR_DECLARE(bool, ssf2t_online_enabled);
 
 namespace {
 
@@ -46,7 +46,7 @@ struct LiveProfile {
 
 LiveProfile CurrentLive() {
   LiveProfile live;
-  if (!REXCVAR_GET(ssf2t_online_enabled)) return live;
+  if (!ssf2t::Settings().online_enabled.Get()) return live;
   const ssf2t::online::OnlineProfile profile = ssf2t::Online().Profile();
   live.available = ssf2t::LiveAvailable(true, profile.signed_in) && !profile.friend_code.empty();
   if (!live.available) return live;
@@ -274,7 +274,7 @@ struct PlayerMatchHooks {
     const uint32_t caller = uint32_t(ctx.lr);
     const bool confirm = caller == G::kInviteConfirmSignInReturn;
     if (confirm && SkipConfirmRepeat(ctx, base)) return;
-    const bool online = REXCVAR_GET(ssf2t_online_enabled);
+    const bool online = ssf2t::Settings().online_enabled.Get();
     const bool live = CurrentLive().available;
     if (argument == 1 && !confirm) {
       REXLOG_INFO("online_match selected guest={}", G::kName);
@@ -436,7 +436,7 @@ struct PlayerMatchHooks {
     const bool shown = level > int32_t(LoadBE32(base, G::kErrorLevel));
     original(ctx, base);
     if (shown) g_gate_error = code;
-    if (shown && REXCVAR_GET(ssf2t_online_enabled)) {
+    if (shown && ssf2t::Settings().online_enabled.Get()) {
       const int32_t owner = ssf2t::MatchInputUser();
       if (OnlineErrorPopup(code) && ssf2t::ValidUser(owner)) GiveMenusTo(base, owner);
       const uint32_t ui = LoadBE32(base, G::kUiInputPointer);
@@ -530,7 +530,7 @@ struct PlayerMatchHooks {
   // The guest's search stays pending until the service has answered it, so an empty cache is never taken for "no match".
   static void CompleteSearchWhenAnswered(uint8_t* base, uint32_t epoch, uint32_t header, uint32_t size_ptr,
                                          uint32_t max_results, uint32_t overlapped) {
-    auto run = [=]() -> rex::X_RESULT {
+    auto run = [=]() -> rex::kernel::CompletionOptions {
       const auto limit = std::chrono::steady_clock::now() + kSearchWaitLimit;
       while (ssf2t::Online().PlayerMatchSearchPending(epoch) && std::chrono::steady_clock::now() < limit) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -539,9 +539,9 @@ struct PlayerMatchHooks {
       const uint32_t written = ssf2t::WriteSearchResults(GuestPtr(base, header), header, capacity, max_results,
                                                          ssf2t::Online().PlayerMatchResults(epoch));
       REXLOG_INFO("player_match search results={} written_to_guest={} deferred=true", written, written);
-      return 0;
+      return {.result = 0};
     };
-    REX_KERNEL_STATE()->CompleteOverlappedDeferred(std::function<rex::X_RESULT()>(std::move(run)), overlapped);
+    rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->CompleteDeferred(overlapped, std::move(run));
   }
 
   static void SessionSearchEx(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
@@ -590,7 +590,7 @@ struct PlayerMatchHooks {
     }
     NoteInviteTeardown("lobby_leave");
     if (overlapped) {
-      REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);
+      rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->Complete(overlapped, {.result = 0});
       ctx.r3.u64 = ssf2t::kErrorIoPending;
     } else {
       ctx.r3.u64 = 0;
@@ -659,7 +659,7 @@ void DeliverAcceptedInvite(const online::PlayerMatchAd& ad, InputSource accepted
   REXLOG_INFO("player_match invite accepted session={} generation={} user={} source={} last_input_user={} "
               "last_pad_user={} live_user={}",
               ad.session, generation, choice.user, choice.source, last_input, last_pad, g_live_user.load());
-  REX_KERNEL_STATE()->BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));
+  REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));
 }
 
 int32_t MatchInputUser() {

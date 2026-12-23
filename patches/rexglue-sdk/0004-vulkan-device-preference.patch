@@ -1,0 +1,88 @@
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+index 16c1c497d..bc97780d0 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+@@ -10,9 +10,11 @@
+  */
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <vector>
+ 
+ #include <rex/logging/log_category.h>
++#include <rex/platform/process.h>
+ #include "gpu/xenos/host/vulkan/vulkan_immediate_drawer.h"
+ #include "gpu/xenos/host/vulkan/vulkan_presenter.h"
+ #include "gpu/xenos/host/vulkan/vulkan_provider.h"
+@@ -21,6 +23,34 @@ namespace rex {
+ namespace gpu {
+ namespace vulkan {
+ 
++namespace {
++
++bool IsPhysicalDeviceSelectedByEnvironment() {
++  for (const char* name : {"DRI_PRIME", "MESA_VK_DEVICE_SELECT", "VK_LOADER_DEVICE_SELECT",
++                           "__NV_PRIME_RENDER_OFFLOAD"}) {
++    const auto value = rex::platform::GetEnvironmentValue(name);
++    if (value && !value->empty()) {
++      return true;
++    }
++  }
++  return false;
++}
++
++u32 GetPhysicalDeviceTypeRank(VkPhysicalDeviceType type) {
++  switch (type) {
++    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
++      return 3;
++    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
++      return 2;
++    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
++      return 1;
++    default:
++      return 0;
++  }
++}
++
++}  // namespace
++
+ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emulation,
+                                                        const bool with_presentation,
+                                                        const i32 device_index,
+@@ -68,9 +98,10 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+     bool prefer_fragment_stores = settings.prefer_fragment_stores_and_atomics.Get();
+     bool prefer_vertex_stores = settings.prefer_vertex_pipeline_stores_and_atomics.Get();
+     bool prefer_fill_mode_non_solid = settings.prefer_fill_mode_non_solid.Get();
++    bool prefer_device_type = !IsPhysicalDeviceSelectedByEnvironment();
+     if (with_gpu_emulation && physical_devices.size() > 1 &&
+         (prefer_geometry_shader || prefer_fragment_stores || prefer_vertex_stores ||
+-         prefer_fill_mode_non_solid)) {
++         prefer_fill_mode_non_solid || prefer_device_type)) {
+       struct PhysicalDeviceScore {
+         VkPhysicalDevice physical_device;
+         u32 score;
+@@ -93,6 +124,12 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+         if (prefer_fill_mode_non_solid && supported_features.fillModeNonSolid) {
+           ++score;
+         }
++        score *= 4;
++        if (prefer_device_type) {
++          VkPhysicalDeviceProperties properties;
++          ifn.vkGetPhysicalDeviceProperties(physical_device, &properties);
++          score += GetPhysicalDeviceTypeRank(properties.deviceType);
++        }
+         scored_devices.push_back({physical_device, score});
+       }
+ 
+@@ -126,6 +163,11 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+       return nullptr;
+     }
+   }
++  VkPhysicalDeviceProperties chosen_properties;
++  ifn.vkGetPhysicalDeviceProperties(provider->vulkan_device_->GetPhysicalDevice(),
++                                    &chosen_properties);
++  REXUI_INFO("Vulkan device: {} (type {})", chosen_properties.deviceName,
++             static_cast<u32>(chosen_properties.deviceType));
+ 
+   if (with_presentation) {
+     provider->ui_samplers_ = UISamplerSet::Create(provider->vulkan_device_.get());

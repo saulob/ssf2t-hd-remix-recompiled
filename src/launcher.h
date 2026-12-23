@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 
 #include "user_data.h"
 
@@ -10,8 +11,7 @@ struct ImFontAtlas;
 struct ImVec4;
 
 namespace rex::ui {
-class ImGuiDrawer;
-class ImmediateDrawer;
+class IDialog;
 }  // namespace rex::ui
 
 namespace ssf2t {
@@ -24,7 +24,6 @@ struct LauncherPaths {
   std::filesystem::path settings_file;
   std::filesystem::path logs_dir;
   UserDataOutcome user_data_outcome = UserDataOutcome::kPortable;
-  rex::ui::ImmediateDrawer* immediate_drawer = nullptr;  // for the achievement icons
 };
 
 struct LauncherCallbacks {
@@ -42,7 +41,7 @@ struct LauncherCallbacks {
 void LoadLauncherFonts(ImFontAtlas* atlas, float density);
 
 // Re-rasterizes the launcher fonts in place when the window moves to a display with another scale.
-void UpdateLauncherFonts(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, float density);
+void UpdateLauncherFonts(float density);
 
 // The launcher's UI fonts, also used by the in-game overlays. Null when the system has none.
 ImFont* LauncherRegularFont();
@@ -72,8 +71,8 @@ bool ShiftHeldAfterWindowOpened();
 // is Windowed, at the launcher's size, on the primary display.
 void PrepareLauncherWindow();
 
-// Creates the launcher dialog; it deletes itself when closed.
-void ShowLauncher(rex::ui::ImGuiDrawer* drawer, LauncherPaths paths, GameSettings& settings,
-                  LauncherCallbacks callbacks);
+// The launcher dialog, for the UI system to own until it closes itself. `settings` must outlive it.
+std::unique_ptr<rex::ui::IDialog> CreateLauncher(LauncherPaths paths, GameSettings& settings,
+                                                  LauncherCallbacks callbacks);
 
 }  // namespace ssf2t

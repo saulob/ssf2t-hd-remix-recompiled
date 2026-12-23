@@ -4,9 +4,10 @@
 #include <string>
 #include <string_view>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/character_moves.h"
 #include "character/fighter_identity.h"
@@ -83,7 +84,7 @@ constexpr uint32_t kImageTextureCell = 384;
 constexpr uint8_t kEndingFileFlags = 0;
 
 uint32_t GuestText(uint8_t* base, std::string_view text) {
-  const uint32_t name = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(text.size() + 1));
+  const uint32_t name = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(uint32_t(text.size() + 1));
   if (name == 0) return 0;
   std::memcpy(GuestHost(base, name), text.data(), text.size());
   GuestStore8(base, name + uint32_t(text.size()), 0);
@@ -120,7 +121,7 @@ bool ShowCuts(const UltraEnding& ending, size_t slot, const UltraEndingArt& art,
     if (cut.wrapper == 0) {
       cut.wrapper = BuildArgbTexture<H>(art.Cut(index), kEndingCutWidth, kEndingCutHeight, kEndingFileFlags, ctx, base);
     }
-    if (cut.cell == 0) cut.cell = REX_KERNEL_MEMORY()->SystemHeapAlloc(4);
+    if (cut.cell == 0) cut.cell = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(4);
     if (cut.name == 0 || cut.wrapper == 0 || cut.cell == 0) return false;
     const uint32_t element = ElementNamed<H>(cut.name, ctx, base);
     if (!PlausibleGuestAddress(element) || LoadBE32(GuestHost(base, element + kElementType), 0) != kElementTypeGraphic ||

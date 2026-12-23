@@ -260,7 +260,7 @@ void TestLanguageRegistration() {
   Check(Has(launcher, "for (const GameLanguage& language : kGameLanguages)") && Has(launcher, "language.label"),
         "the launcher dropdown lists every kGameLanguages entry by its label");
   const std::string settings = ReadText("src/settings.cpp");
-  Check(Has(settings, "pt-BR"), "the ssf2t_language setting names pt-BR");
+  Check(Has(ReadText("src/port_settings.h"), "or pt-BR (sets kernel.user_language at start)"), "the ssf2t_language setting names pt-BR");
   Check(Has(settings, "localization::SetActiveLanguage(language.key)"), "ApplyLanguage selects the text language");
   Check(Has(settings, "kLanguageSetting,"), "the language choice is a saved launcher setting");
   Check(Has(launcher, "SetActiveLanguage"), "the launcher follows the language choice");
@@ -337,10 +337,10 @@ void TestHooksOfBothBuilds() {
   Check(Has(hook, "!pending || !ssf2t::localization::PortugueseBrazilSelected()"),
         "the leaderboard error is replaced only while pt-BR is selected");
   const std::string app = ReadText("src/ssf2t_hd_remix_app.h");
-  Check(Has(app, "CreateAchievementNotificationDialog() override") && Has(app, "std::make_unique<AchievementToast>"),
+  Check(Has(app, "RegisterNotificationCallback(") && Has(app, "std::make_unique<AchievementToast>"),
         "the achievement unlock toast is the port's localized toast");
   Check(Has(ReadText("src/achievement_toast.cpp"), "Tr(\"Achievement Unlocked\")") &&
-            Has(ReadText("src/achievement_toast.cpp"), "Tr(toast.event.achievement.label)"),
+            Has(ReadText("src/achievement_toast.cpp"), "Tr(toast.achievement.label)"),
         "the toast translates its heading and the achievement name");
   for (const GameTextRow& row : ssf2t::localization::PortugueseBrazilGameText().rows) {
     if (row.id == "PRESS_START_ACTIVATE") Check(row.text == "Pressione START para ativar", "pt-BR maps the Training Start prompt to 'Pressione START para ativar'");

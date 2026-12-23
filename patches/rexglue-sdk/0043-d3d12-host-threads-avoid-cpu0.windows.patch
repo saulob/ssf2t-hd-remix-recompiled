@@ -1,0 +1,71 @@
+Adapted from patches/sdk/0026-gpu-host-threads-avoid-cpu0.patch in Unowa001/crackdown-recomp.
+Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 317986a83..1cfd194bb 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <bit>
+ #include <algorithm>
++#include <bit>
+ #include <cstdarg>
+ #include <cstring>
+ #include <sstream>
+@@ -41,6 +42,23 @@
+ 
+ namespace rex::gpu::d3d12 {
+ 
++namespace {
++
++u64 GetHostThreadAffinityMask(const D3D12Settings& settings) {
++  if (!settings.gpu_host_threads_avoid_cpu0.Get()) {
++    return 0;
++  }
++  DWORD_PTR process_mask = 0;
++  DWORD_PTR system_mask = 0;
++  if (!GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) ||
++      std::popcount(static_cast<u64>(process_mask)) < 8) {
++    return 0;
++  }
++  return static_cast<u64>(process_mask) & ~static_cast<u64>(0b11);
++}
++
++}  // namespace
++
+ namespace shaders {
+ #include "../shaders/bytecode/d3d12_5_1/apply_gamma_pwl_cs.h"
+ #include "../shaders/bytecode/d3d12_5_1/apply_gamma_pwl_fxaa_luma_cs.h"
+@@ -1532,6 +1550,16 @@ bool D3D12CommandProcessor::SetupContext() {
+     StartAsyncSubmission();
+   }
+ 
++  if (u64 host_thread_affinity_mask = GetHostThreadAffinityMask(GetD3D12Settings())) {
++    if (rex::platform::Thread* command_processor_thread =
++            rex::platform::Thread::GetCallingThread()) {
++      command_processor_thread->SetAffinityMask(host_thread_affinity_mask);
++    }
++    if (async_submission_thread_) {
++      async_submission_thread_->SetAffinityMask(host_thread_affinity_mask);
++    }
++  }
++
+   return true;
+ }
+ 
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_settings.h b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+index 5f7a9e2a9..591a64e4d 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_settings.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_settings.h
+@@ -34,6 +34,10 @@ class D3D12Settings : public SettingOwner {
+   REX_SETTING(bool, readback_resolve, false, "Read render to texture results on the CPU");
+   REX_SETTING(bool, submit_on_primary_buffer_end, true,
+               "Submit command list when PM4 primary buffer ends");
++  REX_SETTING(bool, gpu_host_threads_avoid_cpu0, true,
++              "Keep the GPU command processor and D3D12 submission threads off logical CPUs "
++              "0 and 1, where Windows handles most interrupts and DPCs",
++              kRequiresRestart);
+   REX_SETTING(bool, async_submission, true,
+               "Record and execute command lists on a separate thread instead of the GPU "
+               "command processor thread",

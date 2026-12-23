@@ -202,8 +202,8 @@ void TestWiring() {
   CHECK(!Has(hook, "GuestStore"));
 
   CHECK(Has(ReadSource("CMakeLists.txt"), "src/gpu_fence_wait.cpp"));
-  CHECK(Has(ReadSource("patches/rexglue-sdk/0009-guest-fence-wake.patch"), "ExecutePacketType3_EVENT_WRITE_SHD"));
-  CHECK(Has(ReadSource("patches/rexglue-sdk/0049-command-processor-progress-wake.patch"), "read_ptr_writeback_ptr_"));
+  CHECK(Has(ReadSource("patches/rexglue-sdk/0018-guest-fence-wake.patch"), "ExecutePacketType3_EVENT_WRITE_SHD"));
+  CHECK(Has(ReadSource("patches/rexglue-sdk/0038-command-processor-progress-wake.patch"), "read_ptr_writeback_ptr_"));
 }
 
 }  // namespace

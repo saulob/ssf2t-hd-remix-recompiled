@@ -13,7 +13,7 @@
 #include <windows.h>
 #endif
 
-#include <rex/ppc/func.h>
+#include <rex/ppc/hook.h>
 
 #include "crash_report.h"
 
@@ -35,7 +35,7 @@ void ResolveGuestFunction(uint64_t host_address, CrashGuestRef* out) {
 #endif
   const PPCFuncMapping* match = nullptr;
   bool ambiguous = false;
-  for (const PPCFuncMapping* mapping = g_mappings; mapping->guest != 0 || mapping->host != nullptr; ++mapping) {
+  for (const PPCFuncMapping* mapping = g_mappings; mapping->address != 0 || mapping->host != nullptr; ++mapping) {
     if (mapping->host == nullptr || reinterpret_cast<uint64_t>(mapping->host) != function_start) {
       continue;
     }
@@ -48,7 +48,7 @@ void ResolveGuestFunction(uint64_t host_address, CrashGuestRef* out) {
   if (match == nullptr || ambiguous) {
     return;
   }
-  out->address = static_cast<uint32_t>(match->guest);
+  out->address = static_cast<uint32_t>(match->address);
   std::snprintf(out->name, sizeof(out->name), "sub_%08X", out->address);
   out->known = true;
 }

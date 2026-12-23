@@ -18,7 +18,7 @@
 
 #include <toml++/toml.hpp>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #include "trg/settings.h"
 
@@ -45,41 +45,6 @@
 #include "platform.h"
 #include "system_info.h"
 #include "updater/sha256.h"
-
-REXCVAR_DEFINE_BOOL(ssf2t_launcher, true, "SSF2T",
-                    "Show the launcher before the game starts (hold Shift at start to force it)");
-REXCVAR_DEFINE_BOOL(ssf2t_skip_launcher, false, "SSF2T",
-                    "Skip the launcher once (set when the launcher restarts the game)");
-REXCVAR_DEFINE_BOOL(ssf2t_skip_intro, false, "SSF2T", "Start directly at the title screen");
-REXCVAR_DEFINE_BOOL(ssf2t_show_fps, true, "SSF2T", "Show the frame rate in the window title");
-REXCVAR_DEFINE_BOOL(ssf2t_show_render_resolution, false, "SSF2T",
-                    "Show the render resolution in the window title");
-REXCVAR_DEFINE_BOOL(ssf2t_show_frame_counter, false, "SSF2T",
-                    "Show the frame counter in the corner (F2 toggles it)");
-REXCVAR_DEFINE_BOOL(ssf2t_msaa_compatibility, false, "SSF2T",
-                    "Draw the game's 2x MSAA render targets with 4x MSAA, for GPUs or drivers whose "
-                    "native 2x MSAA misrenders (sets native_2x_msaa)");
-REXCVAR_DEFINE_STRING(ssf2t_aspect_ratio, "16:9", "SSF2T",
-                      "Aspect ratio chosen in the launcher: 16:9, 16:10, 21:9, 32:9, 4:3 or 5:4");
-REXCVAR_DEFINE_STRING(ssf2t_fight_area, "original", "SSF2T",
-                      "Fight area chosen in the launcher: original or fill_16_9 "
-                      "(removes the side bars of fights, Character Select and VS)");
-REXCVAR_DEFINE_STRING(ssf2t_graphics_adapter, "auto", "SSF2T",
-                      "Graphics card: auto, or the index d3d12_adapter (Windows) or vulkan_device (Linux) takes (applied at start)");
-REXCVAR_DEFINE_STRING(ssf2t_language, "en-US", "SSF2T",
-                      "Game language: en-US, fr-FR, de-DE, it-IT, es-ES or pt-BR (sets user_language at start)");
-REXCVAR_DEFINE_STRING(ssf2t_player_1_name, "Player 1", "SSF2T", "Name shown in-game for local player 1");
-REXCVAR_DEFINE_STRING(ssf2t_player_2_name, "Player 2", "SSF2T", "Name shown in-game for local player 2");
-REXCVAR_DEFINE_INT32(ssf2t_launcher_x, 0, "SSF2T", "Launcher window left edge, written by the launcher");
-REXCVAR_DEFINE_INT32(ssf2t_launcher_y, 0, "SSF2T", "Launcher window top edge, written by the launcher");
-REXCVAR_DEFINE_INT32(ssf2t_launcher_width, 0, "SSF2T", "Launcher window restored width, written by the launcher");
-REXCVAR_DEFINE_INT32(ssf2t_launcher_height, 0, "SSF2T",
-                     "Launcher window restored height, written by the launcher");
-REXCVAR_DEFINE_BOOL(ssf2t_launcher_maximized, false, "SSF2T", "Launcher window was maximized when closed");
-REXCVAR_DEFINE_BOOL(ssf2t_launcher_fullscreen, false, "SSF2T",
-                    "Launcher was left in its own F11 fullscreen, written by the launcher");
-REXCVAR_DEFINE_BOOL(ssf2t_infinite_time, false, "SSF2T",
-                    "Prevents the fight timer from decreasing (F10 toggles it)");
 
 namespace ssf2t {
 namespace {
@@ -141,8 +106,17 @@ const std::vector<std::string> kWindowKeys = {
     "ssf2t_graphics_adapter",
 };
 
-bool IsWindowKey(std::string_view key) {
-  return std::find(kWindowKeys.begin(), kWindowKeys.end(), key) != kWindowKeys.end();
+const std::vector<std::string> kRuntimeKeys = {
+    "resolution_scale",
+    "ssf2t_internal_render_scale",
+    "swap_post_effect",
+    "ssf2t_aspect_ratio",
+};
+
+// Read while ReXGlue starts, so a change waits for the next process.
+bool IsStartupKey(std::string_view key) {
+  return std::ranges::find(kWindowKeys, key) != kWindowKeys.end() ||
+         std::ranges::find(kRuntimeKeys, key) != kRuntimeKeys.end();
 }
 
 // Monitor 0 (Default) is the primary display, as monitor 1 is.
@@ -154,8 +128,8 @@ std::string WindowValue(std::string_view key, const std::string& value) {
 }
 
 std::string TomlValue(std::string_view key, const std::string& value) {
-  const rex::cvar::FlagEntry* info = rex::cvar::GetFlagInfo(key);
-  if (!info || info->type != rex::cvar::FlagType::String) {
+  const rex::SettingBase* info = FindSetting(key);
+  if (!info || (info->GetType() != rex::SettingType::kString && info->GetType() != rex::SettingType::kPath)) {
     return value;
   }
   std::string quoted = "\"";
@@ -195,8 +169,8 @@ trg::TextFileSettings OpenPlayerFile(const std::filesystem::path& path) {
   return trg::TextFileSettings(Utf8(path));
 }
 
-std::string CvarText(std::string_view name, std::string_view fallback) {
-  const std::string value = rex::cvar::GetFlagByName(name);
+std::string TextOr(std::string_view name, std::string_view fallback) {
+  const std::string value = SettingText(name);
   return value.empty() ? std::string(fallback) : value;
 }
 
@@ -288,20 +262,21 @@ void LoadPlayerSettings(const std::filesystem::path& path) {
   if (!std::filesystem::exists(path, ec)) {
     return;
   }
-  rex::cvar::LoadConfig(path);
-  REXLOG_INFO("Player settings: {}", Utf8(path.filename()));
+  if (LoadSettingsFile(path, rex::SettingLayer::kFile)) {
+    REXLOG_INFO("Player settings: {}", Utf8(path.filename()));
+  }
 }
 
 WindowPlacement SavedLauncherPlacement() {
-  struct Cvars {
-    int GetInt(const char* key, int) const { return std::atoi(rex::cvar::GetFlagByName(key).c_str()); }
-    bool GetBool(const char* key, bool) const { return rex::cvar::GetFlagByName(key) == "true"; }
+  struct Stored {
+    int GetInt(const char* key, int fallback) const { return SettingInt(key, fallback); }
+    bool GetBool(const char* key, bool) const { return SettingBool(key); }
   };
-  return ReadPlacement(Cvars{});
+  return ReadPlacement(Stored{});
 }
 
 bool SavedLauncherFullscreen() {
-  return REXCVAR_GET(ssf2t_launcher_fullscreen);
+  return Settings().launcher_fullscreen.Get();
 }
 
 void GameSettings::Capture(const std::filesystem::path& player_file, const std::filesystem::path& shipped_config) {
@@ -310,8 +285,8 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
   saved_.clear();
   unregistered_.clear();
   for (const std::string& key : kGameSettingKeys) {
-    saved_[key] = rex::cvar::GetFlagByName(key);
-    if (!rex::cvar::GetFlagInfo(key)) {
+    saved_[key] = SettingText(key);
+    if (!FindSetting(key)) {
       unregistered_.insert(key);
     }
   }
@@ -321,12 +296,12 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
 void GameSettings::CaptureLateRegistered() {
   for (auto it = unregistered_.begin(); it != unregistered_.end();) {
     const std::string& key = *it;
-    if (!rex::cvar::GetFlagInfo(key)) {
+    if (!FindSetting(key)) {
       ++it;
       continue;
     }
     if (pending_[key].empty()) {
-      saved_[key] = pending_[key] = rex::cvar::GetFlagByName(key);
+      saved_[key] = pending_[key] = SettingText(key);
     }
     it = unregistered_.erase(it);
   }
@@ -359,7 +334,7 @@ bool GameSettings::Save() {
     return true;
   }
   for (const auto& [key, value] : changes) {
-    if (!rex::cvar::GetFlagInfo(key)) {
+    if (!FindSetting(key)) {
       REXLOG_ERROR("Cannot save {}: the setting is not registered", key);
       return false;
     }
@@ -397,20 +372,18 @@ void GameSettings::ResetToDefaults() {
     REXLOG_WARN("Cannot read {}: {}", Utf8(shipped_config_.filename()), e.what());
   }
   for (const std::string& key : kGameSettingKeys) {
-    const rex::cvar::FlagEntry* info = rex::cvar::GetFlagInfo(key);
-    pending_[key] = ConfigValue(shipped, key).value_or(info ? info->default_value : std::string());
+    const rex::SettingBase* info = FindSetting(key);
+    pending_[key] = ConfigValue(shipped, key).value_or(info ? info->GetDefaultText() : std::string());
   }
 }
 
 void GameSettings::Apply() const {
   for (const auto& [key, value] : pending_) {
-    if (IsWindowKey(key) || rex::cvar::GetFlagByName(key) == value) {
-      continue;
+    if (!IsStartupKey(key) && SettingText(key) != value) {
+      SetSettingText(key, value);
     }
-    rex::cvar::SetFlagByName(key, value);
   }
-  ApplyAspectRatio();
-  ApplyInternalRenderPath();
+  SetSettingText("ui.fullscreen", Settings().fullscreen.Get() ? "true" : "false");
   ApplyMultisampling();
   ApplyLanguage();
   ApplyPlayerNames();
@@ -418,62 +391,82 @@ void GameSettings::Apply() const {
   ApplyInfiniteTime();
 }
 
-void ApplyLanguage() {
-  const GameLanguage& language = LanguageFor(REXCVAR_GET(ssf2t_language));
-  rex::cvar::SetFlagByName("user_language", std::to_string(language.xconfig_language));
+void ApplyStartupSettings() {
+  constexpr rex::SettingLayer kLayer = rex::SettingLayer::kFile;
+  ApplyGraphicsAdapter(kLayer);
+  ApplyMultisampling(kLayer);
+  ApplyAspectRatio(kLayer);
+  ApplyRenderScale(kLayer);
+  ApplyLanguage(kLayer);
+  ApplyPlayerNames(kLayer);
+  ApplyFightArea();
+  ApplyInfiniteTime();
+}
+
+void ApplyWindow(rex::SettingLayer layer, float scale) {
+  const auto pixels = [scale](int logical) { return std::to_string(int(std::lround(logical * scale))); };
+  SetSettingText("ui.fullscreen", Settings().fullscreen.Get() ? "true" : "false", layer);
+  SetSettingText("ui.monitor", std::to_string(Settings().monitor.Get()), layer);
+  SetSettingText("ui.window_width", pixels(Settings().window_width.Get()), layer);
+  SetSettingText("ui.window_height", pixels(Settings().window_height.Get()), layer);
+}
+
+void ApplyLanguage(rex::SettingLayer layer) {
+  const GameLanguage& language = LanguageFor(Settings().language.Get());
+  SetSettingText("user_language", std::to_string(language.xconfig_language), layer);
   localization::SetActiveLanguage(language.key);
   REXLOG_INFO("Language: {} (user_language {})", language.label, language.xconfig_language);
 }
 
-void ApplyPlayerNames() {
+void ApplyPlayerNames(rex::SettingLayer layer) {
   std::string names;
   for (const PlayerNameSetting& player : kPlayerNames) {
-    const std::string value = local_player_name::SdkValue(rex::cvar::GetFlagByName(player.key), player.default_name);
-    rex::cvar::SetFlagByName(player.sdk_key, value);
+    const std::string value = local_player_name::SdkValue(SettingText(player.key), player.default_name);
+    SetSettingText(player.sdk_key, value, layer);
     names += std::string(names.empty() ? "" : ", ") + player.label + "=" + (value.empty() ? player.default_name : value);
   }
   REXLOG_INFO("Local player names (Local Match only): {}", names);
 }
 
-void ApplyFightArea() {
-  SetFightAreaFill(FightAreaFills(REXCVAR_GET(ssf2t_fight_area)));
-}
+void ApplyFightArea() { SetFightAreaFill(FightAreaFills(Settings().fight_area.Get())); }
 
 void ApplyInfiniteTime() {
-  SetInfiniteTimeEnabled(InfiniteTimeActive(REXCVAR_GET(ssf2t_infinite_time), REXCVAR_GET(ssf2t_online_enabled)));
+  SetInfiniteTimeEnabled(InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get()));
 }
 
 bool ToggleInfiniteTime(GameSettings& settings) {
-  if (!InfiniteTimeToggleAllowed(REXCVAR_GET(ssf2t_online_enabled))) {
+  if (!InfiniteTimeToggleAllowed(Settings().online_enabled.Get())) {
     return false;
   }
-  const bool enabled = ToggledInfiniteTime(REXCVAR_GET(ssf2t_infinite_time));
+  const bool enabled = ToggledInfiniteTime(Settings().infinite_time.Get());
   const std::string value = enabled ? "true" : "false";
-  rex::cvar::SetFlagByName(kInfiniteTimeSetting, value);
+  SetSettingText(kInfiniteTimeSetting, value);
   ApplyInfiniteTime();
   settings.SaveNow({{kInfiniteTimeSetting, value}});
   return enabled;
 }
 
 // Also replaces a native_2x_msaa = false written by launchers that labelled it Off.
-void ApplyMultisampling() {
-  rex::cvar::SetFlagByName("native_2x_msaa",
-                           Native2xMsaaFor(REXCVAR_GET(ssf2t_msaa_compatibility)) ? "true" : "false");
+void ApplyMultisampling(rex::SettingLayer layer) {
+  SetSettingText("native_2x_msaa", Native2xMsaaFor(Settings().msaa_compatibility.Get()) ? "true" : "false", layer);
 }
 
-void ApplyInternalRenderPath() {
+void ApplyRenderScale(rex::SettingLayer layer) {
+  const std::string scale = std::to_string(Settings().resolution_scale.Get());
+  SetSettingText("gpu.resolution_scale_x", scale, layer);
+  SetSettingText("gpu.resolution_scale_y", scale, layer);
+  const int percent = Settings().internal_render_scale.Get();
+  SetSettingText("gpu.xenos.internal_render_scale", std::to_string(NormalizeInternalRenderScale(percent)), layer);
 #if defined(_WIN32)
-  const std::optional<std::string_view> path = RequiredRenderTargetPath(
-      std::atoi(rex::cvar::GetFlagByName("ssf2t_internal_render_scale").c_str()),
-      rex::cvar::GetFlagByName("render_target_path_d3d12"));
-  if (path && rex::cvar::SetFlagByName("render_target_path_d3d12", *path)) {
-    REXLOG_INFO("Internal render resolution: using D3D12 host render targets");
+  // The title layer is below the player's file, so a path chosen there stands.
+  if (const auto path = RequiredRenderTargetPath(percent, {})) {
+    SetSettingText("render_target_path_d3d12", *path, rex::SettingLayer::kTitle);
   }
 #endif
 }
 
-void ApplyGraphicsAdapter() {
-  const std::string setting = REXCVAR_GET(ssf2t_graphics_adapter);
+void ApplyGraphicsAdapter(rex::SettingLayer layer) {
+  const std::string setting = Settings().graphics_adapter.Get();
 #if !defined(_WIN32)
   // Until a card is chosen in the launcher the loader's and Mesa's own device selection stands.
   if (!ParseGraphicsAdapter(setting)) {
@@ -493,14 +486,14 @@ void ApplyGraphicsAdapter() {
   } else {
     REXLOG_INFO("Graphics card: {} (adapter {})", chosen->name, *index);
   }
-  rex::cvar::SetFlagByName(kBackendAdapterCvar, std::to_string(*index));
-  rex::cvar::SetFlagByName("ssf2t_graphics_adapter", std::to_string(*index));
+  SetSettingText(kBackendAdapterCvar, std::to_string(*index), layer);
+  SetSettingText("ssf2t_graphics_adapter", std::to_string(*index));
 }
 
 void GameSettings::MarkWindowCreated() {
   window_created_.clear();
   for (const std::string& key : kWindowKeys) {
-    window_created_[key] = rex::cvar::GetFlagByName(key);
+    window_created_[key] = SettingText(key);
   }
 }
 
@@ -515,17 +508,28 @@ bool GameSettings::WindowChanged() const {
   return false;
 }
 
+void GameSettings::MarkRuntimeBuilt() {
+  runtime_built_.clear();
+  for (const std::string& key : kRuntimeKeys) {
+    runtime_built_[key] = SettingText(key);
+  }
+}
+
+bool GameSettings::RuntimeChanged() const {
+  return std::ranges::any_of(runtime_built_, [this](const auto& built) { return Get(built.first) != built.second; });
+}
+
 void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& display, int monitor,
                            const std::filesystem::path& game_dir, const StartupWindowInfo& window) {
   const AspectRatio aspect = ParseAspectRatio(settings.Get("ssf2t_aspect_ratio", "16:9"));
-  const int scale = std::max(1, std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str()));
+  const int scale = std::max(1, int(Settings().resolution_scale.Get()));
   const int percent = NormalizeInternalRenderScale(
-      std::atoi(rex::cvar::GetFlagByName("ssf2t_internal_render_scale").c_str()));
+      Settings().internal_render_scale.Get());
   const InternalRenderSplit split = SplitInternalRenderScale(scale, percent);
   const std::string selected_card = SelectedGraphicsCardLabel(settings);
   const bool selected_fullscreen = settings.GetBool("fullscreen", false);
   const bool selected_tearing = settings.GetBool(kTearingSetting, true);
-  const bool runtime_tearing = CvarText(kTearingSetting, "true") == "true";
+  const bool runtime_tearing = TextOr(kTearingSetting, "true") == "true";
 
   StartupDiagnostics diagnostics;
   diagnostics.launcher_display.mode = selected_fullscreen ? "Borderless Fullscreen" : "Windowed";
@@ -554,7 +558,7 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
       (scale == 1 ? std::string("Original") : std::to_string(scale) + "x") + " (" +
       std::to_string(GuestWidth(aspect) * scale) + "x" + std::to_string(kGuestHeight * scale) + ")";
   diagnostics.launcher_graphics.internal_render_resolution =
-      InternalRenderLabel(std::atoi(rex::cvar::GetFlagByName("ssf2t_internal_render_scale").c_str()));
+      InternalRenderLabel(Settings().internal_render_scale.Get());
   diagnostics.launcher_graphics.anti_aliasing =
       ChoiceLabel({{"none", "Off"}, {"fxaa", "FXAA"}, {"fxaa_extreme", "FXAA Extreme"}},
                   settings.Get("swap_post_effect", "none"), "Off");
@@ -569,7 +573,7 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
 
   diagnostics.gpu.selected = selected_card;
   const GraphicsAdapterDetails adapter =
-      EffectiveGraphicsAdapter(std::atoi(CvarText(kBackendAdapterCvar, "-1").c_str()));
+      EffectiveGraphicsAdapter(std::atoi(TextOr(kBackendAdapterCvar, "-1").c_str()));
   diagnostics.gpu.resolved = adapter.name;
   diagnostics.gpu.adapter = adapter.index;
   diagnostics.gpu.vendor_id = adapter.vendor_id;
@@ -628,7 +632,7 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
   diagnostics.graphics.msaa = settings.GetBool("ssf2t_msaa_compatibility", false) ? "4x compatibility" : "2x native";
   diagnostics.graphics.anti_aliasing = diagnostics.launcher_graphics.anti_aliasing;
   diagnostics.graphics.texture_filtering = diagnostics.launcher_graphics.texture_filtering;
-  diagnostics.graphics.render_target_path = CvarText("render_target_path_d3d12", "default");
+  diagnostics.graphics.render_target_path = TextOr("render_target_path_d3d12", "default");
 
   diagnostics.input.keyboard_mode = settings.GetBool("mnk_mode", true) ? "On" : "Off";
   diagnostics.input.controller = window.controller;

@@ -305,7 +305,7 @@ void TestSources() {
   // mnk_mode is an ordinary managed setting again, and nothing forces it on.
   CHECK(Has(settings, "      \"mnk_mode\",\n") || Has(settings, "      \"mnk_mode\",\r\n"));
   CHECK(Has(settings, "for (const std::string& key : kGameSettingKeys)"));
-  CHECK(Has(settings, "rex::cvar::SetFlagByName(key, value)"));
+  CHECK(Has(settings, "SetSettingText(key, value)"));
   CHECK(!Has(settings, "ApplyKeyboardMode"));
   CHECK(!Has(ReadSource("settings.h"), "ApplyKeyboardMode"));
   CHECK(!Has(ReadSource("ssf2t_hd_remix_app.h"), "ApplyKeyboardMode"));
@@ -372,25 +372,21 @@ void TestKeyboardToggle() {
 
 void TestHotkeySeparation() {
   std::printf("port hotkeys do not depend on mnk_mode\n");
-  // Port hotkeys use the UI keybind registry or window input listeners, never the gamepad
-  // keyboard emulation, so they keep working with Keyboard Off.
-  CHECK(Has(ReadSource("frame_counter.cpp"), "rex::ui::RegisterBind(\"bind_ssf2t_frame_counter\", kFrameCounterKey"));
-  CHECK(Has(ReadSource("frame_counter.h"), "inline constexpr char kFrameCounterKey[] = \"F2\";"));
-  CHECK(Has(ReadSource("ping_display.cpp"), "rex::ui::RegisterBind(\"bind_ssf2t_ping_display\", kPingDisplayKey"));
-  CHECK(Has(ReadSource("ping_display.h"), "inline constexpr char kPingDisplayKey[] = \"F3\";"));
-  // F3, Backtick and F4 no longer open ReXGlue's debug, console and settings overlays; nothing binds F4 or F9.
-  CHECK(Has(ReadSource("frame_counter.h"),
-            "kRemovedSdkBinds[] = {\"bind_debug_overlay\", \"bind_console\", \"bind_settings\"}"));
-  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "for (const char* bind : kRemovedSdkBinds) rex::ui::UnregisterBind(bind);"));
-  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "void OnCreateDialogs(rex::ui::ImGuiDrawer*) override {"));
+  // Port hotkeys are read from the UI, never from the gamepad keyboard emulation, so they keep working with Keyboard Off.
+  const std::string app = ReadSource("ssf2t_hd_remix_app.h");
+  CHECK(Has(app, "{ImGuiKey_F2, ToggleFrameCounter}"));
+  CHECK(Has(app, "{ImGuiKey_F3, TogglePingDisplay}"));
+  CHECK(Has(app, "{ImGuiKey_F7, [this] { ToggleAchievements(); }}"));
+  CHECK(Has(app, "{ImGuiKey_F10, [this] { ToggleInfiniteTimeFromKey(); }}"));
+  // F3, Backtick and F4 do not open ReXGlue's debug, console and settings overlays; nothing binds F4 or F9.
+  CHECK(!Has(app, "AddOverlays") && !Has(app, "ui.bind."));
   for (const char* file : {"frame_counter.cpp", "ping_display.cpp", "ping_display.h", "ssf2t_hd_remix_app.h",
                            "window_host.cpp", "achievements_overlay.cpp"}) {
     const std::string text = ReadSource(file);
-    CHECK(!Has(text, "\"F4\"") && !Has(text, "\"F9\"") && !Has(text, "kF4") && !Has(text, "kF9"));
+    CHECK(!Has(text, "_F4") && !Has(text, "_F9") && !Has(text, "kF4") && !Has(text, "kF9"));
     CHECK(!Has(text, "DebugOverlay") && !Has(text, "SettingsDialog"));
   }
-  CHECK(Has(ReadSource("window_host.cpp"), "rex::ui::VirtualKey::kF11"));
-  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "CreateAchievementsOverlay"));
+  CHECK(Has(ReadSource("window_host.cpp"), "ImGui::IsKeyPressed(ImGuiKey_F11, false)"));
   for (const char* file : {"frame_counter.cpp", "window_host.cpp", "achievements_overlay.cpp"}) {
     CHECK(!Has(ReadSource(file), "mnk_mode"));
   }
@@ -399,13 +395,13 @@ void TestHotkeySeparation() {
 void TestLocalPlayerSlots() {
   std::printf("keyboard and controllers take separate local players\n");
   CHECK(Has(ReadSource("../config/ssf2t_hd_remix.toml"), "input_keyboard_own_user = true"));
-  const std::string patch = ReadSource("../patches/rexglue-sdk/0053-local-player-slots-and-guest-signin.patch");
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(input_keyboard_own_user, false"));
-  CHECK(Has(patch, "bool IsGuestUser(uint32_t user_index)"));
-  CHECK(Has(patch, "bool InputSystem::IsUserConnected(uint32_t user_index)"));
-  CHECK(Has(patch, "uint32_t InputSystem::PlayerNumber(uint32_t user_index)"));
-  CHECK(Has(patch, "std::to_string(input->PlayerNumber(user_index))"));
-  CHECK(!Has(patch, "std::to_string(user_index + 1)"));
+  const std::string patch = ReadSource("../patches/rexglue-sdk/0074-local-player-slots-and-guest-signin.patch");
+  CHECK(Has(patch, "REX_SETTING(bool, input_keyboard_own_user, false"));
+  CHECK(Has(patch, "bool IsGuestUser(u32 user_index)"));
+  CHECK(Has(patch, "bool InputSystem::IsUserConnected(u32 user)"));
+  CHECK(Has(patch, "u32 InputSystem::GetPlayerNumber(u32 user)"));
+  CHECK(Has(patch, "\"Player \" + std::to_string(player_number)"));
+  CHECK(Has(patch, "input ? input->GetPlayerNumber(user_index) : user_index + 1"));
   CHECK(!Has(patch, "DEBUG_SAULO"));
 }
 

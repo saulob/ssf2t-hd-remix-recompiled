@@ -1,0 +1,153 @@
+NtReadFile, NtReadFileScatter and NtWriteFile return STATUS_PENDING for every asynchronous request that succeeds.
+
+Upstream reports pending for every request on an STFS device and, elsewhere, only for unbuffered asynchronous handles,
+so a buffered overlapped request on a host folder completed with STATUS_SUCCESS. The v0.10.0 runtime, which the title's
+file wrapper was validated against, returned STATUS_PENDING for any handle opened without the synchronous flag once the
+status block was written, and the guest then takes its overlapped completion path. That contract is restored for
+buffered handles; the STFS rule, the status block, the byte count and the event are unchanged, and a failed request off
+an STFS device still returns its own status. Shared.
+
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index 3010a6b9f..8c98f7330 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -103,8 +103,8 @@ static bool IsErrorStatus(X_STATUS status) {
+ /**
+  * True when an asynchronous read or write that reached the file returns X_STATUS_PENDING, with its
+  * result in the status block and its event set. The STFS driver queues every request, so on an
+- * STFS device each status of the file operation is pending. Elsewhere only an unbuffered request
+- * that succeeds is pending.
++ * STFS device each status of the file operation is pending. Elsewhere a request that succeeds is
++ * pending, buffered or not, as titles validated against the overlapped completion path expect.
+  *
+  * @param file The file the request was made on.
+  * @param result The status the file operation completed with.
+@@ -117,7 +117,7 @@ static bool CompletesPending(const FileObject& file, X_STATUS result) {
+   if (file.is_stfs) {
+     return true;
+   }
+-  return file.is_unbuffered && !IsErrorStatus(result);
++  return !IsErrorStatus(result);
+ }
+ 
+ /**
+diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
+index d4d2e6f3c..9ccf5effa 100644
+--- a/tests/unit/kernel/files_test.cpp
++++ b/tests/unit/kernel/files_test.cpp
+@@ -17,6 +17,7 @@
+ #include <filesystem>
+ #include <format>
+ #include <fstream>
++#include <iterator>
+ #include <string_view>
+ #include <thread>
+ #include <vector>
+@@ -1520,7 +1521,7 @@ u32 PrefilledBlock(Caller& c) {
+ }
+ }  // namespace
+ 
+-REX_TEST_CASE("files: an async read returns its status and completes", "[kernel][files]") {
++REX_TEST_CASE("files: an async read returns pending and completes", "[kernel][files]") {
+   KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "a.bin", 8); });
+   MountScratch(fixture);
+   fixture.RunOnGuestThread([](Caller& c) {
+@@ -1528,7 +1529,7 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
+     const u32 event = NewEvent(c);
+     const u32 block = PrefilledBlock(c);
+     const u32 buffer = c.Alloc(8);
+-    CHECK(c.Kernel("NtReadFile", {handle, event, 0, 0, block, buffer, 8, c.AllocQuad(0)}) == 0);
++    CHECK(c.Kernel("NtReadFile", {handle, event, 0, 0, block, buffer, 8, c.AllocQuad(0)}) == rex::kernel::X_STATUS_PENDING);
+     CHECK(c.Load32(block) == 0);
+     CHECK(c.Load32(block + 4) == 8);
+     CHECK(c.Kernel("NtWaitForSingleObjectEx", {event, 1, 0, c.AllocQuad(0)}) == 0);
+@@ -1537,6 +1538,72 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
+   });
+ }
+ 
++REX_TEST_CASE("files: a buffered overlapped save read and write report pending with a finished block",
++              "[kernel][files][content][pending]") {
++  KernelFixture fixture;
++  fixture.RunOnGuestThread([&fixture](Caller& c) {
++    constexpr u32 kTitleId = 0x4D5307DC;
++    constexpr u32 kApcContext = 0x42AFAF20;
++    constexpr u32 kSaveSize = 20;
++    const u64 xuid = rex::xam::CurrentXAM().GetUserProfile().GetXUID();
++
++    using rex::kernel::XCONTENT_AGGREGATE_DATA;
++    const u32 data = c.Alloc(sizeof(XCONTENT_AGGREGATE_DATA));
++    auto* host =
++        StateOf(c.GetRuntime()).GetAddressSpace()->TranslateVirtual<XCONTENT_AGGREGATE_DATA*>(data);
++    std::memset(static_cast<void*>(host), 0, sizeof(XCONTENT_AGGREGATE_DATA));
++    host->device_id = 1;
++    host->content_type = rex::kernel::XContentType::kSavedGame;
++    std::memcpy(host->file_name_raw, "Crackdown.sav", 13);
++    host->xuid = xuid;
++    host->title_id = kTitleId;
++
++    auto& manager = c.GetRuntime().GetContentManager();
++    REQUIRE(manager.CreateContent("held", xuid, *host));
++    const auto save_file = fixture.GetRoot() / std::format("{:016X}", xuid) /
++                           std::format("{:08X}", kTitleId) / std::format("{:08X}", 1u) /
++                           "Crackdown.sav" / "Crackdown.sav";
++    const std::string original(kSaveSize, 'a');
++    std::ofstream(save_file, std::ios::binary) << original;
++
++    constexpr u32 kOpenExisting = 3;
++    CHECK(c.XAM("XamContentCreateInternal", {c.AllocString("save"), data, kOpenExisting, 0, 0, 0, 0, 0}) == 0);
++
++    const u32 read_handle = OpenScratch(c, "save:\\Crackdown.sav", 0);
++    const u32 read_block = PrefilledBlock(c);
++    const u32 read_buffer = c.Alloc(kSaveSize);
++    CHECK(c.Kernel("NtReadFile", {read_handle, 0, 0, kApcContext, read_block, read_buffer, kSaveSize,
++                                  c.AllocQuad(0)}) == rex::kernel::X_STATUS_PENDING);
++    CHECK(c.Load32(read_block) == 0);
++    CHECK(c.Load32(read_block + 4) == kSaveSize);
++    CHECK(c.Load32(read_buffer) == 0x61616161);
++
++    CHECK(c.Kernel("NtReadFile", {read_handle, 0, 0, kApcContext, read_block, read_buffer, kSaveSize,
++                                  c.AllocQuad(kSaveSize)}) == rex::kernel::X_STATUS_PENDING);
++    CHECK(c.Load32(read_block) == rex::kernel::X_STATUS_END_OF_FILE);
++
++    const u32 write_handle = OpenScratch(c, "save:\\Crackdown.sav", 0);
++    const u32 write_block = PrefilledBlock(c);
++    const u32 write_buffer = c.Alloc(kSaveSize);
++    for (u32 i = 0; i < kSaveSize; i += 4) {
++      c.Store32(write_buffer + i, 0x62626262);
++    }
++    CHECK(c.Kernel("NtWriteFile", {write_handle, 0, 0, kApcContext, write_block, write_buffer,
++                                   kSaveSize, c.AllocQuad(0)}) == rex::kernel::X_STATUS_PENDING);
++    CHECK(c.Load32(write_block) == 0);
++    CHECK(c.Load32(write_block + 4) == kSaveSize);
++
++    CHECK(c.Kernel("NtClose", {read_handle}) == 0);
++    CHECK(c.Kernel("NtClose", {write_handle}) == 0);
++    CHECK(manager.CloseContent("save"));
++    CHECK(manager.CloseContent("held"));
++
++    std::ifstream in(save_file, std::ios::binary);
++    const std::string stored((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++    CHECK(stored == std::string(kSaveSize, 'b'));
++  });
++}
++
+ REX_TEST_CASE("files: an async read at end of file leaves its block and event alone",
+               "[kernel][files]") {
+   KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "e.bin", 8); });
+@@ -1557,14 +1624,14 @@ REX_TEST_CASE("files: an async read at end of file leaves its block and event al
+   });
+ }
+ 
+-REX_TEST_CASE("files: an async write returns its status", "[kernel][files]") {
++REX_TEST_CASE("files: an async write returns pending", "[kernel][files]") {
+   KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "s.bin", 8); });
+   MountScratch(fixture);
+   fixture.RunOnGuestThread([](Caller& c) {
+     const u32 handle = OpenScratch(c, "scratch:\\s.bin", 0);
+     const u32 block = PrefilledBlock(c);
+     const u32 buffer = c.Alloc(4);
+-    CHECK(c.Kernel("NtWriteFile", {handle, 0, 0, 0, block, buffer, 4, c.AllocQuad(0)}) == 0);
++    CHECK(c.Kernel("NtWriteFile", {handle, 0, 0, 0, block, buffer, 4, c.AllocQuad(0)}) == rex::kernel::X_STATUS_PENDING);
+     CHECK(c.Load32(block) == 0);
+     CHECK(c.Load32(block + 4) == 4);
+     CHECK(c.Kernel("NtClose", {handle}) == 0);

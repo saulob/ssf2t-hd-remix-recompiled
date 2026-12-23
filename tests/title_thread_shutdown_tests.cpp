@@ -1,9 +1,9 @@
 // Exit Game with guest threads still alive, on the real kernel and runtime: the main guest thread terminates the
 // title while a worker sleeps in a 500 ms KeDelayExecutionThread loop, one waits on a periodic timer that termination
-// cancels and one runs guest code; then the runtime is torn down as ReXApp does after "Execution complete". No guest
-// code may run once the main thread has finished. A last case adds a thread that never reaches a kernel wait: it cannot
-// be stopped, so the runtime must end the process before tearing anything down.
-// Each case runs in a child process, as it can crash.
+// cancels and one runs guest code; then the runtime is torn down as TitleApp does after the title exits. No guest code
+// may run once the main thread has finished, and every other guest thread must have stopped by then. A last case adds a
+// thread that never reaches a kernel wait: after runtime.terminate_timeout_ms the runtime must force it out of guest
+// code. Each case runs in a child process, as it can crash.
 // Run: ssf2t_title_thread_shutdown_tests [runs]
 
 #include <algorithm>
@@ -12,44 +12,28 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
 
-#include <rex/image_info.h>
-#include <rex/kernel/init.h>
-#include <rex/logging/api.h>
-#include <rex/ppc/func.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
-#include <rex/system/xtimer.h>
+#include <rex/kernel/object/kernel_thread.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/object/timer_object.h>
+#include <rex/kernel/runtime_settings.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/ppc/image.h>
+#include <rex/ppc/recompiled_code.h>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern char** environ;
-#endif
+#include "child_process.h"
+#include "title_runtime_support.h"
 
 namespace {
 
 using Clock = std::chrono::steady_clock;
-using rex::X_STATUS;
-using rex::system::object_ref;
-using rex::system::XThread;
-using rex::system::XTimer;
+using rex::kernel::KernelThread;
+using rex::kernel::TimerObject;
+using rex::kernel::TitleRuntime;
+using rex::kernel::X_HANDLE;
 
 constexpr uint32_t kCodeBase = 0x82000000;
 constexpr uint32_t kPollerEntry = kCodeBase + 0x100;
@@ -66,26 +50,37 @@ constexpr auto kBusyRound = std::chrono::milliseconds(30);
 constexpr auto kAfterTeardown = std::chrono::milliseconds(1200);
 constexpr auto kChildLimit = std::chrono::seconds(20);
 
-// kRuntimeExit: the runtime ended the process, as a guest thread could not be stopped.
-enum ChildExit { kOk = 0, kRuntimeExit = EXIT_FAILURE, kSetupFailed = 2, kLateGuestCode = 3, kNotAlive = 4 };
+constexpr auto kRunawayTimeout = std::chrono::milliseconds(300);
+// How far past the timeout the forced stop may take on a loaded machine.
+constexpr auto kForceStopSlack = std::chrono::milliseconds(5000);
+
+enum ChildExit {
+  kOk = 0,
+  kSetupFailed = 2,
+  kLateGuestCode = 3,
+  kStillRunning = 4,
+  kForcedBeforeTimeout = 5,
+  kForcedTooLate = 6
+};
 
 struct Title {
-  rex::Runtime* runtime = nullptr;
-  object_ref<XTimer> timer;
+  TitleRuntime* runtime = nullptr;
+  X_HANDLE timer = 0;
   uint32_t scratch = 0;
   std::atomic<bool> poller_asleep{false};
   std::atomic<bool> finished{false};
   std::atomic<bool> teardown{false};
   std::atomic<int> late_rounds{0};
+  std::atomic<int64_t> terminate_begin{0};
 };
 Title title;
 
 void Delay(int64_t interval) {
-  XThread::GetCurrentThread()->Delay(0, 0, uint64_t(interval));
+  KernelThread::GetCallingThread()->Delay(0, 0, uint64_t(interval));
 }
 
 // One round of guest work: guest memory is touched as the game's workers do.
-void GuestRound(uint8_t* base, uint32_t slot) {
+REX_RECOMPILED_CODE_SECTION void GuestRound(uint8_t* base, uint32_t slot) {
   if (title.finished.load() && title.late_rounds.fetch_add(1) == 0) {
     std::printf("    guest code ran after the title finished%s\n",
                 title.teardown.load() ? ", during or after the runtime teardown" : "");
@@ -95,7 +90,7 @@ void GuestRound(uint8_t* base, uint32_t slot) {
   *word = *word + 1;
 }
 
-REX_FUNC(Poller) {
+REX_RECOMPILED_CODE_SECTION REX_FUNC(Poller) {
   for (;;) {
     GuestRound(base, 0);
     title.poller_asleep.store(true);
@@ -105,11 +100,10 @@ REX_FUNC(Poller) {
 
 // A 10 ms timer thread: a periodic timer without a routine, which termination cancels.
 REX_FUNC(TimerWaiter) {
-  object_ref<XTimer> timer = title.timer;
-  timer->SetTimer(-10 * 10000, 10, 0, 0, false);
+  title.runtime->GetObjectTable().Get<TimerObject>(title.timer)->Set(*title.runtime, -10 * 10000, 10, 0, 0, false);
   for (;;) {
     GuestRound(base, 1);
-    timer->Wait(0, 0, 0, nullptr);
+    title.runtime->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(title.timer, 0, 0, 0, nullptr);
   }
 }
 
@@ -125,7 +119,7 @@ REX_FUNC(Busy) {
   }
 }
 
-REX_FUNC(Runaway) {
+REX_RECOMPILED_CODE_SECTION REX_FUNC(Runaway) {
   for (;;) {
     GuestRound(base, 3);
   }
@@ -139,64 +133,81 @@ REX_FUNC(Main) {
     Delay(kShortSleep);
   }
   Delay(-20 * 10000);
-  title.runtime->kernel_state()->TerminateTitle();
+  title.terminate_begin.store(Clock::now().time_since_epoch().count());
+  title.runtime->GetTitleExit().TerminateTitle();
 }
 
 const PPCFuncMapping kMappings[] = {{kPollerEntry, Poller}, {kTimerEntry, TimerWaiter}, {kBusyEntry, Busy},
                                    {kMainEntry, Main},     {kRunawayEntry, Runaway},  {0, nullptr}};
 
-object_ref<XThread> Start(rex::system::KernelState* kernel, uint32_t entry, bool main) {
-  object_ref<XThread> thread(new XThread(kernel, 64 * 1024, 0, entry, 0, 0, true, main));
-  return thread->Create() == X_STATUS_SUCCESS ? thread : object_ref<XThread>();
+X_HANDLE Start(TitleRuntime& runtime, uint32_t entry, bool main) {
+  auto launched = runtime.GetThreadRegistry().Launch(
+      std::make_unique<KernelThread>(runtime, 64 * 1024, 0, entry, 0, 0, true, main));
+  return launched ? *launched : 0;
+}
+
+bool IsRunning(TitleRuntime& runtime, X_HANDLE handle) {
+  const auto thread = runtime.GetThreadRegistry().FindByHandle(handle);
+  return thread && thread->IsRunning();
 }
 
 int RunChild(bool runaway) {
-  rex::InitLoggingEarly();
-  const auto user_data = std::filesystem::temp_directory_path() / "ssf2t_title_thread_shutdown_tests";
-  std::filesystem::create_directories(user_data);
-  auto runtime = std::make_unique<rex::Runtime>(std::filesystem::path{}, user_data);
-  title.runtime = runtime.get();
-  rex::RuntimeConfig config;
-  config.kernel_init = rex::kernel::InitializeKernel;
-  rex::PPCImageInfo image{};
+  ssf2t::test::HeadlessApp app("ssf2t_title_thread_shutdown_tests");
+  if (!app.Start() || !ssf2t::test::UseNoGameFiles() || !rex::ppc::AddRecompiledCode(REX_RECOMPILED_CODE())) {
+    return kSetupFailed;
+  }
+  rex::ppc::PPCImage image{};
   image.code_base = kCodeBase;
   image.code_size = 0x1000;
   image.image_base = kCodeBase;
   image.image_size = 0x10000;
   image.func_mappings = kMappings;
-  if (runtime->Setup(image, std::move(config)) != X_STATUS_SUCCESS) {
+  rex::kernel::RecompiledModule code("ssf2t_test_code", image);
+  auto runtime = ssf2t::test::MakeTitleRuntime(code);
+  if (!runtime) {
     return kSetupFailed;
   }
-  auto* kernel = runtime->kernel_state();
-  title.scratch = runtime->memory()->SystemHeapAlloc(64);
-  title.timer = object_ref<XTimer>(new XTimer(kernel));
-  title.timer->Initialize(1);
+  title.runtime = runtime.get();
+  if (runaway && !runtime->GetRuntimeSettings().terminate_timeout_ms.Set(uint32_t(kRunawayTimeout.count()))) {
+    return kSetupFailed;
+  }
+  if (!runtime->Load()) {
+    return kSetupFailed;
+  }
+  title.scratch = runtime->GetGuestHeap().SystemHeapAlloc(64);
+  const auto timer = runtime->GetObjectTable().Emplace<TimerObject>({}, 1u);
+  if (!timer) {
+    return kSetupFailed;
+  }
+  title.timer = *timer;
 
-  auto poller = Start(kernel, kPollerEntry, false);
-  auto timer_waiter = Start(kernel, kTimerEntry, false);
-  auto busy = Start(kernel, kBusyEntry, false);
-  auto runaway_thread = runaway ? Start(kernel, kRunawayEntry, false) : object_ref<XThread>();
-  auto main_thread = Start(kernel, kMainEntry, true);
+  const X_HANDLE poller = Start(*runtime, kPollerEntry, false);
+  const X_HANDLE timer_waiter = Start(*runtime, kTimerEntry, false);
+  const X_HANDLE busy = Start(*runtime, kBusyEntry, false);
+  const X_HANDLE runaway_thread = runaway ? Start(*runtime, kRunawayEntry, false) : 0;
+  const X_HANDLE main_thread = Start(*runtime, kMainEntry, true);
   if (!poller || !timer_waiter || !busy || (runaway && !runaway_thread) || !main_thread) {
     return kSetupFailed;
   }
 
-  // ReXApp's module thread, then ReXApp::OnDestroy resetting the runtime.
-  main_thread->Wait(0, 0, 0, nullptr);
+  runtime->GetThreadRegistry().GetObjectWaiter().WaitGuestObject(main_thread, 0, 0, 0, nullptr);
   title.finished.store(true);
-  const bool poller_alive = poller->is_running();
-  std::printf("    title finished; the polling worker is %s\n", poller_alive ? "still asleep" : "gone");
+  const auto elapsed = Clock::now() - Clock::time_point(Clock::duration(title.terminate_begin.load()));
+  bool still_running = false;
+  for (const X_HANDLE thread : {poller, timer_waiter, busy, runaway_thread}) {
+    still_running = still_running || (thread && IsRunning(*runtime, thread));
+  }
+  std::printf("    title finished in %.1f ms; the workers are %s\n",
+              std::chrono::duration<double, std::milli>(elapsed).count(), still_running ? "still running" : "gone");
   std::fflush(stdout);
-  main_thread.reset();
-  poller.reset();
-  timer_waiter.reset();
-  busy.reset();
-  runaway_thread.reset();
-  title.timer.reset();
+  for (const X_HANDLE handle : {main_thread, poller, timer_waiter, busy, runaway_thread, title.timer}) {
+    rex::kernel::CloseOwned(runtime->GetObjectTable(), handle);
+  }
 
   title.teardown.store(true);
   const auto teardown_start = Clock::now();
   runtime.reset();
+  app.Shutdown();
   std::printf("    runtime torn down in %.1f ms\n",
               std::chrono::duration<double, std::milli>(Clock::now() - teardown_start).count());
   std::fflush(stdout);
@@ -208,77 +219,14 @@ int RunChild(bool runaway) {
   if (late) {
     return kLateGuestCode;
   }
-  return poller_alive ? kOk : kNotAlive;
+  if (still_running) {
+    return kStillRunning;
+  }
+  if (runaway && elapsed < kRunawayTimeout) {
+    return kForcedBeforeTimeout;
+  }
+  return runaway && elapsed > kRunawayTimeout + kForceStopSlack ? kForcedTooLate : kOk;
 }
-
-enum class Outcome { kOk, kHang, kCrash, kLate, kFailed };
-
-const char* Describe(Outcome outcome) {
-  switch (outcome) {
-    case Outcome::kOk:
-      return "ok";
-    case Outcome::kHang:
-      return "HANG (killed)";
-    case Outcome::kCrash:
-      return "CRASH";
-    case Outcome::kLate:
-      return "LATE GUEST CODE";
-    default:
-      return "FAILED";
-  }
-}
-
-Outcome FromExitCode(unsigned code, unsigned expected) {
-  return code == expected ? Outcome::kOk : code == kLateGuestCode ? Outcome::kLate : Outcome::kFailed;
-}
-
-#if defined(_WIN32)
-Outcome Spawn(const char* self, const char* mode, unsigned expected) {
-  std::string command = std::string("\"") + self + "\" " + mode;
-  STARTUPINFOA startup{};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-    return Outcome::kFailed;
-  }
-  CloseHandle(process.hThread);
-  const DWORD limit = DWORD(std::chrono::duration_cast<std::chrono::milliseconds>(kChildLimit).count());
-  Outcome outcome;
-  if (WaitForSingleObject(process.hProcess, limit) == WAIT_TIMEOUT) {
-    TerminateProcess(process.hProcess, 1);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    outcome = Outcome::kHang;
-  } else {
-    DWORD code = 1;
-    GetExitCodeProcess(process.hProcess, &code);
-    outcome = code >= 0xC0000000 ? Outcome::kCrash : FromExitCode(code, expected);
-  }
-  CloseHandle(process.hProcess);
-  return outcome;
-}
-#else
-Outcome Spawn(const char* self, const char* mode, unsigned expected) {
-  char* argv[] = {const_cast<char*>(self), const_cast<char*>(mode), nullptr};
-  pid_t pid = 0;
-  if (posix_spawn(&pid, self, nullptr, nullptr, argv, environ) != 0) {
-    return Outcome::kFailed;
-  }
-  const auto deadline = Clock::now() + kChildLimit;
-  int status = 0;
-  while (waitpid(pid, &status, WNOHANG) == 0) {
-    if (Clock::now() >= deadline) {
-      kill(pid, SIGKILL);
-      waitpid(pid, &status, 0);
-      return Outcome::kHang;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
-  if (WIFSIGNALED(status)) {
-    return Outcome::kCrash;
-  }
-  return WIFEXITED(status) ? FromExitCode(unsigned(WEXITSTATUS(status)), expected) : Outcome::kFailed;
-}
-#endif
 
 }  // namespace
 
@@ -296,9 +244,9 @@ int main(int argc, char** argv) {
       std::printf("run %d\n", i + 1);
     }
     std::fflush(stdout);
-    const Outcome outcome = Spawn(argv[0], runaway ? "runaway" : "child", runaway ? kRuntimeExit : kOk);
-    std::printf("  %s\n", Describe(outcome));
-    failures += outcome != Outcome::kOk;
+    const auto result = ssf2t::test::RunChildProcess(argv[0], runaway ? "runaway" : "child", kChildLimit);
+    std::printf("  %s\n", result.Exited(kOk) ? "ok" : result.Describe().c_str());
+    failures += !result.Exited(kOk);
   }
   std::printf("%s: %d of %d shutdowns failed\n", failures ? "FAIL" : "PASS", failures, runs + 1);
   return failures ? 1 : 0;

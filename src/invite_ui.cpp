@@ -1,6 +1,7 @@
 #include "invite_ui.h"
 
 #include <cfloat>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -8,7 +9,7 @@
 
 #include <imgui.h>
 
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 #include "launcher.h"
 #include "localization/ui_text.h"
@@ -25,8 +26,7 @@ constexpr ImGuiWindowFlags kWindowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWin
                                           ImGuiWindowFlags_AlwaysAutoResize;
 constexpr double kInviteCheckSeconds = 0.5;
 
-rex::ui::ImGuiDrawer* g_drawer = nullptr;
-std::function<void(std::function<void()>)> g_post;
+rex::ui::IUISystem* g_ui = nullptr;
 std::set<std::string> g_prompted;  // UI thread only
 
 bool BeginCenteredWindow(const char* id, const ImGuiIO& io, bool* focused) {
@@ -57,7 +57,7 @@ void Hint(const char* text) {
 
 class InvitePicker final : public ModalDialog {
  public:
-  explicit InvitePicker(rex::ui::ImGuiDrawer* drawer) : ModalDialog(drawer) {}
+  explicit InvitePicker(rex::ui::IUISystem& ui) : ModalDialog(ui) {}
 
  protected:
   void DrawContent(ImGuiIO& io) override {
@@ -89,7 +89,7 @@ class InvitePicker final : public ModalDialog {
 
 class InvitePrompt final : public ModalDialog {
  public:
-  InvitePrompt(rex::ui::ImGuiDrawer* drawer, online::Invite invite) : ModalDialog(drawer), invite_(std::move(invite)) {}
+  InvitePrompt(rex::ui::IUISystem& ui, online::Invite invite) : ModalDialog(ui), invite_(std::move(invite)) {}
 
  protected:
   void DrawContent(ImGuiIO& io) override {
@@ -119,39 +119,40 @@ class InvitePrompt final : public ModalDialog {
 };
 
 // Opens the prompt once per invite, whenever no other dialog is up.
-class InviteWatcher final : public rex::ui::ImGuiDialog {
+class InviteWatcher final : public rex::ui::DialogBase {
  public:
-  explicit InviteWatcher(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+  bool Draw(ImGuiIO&) override {
+    CheckInvites();
+    return true;
+  }
 
- protected:
-  void OnDraw(ImGuiIO&) override {
+ private:
+  void CheckInvites() {
     const double now = ImGui::GetTime();
     if (now < next_check_) return;
     next_check_ = now + kInviteCheckSeconds;
     if (ModalDialog::AnyOpen()) return;
     for (online::Invite& invite : Online().Invites()) {
       if (g_prompted.count(invite.id)) continue;
-      g_post([invite = std::move(invite)]() mutable {
+      g_ui->PostTask([invite = std::move(invite)]() mutable {
         if (ModalDialog::AnyOpen() || !g_prompted.insert(invite.id).second) return;
-        new InvitePrompt(g_drawer, std::move(invite));
+        g_ui->AddDialog(std::make_unique<InvitePrompt>(*g_ui, std::move(invite)));
       });
       return;
     }
   }
 
- private:
   double next_check_ = 0;
 };
 
 }  // namespace
 
-void CreateInviteUi(rex::ui::ImGuiDrawer* drawer, std::function<void(std::function<void()>)> post) {
-  g_drawer = drawer;
-  g_post = std::move(post);
-  new InviteWatcher(drawer);  // retained by the drawer for the session
+void CreateInviteUi(rex::ui::IUISystem& ui) {
+  g_ui = &ui;
+  ui.AddDialog(std::make_unique<InviteWatcher>());
   SetInvitePickerOpener([] {
-    g_post([] {
-      if (!ModalDialog::AnyOpen()) new InvitePicker(g_drawer);
+    g_ui->PostTask([] {
+      if (!ModalDialog::AnyOpen()) g_ui->AddDialog(std::make_unique<InvitePicker>(*g_ui));
     });
   });
 }

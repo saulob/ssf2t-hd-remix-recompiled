@@ -70,7 +70,7 @@ Check ($policy.Contains('usr/bin/assets/characters/%s')) 'linux-policy.sh does n
 Check ($policy.Contains('cp "$bin/assets/characters/$package" "$appdir/usr/bin/assets/characters/"')) 'linux-policy.sh does not stage the packages'
 Check (([regex]::Matches((Read-Tracked 'tools\package-linux.sh'), 'check_character_packages ')).Count -ge 4) 'package-linux.sh does not check inputs, AppDir, AppImage and --verify-only'
 $app = Read-Tracked 'src\ssf2t_hd_remix_app.h'
-Check ($app.Contains('character::CharacterPackageFolder(rex::filesystem::GetExecutableFolder())')) 'the program does not read the packages from its own folder'
+Check ($app.Contains('character::CharacterPackageFolder(rex::platform::GetExecutableFolder())')) 'the program does not read the packages from its own folder'
 Check ($app -notmatch 'character::Set\w+Directory\(game_data_root\(\)\)') 'a package consumer still reads the game folder'
 Check ((Read-Tracked 'CMakeLists.txt').Contains('stage_character_packages.cmake')) 'CMake does not stage the packages'
 Check ((Read-Tracked 'src\game_files.cpp') -notmatch '\.bin"') 'game_files.cpp should not need to know the packages'

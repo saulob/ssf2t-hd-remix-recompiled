@@ -60,7 +60,7 @@ size_t CountInSources(std::string_view needle) {
 void TestDefaultIsOff() {
   CHECK(!kDefaultNetplayDeterminism);
   CHECK(std::string_view(kNetplayDeterminismSetting) == "ssf2t_netplay_determinism_test");
-  CHECK(ReadSource("netplay_hook.cpp").find("REXCVAR_DEFINE_BOOL(ssf2t_netplay_determinism_test, false, \"SSF2T\"") !=
+  CHECK(ReadSource("port_settings.h").find("REX_SETTING(bool, netplay_determinism_test, kDefaultNetplayDeterminism,") !=
         std::string::npos);
 }
 
@@ -111,7 +111,7 @@ void TestSettingReachesTheRuntimeCvar() {
   CHECK(settings.find("      kNetplayDeterminismSetting,\n") != std::string::npos);
   CHECK(Count(settings, "kNetplayDeterminismSetting") == 1);
   CHECK(settings.find("file.Set(key, TomlValue(key, value));") != std::string::npos);
-  CHECK(settings.find("rex::cvar::SetFlagByName(key, value);") != std::string::npos);
+  CHECK(settings.find("SetSettingText(key, value);") != std::string::npos);
 }
 
 void TestNetplayRoleDefaultsToOff() {
@@ -119,10 +119,10 @@ void TestNetplayRoleDefaultsToOff() {
   CHECK(std::string_view(kNetplayRoleSetting) == "ssf2t_netplay_role");
   CHECK(std::string_view(kDefaultNetplayPeerAddress) == "127.0.0.1");
   CHECK(std::string_view(kNetplayPeerAddressSetting) == "ssf2t_netplay_peer_address");
-  const std::string hook = ReadSource("netplay_hook.cpp");
-  CHECK(hook.find("REXCVAR_DEFINE_STRING(ssf2t_netplay_role, ssf2t::kDefaultNetplayRole, \"SSF2T\"") !=
+  const std::string settings = ReadSource("port_settings.h");
+  CHECK(settings.find("REX_SETTING(std::string, netplay_role, kDefaultNetplayRole,") !=
         std::string::npos);
-  CHECK(hook.find("REXCVAR_DEFINE_STRING(ssf2t_netplay_peer_address, ssf2t::kDefaultNetplayPeerAddress, \"SSF2T\"") !=
+  CHECK(settings.find("REX_SETTING(std::string, netplay_peer_address, kDefaultNetplayPeerAddress,") !=
         std::string::npos);
 }
 
@@ -146,13 +146,13 @@ void TestNetplaySettingsReachTheRuntimeCvar() {
 }
 
 void TestOneSettingServesBothGuests() {
-  CHECK(CountInSources("REXCVAR_DEFINE_BOOL(ssf2t_netplay_determinism_test") == 1);
-  CHECK(CountInSources("\"ssf2t_netplay_determinism_test\"") == 1);
-  CHECK(CountInSources("REXCVAR_GET(ssf2t_netplay_determinism_test)") == 1);
+  CHECK(CountInSources("REX_SETTING(bool, netplay_determinism_test,") == 1);
+  CHECK(CountInSources("\"ssf2t_netplay_determinism_test\"") == 2);
+  CHECK(CountInSources("Settings().netplay_determinism_test.Get()") == 1);
   const std::string hook = ReadSource("netplay_hook.cpp");
   CHECK(Count(hook, "FightStep<np::Base013Netplay>(") == 1);
   CHECK(Count(hook, "FightStep<np::TitleUpdate023Netplay>(") == 1);
-  CHECK(hook.find("return developer && REXCVAR_GET(ssf2t_netplay_determinism_test);") != std::string::npos);
+  CHECK(hook.find("return developer && ssf2t::Settings().netplay_determinism_test.Get();") != std::string::npos);
   CHECK(hook.find("static const bool developer = ssf2t::DeveloperControlsEnabled();") != std::string::npos);
   const size_t gate = hook.find("if (DeterminismTestOn() && CodeMatches<G>(base)");
   CHECK(gate != std::string::npos && gate < hook.find("RunDeterminismSample<G>(ctx, base, calls, frame);"));
@@ -167,7 +167,8 @@ void TestNetplayRoleNeedsDeveloperControls() {
   CHECK(ReadSource("netplay_hook.cpp").find("if (!ssf2t::NetplayTestRole(role)) return false;") != std::string::npos);
   for (const char* source : {"character/akuma_bug_fixes.cpp", "character/ultra_fighters.cpp", "character/versus_cpu_hook.cpp"}) {
     const std::string text = ReadSource(source);
-    CHECK(text.find("NetplayTestRole(rex::cvar::GetFlagByName(kNetplayRoleSetting))") != std::string::npos);
+    CHECK(text.find("NetplayTestRole(Settings().netplay_role.Get())") != std::string::npos ||
+          text.find("NetplayTestRole(ssf2t::Settings().netplay_role.Get())") != std::string::npos);
     CHECK(text.find("!= kNetplayRoleOff") == std::string::npos);
   }
 }

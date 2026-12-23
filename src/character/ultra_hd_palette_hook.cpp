@@ -2,9 +2,10 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/cpu_marker.h"
 #include "character/select_activity.h"
@@ -212,8 +213,8 @@ bool UploadArt(EvilTexture& texture, const EvilSpriteImage& image, bool mirrored
   if (!PlausibleGuestPointer(wrapper) || LoadBE32(GuestHost(base, wrapper), 0) != kSheetWrapperSize) return false;
   const uint32_t object = wrapper + kSheetObjectOffset;
   const uint32_t size = LoadBE32(GuestHost(base, object + kTextureSizeOffset), 0);
-  const uint32_t scratch = REX_KERNEL_MEMORY()->SystemHeapAlloc(kLockScratchBytes);
-  const uint32_t record = REX_KERNEL_MEMORY()->SystemHeapAlloc(kRecordBytes);
+  const uint32_t scratch = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kLockScratchBytes);
+  const uint32_t record = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kRecordBytes);
   if (scratch == 0 || record == 0) return false;
   GuestStoreBE32(base, scratch, 0);
   ctx.r3.u64 = object;
@@ -233,7 +234,7 @@ bool UploadArt(EvilTexture& texture, const EvilSpriteImage& image, bool mirrored
   } else {
     REXLOG_WARN("Character art skipped: texture pitch {} size {} does not fit", pitch, size);
   }
-  REX_KERNEL_MEMORY()->SystemHeapFree(scratch);
+  REX_RUNTIME()->GetGuestHeap().SystemHeapFree(scratch);
   ctx.r3.u64 = object;
   ctx.r4.u64 = 0;
   ctx.r5.u64 = 0;

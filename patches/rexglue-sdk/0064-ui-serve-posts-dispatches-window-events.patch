@@ -1,0 +1,32 @@
+The UI thread dispatches window events while it serves posts.
+
+The thread that waits for the title to stop serves posts, and ServePosts only waited on the post queue, so while the
+window was open the operating system's events for it were never dispatched and the close button, or any other input,
+went unanswered for the whole shutdown. ServePosts now waits on the window's event queue in slices of at most 10 ms and
+requests the close when the window reports it is gone. Shared.
+diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
+index 5a51725dd..8a0e57f21 100644
+--- a/src/ui/ui_system.cpp
++++ b/src/ui/ui_system.cpp
+@@ -248,7 +248,20 @@ bool UISystem::ServePosts(std::chrono::milliseconds timeout) {
+     return false;
+   }
+   s.ExecutePosts();
+-  {
++  if (s.window_open.load()) {
++    // A thread that serves posts while it waits for the title is the one that owns the window, so it must keep
++    // dispatching the window's events or the close button goes unanswered.
++    u32 wait = static_cast<u32>(std::min<std::chrono::milliseconds::rep>(timeout.count(), 10));
++    {
++      std::lock_guard lock(s.post_mutex);
++      if (!s.posts.empty()) {
++        wait = 0;
++      }
++    }
++    if (!s.driver->WaitEvents(s.dispatcher, wait)) {
++      s.RequestClose();
++    }
++  } else {
+     std::unique_lock lock(s.post_mutex);
+     s.post_wake.wait_for(lock, timeout, [&] { return !s.posts.empty(); });
+   }

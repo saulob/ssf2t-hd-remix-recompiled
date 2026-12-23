@@ -1,0 +1,173 @@
+diff --git a/src/base/platform/file.cpp b/src/base/platform/file.cpp
+index 069a2e4b9..61553030e 100644
+--- a/src/base/platform/file.cpp
++++ b/src/base/platform/file.cpp
+@@ -137,7 +137,8 @@ Result<void> ReplaceWithData(const std::filesystem::path& path, std::span<const
+     remove_temp();
+     return Err(IOError("cannot flush", temp));
+   }
+-  ec = detail::ReplaceHostFile(temp, path, to_disk);
++  // Write-through on every replace, so a power loss after a save cannot leave the old file.
++  ec = detail::ReplaceHostFile(temp, path, true);
+   if (ec) {
+     remove_temp();
+     return Err(ErrorCategory::kIO, std::format("cannot replace '{}', {} ({})",
+diff --git a/src/xam/achievement_manager.cpp b/src/xam/achievement_manager.cpp
+index 6b28d4306..21ab88be7 100644
+--- a/src/xam/achievement_manager.cpp
++++ b/src/xam/achievement_manager.cpp
+@@ -213,12 +213,20 @@ void AchievementManager::LoadUnlockState() {
+     std::lock_guard lock(mutex_);
+     if (const auto* unlocked = table["unlocked"].as_table()) {
+       for (const auto& [key, value] : *unlocked) {
+-        u32 id = static_cast<u32>(std::stoul(std::string(key.str())));
++        u32 id = 0;
++        try {
++          id = static_cast<u32>(std::stoul(std::string(key.str())));
++        } catch (const std::exception&) {
++          continue;
++        }
++        if (id == 0) {
++          continue;
++        }
+         u64 filetime = 0;
+         if (const auto* entry = value.as_table()) {
+           filetime = static_cast<u64>((*entry)["filetime"].value_or<i64>(0));
+         }
+-        unlocked_achievements_.emplace(id, filetime != 0 ? filetime : GetCurrentFileTime());
++        unlocked_achievements_.emplace(id, filetime);
+       }
+     } else if (const auto* unlocked_ids = table["unlocked"].as_array()) {
+       migrated = true;
+diff --git a/src/xam/content_manager.cpp b/src/xam/content_manager.cpp
+index d98e0d053..2577af301 100644
+--- a/src/xam/content_manager.cpp
++++ b/src/xam/content_manager.cpp
+@@ -46,6 +46,26 @@
+ 
+ namespace rex::xam {
+ 
++namespace {
++
++bool IsSafeContentFileName(std::string_view name) {
++  if (name.empty() || name == "." || name == "..") {
++    return false;
++  }
++  for (const unsigned char c : name) {
++    if (c < 0x20 || c == '/' || c == '\\' || c == ':') {
++      return false;
++    }
++  }
++  return true;
++}
++
++rex::Error InvalidContentName() {
++  return kernel::XResultError(kernel::X_ERROR_INVALID_PARAMETER);
++}
++
++}  // namespace
++
+ ContentPackage::ContentPackage(filesystem::IFileSystem& file_system, u32 device_index,
+                                const std::string_view root_name,
+                                const kernel::XCONTENT_AGGREGATE_DATA& data,
+@@ -224,6 +244,9 @@ std::vector<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(
+ 
+ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
+     const std::string_view root_name, u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return nullptr;
++  }
+   auto package_path = ResolvePackagePath(xuid, data);
+   std::error_code ec;
+   if (!std::filesystem::exists(package_path, ec)) {
+@@ -249,6 +272,9 @@ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
+ }
+ 
+ bool ContentManager::HasContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return false;
++  }
+   WaitForInstall(ResolvePackagePath(xuid, data));
+   const u32 title_id =
+       data.title_id == kernel::kRunningTitleID ? GetTitleID() : static_cast<u32>(data.title_id);
+@@ -268,6 +294,9 @@ bool ContentManager::HasContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA&
+ 
+ Result<void> ContentManager::WriteContentHeaderFile(u64 xuid, kernel::XCONTENT_AGGREGATE_DATA data,
+                                                     u32 license_mask) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
++  }
+   if (data.title_id == static_cast<u32>(-1)) {
+     data.title_id = this->GetTitleID();
+   }
+@@ -301,6 +330,9 @@ Result<void> ContentManager::WriteContentHeaderFile(u64 xuid, kernel::XCONTENT_A
+ Result<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ReadContentHeaderFile(
+     const std::string_view file_name, u64 xuid, u32 title_id,
+     rex::kernel::XContentType content_type) const {
++  if (!IsSafeContentFileName(file_name)) {
++    return Err<kernel::XCONTENT_AGGREGATE_DATA>(InvalidContentName());
++  }
+   WaitForInstalls();
+   auto header_file_path = ResolvePackageHeaderPath(file_name, xuid, title_id, content_type);
+   constexpr u32 kHeaderSize = sizeof(kernel::XCONTENT_AGGREGATE_DATA);
+@@ -330,6 +362,9 @@ Result<kernel::XCONTENT_AGGREGATE_DATA> ContentManager::ReadContentHeaderFile(
+ 
+ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64 xuid,
+                                            const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
++  }
+   WaitForInstall(ResolvePackagePath(xuid, data));
+   {
+     std::lock_guard lock(mutex_);
+@@ -351,7 +386,9 @@ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64
+     return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
+   }
+   auto package = ResolvePackage(root_name, xuid, data);
+-  REX_ASSERT(package != nullptr);
++  if (!package) {
++    return Err(kernel::XResultError(kernel::X_ERROR_ACCESS_DENIED));
++  }
+ 
+   {
+     std::lock_guard lock(mutex_);
+@@ -365,6 +402,9 @@ Result<void> ContentManager::CreateContent(const std::string_view root_name, u64
+ 
+ Result<u32> ContentManager::OpenContent(const std::string_view root_name, u64 xuid,
+                                         const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err<u32>(InvalidContentName());
++  }
+   WaitForInstall(ResolvePackagePath(xuid, data));
+   {
+     std::lock_guard lock(mutex_);
+@@ -415,6 +455,9 @@ Result<void> ContentManager::CloseContent(const std::string_view root_name) {
+ 
+ Result<std::vector<u8>> ContentManager::GetContentThumbnail(
+     u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err<std::vector<u8>>(InvalidContentName());
++  }
+   auto package_path = ResolvePackagePath(xuid, data);
+   auto thumb_path = package_path / detail::kThumbnailFileName;
+   std::unique_lock lock(mutex_);
+@@ -430,6 +473,9 @@ Result<std::vector<u8>> ContentManager::GetContentThumbnail(
+ Result<void> ContentManager::SetContentThumbnail(u64 xuid,
+                                                  const kernel::XCONTENT_AGGREGATE_DATA& data,
+                                                  std::vector<u8> buffer) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
++  }
+   auto package_path = ResolvePackagePath(xuid, data);
+   std::unique_lock lock(mutex_);
+   install_done_.wait(lock, [&] { return !IsInstalling(package_path); });
+@@ -450,6 +496,9 @@ Result<void> ContentManager::SetContentThumbnail(u64 xuid,
+ }
+ 
+ Result<void> ContentManager::DeleteContent(u64 xuid, const kernel::XCONTENT_AGGREGATE_DATA& data) {
++  if (!IsSafeContentFileName(data.GetFileName())) {
++    return Err(InvalidContentName());
++  }
+   auto package_path = ResolvePackagePath(xuid, data);
+   u64 used_xuid =
+       (data.xuid != static_cast<u64>(-1) && data.xuid != 0) ? static_cast<u64>(data.xuid) : xuid;

@@ -136,15 +136,19 @@ port runs offline, so the online changes are present but unused.
 
 ## Codegen notes
 
-- `rexglue codegen` 0.10.0 loads `default.xex` with a `default.xexp` beside it applied. Each image is generated from a
+- `rexglue codegen` loads `default.xex` with a `default.xexp` beside it applied. Each image is generated from a
   staged copy of its inputs (`out/codegen/<image>/input`): `base` holds only `default.xex`, `tu` holds both. Codegen
   does not track `default.xexp` as an input, so the image stamp (`generated/<image>/ssf2t-guest.stamp`) records the
   update's SHA-256.
-- Both images define the same `sub_XXXXXXXX` names, so `tools/guest-code.ps1` prefixes every guest function, helper
-  and table of the generated code (`base013_` / `tu023_`); kernel imports keep their names.
+- Both images define the same `sub_XXXXXXXX` names, so `tools/guest-code.ps1` prefixes every guest function, helper,
+  table and module accessor of the generated code (`base013_` / `tu023_`); kernel imports keep their names.
 - Manual function starts in `config/guest/tu/overrides.toml`: `0x82452D00`, a tail-branch target with no `.pdata` start, and
   five this-adjust thunks at `0x839DE2E0`..`0x839DE300` that only vtables reach. The scanner rates the thunks below
   HIGH because they follow a padding word; 0.0.1.3 registered all of them. `config/guest/base` holds the 0.0.1.3 analysis:
   `0x824521C0` as the manual start and `0x839D3020` and `0x839DAFE8` among the discovered functions.
-- 55 functions exceed the default `max_file_size_bytes` split target (1 MiB). The largest is about 8.5 MB. These are long straight-line table setup sequences (`lis`/`addi`/`stw`) with few `blr`. This is a warning only; the code is still generated.
-- Result: `generated/tu/` (previously `generated/default/`), 725 files, exit code 0.
+- 55 functions of each image exceed the default `max_file_size_bytes` target (1 MiB); the largest is about 8.5 MB of C++.
+  They are single functions in the game too: each length equals its `.pdata` entry (97,032 to 596,976 bytes), and ReXGlue
+  0.10.0 and 0.15.0 produce the same ones. The limit only decides how whole functions are packed into files, so raising it
+  splits nothing and packs an image into 42 source files of up to 12 MB instead of 359. `tools/codegen.ps1` keeps the warnings in
+  `codegen.log`, prints one line, and stops when the set differs from `config/guest/<image>/large-functions.txt`.
+- Result: `generated/tu/` and `generated/base/`, 725 files each and the stamp, exit code 0.

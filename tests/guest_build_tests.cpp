@@ -52,21 +52,21 @@ void TestImagesAreCompiledIntoTheOneExecutable() {
   const std::string cmake = Read("CMakeLists.txt");
   CHECK(Has(module, "ssf2t_add_guest_image(ssf2t_guest_base013 base)"));
   CHECK(Has(module, "ssf2t_add_guest_image(ssf2t_guest_tu023 tu)"));
-  CHECK(Has(cmake, "target_link_libraries(ssf2t_hd_remix PRIVATE rex::runtime ${SSF2T_GUEST_IMAGES})"));
+  CHECK(Has(cmake, "target_link_libraries(ssf2t_hd_remix PRIVATE ${SSF2T_REXGLUE_LIBS} ${SSF2T_GUEST_IMAGES})"));
   CHECK(Count(cmake, "add_executable(ssf2t_hd_remix WIN32") == 1);
   CHECK(Count(cmake, "add_executable(ssf2t_hd_remix ${SSF2T_SOURCES}") == 1);
   CHECK(!Has(cmake, "add_executable(ssf2t_hd_remix_"));
   CHECK(Has(cmake, "src/guest_image.cpp"));
 
   const std::string image = Read("src/guest_image.cpp");
-  CHECK(Has(image, "extern const rex::PPCImageInfo base013_PPCImageConfig;"));
-  CHECK(Has(image, "extern const rex::PPCImageInfo tu023_PPCImageConfig;"));
-  CHECK(Has(image, "return tu023_PPCImageConfig;"));
-  CHECK(Has(image, "return base013_PPCImageConfig;"));
+  CHECK(Has(image, "rex::kernel::RecompiledModule& base013_GetRecompiledModule();"));
+  CHECK(Has(image, "rex::kernel::RecompiledModule& tu023_GetRecompiledModule();"));
+  CHECK(Has(image, "return tu023_GetRecompiledModule();"));
+  CHECK(Has(image, "return base013_GetRecompiledModule();"));
 
   // The host never includes a generated header: that would put both images' macros in one translation unit.
   CHECK(!Has(Read("src/main.cpp"), "generated/"));
-  CHECK(Has(Read("src/guest_image.cpp"), "#if SSF2T_TITLE_UPDATE_IMAGE\nextern const rex::PPCImageInfo tu023_PPCImageConfig;"));
+  CHECK(Has(Read("src/guest_image.cpp"), "#if SSF2T_TITLE_UPDATE_IMAGE\nrex::kernel::RecompiledModule& tu023_GetRecompiledModule();"));
   CHECK(!Has(Read("src/ssf2t_hd_remix_app.h"), "generated/"));
 }
 

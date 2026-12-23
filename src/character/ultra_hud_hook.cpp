@@ -2,9 +2,10 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_sprites.h"
 #include "character/fighter_identity.h"
@@ -68,7 +69,7 @@ constexpr uint8_t kIconFileFlags = 2;
 
 bool PlausibleGuestPointer(uint32_t address) { return address >= 0x10000 && address < 0xFFFF0000u; }
 
-uint32_t GuestAlloc(uint32_t bytes) { return REX_KERNEL_MEMORY()->SystemHeapAlloc(bytes); }
+uint32_t GuestAlloc(uint32_t bytes) { return REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes); }
 
 template <typename H>
 struct IconState {

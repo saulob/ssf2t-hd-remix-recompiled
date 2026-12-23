@@ -1,8 +1,8 @@
 # Linux
 
 The Linux build is a native x86_64 program, not a Windows build under Proton or Wine. It uses the same code and the same
-launcher as the Windows build: ReXGlue SDK 0.10.0's Linux runtime and the Xenos GPU plugin's Vulkan backend, both built
-with the project's patches. It ships as one AppImage.
+launcher as the Windows build: the ReXGlue SDK's Linux modules with the Vulkan backend of the Xenos GPU, built with
+the project's patches (see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)). It ships as one AppImage.
 
 **Experimental.** The AppImage is built and checked by the project's scripts, but this release has not yet been validated
 on real Linux PCs or Steam Deck hardware. Reports are welcome.
@@ -99,10 +99,11 @@ runtime, CMake 3.31.8, libdecor and PipeWire headers).
 The script copies the sources to `/var/lib/ubuntu-build/work/ssf2t/release` in `UbuntuBuild` (`~/ssf2t-linux-build` where
 `ub-run` does not exist; `SSF2T_WORK` overrides both), downloads the pinned ReXGlue SDK and
 appimagetool with SHA-256 checks (kept in the shared download cache `UB_DL_CACHE` when set), builds the patched ReXGlue
-runtime and Vulkan GPU plugin when the patches changed
-(`tools/build-patched-rexruntime.sh`, fingerprinted like the Windows runtime; stock or stale libraries are refused),
+libraries when the patches changed (`tools/build-patched-rexruntime.sh`, recorded like the Windows modules; stock, stale,
+missing or mixed libraries are refused),
 builds the `linux-amd64-release` preset, checks that the AppDir holds exactly the allow-listed files and no game files,
-saves, logs, local paths (ASCII and UTF-16), checks RPATH, unresolved libraries and glibc symbols, builds
+saves, logs, local paths (ASCII and UTF-16), checks the RPATH, unresolved libraries and glibc symbols of the program and
+every library, builds
 the AppImage, extracts it again and runs the same checks on the result. It writes
 `dist/SSF2THDRemix-v<version>-x86_64.AppImage` and its `.sha256`, and publishes nothing. The packaged program is built
 without its debug sections; they go to `dist/SSF2THDRemix-v<version>-x86_64-symbols/ssf2t_hd_remix.debug`, outside the
@@ -118,7 +119,7 @@ Where its runner `ub-run` exists, `tools/package-linux.sh`, `tools/test.sh` and 
 it (configurations `release`, `test` and the `build.sh` preset), with a private temporary folder, a shared download
 cache and at most 4 workers. Do not install packages there (`ub-doctor` checks it, and
 `tools/setup-linux-build-env.sh` does nothing in it unless `UB_FORCE_SETUP=1`), and do not run two `tools/build.sh`
-presets at once: they share `tools/rexglue`.
+presets at once: they share the SDK folder in `tools/rexglue`.
 
 The AppImage runtime is built from the pinned upstream AppImage/type2-runtime commit with the patch in
 `patches/appimage-runtime` (`tools/build-appimage-runtime.sh`), so that an AppImage whose FUSE mount fails falls back to
@@ -131,5 +132,5 @@ checks it against the pinned SHA-256 and the version string, and keeps a verifie
 `tools/build-appimage-runtime.sh --check-image FILE` proves that an AppImage starts with exactly that runtime (appimagetool
 only fills the runtime's 16-byte `.digest_md5` section), and `tools/test-appimage-release.sh` checks the pins: runtime
 commit, runtime patch, appimagetool 1.9.1 and its SHA-256, and `--runtime-file` on every appimagetool call. The shipped
-`librexruntime.so` and `librexgpu-xenos.so` have their symbol tables stripped (`strip --strip-unneeded`); the program keeps
+`librex*.so` and `libSDL3.so.0` have their symbol tables stripped (`strip --strip-unneeded`); the program keeps
 its dynamic symbols and its debug information is in the separate symbols folder.

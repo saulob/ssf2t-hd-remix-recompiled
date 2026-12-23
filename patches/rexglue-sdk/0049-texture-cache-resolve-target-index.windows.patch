@@ -1,0 +1,65 @@
+Cheaper resolves in the common GPU code: the texture cache keeps its textures indexed by base page, so
+FindResolveCopyTargets looks at the textures on the resolve's page instead of scanning all of them on every resolve.
+
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 450d88508..469e5d76c 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -129,6 +129,14 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+     REX_ASSERT(found_texture_it != textures_.end());
+     if (found_texture_it != textures_.end()) {
+       REX_ASSERT(found_texture_it->second.get() == texture);
++      auto [page_first, page_last] =
++          textures_by_base_page_.equal_range(texture->GetKey().base_page);
++      for (auto page_it = page_first; page_it != page_last; ++page_it) {
++        if (page_it->second == texture) {
++          textures_by_base_page_.erase(page_it);
++          break;
++        }
++      }
+       textures_.erase(found_texture_it);
+     }
+   }
+@@ -490,10 +498,13 @@ u32 TextureCache::FindResolveCopyTargets(const draw_state::ResolveTextureCopy& c
+   }
+   bool scaled = IsDrawResolutionScaled();
+   u32 count = 0;
+-  for (const auto& [key, texture_ptr] : textures_) {
++  auto [page_first, page_last] = textures_by_base_page_.equal_range(dest_page);
++  for (auto page_it = page_first; page_it != page_last; ++page_it) {
+     if (count >= max_targets) {
+       break;
+     }
++    Texture* texture_ptr = page_it->second;
++    const TextureKey& key = texture_ptr->GetKey();
+     if (key.base_page != dest_page || key.format != copy.format ||
+         key.endianness != copy.endian || !key.tiled ||
+         key.dimension != xenos::DataDimension::k2DOrStacked || key.depth_or_array_size_minus_1 ||
+@@ -702,6 +713,7 @@ void TextureCache::WatchCallback(void* context, [[maybe_unused]] void* data, u64
+ 
+ void TextureCache::DestroyAllTextures(bool from_destructor) {
+   ResetTextureBindings(from_destructor);
++  textures_by_base_page_.clear();
+   textures_.clear();
+   REX_PROFILE_PLOT("gpu/texture_cache/textures", 0);
+ }
+@@ -844,6 +856,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+     }
+     REX_ASSERT(new_texture->GetKey() == key);
+     texture = textures_.emplace(key, std::move(new_texture)).first->second.get();
++    textures_by_base_page_.emplace(static_cast<u32>(key.base_page), texture);
+   }
+   REX_PROFILE_PLOT("gpu/texture_cache/textures", textures_.size());
+   texture->LogAction("Created");
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index f2a7b58f9..68a738696 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -563,6 +563,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   u64 current_submission_time_ = 0;
+ 
+   std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureKey::Hasher> textures_;
++  std::unordered_multimap<u32, Texture*> textures_by_base_page_;
+ 
+   u64 textures_total_host_memory_usage_ = 0;
+ 

@@ -70,7 +70,7 @@ void TestCaptureAndDialogEscape() {
   CHECK(Has(launcher, "ImGui::IsKeyPressed(ImGuiKey_Escape, false)"));
 
   // A modal dialog still consumes Escape to close.
-  CHECK(Has(ReadSource("modal_dialog.cpp"), "rex::ui::VirtualKey::kEscape"));
+  CHECK(Has(ReadSource("modal_dialog.cpp"), "ImGui::IsKeyPressed(ImGuiKey_Escape, false)"));
 }
 
 void TestFallbackLauncher() {
@@ -85,7 +85,7 @@ void TestFallbackLauncher() {
 void TestWindowClose() {
   std::printf("the window close button still follows the normal Quit path\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "app_context().QuitFromUIThread();"));
+  CHECK(Has(app, "callbacks.quit = [this] { launcher_choice_ = LauncherChoice::kQuit; };"));
 }
 
 }  // namespace

@@ -115,7 +115,7 @@ void TestAddresses() {
 void TestVersionsAndTimestampsStay() {
   for (const char* line : {"Game files: valid (default.xex 0.0.1.3, CRC32 B734F075; default.xexp to 0.0.2.3, CRC32 38DE2310)",
                            "NVIDIA driver 551.23.0.1 installed", "Vulkan 1.3.275.0 loaded", "kernel 5.15.153.1 on Linux",
-                           "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.10.0 | Direct3D 12", "game version 0.0.2.3 (Title Update #1)",
+                           "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.15.0 | Direct3D 12", "game version 0.0.2.3 (Title Update #1)",
                            "Super Street Fighter II Turbo HD Remix port 0.4.0",
                            "[2026-11-06 23:27:24.394] [info] [core] [t31504] online worker connected",
                            "Guest memory arena mapped: virtual base 0x0000000100000000"}) {

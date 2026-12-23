@@ -1,0 +1,414 @@
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index a6bccc6f2..65aef958d 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -1026,7 +1026,9 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+             if (transfer.GetRectangles(key.base_tiles, key.GetPitchTiles(), key.msaa_samples,
+                                        key.Is64bpp(), rectangles, &overwrite_rectangle) ||
+                 (overwritten_depth_only && i == 0 &&
+-                 (static_cast<const D3D12RenderTarget*>(render_target)->GetStencilBits() ||
++                 (static_cast<const D3D12RenderTarget*>(render_target)
++                      ->GetStencilBits(transfer.start_tiles,
++                                       transfer.end_tiles - transfer.start_tiles) ||
+                   GetTransferSourceStencilBits(transfer)))) {
+               kept_transfers.push_back(transfer);
+             }
+@@ -1040,8 +1042,22 @@ bool D3D12RenderTargetCache::Update(bool is_rasterization_done,
+                                          transfers);
+       }
+       if (depth_and_color_render_targets[0]) {
+-        static_cast<D3D12RenderTarget*>(depth_and_color_render_targets[0])
+-            ->AddStencilBits(GetDrawStencilBits(normalized_depth_control));
++        u32 draw_stencil_bits = GetDrawStencilBits(normalized_depth_control);
++        if (draw_stencil_bits) {
++          u32 draw_start_tiles, draw_length_tiles;
++          GetLastUpdateUsedTiles(0, draw_start_tiles, draw_length_tiles);
++          static_cast<D3D12RenderTarget*>(depth_and_color_render_targets[0])
++              ->AddStencilBits(draw_start_tiles, draw_length_tiles, draw_stencil_bits);
++        }
++      }
++      for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++        if (depth_and_color_render_targets[1 + i] &&
++            ((normalized_color_mask >> (4 * i)) & 0b1111)) {
++          u32 draw_start_tiles, draw_length_tiles;
++          GetLastUpdateUsedTiles(1 + i, draw_start_tiles, draw_length_tiles);
++          static_cast<D3D12RenderTarget*>(depth_and_color_render_targets[1 + i])
++              ->AddStencilBits(draw_start_tiles, draw_length_tiles, UINT8_MAX);
++        }
+       }
+       SetCommandListRenderTargets(depth_and_color_render_targets);
+     } break;
+@@ -1664,6 +1680,7 @@ void D3D12RenderTargetCache::RenderTargetReused(RenderTarget& render_target,
+     command_list.D3DClearRenderTargetView(d3d12_rt.GetDescriptorDraw().GetHandle(), kZero, 0,
+                                           nullptr);
+   }
++  d3d12_rt.ClearStencilBits();
+ }
+ 
+ bool D3D12RenderTargetCache::IsHostDepthEncodingDifferent(
+@@ -3399,9 +3416,13 @@ u32 D3D12RenderTargetCache::GetDrawStencilBits(
+     return 0;
+   }
+   const xenos::RegisterFile& regs = GetRegisterFile();
++  bool z_enabled = normalized_depth_control.z_enable;
++  xenos::CompareFunction z_function = normalized_depth_control.zfunc;
+   xenos::reg::RB_STENCILREFMASK ref_masks[2] = {
+       regs.Get<xenos::reg::RB_STENCILREFMASK>(),
+       regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF)};
++  xenos::CompareFunction functions[2] = {normalized_depth_control.stencilfunc,
++                                         normalized_depth_control.stencilfunc_bf};
+   xenos::StencilOp ops[2][3] = {
+       {normalized_depth_control.stencilfail, normalized_depth_control.stencilzfail,
+        normalized_depth_control.stencilzpass},
+@@ -3409,8 +3430,15 @@ u32 D3D12RenderTargetCache::GetDrawStencilBits(
+        normalized_depth_control.stencilzpass_bf}};
+   u32 bits = 0;
+   for (u32 face = 0; face <= static_cast<u32>(normalized_depth_control.backface_enable); ++face) {
+-    for (xenos::StencilOp op : ops[face]) {
+-      if (op == xenos::StencilOp::kKeep || op == xenos::StencilOp::kZero) {
++    bool stencil_can_fail = functions[face] != xenos::CompareFunction::kAlways;
++    bool stencil_can_pass = functions[face] != xenos::CompareFunction::kNever;
++    bool depth_can_fail = z_enabled && z_function != xenos::CompareFunction::kAlways;
++    bool depth_can_pass = !z_enabled || z_function != xenos::CompareFunction::kNever;
++    bool op_used[3] = {stencil_can_fail, stencil_can_pass && depth_can_fail,
++                       stencil_can_pass && depth_can_pass};
++    for (u32 i = 0; i < 3; ++i) {
++      xenos::StencilOp op = ops[face][i];
++      if (!op_used[i] || op == xenos::StencilOp::kKeep || op == xenos::StencilOp::kZero) {
+         continue;
+       }
+       for (const xenos::reg::RB_STENCILREFMASK& ref_mask : ref_masks) {
+@@ -3422,6 +3450,34 @@ u32 D3D12RenderTargetCache::GetDrawStencilBits(
+   return bits;
+ }
+ 
++void D3D12RenderTargetCache::SetClearedStencilBits(D3D12RenderTarget& render_target,
++                                                   const Transfer::Rectangle& rectangle,
++                                                   u32 stencil) {
++  if (!rectangle.width_pixels || !rectangle.height_pixels) {
++    return;
++  }
++  RenderTargetKey key = render_target.GetKey();
++  u32 tile_width = xenos::kEDRAMTileWidthSamples >>
++                   (static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k4X) +
++                    static_cast<u32>(key.Is64bpp()));
++  u32 tile_height = xenos::kEDRAMTileHeightSamples >>
++                    static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k2X);
++  u32 pitch_tiles = key.GetPitchTiles();
++  u32 x_end = rectangle.x_pixels + rectangle.width_pixels;
++  u32 y_end = rectangle.y_pixels + rectangle.height_pixels;
++  for (u32 row = rectangle.y_pixels / tile_height; row * tile_height < y_end; ++row) {
++    for (u32 column = rectangle.x_pixels / tile_width; column * tile_width < x_end; ++column) {
++      u32 tile = key.base_tiles + row * pitch_tiles + column;
++      bool cleared_whole = rectangle.x_pixels <= column * tile_width &&
++                           (column + 1) * tile_width <= x_end &&
++                           rectangle.y_pixels <= row * tile_height &&
++                           (row + 1) * tile_height <= y_end;
++      render_target.SetTileStencilBits(
++          tile, cleared_whole ? stencil : (stencil | render_target.GetTileStencilBits(tile)));
++    }
++  }
++}
++
+ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+     u32 render_target_count, RenderTarget* const* render_targets,
+     const std::vector<Transfer>* render_target_transfers,
+@@ -3745,20 +3801,24 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+       TransferShaderKey new_transfer_shader_key;
+       new_transfer_shader_key.dest_msaa_samples = dest_rt_key.msaa_samples;
+       new_transfer_shader_key.dest_resource_format = dest_rt_key.resource_format;
+-      u32 stencil_clear_rectangle_count = 0;
+-      if (need_stencil_bit_draws && dest_d3d12_rt.GetStencilBits()) {
++      current_stencil_clear_transfers_.clear();
++      if (need_stencil_bit_draws) {
+         for (const Transfer& transfer : current_transfers) {
+-          stencil_clear_rectangle_count += transfer.GetRectangles(
+-              dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+-              nullptr, get_cutout(i, true));
++          StencilRun clear_runs[kMaxStencilRuns];
++          u32 clear_run_count = GetStencilRuns(
++              transfer.start_tiles, transfer.end_tiles,
++              [&](u32 tile) { return dest_d3d12_rt.GetTileStencilBits(tile); }, clear_runs);
++          for (u32 k = 0; k < clear_run_count; ++k) {
++            current_stencil_clear_transfers_.emplace_back(
++                clear_runs[k].start_tiles, clear_runs[k].end_tiles, transfer.source, nullptr);
++          }
+         }
+       }
+-      if (dest_rt_key.is_depth) {
+-        u32 transferred_stencil_bits = 0;
+-        for (const Transfer& transfer : current_transfers) {
+-          transferred_stencil_bits |= GetTransferSourceStencilBits(transfer);
+-        }
+-        dest_d3d12_rt.AddStencilBits(transferred_stencil_bits);
++      u32 stencil_clear_rectangle_count = 0;
++      for (const Transfer& transfer : current_stencil_clear_transfers_) {
++        stencil_clear_rectangle_count += transfer.GetRectangles(
++            dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
++            nullptr, get_cutout(i, true));
+       }
+       for (u32 j = 0; j <= static_cast<u32>(need_stencil_bit_draws); ++j) {
+         // j == 1 writes stencil bits, with their own root signature and no host depth source.
+@@ -3794,35 +3854,37 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+               (host_depth_source_d3d12_rt && !host_depth_source_is_copy)
+                   ? host_depth_source_d3d12_rt->GetKey().msaa_samples
+                   : xenos::MSAASamples::k1X;
+-          u32 stencil_bits = 0;
+           if (j) {
+-            stencil_bits = GetTransferSourceStencilBits(transfer);
+-            if (!stencil_bits) {
+-              continue;
+-            }
+             new_transfer_shader_key.mode = source_rt_key.is_depth
+                                                ? TransferMode::kDepthToStencilBit
+                                                : TransferMode::kColorToStencilBit;
+-          } else {
+-            if (dest_rt_key.is_depth) {
+-              if (host_depth_source_d3d12_rt) {
+-                new_transfer_shader_key.mode = source_rt_key.is_depth
+-                                                   ? TransferMode::kDepthAndHostDepthToDepth
+-                                                   : TransferMode::kColorAndHostDepthToDepth;
+-              } else {
+-                new_transfer_shader_key.mode = source_rt_key.is_depth ? TransferMode::kDepthToDepth
+-                                                                      : TransferMode::kColorToDepth;
+-              }
+-            } else {
+-              new_transfer_shader_key.mode = source_rt_key.is_depth ? TransferMode::kDepthToColor
+-                                                                    : TransferMode::kColorToColor;
++            StencilRun source_runs[kMaxStencilRuns];
++            u32 source_run_count = GetStencilRuns(
++                transfer.start_tiles, transfer.end_tiles,
++                [&](u32 tile) { return GetTransferTileStencilBits(transfer, tile, dest_rt_key); },
++                source_runs);
++            for (u32 k = 0; k < source_run_count; ++k) {
++              current_transfer_invocations_.emplace_back(
++                  Transfer(source_runs[k].start_tiles, source_runs[k].end_tiles, transfer.source,
++                           nullptr),
++                  new_transfer_shader_key, source_runs[k].bits);
+             }
++            continue;
+           }
+-          current_transfer_invocations_.emplace_back(transfer, new_transfer_shader_key,
+-                                                     stencil_bits);
+-          if (j) {
+-            current_transfer_invocations_.back().transfer.host_depth_source = nullptr;
++          if (dest_rt_key.is_depth) {
++            if (host_depth_source_d3d12_rt) {
++              new_transfer_shader_key.mode = source_rt_key.is_depth
++                                                 ? TransferMode::kDepthAndHostDepthToDepth
++                                                 : TransferMode::kColorAndHostDepthToDepth;
++            } else {
++              new_transfer_shader_key.mode = source_rt_key.is_depth ? TransferMode::kDepthToDepth
++                                                                    : TransferMode::kColorToDepth;
++            }
++          } else {
++            new_transfer_shader_key.mode = source_rt_key.is_depth ? TransferMode::kDepthToColor
++                                                                  : TransferMode::kColorToColor;
+           }
++          current_transfer_invocations_.emplace_back(transfer, new_transfer_shader_key);
+         }
+       }
+       std::sort(current_transfer_invocations_.begin(), current_transfer_invocations_.end());
+@@ -3834,7 +3896,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+             dest_d3d12_rt.GetDescriptorDraw().GetHandle(), D3D12_CLEAR_FLAG_STENCIL, 0.0f, 0,
+             stencil_clear_rectangle_count);
+         REX_ASSERT(stencil_clear_rect_write_ptr != nullptr);
+-        for (const Transfer& transfer : current_transfers) {
++        for (const Transfer& transfer : current_stencil_clear_transfers_) {
+           Transfer::Rectangle transfer_stencil_clear_rectangles[Transfer::kMaxRectanglesWithCutout];
+           u32 transfer_stencil_clear_rectangle_count = transfer.GetRectangles(
+               dest_rt_key.base_tiles, dest_pitch_tiles, dest_rt_key.msaa_samples, dest_is_64bpp,
+@@ -3880,6 +3942,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+         command_processor_.SetScissorRect(transfer_scissor);
+       }
+ 
++      bool all_transfers_drawn = true;
+       for (auto it = current_transfer_invocations_.cbegin();
+            it != current_transfer_invocations_.cend(); ++it) {
+         const TransferInvocation& transfer_invocation_first = *it;
+@@ -3947,6 +4010,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+                 current_submission, transfer_rectangle_buffer_view.SizeInBytes, sizeof(f32),
+                 nullptr, nullptr, &transfer_rectangle_buffer_view.BufferLocation));
+         if (!transfer_rectangle_write_ptr) {
++          all_transfers_drawn = false;
+           continue;
+         }
+         for (auto it_merged = it_merged_first; it_merged <= it_merged_last; ++it_merged) {
+@@ -3986,6 +4050,7 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+         ID3D12PipelineState* const* transfer_pipelines =
+             GetOrCreateTransferPipelines(transfer_shader_key);
+         if (!transfer_pipelines) {
++          all_transfers_drawn = false;
+           continue;
+         }
+         if (last_transfer_root_signature_index != transfer_root_signature_index) {
+@@ -4153,6 +4218,16 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+           command_list.D3DDrawInstanced(transfer_vertex_count, 1, 0, 0);
+         }
+       }
++
++      bool dest_replaced = all_transfers_drawn && !get_cutout(i, dest_rt_key.is_depth);
++      for (const Transfer& transfer : current_transfers) {
++        for (u32 tile = transfer.start_tiles; tile < transfer.end_tiles; ++tile) {
++          u32 source_bits = GetTransferTileStencilBits(transfer, tile, dest_rt_key);
++          dest_d3d12_rt.SetTileStencilBits(
++              tile, dest_replaced ? source_bits
++                                  : (source_bits | dest_d3d12_rt.GetTileStencilBits(tile)));
++        }
++      }
+     }
+ 
+     if (resolve_clear_needed) {
+@@ -4174,11 +4249,12 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+             dest_d3d12_rt.SetResourceState(D3D12_RESOURCE_STATE_DEPTH_WRITE),
+             D3D12_RESOURCE_STATE_DEPTH_WRITE);
+         command_processor_.SubmitBarriers();
+-        dest_d3d12_rt.AddStencilBits(static_cast<u32>(clear_value));
+         command_list.D3DClearDepthStencilView(
+             dest_d3d12_rt.GetDescriptorDraw().GetHandle(),
+             D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, depth_host_clear_value,
+             static_cast<UINT>(clear_value) & 0xFF, 1, &clear_rect);
++        SetClearedStencilBits(dest_d3d12_rt, *resolve_clear_rectangle,
++                              static_cast<u32>(clear_value) & 0xFF);
+       } else {
+         f32 color_clear_value[4] = {};
+         bool clear_via_drawing = false;
+@@ -4285,6 +4361,10 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+                   : dest_d3d12_rt.GetDescriptorDraw().GetHandle(),
+               color_clear_value, 1, &clear_rect);
+         }
++        SetClearedStencilBits(dest_d3d12_rt, *resolve_clear_rectangle,
++                              IsStencilCarryingColorFormat(dest_rt_key)
++                                  ? static_cast<u32>(clear_value) & 0xFF
++                                  : static_cast<u32>(UINT8_MAX));
+       }
+     }
+   }
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index cbf934043..39128bac5 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -15,6 +15,7 @@
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstring>
+ #include <deque>
+ #include <functional>
+ #include <memory>
+@@ -244,8 +245,26 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+     u32 GetTemporarySortIndex() const { return temporary_sort_index_; }
+     void SetTemporarySortIndex(u32 index) { temporary_sort_index_ = index; }
+ 
+-    u32 GetStencilBits() const { return stencil_bits_; }
+-    void AddStencilBits(u32 bits) { stencil_bits_ |= static_cast<u8>(bits); }
++    u32 GetTileStencilBits(u32 tile) const {
++      return stencil_tile_bits_[tile & (xenos::kEDRAMTileCount - 1)];
++    }
++    u32 GetStencilBits(u32 start_tiles, u32 length_tiles) const {
++      u32 bits = 0;
++      for (u32 i = 0; i < length_tiles; ++i) {
++        bits |= GetTileStencilBits(start_tiles + i);
++      }
++      return bits;
++    }
++    void AddStencilBits(u32 start_tiles, u32 length_tiles, u32 bits) {
++      for (u32 i = 0; i < length_tiles; ++i) {
++        stencil_tile_bits_[(start_tiles + i) & (xenos::kEDRAMTileCount - 1)] |=
++            static_cast<u8>(bits);
++      }
++    }
++    void SetTileStencilBits(u32 tile, u32 bits) {
++      stencil_tile_bits_[tile & (xenos::kEDRAMTileCount - 1)] = static_cast<u8>(bits);
++    }
++    void ClearStencilBits() { std::memset(stencil_tile_bits_, 0, sizeof(stencil_tile_bits_)); }
+ 
+    private:
+     Microsoft::WRL::ComPtr<ID3D12Resource> resource_;
+@@ -259,7 +278,7 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+     u32 temporary_srv_descriptor_index_ = UINT32_MAX;
+     u32 temporary_srv_descriptor_index_stencil_ = UINT32_MAX;
+     u32 temporary_sort_index_ = 0;
+-    u8 stencil_bits_ = 0;
++    u8 stencil_tile_bits_[xenos::kEDRAMTileCount] = {};
+   };
+ 
+   enum TransferCBVRegister : u8 {
+@@ -628,11 +647,75 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+       const Transfer::Rectangle* resolve_clear_rectangle = nullptr,
+       u32 cutout_render_targets = UINT32_MAX, bool depth_only_cutout = false);
+ 
++  static void SetClearedStencilBits(D3D12RenderTarget& render_target,
++                                    const Transfer::Rectangle& rectangle, u32 stencil);
++
+   u32 GetDrawStencilBits(xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
+-  static u32 GetTransferSourceStencilBits(const Transfer& transfer) {
++  static bool IsStencilCarryingColorFormat(RenderTargetKey key) {
++    if (key.is_depth) {
++      return false;
++    }
++    switch (key.GetColorFormat()) {
++      case xenos::ColorRenderTargetFormat::k_8_8_8_8:
++      case xenos::ColorRenderTargetFormat::k_2_10_10_10:
++      case xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10:
++      case xenos::ColorRenderTargetFormat::k_16_16:
++        return true;
++      default:
++        return false;
++    }
++  }
++  static u32 GetTransferTileStencilBits(const Transfer& transfer, u32 tile,
++                                        RenderTargetKey dest_key) {
+     const auto* source = static_cast<const D3D12RenderTarget*>(transfer.source);
+-    return source->GetKey().is_depth ? source->GetStencilBits() : UINT8_MAX;
++    RenderTargetKey source_key = source->GetKey();
++    bool carried;
++    if (source_key.is_depth) {
++      carried = dest_key.is_depth || IsStencilCarryingColorFormat(dest_key);
++    } else {
++      carried = IsStencilCarryingColorFormat(source_key) &&
++                (dest_key.is_depth || source_key.resource_format == dest_key.resource_format);
++    }
++    return carried ? source->GetTileStencilBits(tile) : UINT8_MAX;
++  }
++  static u32 GetTransferSourceStencilBits(const Transfer& transfer) {
++    RenderTargetKey dest_key;
++    dest_key.is_depth = 1;
++    u32 bits = 0;
++    for (u32 tile = transfer.start_tiles; tile < transfer.end_tiles; ++tile) {
++      bits |= GetTransferTileStencilBits(transfer, tile, dest_key);
++    }
++    return bits;
++  }
++
++  struct StencilRun {
++    u32 start_tiles;
++    u32 end_tiles;
++    u32 bits;
++  };
++  static constexpr u32 kMaxStencilRuns = 8;
++  template <typename BitsOfTile>
++  static u32 GetStencilRuns(u32 start_tiles, u32 end_tiles, BitsOfTile bits_of_tile,
++                            StencilRun* runs_out) {
++    u32 run_count = 0;
++    for (u32 tile = start_tiles; tile < end_tiles; ++tile) {
++      u32 bits = bits_of_tile(tile);
++      if (!bits) {
++        continue;
++      }
++      if (run_count && runs_out[run_count - 1].end_tiles == tile &&
++          runs_out[run_count - 1].bits == bits) {
++        runs_out[run_count - 1].end_tiles = tile + 1;
++      } else if (run_count == kMaxStencilRuns) {
++        runs_out[run_count - 1].end_tiles = tile + 1;
++        runs_out[run_count - 1].bits |= bits;
++      } else {
++        runs_out[run_count++] = {tile, tile + 1, bits};
++      }
++    }
++    return run_count;
+   }
++  std::vector<Transfer> current_stencil_clear_transfers_;
+ 
+   /** Takes 1 + xenos::kMaxColorRenderTargets render targets, depth first, then color. */
+   void SetCommandListRenderTargets(RenderTarget* const* depth_and_color_render_targets);

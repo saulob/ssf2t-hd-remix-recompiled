@@ -1,0 +1,32 @@
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 962580dc7..47f7afd17 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -4771,6 +4771,27 @@ bool D3D12CommandProcessor::BeginGuestOcclusionQuery() {
+   if (!AcquireOcclusionQueryIndex(host_index)) {
+     return false;
+   }
++  // Pending queries hold their indices in issue order, so the cursor reaches the oldest one first;
++  // its result has to be read before the index is resolved into again.
++  if (!pending_occlusion_queries_.empty() &&
++      pending_occlusion_queries_.front().host_index == host_index) {
++    if (pending_occlusion_queries_.front().submission < submission_current_) {
++      CheckSubmissionFence(pending_occlusion_queries_.front().submission);
++    }
++    if (!pending_occlusion_queries_.empty() &&
++        pending_occlusion_queries_.front().host_index == host_index) {
++      // Recorded in the open submission, so it has no result yet.
++      const PendingOcclusionQuery& reused = pending_occlusion_queries_.front();
++      i32 fake_sample_count = GetXenosSettings().query_occlusion_fake_sample_count.Get();
++      if (fake_sample_count >= 0) {
++        WriteGuestOcclusionResult(GetPhysicalForWrite<xenos::DepthSampleCounts>(
++                                      physical_memory_, reused.sample_count_address,
++                                      sizeof(xenos::DepthSampleCounts)),
++                                  static_cast<u64>(fake_sample_count));
++      }
++      pending_occlusion_queries_.pop_front();
++    }
++  }
+   if (!BeginSubmission(true)) {
+     return false;
+   }

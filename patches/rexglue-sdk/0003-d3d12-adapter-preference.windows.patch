@@ -1,0 +1,69 @@
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+index ef89c7c87..a96b3a839 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+@@ -18,6 +18,7 @@
+ #include "gpu/xenos/host/d3d12/d3d12_presenter.h"
+ #include "gpu/xenos/host/d3d12/d3d12_provider.h"
+ 
++#include <dxgi1_6.h>
+ #include <malloc.h>
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+ #include <format>
+@@ -27,6 +28,8 @@
+ #include <rex/string/text.h>
+ #endif
+ 
++#pragma comment(lib, "advapi32.lib")
++
+ namespace rex::gpu::d3d12 {
+ 
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+@@ -49,6 +52,25 @@ void PublishAdapterRunInfo(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC& desc)
+ 
+ }  // namespace
+ #endif
++namespace {
++
++u32 GetUserGpuPreference() {
++  wchar_t path[1024];
++  DWORD path_length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
++  if (!path_length || path_length >= std::size(path)) {
++    return 0;
++  }
++  wchar_t value[256];
++  DWORD value_size = sizeof(value);
++  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", path,
++                   RRF_RT_REG_SZ, nullptr, value, &value_size) != ERROR_SUCCESS) {
++    return 0;
++  }
++  const wchar_t* preference = wcsstr(value, L"GpuPreference=");
++  return preference ? static_cast<u32>(wcstoul(preference + 14, nullptr, 10)) : 0;
++}
++
++}  // namespace
+ 
+ bool D3D12Provider::IsD3D12APIAvailable() {
+   HMODULE library_d3d12 = LoadLibraryW(L"D3D12.dll");
+@@ -248,9 +270,20 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
+     REXUI_FAIL(false, "Failed to create a DXGI factory");
+   }
+ 
++  Microsoft::WRL::ComPtr<IDXGIFactory6> dxgi_factory_6;
++  bool enum_by_preference =
++      adapter_index_wanted == -1 && SUCCEEDED(dxgi_factory->QueryInterface(IID_PPV_ARGS(&dxgi_factory_6)));
++  DXGI_GPU_PREFERENCE gpu_preference = GetUserGpuPreference() == 1
++                                           ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
++                                           : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
++  auto enum_adapter = [&](u32 index, IDXGIAdapter1** adapter_out) {
++    return enum_by_preference ? dxgi_factory_6->EnumAdapterByGpuPreference(
++                                    index, gpu_preference, IID_PPV_ARGS(adapter_out))
++                              : dxgi_factory->EnumAdapters1(index, adapter_out);
++  };
+   u32 adapter_index = 0;
+   IDXGIAdapter1* adapter = nullptr;
+-  while (dxgi_factory->EnumAdapters1(adapter_index, &adapter) == S_OK) {
++  while (enum_adapter(adapter_index, &adapter) == S_OK) {
+     DXGI_ADAPTER_DESC1 adapter_desc;
+     if (SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
+       if (SUCCEEDED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, _uuidof(ID3D12Device),

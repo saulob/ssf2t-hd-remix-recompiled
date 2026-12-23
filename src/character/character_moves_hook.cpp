@@ -1,6 +1,6 @@
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/character_moves.h"
 #include "character/fighter_identity.h"

@@ -17,6 +17,8 @@
 
 #include "feature_parity.h"
 #include "parity_scan.h"
+#include "sdk_source.h"
+#include "setting_names.h"
 
 namespace sp = ssf2t::parity;
 using namespace parity;
@@ -333,35 +335,65 @@ std::vector<std::string> SettingValues(const Context&, const std::string& token,
   return {token};
 }
 
-// Settings the runtime patches add to the SDK; a patch for the other platform does not count.
-bool PatchDefines(const std::string& key, size_t platform) {
-  static std::array<std::string, 2> patches;
-  if (patches[platform].empty()) {
-    const char* other = platform == 0 ? ".linux.patch" : ".windows.patch";
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(Root() / "patches/rexglue-sdk", ec)) {
-      const std::string name = entry.path().filename().string();
-      if (entry.path().extension() == ".patch" && !name.ends_with(other)) patches[platform] += ReadText(entry.path());
-    }
-    if (patches[platform].empty()) patches[platform] = " ";
-  }
-  return std::regex_search(patches[platform],
-                           std::regex(R"re(REXCVAR_(DEFINE|DECLARE)\w*\(\s*(\w+,\s*)?)re" + key + R"re(\b)re"));
+// The port's own settings, as named in src/port_settings.h.
+const std::set<std::string>& PortSettingNames() {
+  static const std::set<std::string> names = [] {
+    std::set<std::string> found;
+    const std::string text = ReadText(Root() / "src/port_settings.h");
+    const std::regex setting(R"(REX_SETTING\(\s*[\w:]+\s*,\s*(\w+)\s*,)");
+    for (std::sregex_iterator it(text.begin(), text.end(), setting), end; it != end; ++it) found.insert((*it)[1]);
+    return found;
+  }();
+  return names;
 }
 
+// The member of PortSettings behind a stored key, empty for the runtime's settings.
+std::string PortSettingFor(const std::string& key) {
+  const std::string name = ssf2t::CanonicalSettingName(key);
+  constexpr std::string_view kOwner = "ssf2t.";
+  return name.starts_with(kOwner) && PortSettingNames().contains(name.substr(kOwner.size())) ? name.substr(kOwner.size())
+                                                                                             : std::string();
+}
+
+// Whether the patched runtime has the setting a stored key names; true when its source is not on this machine.
 bool SdkDeclares(const std::string& key, size_t platform) {
-  static std::array<std::string, 2> headers;
-  if (headers[platform].empty()) {
-    const fs::path include = Root() / "tools/rexglue" / (platform == 0 ? "win-amd64" : "linux-amd64") / "include";
-    std::error_code ec;
-    if (!fs::exists(include, ec)) return true;  // the SDK is not unpacked on this machine
-    for (const auto& entry : fs::recursive_directory_iterator(include, ec)) {
-      if (entry.is_regular_file() && entry.path().filename() == "flags.h") headers[platform] += ReadText(entry.path());
+  static const std::map<std::string, std::string> owners = [] {
+    std::map<std::string, std::string> found;
+    const fs::path sdk = ssf2t::test::SdkSource(Root());
+    if (sdk.empty()) {
+      std::printf("note: the SDK source is not on this machine, the runtime's settings are not checked\n");
+      return found;
     }
-    if (headers[platform].empty()) headers[platform] = " ";
-  }
-  if (headers[platform] == " ") return true;
-  return std::regex_search(headers[platform], std::regex("REXCVAR_DECLARE\\([A-Za-z0-9_:<>]+, " + key + "\\)"));
+    std::map<std::string, std::string> class_owner;
+    const std::regex constructor(R"re((\w+)\(\)\s*:\s*SettingOwner\("([^"]+)"\))re");
+    std::vector<std::string> headers;
+    for (const char* folder : {"include", "src"}) {
+      for (const auto& entry : fs::recursive_directory_iterator(sdk / folder)) {
+        const std::string extension = entry.path().extension().string();
+        if (!entry.is_regular_file() || (extension != ".h" && extension != ".cpp")) continue;
+        const std::string text = ReadText(entry.path());
+        for (std::sregex_iterator it(text.begin(), text.end(), constructor), end; it != end; ++it) class_owner[(*it)[1]] = (*it)[2];
+        if (extension == ".h" && Has(text, "REX_SETTING(")) headers.push_back(text);
+      }
+    }
+    for (const auto& [name, owner] : class_owner) {
+      for (const std::string& text : headers) {
+        std::smatch at;
+        if (std::regex_search(text, at, std::regex("class (REX_\\w+ )?" + name + "\\b[^;{]*\\{"))) {
+          const size_t open = size_t(at.position()) + size_t(at.length()) - 1;
+          found[owner] += text.substr(open, MatchingBrace(text, open) - open);
+        }
+      }
+    }
+    return found;
+  }();
+  if (owners.empty()) return true;
+  const std::string name = ssf2t::CanonicalSettingName(key);
+  const size_t dot = name.rfind('.');
+  if (dot == std::string::npos || (platform == 1 && name.starts_with("gpu.d3d12."))) return false;
+  const auto owner = owners.find(name.substr(0, dot));
+  return owner != owners.end() &&
+         std::regex_search(owner->second, std::regex("REX_SETTING\\(\\s*[\\w:]+\\s*,\\s*" + name.substr(dot + 1) + "\\s*,"));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -561,13 +593,12 @@ std::string PageBodies(const std::string& launcher) {
 void CheckSettings(const Context& context) {
   std::string src_text;
   for (const fs::path& path : SourceFiles()) {
-    if (path.filename() != "feature_parity.h") src_text += ReadText(path) + "\n";
+    if (path.filename() != "feature_parity.h" && path.filename() != "setting_names.h") src_text += ReadText(path) + "\n";
   }
   std::string ui_text = PageBodies(ReadText(Root() / "src/launcher.cpp")) + ReadText(Root() / "src/online_page.cpp");
   if (Has(ui_text, "kPlayerNames")) ui_text += ReadText(Root() / "src/player_name_setting.h");
-  const std::string toml = ReadText(Root() / "config/ssf2t_hd_remix.toml");
   const auto applied = [&](const std::string& key) {
-    return Has(src_text, "REXCVAR_GET(" + key + ")") || Has(src_text, "\"" + key + "\"");
+    return Has(src_text, "Settings()." + PortSettingFor(key) + ".Get()") || Has(src_text, "\"" + key + "\"");
   };
 
   std::set<std::string> claimed_keys;
@@ -596,11 +627,10 @@ void CheckSettings(const Context& context) {
           continue;
         }
         for (const std::string& key : values) {
-          const bool project = std::regex_search(src_text, std::regex("REXCVAR_DEFINE_\\w+\\(\\s*" + key + "\\s*,"));
-          const bool sdk = SdkDeclares(key, p) || PatchDefines(key, p);
-          const bool configured = std::regex_search(toml, std::regex("(^|\\n)" + key + " *="));
+          const bool project = !PortSettingFor(key).empty();
+          const bool sdk = !project && SdkDeclares(key, p);
           ++g_checks;
-          if (!project && !sdk && !configured) {
+          if (!project && !sdk) {
             FailPlatform(f, p, "setting " + key + " is defined nowhere for " + PlatformLabel(p));
             continue;
           }
@@ -614,7 +644,7 @@ void CheckSettings(const Context& context) {
       for (const std::string& key : values) {
         claimed_keys.insert(key);
         ++g_checks;
-        if (!std::regex_search(src_text, std::regex("REXCVAR_DEFINE_\\w+\\(\\s*" + key + "\\s*,"))) {
+        if (PortSettingFor(key).empty()) {
           FailFeature(f, "internal setting " + key + " is not defined");
         } else if (!applied(key)) {
           FailFeature(f, "internal setting " + key + " is defined but never applied by the program");
@@ -636,10 +666,13 @@ void CheckSettings(const Context& context) {
     }
   }
 
-  const std::regex define(R"(REXCVAR_DEFINE_\w+\(\s*(\w+)\s*,)");
-  for (std::sregex_iterator it(src_text.begin(), src_text.end(), define), end; it != end; ++it) {
+  std::set<std::string> claimed_settings;
+  for (const std::string& key : claimed_keys) claimed_settings.insert(PortSettingFor(key));
+  g_checks += 1;
+  if (PortSettingNames().size() < 30) FailGlobal("the settings scan found too few settings in src/port_settings.h");
+  for (const std::string& name : PortSettingNames()) {
     ++g_checks;
-    if (!claimed_keys.contains((*it)[1])) FailGlobal("setting " + (*it)[1].str() + " is defined but belongs to no feature");
+    if (!claimed_settings.contains(name)) FailGlobal("setting " + name + " is defined but belongs to no feature");
   }
   // The launcher saves exactly the settings the features list.
   std::set<std::string> by_value;
@@ -698,12 +731,12 @@ void CheckHotkeys() {
     const bool unbound_by_design = key == "F4" || key == "F9" || key == "F12";
     if (!registered.contains(key) && !unbound_by_design) FailGlobal("hotkey " + key + " is reserved but belongs to no feature");
   }
-  const std::regex listener(R"re(VirtualKey::k(F\d+)\b|\[\] = "(F\d+)")re");
+  const std::regex listener(R"re((?:VirtualKey::k|ImGuiKey_)(F\d+)\b)re");
   for (const fs::path& path : SourceFiles()) {
     if (path.filename() == "keybinds.h") continue;
     const std::string text = ReadText(path);
     for (std::sregex_iterator it(text.begin(), text.end(), listener), end; it != end; ++it) {
-      const std::string key = (*it)[1].matched ? (*it)[1].str() : (*it)[2].str();
+      const std::string key = (*it)[1].str();
       ++g_checks;
       if (!registered.contains(key)) FailGlobal("hotkey " + key + " has a listener in " + Relative(path) + " but belongs to no feature");
     }

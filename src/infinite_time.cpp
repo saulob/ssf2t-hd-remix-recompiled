@@ -3,7 +3,7 @@
 #include <atomic>
 #include <string>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "game_files.h"
 #include "title_update_image.h"

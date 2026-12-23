@@ -23,8 +23,8 @@ inline uint16_t LoadBE16(const uint8_t* base, uint32_t addr) { return LoadBE<uin
 inline uint32_t LoadBE32(const uint8_t* base, uint32_t addr) { return LoadBE<uint32_t>(base, addr); }
 inline uint64_t LoadBE64(const uint8_t* base, uint32_t addr) { return LoadBE<uint64_t>(base, addr); }
 
-// Matches REX_PHYS_HOST_OFFSET: these hosts map the physical heap (0xE0000000 and up) 4 KiB higher.
-#if defined(_WIN32) || (defined(__APPLE__) && defined(__aarch64__))
+// The SDK build says whether its host addresses above 0xE0000000 carry the 4 KiB offset or its memory map hides it.
+#if defined(REX_PHYSICAL_OFFSET_IN_CODE) && REX_PHYSICAL_OFFSET_IN_CODE
 inline constexpr uint32_t kPhysicalHeapHostOffset = 0x1000;
 #else
 inline constexpr uint32_t kPhysicalHeapHostOffset = 0;
@@ -38,8 +38,8 @@ constexpr uint32_t GuestHostOffset(uint32_t addr) {
 inline const uint8_t* GuestHost(const uint8_t* base, uint32_t addr) { return base + addr + GuestHostOffset(addr); }
 inline uint8_t* GuestHost(uint8_t* base, uint32_t addr) { return base + addr + GuestHostOffset(addr); }
 
-// Stores for addresses read from guest pointers, which may be physical heap: the plain StoreBE* below miss it by
-// kPhysicalHeapHostOffset. Fighters, the fight work object and palette RAM all live there.
+// Stores for addresses read from guest pointers, which may be physical heap: fighters, the fight work object and
+// palette RAM all live there.
 inline void GuestStore8(uint8_t* base, uint32_t addr, uint8_t v) { *GuestHost(base, addr) = v; }
 inline void GuestStoreBE16(uint8_t* base, uint32_t addr, uint16_t v) {
   StoreBE<uint16_t>(GuestHost(base, addr), 0, v);

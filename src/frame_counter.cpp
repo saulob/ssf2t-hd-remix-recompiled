@@ -1,16 +1,15 @@
 #include "frame_counter.h"
 
 #include <cfloat>
+#include <memory>
 #include <string>
 
 #include <imgui.h>
 
-#include <rex/cvar.h>
-#include <rex/ui/imgui_dialog.h>
-#include <rex/ui/keybinds.h>
+#include <rex/ui/ui_system.h>
 
 #include "corner_overlay.h"
-#include "settings.h"
+#include "port_settings.h"
 
 namespace ssf2t {
 namespace {
@@ -19,17 +18,14 @@ constexpr ImU32 kPanelColor = IM_COL32(12, 10, 8, 190);
 constexpr ImU32 kBorderColor = IM_COL32(255, 133, 20, 255);
 constexpr ImU32 kTextColor = IM_COL32(255, 255, 255, 255);
 
-class FrameCounterOverlay final : public rex::ui::ImGuiDialog {
+class FrameCounterOverlay final : public rex::ui::DialogBase {
  public:
-  explicit FrameCounterOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
- protected:
-  void OnDraw(ImGuiIO&) override {
+  bool Draw(ImGuiIO&) override {
     const GuestFrameStats stats = GetGuestFrameStats();
-    if (!FrameCounterVisible(REXCVAR_GET(ssf2t_show_frame_counter), stats)) {
-      return;
+    if (FrameCounterVisible(Settings().show_frame_counter.Get(), stats)) {
+      DrawCornerText(FrameCounterText(stats), FrameCounterSlot());
     }
-    DrawCornerText(FrameCounterText(stats), FrameCounterSlot());
+    return true;
   }
 };
 
@@ -47,11 +43,10 @@ void DrawCornerText(const std::string& text, int slot) {
   draw->AddText(font, size, ImVec2(panel.text_x, panel.text_y), kTextColor, text.c_str());
 }
 
-void CreateFrameCounter(rex::ui::ImGuiDrawer* drawer) {
-  new FrameCounterOverlay(drawer);  // retained by the drawer for the session
-  rex::ui::RegisterBind("bind_ssf2t_frame_counter", kFrameCounterKey, "Toggle frame counter", [] {
-    rex::cvar::SetFlagByName("ssf2t_show_frame_counter", REXCVAR_GET(ssf2t_show_frame_counter) ? "false" : "true");
-  });
+void CreateFrameCounter(rex::ui::IUISystem& ui) { ui.AddDialog(std::make_unique<FrameCounterOverlay>()); }
+
+void ToggleFrameCounter() {
+  (void)Settings().show_frame_counter.Set(rex::SettingLayer::kRuntime, !Settings().show_frame_counter.Get());
 }
 
 }  // namespace ssf2t

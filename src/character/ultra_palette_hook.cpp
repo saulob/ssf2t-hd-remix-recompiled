@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_palette.h"
 #include "character/ultra_fight.h"

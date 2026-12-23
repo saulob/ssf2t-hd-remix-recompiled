@@ -130,13 +130,13 @@ inline constexpr Feature kFeatures[] = {
      "src/game_files.cpp,src/stfs.cpp,src/guest_image.cpp,src/title_update_image.h", "", "", "", "",
      "tests/game_files_tests.cpp,tests/game_files_base_only_tests.cpp,tests/guest_build_tests.cpp"},
     {"Achievements", "Achievements::kShowAchievementsWrapper", "Achievements::kShowAchievementsWrapper", "", "", "", "",
-     "F7=sdk", "src/achievement_toast.cpp,src/achievement_ui_hook.cpp,src/achievements_overlay.cpp,src/launcher_achievements.cpp", "", "", "", "",
+     "F7=src/ssf2t_hd_remix_app.h", "src/achievement_toast.cpp,src/achievement_ui_hook.cpp,src/achievements_overlay.cpp,src/launcher_achievements.cpp", "", "", "", "",
      "tests/achievement_tests.cpp,tests/achievement_metadata_tests.cpp"},
     {"Game message boxes", "MessageBox::kShowMessageBoxWrapper", "MessageBox::kShowMessageBoxWrapper", "", "", "", "",
      "", "src/message_box_hook.cpp,src/message_box_ui.cpp,src/modal_dialog.cpp", "", "", "", "",
      "tests/guest_ui_tests.cpp"},
     {"Infinite Time", "Timer::kTimerTick", "Timer::kTimerTick", "kInfiniteTimeSetting", "", "", "",
-     "F10=src/infinite_time_ui.cpp", "src/infinite_time.cpp,src/infinite_time_ui.cpp", "", "", "", "",
+     "F10=src/ssf2t_hd_remix_app.h", "src/infinite_time.cpp,src/infinite_time_ui.cpp", "", "", "", "",
      "tests/infinite_time_tests.cpp", "kInfiniteTimeLabel"},
     {"Menu text (Exit Game, Online Match, Find Match)", "MenuText::kStringTableSplitter",
      "MenuText::kStringTableSplitter", "", "", "", "", "", "src/menu_text_hook.cpp", "", "", "", "",
@@ -180,7 +180,7 @@ inline constexpr Feature kFeatures[] = {
      "src/localization/ui_text.cpp,src/localization/ui_text.h,src/localization/active_language.h",
      "", "", "", "", "tests/localization_tests.cpp"},
     {"Title bar and frame counter", "", "", "ssf2t_show_fps,ssf2t_show_render_resolution,ssf2t_show_frame_counter", "",
-     "", "", "F2=src/frame_counter.cpp", "src/frame_counter.cpp,src/window_title.h", "", "", "", "",
+     "", "", "F2=src/ssf2t_hd_remix_app.h", "src/frame_counter.cpp,src/window_title.h", "", "", "", "",
      "tests/window_host_tests.cpp", "Frame rate in title,Render resolution in title,Frame counter"},
     {"Skip intro",
      "SkipIntro::kXmlDocumentParse,SkipIntro::kBootLogoStep,SkipIntro::kBootLogoState,SkipIntro::kBootLogoFinished,"
@@ -248,7 +248,7 @@ inline constexpr Feature kFeatures[] = {
     {"Bug reports", "", "", "", "", "", "", "",
      "src/bug_report.cpp,src/bug_report_page.cpp,src/log_scrubber.cpp,src/report_history.cpp,src/online/incident_client.cpp",
      "", "", "", "", "tests/bug_report_tests.cpp,tests/log_scrubber_tests.cpp"},
-    {"Ping display", "", "", "kOnlinePingSetting", "", "", "", "F3=src/ping_display.cpp", "src/ping_display.cpp", "", "",
+    {"Ping display", "", "", "kOnlinePingSetting", "", "", "", "F3=src/ssf2t_hd_remix_app.h", "src/ping_display.cpp", "", "",
      "", "", "tests/online_setting_tests.cpp", "kOnlinePingLabel"},
     {"Connection Test", "", "", "", "kConnectionTestSetting", "", "", "",
      "src/online/connection_test.cpp,src/online/stun.cpp,src/online/upnp.cpp,src/online/local_addresses.cpp,"
@@ -382,11 +382,10 @@ struct GateReview {
 
 inline constexpr GateReview kGateReviews[] = {
     {"src/platform.cpp", "per-platform paths, fonts, architecture and backend names; both platforms implement each"},
-    {"src/settings.cpp", "applies launcher choices to the backend cvars of each platform; every choice has both"},
+    {"src/settings.cpp", "applies launcher choices to the backend settings of each platform; every choice has both"},
     {"src/ssf2t_hd_remix_app.h", "picks the guest image from the installed game files and tunes Windows scheduling"},
     {"src/system_info.cpp", "operating system, CPU and display descriptions for diagnostics, one per platform"},
     {"src/guest_functions.cpp", "resolves a crash address to a recompiled function on each platform"},
-    {"src/guest_memory.h", "the physical heap offset of each host"},
     {"src/connection_test_gate.h", "the Windows Firewall note listed in kExceptions"},
     {"src/netplay/udp_transport.cpp", "socket calls of each platform behind one transport"},
     {"src/online/net_addr.cpp", "socket address conversion of each platform"},
@@ -412,6 +411,9 @@ inline constexpr GateReview kGateReviews[] = {
 // Source files that serve every feature and belong to none of them.
 inline constexpr GateReview kSupportFiles[] = {
     {"src/main.cpp", "program entry"},
+    {"src/port_settings.cpp", "the port's settings, one per launcher choice"},
+    {"src/setting_access.cpp", "reads and writes settings by their stored names"},
+    {"src/ui_texture.cpp", "uploads images for the overlays"},
 };
 
 // Source files whose text may say a feature is unavailable: each ties the message to the state of the player's

@@ -1,5 +1,5 @@
-// Achievement metadata and persistence from the game's own XDBF, read the way the launcher reads it: a runtime
-// without graphics, audio or input. It needs game\extracted and skips without it. All writes go to a temporary
+// Achievement metadata and persistence from the game's own XDBF, read the way the launcher reads it: with
+// ReXGlue's modules loaded and no title. It needs game\extracted and skips without it. All writes go to a temporary
 // user data folder.
 // Run: ssf2t_achievement_metadata_tests [game folder]
 
@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "launcher_achievements.h"
+#include "title_runtime_support.h"
 
 using namespace ssf2t;
 
@@ -49,7 +50,7 @@ bool HasAnyFile(const std::filesystem::path& folder) {
 
 void TestCleanUserDataStartsLocked(const std::filesystem::path& game) {
   const std::filesystem::path user = MakeTempUserData("clean");
-  LauncherAchievements list(game, user, kEnglish, nullptr);
+  LauncherAchievements list(game, user, kEnglish);
   CHECK(list.ok());
   const std::vector<AchievementEntry>& entries = list.entries();
   CHECK(entries.size() == 12);
@@ -75,7 +76,7 @@ void TestPersistedUnlockIsRead(const std::filesystem::path& game) {
     std::ofstream out(user / "achievements" / "584108A4.toml");
     out << "# Achievement unlock state - managed by ReXGlue runtime\n\n[unlocked.10]\nfiletime = 134368092736222312\n";
   }
-  LauncherAchievements list(game, user, kEnglish, nullptr);
+  LauncherAchievements list(game, user, kEnglish);
   CHECK(list.ok());
   const AchievementSummary summary = Summarize(list.entries());
   CHECK(summary.unlocked == 1 && summary.total == 12);
@@ -83,11 +84,11 @@ void TestPersistedUnlockIsRead(const std::filesystem::path& game) {
   for (const AchievementEntry& entry : list.entries()) CHECK(entry.unlocked == (entry.info.id == 10));
 }
 
-// One runtime at a time: each reads the strings for the language it is given.
+// Each list reads the strings for the language it is given.
 void TestLanguageSelectsStrings(const std::filesystem::path& game) {
   const std::filesystem::path user = MakeTempUserData("language");
   for (const uint32_t language : {kEnglish, kGerman}) {
-    LauncherAchievements list(game, user, language, nullptr);
+    LauncherAchievements list(game, user, language);
     CHECK(list.ok() && list.language() == language);
     CHECK(list.entries().size() == 12);
     CHECK(!list.entries().empty() && !list.entries()[0].info.label.empty());
@@ -96,7 +97,7 @@ void TestLanguageSelectsStrings(const std::filesystem::path& game) {
 
 void TestMissingGameFilesFailCleanly() {
   const std::filesystem::path user = MakeTempUserData("missing");
-  LauncherAchievements list(user / "no_game", user, kEnglish, nullptr);
+  LauncherAchievements list(user / "no_game", user, kEnglish);
   CHECK(!list.ok());
   CHECK(list.entries().empty());
 }
@@ -110,6 +111,11 @@ int main(int argc, char** argv) {
   if (!std::filesystem::exists(game / "default.xex", ec)) {
     std::printf("skipped: no default.xex in %s\n", game.string().c_str());
     return 77;
+  }
+  test::HeadlessApp app("ssf2t_achievement_metadata_tests");
+  if (!app.Start()) {
+    std::printf("ReXGlue's modules did not start\n");
+    return 1;
   }
   TestCleanUserDataStartsLocked(game);
   TestPersistedUnlockIsRead(game);

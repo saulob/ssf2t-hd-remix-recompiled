@@ -4,11 +4,12 @@
 #include <mutex>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xevent.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/object/event_object.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "netplay_runtime.h"
@@ -16,9 +17,8 @@
 #include "player_match.h"
 #include "player_match_guest.h"
 #include "player_match_net.h"
+#include "port_settings.h"
 #include "title_update_image.h"
-
-REXCVAR_DECLARE(bool, ssf2t_online_enabled);
 
 namespace {
 
@@ -30,7 +30,7 @@ using ssf2t::StoreBE32;
 
 uint8_t* GuestPtr(uint8_t* base, uint32_t address) { return const_cast<uint8_t*>(GuestHost(base, address)); }
 
-bool LiveNow() { return REXCVAR_GET(ssf2t_online_enabled) && ssf2t::Online().Profile().signed_in; }
+bool LiveNow() { return ssf2t::Settings().online_enabled.Get() && ssf2t::Online().Profile().signed_in; }
 
 std::optional<ssf2t::PeerRoute> ActiveRoute() { return ssf2t::RouteFor(ssf2t::Online().Peer()); }
 
@@ -183,7 +183,7 @@ struct NetHooks {
       return;
     }
     const uint32_t bytes = ssf2t::QosResultBytes(targets);
-    const uint32_t address = REX_KERNEL_MEMORY()->SystemHeapAlloc(bytes);
+    const uint32_t address = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes);
     if (!address) {
       original(ctx, base);
       return;
@@ -191,7 +191,7 @@ struct NetHooks {
     ssf2t::WriteQosResult(GuestPtr(base, address), address, targets);
     StoreBE32(GuestPtr(base, result_ptr), 0, address);
     if (event) {
-      if (auto ev = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XEvent>(event)) ev->Set(0, false);
+      if (auto ev = REX_RUNTIME()->GetObjectTable().Get<rex::kernel::IGuestEvent>(event)) ev->Set();
     }
     ctx.r3.u64 = 0;
     REXLOG_INFO("player_match qos complete targets={}", count);
@@ -333,7 +333,7 @@ struct NetHooks {
     const uint32_t size = ctx.r5.u32;
     const ssf2t::online::OnlineProfile profile =
         user == ssf2t::LiveUserIndex(LoadBE32(base, G::kUserIndex)) && buffer && size &&
-                REXCVAR_GET(ssf2t_online_enabled)
+                ssf2t::Settings().online_enabled.Get()
             ? ssf2t::Online().Profile()
             : ssf2t::online::OnlineProfile{};
     if (!profile.signed_in || profile.name.empty()) {

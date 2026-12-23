@@ -1,0 +1,33 @@
+diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
+index 56d7a2e8f..fa38930b1 100644
+--- a/src/hid/sdl3/sdl3_input_driver.cpp
++++ b/src/hid/sdl3/sdl3_input_driver.cpp
+@@ -275,6 +275,9 @@ void SDL3InputDriver::State::OnJoystickAddedLocked(const SDL_Event& event) {
+ }
+ 
+ void SDL3InputDriver::State::OnGamepadAddedLocked(const SDL_Event& event) {
++  if (FindByInstance(event.gdevice.which)) {
++    return;
++  }
+   SDL_Gamepad* gamepad = SDL_OpenGamepad(event.gdevice.which);
+   if (!gamepad) {
+     REXHID_WARN("SDL: cannot open gamepad: {}", SDL_GetError());
+@@ -305,6 +308,7 @@ void SDL3InputDriver::State::OnGamepadRemovedLocked(const SDL_Event& event) {
+     REXHID_WARN("SDL GamepadRemoved: ignored, instance {} not in use.", event.gdevice.which);
+     return;
+   }
++  SDL_RumbleGamepad(controller->sdl, 0, 0, 0);
+   SDL_CloseGamepad(controller->sdl);
+   controllers.erase(controllers.begin() + (controller - controllers.data()));
+ }
+@@ -618,8 +622,9 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
+   if (!controller) {
+     return std::unexpected(NotConnected());
+   }
++  const bool want_active = vibration.left_motor != 0 || vibration.right_motor != 0;
+   if (!SDL_RumbleGamepad(controller->sdl, vibration.left_motor, vibration.right_motor,
+-                         kRumbleDurationMs)) {
++                         want_active ? kRumbleDurationMs : 0)) {
+     return Err(ErrorCategory::kPlatform, "the pad refused the vibration");
+   }
+   return {};

@@ -1,0 +1,312 @@
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index edf1a6d16..962580dc7 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -865,6 +865,10 @@ bool D3D12CommandProcessor::SetupContext() {
+         "the emulator, reducing to {}x{}",
+         draw_resolution_scale_x, draw_resolution_scale_y);
+   }
++  u32 host_scale_quarters_x, host_scale_quarters_y;
++  TextureCache::GetConfigInternalRenderScale(GetXenosSettings(), draw_resolution_scale_x,
++                                             draw_resolution_scale_y, host_scale_quarters_x,
++                                             host_scale_quarters_y);
+ 
+   shared_memory_ = std::make_unique<D3D12SharedMemory>(*this, physical_memory_, write_watch_);
+   if (!shared_memory_->Initialize()) {
+@@ -875,6 +879,7 @@ bool D3D12CommandProcessor::SetupContext() {
+   render_target_cache_ = std::make_unique<D3D12RenderTargetCache>(
+       *register_file_, GetXenosSettings(), physical_memory_, draw_resolution_scale_x,
+       draw_resolution_scale_y, *this, bindless_resources_used_);
++  render_target_cache_->SetHostScaleQuarters(host_scale_quarters_x, host_scale_quarters_y);
+   if (!render_target_cache_->Initialize()) {
+     REXGPU_FAIL(false, "Failed to initialize the render target cache");
+   }
+@@ -2318,16 +2323,16 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+     ff_depth_bias_update_needed_ = true;
+   }
+ 
+-  u32 draw_resolution_scale_x = texture_cache_->GetDrawResolutionScaleX();
+-  u32 draw_resolution_scale_y = texture_cache_->GetDrawResolutionScaleY();
++  u32 host_scale_quarters_x = render_target_cache_->GetHostScaleQuartersX();
++  u32 host_scale_quarters_y = render_target_cache_->GetHostScaleQuartersY();
+ 
+   bool convert_z_to_float24 =
+       host_render_targets_used && render_target_cache_->IsDepthFloat24ConvertedInPixelShader();
+   bool ps_writes_depth = pixel_shader && pixel_shader->IsDepthWritten();
+ 
+   draw_state::HostViewport viewport_info;
+-  if (host_viewport_cache_.Get(
+-          GetXenosSettings(), regs, draw_resolution_scale_x, draw_resolution_scale_y, true,
++  if (host_viewport_cache_.GetAtHostScale(
++          GetXenosSettings(), regs, host_scale_quarters_x, host_scale_quarters_y, true,
+           D3D12_VIEWPORT_BOUNDS_MAX, D3D12_VIEWPORT_BOUNDS_MAX, false, normalized_depth_control,
+           convert_z_to_float24, host_render_targets_used, ps_writes_depth, viewport_info)) {
+     REX_PERF_INC("host_viewport_recomputed");
+@@ -2335,10 +2340,7 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+ 
+   draw_state::Scissor scissor;
+   draw_state::GetScissor(regs, scissor);
+-  scissor.offset[0] *= draw_resolution_scale_x;
+-  scissor.offset[1] *= draw_resolution_scale_y;
+-  scissor.extent[0] *= draw_resolution_scale_x;
+-  scissor.extent[1] *= draw_resolution_scale_y;
++  draw_state::ScaleScissorToHost(scissor, host_scale_quarters_x, host_scale_quarters_y);
+ 
+   UpdateFixedFunctionState(viewport_info, scissor, primitive_polygonal, normalized_depth_control,
+                            normalized_color_mask, bound_depth_and_color_render_target_bits);
+@@ -3457,8 +3459,9 @@ void D3D12CommandProcessor::UpdateFixedFunctionState(
+       // The values the pipeline cache bakes without the dynamic depth bias.
+       const f32 depth_bias_slope_scaled =
+           depth_bias.slope_scaled *
+-          static_cast<f32>(std::max(render_target_cache_->GetDrawResolutionScaleX(),
+-                                    render_target_cache_->GetDrawResolutionScaleY()));
++          (static_cast<f32>(std::max(render_target_cache_->GetHostScaleQuartersX(),
++                                     render_target_cache_->GetHostScaleQuartersY())) *
++           0.25f);
+       ff_depth_bias_update_needed_ |=
+           std::bit_cast<u32>(ff_depth_bias_) != std::bit_cast<u32>(depth_bias_constant) ||
+           std::bit_cast<u32>(ff_depth_bias_slope_scaled_) !=
+@@ -3663,10 +3666,10 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
+     system_constants_.point_constant_diameter[1] = point_constant_diameter_y;
+     // 2 because 1 in NDC is half the viewport axis, 0.5 for the diameter to radius conversion.
+     f32 point_screen_diameter_to_ndc_radius_x =
+-        (static_cast<f32>(draw_resolution_scale_x)) /
++        (static_cast<f32>(render_target_cache_->GetHostScaleQuartersX()) * 0.25f) /
+         static_cast<f32>(std::max(viewport_info.xy_extent[0], u32{1}));
+     f32 point_screen_diameter_to_ndc_radius_y =
+-        (static_cast<f32>(draw_resolution_scale_y)) /
++        (static_cast<f32>(render_target_cache_->GetHostScaleQuartersY()) * 0.25f) /
+         static_cast<f32>(std::max(viewport_info.xy_extent[1], u32{1}));
+     dirty |= system_constants_.point_screen_diameter_to_ndc_radius[0] !=
+              point_screen_diameter_to_ndc_radius_x;
+@@ -3797,7 +3800,9 @@ void D3D12CommandProcessor::UpdateSystemConstantValues(
+     // Non square scaling takes the max to revert the worst case, as less bias means Z fighting.
+     f32 poly_offset_scale_factor =
+         xenos::kPolygonOffsetScaleSubpixelUnit *
+-        static_cast<f32>(std::max(draw_resolution_scale_x, draw_resolution_scale_y));
++        (static_cast<f32>(std::max(render_target_cache_->GetHostScaleQuartersX(),
++                                   render_target_cache_->GetHostScaleQuartersY())) *
++         0.25f);
+     poly_offset_front_scale *= poly_offset_scale_factor;
+     poly_offset_back_scale *= poly_offset_scale_factor;
+     dirty |= system_constants_.edram_poly_offset_front_scale != poly_offset_front_scale;
+@@ -4826,12 +4831,16 @@ void D3D12CommandProcessor::WriteCompletedOcclusionResults(bool force_fallback)
+ }
+ 
+ u64 D3D12CommandProcessor::NormalizeOcclusionSamples(u64 samples) const {
+-  if (samples == 0 || !texture_cache_) {
++  if (samples == 0 || !texture_cache_ || !render_target_cache_) {
+     return samples;
+   }
+-  u64 scale_x = texture_cache_->GetDrawResolutionScaleX();
+-  u64 scale_y = texture_cache_->GetDrawResolutionScaleY();
+-  u64 scale = scale_x * scale_y;
++  u64 quarters_x = render_target_cache_->GetHostScaleQuartersX();
++  u64 quarters_y = render_target_cache_->GetHostScaleQuartersY();
++  if ((quarters_x | quarters_y) & 3) {
++    u64 scale_sixteenths = quarters_x * quarters_y;
++    return (samples * 16 + (scale_sixteenths >> 1)) / scale_sixteenths;
++  }
++  u64 scale = (quarters_x >> 2) * (quarters_y >> 2);
+   if (scale <= 1) {
+     return samples;
+   }
+diff --git a/src/gpu/xenos/d3d12/pipeline_cache.cpp b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+index 594bbce04..4b6494916 100644
+--- a/src/gpu/xenos/d3d12/pipeline_cache.cpp
++++ b/src/gpu/xenos/d3d12/pipeline_cache.cpp
+@@ -104,6 +104,9 @@ PipelineCache::PipelineCache(D3D12CommandProcessor& command_processor,
+       render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
+       render_target_cache_.GetDrawResolutionScaleY(), provider.GetGraphicsAnalysis() != nullptr);
+ 
++  shader_translator_->SetHostScaleQuarters(render_target_cache_.GetHostScaleQuartersX(),
++                                           render_target_cache_.GetHostScaleQuartersY());
++
+   if (edram_rov_used) {
+     depth_only_pixel_shader_ = shader_translator_->CreateDepthOnlyPixelShader();
+   }
+@@ -361,6 +364,8 @@ void PipelineCache::InitializeShaderStorage(const std::filesystem::path& cache_r
+           render_target_cache_.IsMSAA2xSupported(), render_target_cache_.GetDrawResolutionScaleX(),
+           render_target_cache_.GetDrawResolutionScaleY(),
+           provider.GetGraphicsAnalysis() != nullptr);
++      translator.SetHostScaleQuarters(render_target_cache_.GetHostScaleQuartersX(),
++                                      render_target_cache_.GetHostScaleQuartersY());
+       IDxbcConverter* dxbc_converter = nullptr;
+       IDxcUtils* dxc_utils = nullptr;
+       IDxcCompiler* dxc_compiler = nullptr;
+@@ -2604,8 +2609,9 @@ ID3D12PipelineState* PipelineCache::CreateD3D12Pipeline(
+   // Non square resolution scaling takes the larger scale, as too much bias beats Z fighting.
+   state_desc.RasterizerState.SlopeScaledDepthBias =
+       description.depth_bias_slope_scaled *
+-      static_cast<f32>(std::max(render_target_cache_.GetDrawResolutionScaleX(),
+-                                render_target_cache_.GetDrawResolutionScaleY()));
++      (static_cast<f32>(std::max(render_target_cache_.GetHostScaleQuartersX(),
++                                 render_target_cache_.GetHostScaleQuartersY())) *
++       0.25f);
+   state_desc.RasterizerState.DepthClipEnable = description.depth_clip ? TRUE : FALSE;
+   if (!edram_rov_used && command_processor_.GetD3D12Provider().IsDynamicDepthBiasSupported()) {
+     state_desc.Flags |= D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS;
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
+index fa49c1a77..cde6b08ad 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.cpp
++++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
+@@ -167,6 +167,14 @@ bool D3D12RenderTargetCache::Initialize() {
+     path_ = Path::kHostRenderTargets;
+   }
+ 
++  if (path_ != Path::kHostRenderTargets && AreHostRenderTargetsReduced()) {
++    SetHostScaleQuarters(GetDrawResolutionScaleX() << 2, GetDrawResolutionScaleY() << 2);
++    REXGPU_WARN(
++        "The internal render scale needs the host render target path, drawing at {}x{} of the "
++        "guest resolution instead",
++        GetDrawResolutionScaleX(), GetDrawResolutionScaleY());
++  }
++
+   u32 edram_buffer_size =
+       xenos::kEDRAMSizeBytes * (GetDrawResolutionScaleX() * GetDrawResolutionScaleY());
+   D3D12_RESOURCE_DESC edram_buffer_desc;
+@@ -1464,9 +1472,9 @@ std::unique_ptr<RenderTargetCache::RenderTarget> D3D12RenderTargetCache::CreateR
+   D3D12_RESOURCE_DESC resource_desc;
+   resource_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+   resource_desc.Alignment = 0;
+-  resource_desc.Width = u64{key.GetWidth()} * GetDrawResolutionScaleX();
++  resource_desc.Width = GuestToHostX(key.GetWidth());
+   resource_desc.Height =
+-      GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples) * GetDrawResolutionScaleY();
++      GuestToHostY(GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples));
+   resource_desc.DepthOrArraySize = 1;
+   resource_desc.MipLevels = 1;
+   if (key.is_depth) {
+@@ -1638,6 +1646,9 @@ void D3D12RenderTargetCache::RenderTargetReused(RenderTarget& render_target,
+ 
+ bool D3D12RenderTargetCache::IsHostDepthEncodingDifferent(
+     xenos::DepthRenderTargetFormat format) const {
++  if (AreHostRenderTargetsReduced()) {
++    return false;
++  }
+   if (format == xenos::DepthRenderTargetFormat::kD24FS8) {
+     return !depth_float24_convert_in_pixel_shader_;
+   }
+@@ -2278,11 +2289,8 @@ ID3D12PipelineState* const* D3D12RenderTargetCache::GetOrCreateTransferPipelines
+   // 3 temps suffice, as texture loads can overwrite addressing temps after using them.
+   a.OpDclTemps(3);
+ 
+-  u32 draw_resolution_scale_x = this->GetDrawResolutionScaleX();
+-  u32 draw_resolution_scale_y = this->GetDrawResolutionScaleY();
+-
+-  u32 tile_width_samples = xenos::kEDRAMTileWidthSamples * draw_resolution_scale_x;
+-  u32 tile_height_samples = xenos::kEDRAMTileHeightSamples * draw_resolution_scale_y;
++  u32 tile_width_samples = GuestToHostX(xenos::kEDRAMTileWidthSamples);
++  u32 tile_height_samples = GuestToHostY(xenos::kEDRAMTileHeightSamples);
+ 
+   a.OpFToU(dxbc::Dest::R(0, 0b0011), dxbc::Src::V1D(kInputRegisterPosition));
+   u32 dest_tile_width_pixels =
+@@ -3485,16 +3493,12 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+   D3D12_RECT clear_rect;
+   if (resolve_clear_needed) {
+     // The rectangle is clamped by the common render target cache setup.
+-    clear_rect.left = static_cast<LONG>(resolve_clear_rectangle->x_pixels) *
+-                      static_cast<LONG>(GetDrawResolutionScaleX());
+-    clear_rect.top = static_cast<LONG>(resolve_clear_rectangle->y_pixels) *
+-                     static_cast<LONG>(GetDrawResolutionScaleY());
+-    clear_rect.right = (static_cast<LONG>(resolve_clear_rectangle->x_pixels) +
+-                        static_cast<LONG>(resolve_clear_rectangle->width_pixels)) *
+-                       static_cast<LONG>(GetDrawResolutionScaleX());
+-    clear_rect.bottom = (static_cast<LONG>(resolve_clear_rectangle->y_pixels) +
+-                         static_cast<LONG>(resolve_clear_rectangle->height_pixels)) *
+-                        static_cast<LONG>(GetDrawResolutionScaleY());
++    clear_rect.left = static_cast<LONG>(GuestToHostX(resolve_clear_rectangle->x_pixels));
++    clear_rect.top = static_cast<LONG>(GuestToHostY(resolve_clear_rectangle->y_pixels));
++    clear_rect.right = static_cast<LONG>(GuestToHostX(resolve_clear_rectangle->x_pixels +
++                                                      resolve_clear_rectangle->width_pixels));
++    clear_rect.bottom = static_cast<LONG>(GuestToHostY(resolve_clear_rectangle->y_pixels +
++                                                       resolve_clear_rectangle->height_pixels));
+   }
+ 
+   // Stores host depth for the single depth destination whose host depth source is itself.
+@@ -3722,8 +3726,10 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+ 
+   bool transfer_viewport_set = false;
+   f32 pixels_to_ndc_unscaled = 2.0f / static_cast<f32>(D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION);
+-  f32 pixels_to_ndc_x = pixels_to_ndc_unscaled * static_cast<f32>(GetDrawResolutionScaleX());
+-  f32 pixels_to_ndc_y = pixels_to_ndc_unscaled * static_cast<f32>(GetDrawResolutionScaleY());
++  f32 pixels_to_ndc_x =
++      pixels_to_ndc_unscaled * (static_cast<f32>(GetHostScaleQuartersX()) * 0.25f);
++  f32 pixels_to_ndc_y =
++      pixels_to_ndc_unscaled * (static_cast<f32>(GetHostScaleQuartersY()) * 0.25f);
+ 
+   TransferRootSignatureIndex last_transfer_root_signature_index =
+       TransferRootSignatureIndex::kCount;
+@@ -3887,19 +3893,13 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+             const Transfer::Rectangle& stencil_clear_rectangle =
+                 transfer_stencil_clear_rectangles[j];
+             stencil_clear_rect_write_ptr->left =
+-                static_cast<LONG>(stencil_clear_rectangle.x_pixels) *
+-                static_cast<LONG>(GetDrawResolutionScaleX());
++                static_cast<LONG>(GuestToHostX(stencil_clear_rectangle.x_pixels));
+             stencil_clear_rect_write_ptr->top =
+-                static_cast<LONG>(stencil_clear_rectangle.y_pixels) *
+-                static_cast<LONG>(GetDrawResolutionScaleY());
+-            stencil_clear_rect_write_ptr->right =
+-                (static_cast<LONG>(stencil_clear_rectangle.x_pixels) +
+-                 static_cast<LONG>(stencil_clear_rectangle.width_pixels)) *
+-                static_cast<LONG>(GetDrawResolutionScaleX());
+-            stencil_clear_rect_write_ptr->bottom =
+-                (static_cast<LONG>(stencil_clear_rectangle.y_pixels) +
+-                 static_cast<LONG>(stencil_clear_rectangle.height_pixels)) *
+-                static_cast<LONG>(GetDrawResolutionScaleY());
++                static_cast<LONG>(GuestToHostY(stencil_clear_rectangle.y_pixels));
++            stencil_clear_rect_write_ptr->right = static_cast<LONG>(GuestToHostX(
++                stencil_clear_rectangle.x_pixels + stencil_clear_rectangle.width_pixels));
++            stencil_clear_rect_write_ptr->bottom = static_cast<LONG>(GuestToHostY(
++                stencil_clear_rectangle.y_pixels + stencil_clear_rectangle.height_pixels));
+             ++stencil_clear_rect_write_ptr;
+           }
+         }
+@@ -4675,6 +4675,9 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+   u32 tile_width = (xenos::kEDRAMTileWidthSamples * draw_resolution_scale_x) >>
+                    static_cast<u32>(format_is_64bpp);
+   u32 tile_height = xenos::kEDRAMTileHeightSamples * draw_resolution_scale_y;
++  u32 source_tile_width =
++      GuestToHostX(xenos::kEDRAMTileWidthSamples) >> static_cast<u32>(format_is_64bpp);
++  u32 source_tile_height = GuestToHostY(xenos::kEDRAMTileHeightSamples);
+ 
+   // r0.xy = sample XY within the tile, r0.zw = tile XY.
+   a.OpUDiv(dxbc::Dest::R(0, 0b1100), dxbc::Dest::R(0, 0b0011), dxbc::Src::VThreadID(0b01000100),
+@@ -4731,12 +4734,32 @@ ID3D12PipelineState* D3D12RenderTargetCache::GetOrCreateDumpPipeline(DumpPipelin
+   // r0.w = tile X in the source texture, r1.x = tile row.
+   a.OpUDiv(dxbc::Dest::R(1, 0b0001), dxbc::Dest::R(0, 0b1000), dxbc::Src::R(0, dxbc::Src::kWWWW),
+            dxbc::Src::R(1, dxbc::Src::kXXXX));
++  if (AreHostRenderTargetsReduced()) {
++    u32 source_msaa_log2[] = {static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k4X),
++                              static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k2X)};
++    u32 host_scale_quarters[] = {GetHostScaleQuartersX(), GetHostScaleQuartersY()};
++    u32 draw_resolution_scale[] = {draw_resolution_scale_x, draw_resolution_scale_y};
++    for (u32 i = 0; i < 2; ++i) {
++      dxbc::Src position_src(dxbc::Src::R(0, i ? dxbc::Src::kYYYY : dxbc::Src::kXXXX));
++      a.OpUShR(dxbc::Dest::R(1, 0b0010), position_src, dxbc::Src::LU(source_msaa_log2[i]));
++      a.OpAnd(dxbc::Dest::R(1, 0b0100), position_src,
++              dxbc::Src::LU((UINT32_C(1) << source_msaa_log2[i]) - 1));
++      a.OpUMAd(dxbc::Dest::R(1, 0b0010), dxbc::Src::R(1, dxbc::Src::kYYYY), dxbc::Src::LU(2),
++               dxbc::Src::LU(1));
++      a.OpUMAd(dxbc::Dest::R(1, 0b0010), dxbc::Src::R(1, dxbc::Src::kYYYY),
++               dxbc::Src::LU(host_scale_quarters[i]), dxbc::Src::LU(0));
++      a.OpUDiv(dxbc::Dest::R(1, 0b0010), dxbc::Dest::Null(), dxbc::Src::R(1, dxbc::Src::kYYYY),
++               dxbc::Src::LU(draw_resolution_scale[i] << 3));
++      a.OpUMAd(dxbc::Dest::R(0, i ? 0b0010 : 0b0001), dxbc::Src::R(1, dxbc::Src::kYYYY),
++               dxbc::Src::LU(UINT32_C(1) << source_msaa_log2[i]),
++               dxbc::Src::R(1, dxbc::Src::kZZZZ));
++    }
++  }
+   // r0.xy = sample XY within the source texture.
+-  a.OpUMAd(dxbc::Dest::R(0, 0b0001), dxbc::Src::R(0, dxbc::Src::kWWWW), dxbc::Src::LU(tile_width),
+-           dxbc::Src::R(0, dxbc::Src::kXXXX));
++  a.OpUMAd(dxbc::Dest::R(0, 0b0001), dxbc::Src::R(0, dxbc::Src::kWWWW),
++           dxbc::Src::LU(source_tile_width), dxbc::Src::R(0, dxbc::Src::kXXXX));
+   a.OpUMAd(dxbc::Dest::R(0, 0b0010), dxbc::Src::R(1, dxbc::Src::kXXXX),
+-           dxbc::Src::LU(xenos::kEDRAMTileHeightSamples * draw_resolution_scale_y),
+-           dxbc::Src::R(0, dxbc::Src::kYYYY));
++           dxbc::Src::LU(source_tile_height), dxbc::Src::R(0, dxbc::Src::kYYYY));
+   // The source coordinates are r0.xy, and r0.w is the LOD for a single sampled source.
+   dxbc::Src source_address_src(dxbc::Src::R(0, 0b11000100));
+   if (key.msaa_samples >= xenos::MSAASamples::k2X) {

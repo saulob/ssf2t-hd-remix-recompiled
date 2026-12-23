@@ -18,8 +18,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $raw 'ssf2t_hd_remix_pch.h'), @'
 #define DEFINE_REX_FUNC(name) extern "C" void __imp__##name(int)
 #define DECLARE_REX_FUNC(name) extern "C" void name(int)
-extern const rex::PPCImageInfo PPCImageConfig;
-extern PPCFuncMapping PPCFuncMappings[];
+extern const rex::ppc::PPCImage kPPCImageConfig;
+extern const PPCFuncMapping kPPCFuncMappings[];
+extern const rex::ppc::PPCCallUsage kPPCCallUsage[];
+rex::kernel::RecompiledModule& GetRecompiledModule();
 '@)
     [IO.File]::WriteAllText((Join-Path $raw 'ssf2t_hd_remix_funcs.0.h'), @'
 DECLARE_REX_FUNC(sub_82170000);
@@ -44,10 +46,15 @@ DEFINE_REX_FUNC(xstart) {
 }
 '@)
     [IO.File]::WriteAllText((Join-Path $raw 'ssf2t_hd_remix_init.cpp'), @'
-const rex::PPCImageInfo PPCImageConfig = { .func_mappings = PPCFuncMappings };
-PPCFuncMapping PPCFuncMappings[] = { { 0x82170000, sub_82170000 }, { 0x839C4D48, xstart }, { 0, nullptr } };
+const rex::ppc::PPCImage kPPCImageConfig = { .func_mappings = kPPCFuncMappings, .call_usage = kPPCCallUsage };
+const PPCFuncMapping kPPCFuncMappings[] = { { 0x82170000, sub_82170000 }, { 0x839C4D48, xstart }, { 0, nullptr } };
+const rex::ppc::PPCCallUsage kPPCCallUsage[] = { { 0, 0 } };
+rex::kernel::RecompiledModule& GetRecompiledModule() {
+  static rex::kernel::RecompiledModule module(kPPCImageConfig, ssf2t_hd_remix_RegisterFunctions);
+  return module;
+}
 '@)
-    [IO.File]::WriteAllText((Join-Path $raw 'ssf2t_hd_remix_register.cpp'), "void ssf2t_hd_remix_RegisterFunctions(int);`n")
+    [IO.File]::WriteAllText((Join-Path $raw 'ssf2t_hd_remix_register.cpp'), "void ssf2t_hd_remix_RegisterFunctions(rex::kernel::IFunctionRegistrar* registrar) {`n  registrar->SetFunction(0x82170000, sub_82170000);`n}`n")
     [IO.File]::WriteAllText((Join-Path $raw 'sources.cmake'), "set(GENERATED_SOURCES `${CMAKE_CURRENT_LIST_DIR}/ssf2t_hd_remix_recomp.0.cpp)`n")
     [IO.File]::WriteAllText((Join-Path $raw 'codegen.d'), 'S:/abs/path')
 
@@ -72,8 +79,12 @@ PPCFuncMapping PPCFuncMappings[] = { { 0x82170000, sub_82170000 }, { 0x839C4D48,
         Assert-That $code.Contains('__imp____C_specific_handler(ctx, base);') "$($item.Name): imports with a leading underscore are untouched"
         Assert-That $decl.Contains("DECLARE_REX_FUNC(${p}__restvmx_127);") "$($item.Name): declarations are prefixed"
         Assert-That $decl.Contains('DECLARE_REX_FUNC(__imp__KeLockL2);') "$($item.Name): import declarations are untouched"
-        Assert-That $init.Contains("const rex::PPCImageInfo ${p}PPCImageConfig") "$($item.Name): image config is prefixed"
-        Assert-That $init.Contains("${p}PPCFuncMappings[] = {") "$($item.Name): function table is prefixed"
+        Assert-That $init.Contains("const rex::ppc::PPCImage ${p}kPPCImageConfig = {") "$($item.Name): image config is prefixed"
+        Assert-That $init.Contains("const PPCFuncMapping ${p}kPPCFuncMappings[] = {") "$($item.Name): function table is prefixed"
+        Assert-That $init.Contains("${p}kPPCCallUsage[] = {") "$($item.Name): call usage table is prefixed"
+        Assert-That $init.Contains("RecompiledModule& ${p}GetRecompiledModule() {") "$($item.Name): module accessor is prefixed"
+        Assert-That $init.Contains("module(${p}kPPCImageConfig, ${p}ssf2t_hd_remix_RegisterFunctions)") "$($item.Name): the module names its own image and register function"
+        Assert-That $init.Contains('rex::kernel::RecompiledModule module(') "$($item.Name): SDK names are untouched"
         Assert-That ([IO.File]::ReadAllText((Join-Path $out 'ssf2t_hd_remix_register.cpp')).Contains("${p}ssf2t_hd_remix_RegisterFunctions")) "$($item.Name): register function is prefixed"
         Assert-That (Test-Path (Join-Path $out 'sources.cmake')) "$($item.Name): sources.cmake is copied"
         Assert-That (-not (Test-Path (Join-Path $out 'codegen.d'))) "$($item.Name): absolute-path build records are not copied"
@@ -86,6 +97,33 @@ PPCFuncMapping PPCFuncMappings[] = { { 0x82170000, sub_82170000 }, { 0x839C4D48,
     $threw = $false
     try { Add-GuestSymbolPrefix $leaked (Join-Path $work 'leaked_out') 'base013_' | Out-Null } catch { $threw = $true }
     Assert-That $threw 'a definition that keeps its unprefixed name is rejected'
+    foreach ($global in 'const rex::ppc::PPCImage kPPCOtherConfig = {};', 'extern const PPCFuncMapping kPPCOtherMappings[];', 'rex::kernel::RecompiledModule& GetOtherModule() {') {
+        [IO.File]::WriteAllText((Join-Path $leaked 'x.cpp'), "$global`n")
+        $threw = $false
+        try { Add-GuestSymbolPrefix $leaked (Join-Path $work 'leaked_out') 'tu023_' | Out-Null } catch { $threw = $true }
+        Assert-That $threw "a global the prefix rules do not know is rejected: $global"
+    }
+
+    $many = Join-Path $work 'many'
+    $manyOut = Join-Path $work 'many_out'
+    New-Item -ItemType Directory -Force $many | Out-Null
+    foreach ($i in 0..199) { [IO.File]::WriteAllText((Join-Path $many "x_recomp.$i.cpp"), ("DEFINE_REX_FUNC(sub_{0:X8}) {{`n`tsub_82170000(ctx, base);`n}}`n" -f (0x82000000L + $i))) }
+    Assert-That ((Add-GuestSymbolPrefix $many $manyOut 'tu023_') -eq 200) 'every file is counted'
+    $wrong = @(0..199 | Where-Object { [IO.File]::ReadAllText((Join-Path $manyOut "x_recomp.$_.cpp")) -cne ("DEFINE_REX_FUNC(tu023_sub_{0:X8}) {{`n`ttu023_sub_82170000(ctx, base);`n}}`n" -f (0x82000000L + $_)) })
+    Assert-That ($wrong.Count -eq 0) 'files prefixed in parallel keep their own contents'
+    [IO.File]::WriteAllText((Join-Path $many 'x_recomp.150.cpp'), "DEFINE_REX_FUNC(other_name) {`n}`n")
+    $message = ''
+    try { Add-GuestSymbolPrefix $many $manyOut 'tu023_' | Out-Null } catch { $message = "$_" }
+    Assert-That ($message -eq 'x_recomp.150.cpp: DEFINE_REX_FUNC(other_name kept its unprefixed name') 'the rejected name and its file are reported'
+
+    $big = Join-Path $work 'big'
+    New-Item -ItemType Directory -Force $big | Out-Null
+    $body = "`tctx.r3.s64 = 0;`n" * 10
+    [IO.File]::WriteAllText((Join-Path $big 'x_recomp.0.cpp'), "#include `"x.h`"`n`nDEFINE_REX_FUNC(sub_82000010) {`n$body}`n`nDEFINE_REX_FUNC(sub_82000020) {`n}`n`nDEFINE_REX_FUNC(sub_82000030) {`n$body}`n")
+    [IO.File]::WriteAllText((Join-Path $big 'x_recomp.1.cpp'), "`nDEFINE_REX_FUNC(sub_82000000) {`n$body}`n")
+    [IO.File]::WriteAllText((Join-Path $big 'x_recomp.2.cpp'), "`nDEFINE_REX_FUNC(sub_82000040) {`n}`n")
+    Assert-That (((Get-LargeGuestFunctions $big 100) -join ' ') -eq '82000000 82000010 82000030') 'large functions are found wherever they sit in a file'
+    Assert-That (@(Get-LargeGuestFunctions $big).Count -eq 0) 'small functions are not large at the default size'
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -103,7 +141,8 @@ foreach ($item in $GuestVariants) {
         try {
             Write-GuestManifest $item
             $manifest = [IO.File]::ReadAllText($paths.Manifest)
-            Assert-That (-not $manifest.Contains('@ROOT@')) "$($item.Name): the manifest has no unresolved placeholder"
+            Assert-That ($manifest -notmatch '@[A-Z_]+@') "$($item.Name): the manifest has no unresolved placeholder"
+            Assert-That ($manifest -match "(?m)^sdk_version\s*=\s*`"$([regex]::Escape($GuestLayout.Baseline['SDK_VERSION']))`"") "$($item.Name): the manifest names the pinned ReXGlue version"
             $null = $manifest -match '(?m)^file_path\s*=\s*"([^"]+)"'
             Assert-That ([IO.Path]::GetFullPath($Matches[1]) -eq $expected) "$($item.Name): the manifest entrypoint is the staged default.xex"
             foreach ($key in 'game_root', 'out_directory_path') {
@@ -138,6 +177,41 @@ Assert-That ($baseStamp.Contains("xexp=none`n")) 'the base stamp has no Title Up
 Assert-That ($updateStamp.Contains('xexp=' + $GuestXexpSha256.ToLowerInvariant())) 'the update stamp names the supported Title Update'
 Assert-That ($baseStamp.Contains('prefix=base013_') -and $updateStamp.Contains('prefix=tu023_')) 'stamps name the symbol prefix'
 Assert-That ((Get-GuestStamp $base) -eq $baseStamp) 'the stamp is deterministic'
+Assert-That ($baseStamp.Contains("sdk=$($GuestLayout.Baseline['SDK_VERSION'])`n") -and $baseStamp.Contains("sdk-commit=$($GuestLayout.Baseline['SDK_COMMIT'])`n")) 'the stamp names the pinned ReXGlue release'
+foreach ($change in @(@('SDK_VERSION', '0.10.0'), @('SDK_COMMIT', ('0' * 40)), @('SHA256_bin/rexglue.exe', ('0' * 64)), @('SHA256_bin/rexppc.dll', ('0' * 64)))) {
+    $kept = $GuestLayout.Baseline[$change[0]]
+    $GuestLayout.Baseline[$change[0]] = $change[1]
+    Assert-That ((Get-GuestStamp $base) -ne $baseStamp -and (Get-GuestStamp $update) -ne $updateStamp) "another $($change[0]) makes both images stale"
+    $GuestLayout.Baseline[$change[0]] = $kept
+}
+Assert-That ((Get-GuestStamp $base) -eq $baseStamp) 'the baseline is restored after the mismatch cases'
+
+# A large function that appears or disappears means the generator changed how it delimits functions.
+$RealLargeFunctions = ${function:Get-LargeGuestFunctions}
+try {
+    foreach ($item in $GuestVariants) {
+        $listed = @([IO.File]::ReadAllLines((Join-Path (Get-GuestPaths $item).Config 'large-functions.txt')))
+        Assert-That ($listed.Count -gt 0 -and -not ($listed -notmatch '^[0-9A-F]{8}$') -and (($listed | Sort-Object -Unique) -join ' ') -eq ($listed -join ' ')) "$($item.Name): the large function list is sorted, unique addresses"
+        foreach ($case in @(@('the listed set', $listed, ''), @('a new one', ($listed + 'FFFFFFF0'), 'new sub_FFFFFFF0'), @('a missing one', @($listed | Select-Object -Skip 1), "missing sub_$($listed[0])"), @('none', @(), "missing sub_$($listed[0])"))) {
+            $script:LargeFunctions = $case[1]
+            function Get-LargeGuestFunctions { return $script:LargeFunctions }
+            $message = ''
+            try { Assert-LargeGuestFunctions $item 'unused' | Out-Null } catch { $message = "$_" }
+            Assert-That $(if ($case[2]) { $message.Contains($case[2]) } else { -not $message }) "$($item.Name): large functions, $($case[0])"
+        }
+    }
+} finally { Set-Item function:Get-LargeGuestFunctions $RealLargeFunctions }
+
+# A one-element array out of an if expression becomes a string, and splatting a string passes its letters.
+$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'codegen.ps1'), [ref]$null, [ref]$null)
+$options = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$extra' }, $true))
+Assert-That ($options.Count -eq 1) 'codegen.ps1 sets the generator options once'
+function Get-ReceivedArguments { return $args }
+$paths = @{ Raw = Join-Path ([IO.Path]::GetTempPath()) ('ssf2t_no_raw_' + [Guid]::NewGuid().ToString('N')) }
+foreach ($Force in $true, $false) {
+    . ([scriptblock]::Create($options[0].Extent.Text))
+    Assert-That (((Get-ReceivedArguments @extra 'manifest.toml') -join '|') -eq '--ignore-stamp|manifest.toml') "the generator gets --ignore-stamp as one argument (Force $Force)"
+}
 
 # The Title Update source for codegen comes from package metadata, without touching the installed game files.
 $decoyRoot = Join-Path ([IO.Path]::GetTempPath()) ('ssf2t_tu_source_' + [Guid]::NewGuid().ToString('N'))
@@ -176,6 +250,7 @@ function New-FakeImage([string]$Dir, [int]$Parts) {
     }
     [IO.File]::WriteAllText((Join-Path $Dir 'sources.cmake'), "set(GENERATED_SOURCES`n    `${CMAKE_CURRENT_LIST_DIR}/ssf2t_hd_remix_init.cpp`n    `${CMAKE_CURRENT_LIST_DIR}/ssf2t_hd_remix_register.cpp`n$list)`n")
 }
+$RealGuestPaths = ${function:Get-GuestPaths}
 $fakeRoot = Join-Path ([IO.Path]::GetTempPath()) ('ssf2t_guest_tree_' + [Guid]::NewGuid().ToString('N'))
 try {
     foreach ($item in $GuestVariants) {
@@ -200,6 +275,21 @@ try {
         Assert-That ((Test-Path (Join-Path $out $GuestStampName)) -and @(Get-MissingGuestFiles $out).Count -eq 0) "$($item.Name): a complete image is published with its stamp"
         Assert-That ((Get-ChildItem $out -Filter '*recomp.0.cpp').Count -eq 1 -and ([IO.File]::ReadAllText((Join-Path $out 'ssf2t_hd_remix_recomp.0.cpp')).Contains("DEFINE_REX_FUNC($($item.Prefix)sub_82170000)"))) "$($item.Name): the published sources are prefixed"
         $before = (Get-ChildItem $out -File | Measure-Object).Count
+
+        # Selection: an image is current only for its own stamp, never for the other image's or another SDK's.
+        $script:PublishedImage = $out
+        function Get-GuestPaths($Variant) { $paths = & $RealGuestPaths $Variant; $paths.Output = $script:PublishedImage; return $paths }
+        $other = $GuestVariants | Where-Object { $_.Name -ne $item.Name }
+        Assert-That (Test-GuestCurrent $item) "$($item.Name): the published image is current"
+        Assert-That (-not (Test-GuestCurrent $other)) "$($item.Name): it is not current as the $($other.Name) image"
+        $stampPath = Join-Path $out $GuestStampName
+        $stampText = [IO.File]::ReadAllText($stampPath)
+        [IO.File]::WriteAllText($stampPath, ($stampText -replace '(?m)^sdk=.*$', 'sdk=0.10.0'))
+        Assert-That (-not (Test-GuestCurrent $item)) "$($item.Name): code generated by another ReXGlue is stale"
+        [IO.File]::WriteAllText($stampPath, ($stampText -replace '(?m)^codegen=.*\n', ''))
+        Assert-That (-not (Test-GuestCurrent $item)) "$($item.Name): a stamp without the generator's identity is stale"
+        [IO.File]::WriteAllText($stampPath, $stampText)
+        Set-Item function:Get-GuestPaths $RealGuestPaths
 
         Remove-Item (Join-Path $raw 'ssf2t_hd_remix_register.cpp')
         $threw = $false

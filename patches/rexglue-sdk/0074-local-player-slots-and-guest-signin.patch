@@ -1,0 +1,530 @@
+Local players keep their own guest users, and a pad signs its user in as an offline guest.
+
+With hid.input_keyboard_own_user the keyboard keeps user 0 and pads start at user 1, so a keyboard and a pad play
+Local Match together. Users 1 to 3 are signed in locally while a pad feeds them, named "Player N" unless
+kernel.local_player_N_name is set. IInputSystem gains IsUserConnected and GetPlayerNumber; the interface moves to 10.
+
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 7adff9bf2..3349b8374 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -36,6 +36,8 @@ class REX_HID_API InputSettings final : public SettingOwner {
+   REX_SETTING(std::string, drivers, "sdl3", "Input drivers in priority order, comma separated",
+               kInitOnly);
+   REX_SETTING(bool, shared_pads, false, "Every pad feeds user 0", kInitOnly);
++  REX_SETTING(bool, input_keyboard_own_user, false,
++              "The keyboard keeps user 0 and pads start at user 1", kInitOnly);
+   REX_SETTING(bool, vibration, true, "Allow vibration");
+   REX_SETTING(bool, guide_button, false, "Pass the guide button to the title");
+   REX_SETTING(bool, background_input, false,
+@@ -67,7 +69,7 @@ REX_HID_API void SetInputActivityCallback(InputActivityCallback callback);
+  * reads neutral. Without focus the pads read neutral unless background_input is on.
+  * AcquireUIBlock makes every user neutral. Any thread.
+  */
+-REX_DECLARE_INTERFACE(IInputSystem, 9)
++REX_DECLARE_INTERFACE(IInputSystem, 10)
+   static constexpr u32 kMaxUsers = 4;
+ 
+   /** The user value for GetKeystroke that takes a keystroke from any user. */
+@@ -135,6 +137,15 @@ REX_DECLARE_INTERFACE(IInputSystem, 9)
+    */
+   [[nodiscard]] virtual Result<PadInfo> GetPadInfo(u32 user) = 0;
+ 
++  /** Returns whether a pad, or the keyboard acting as one, feeds the user. */
++  [[nodiscard]] virtual bool IsUserConnected(u32 user) = 0;
++
++  /**
++   * Returns the player number shown for a user. Pads count from 1, also when the keyboard keeps
++   * user 0.
++   */
++  [[nodiscard]] virtual u32 GetPlayerNumber(u32 user) = 0;
++
+   /**
+    * Calls a function when a user's pad connects or disconnects, on the detecting thread with no
+    * lock held.
+diff --git a/include/rex/xam/user_profile.h b/include/rex/xam/user_profile.h
+index 0a2404d65..280521906 100644
+--- a/include/rex/xam/user_profile.h
++++ b/include/rex/xam/user_profile.h
+@@ -267,11 +267,12 @@ class UserProfile {
+ 
+   /**
+    * Returns the name shown for a local user, from the kernel.local_player_N_name settings.
+-   * User 0 falls back to the profile name, the other users have no name until one is set.
++   * User 0 falls back to the profile name, a signed-in guest to "Player N".
+    *
++   * @param player_number The player number of the user, which selects N.
+    * @return false if the user has no name.
+    */
+-  REX_XAM_API bool GetDisplayName(u32 user_index, std::string* name) const;
++  REX_XAM_API bool GetDisplayName(u32 user_index, u32 player_number, std::string* name) const;
+ 
+   /**
+    * @return Always 1.
+diff --git a/src/hid/assignment.cpp b/src/hid/assignment.cpp
+index 9ed5168ce..90094e485 100644
+--- a/src/hid/assignment.cpp
++++ b/src/hid/assignment.cpp
+@@ -9,12 +9,14 @@
+  */
+ 
+ #include <algorithm>
++#include <numeric>
+ 
+ #include "hid/input_internal.h"
+ 
+ namespace rex::hid::detail {
+ 
+-void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& seen) {
++void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& seen,
++                    bool slots_are_users) {
+   std::vector<bool> fresh(seen.size(), false);
+   for (size_t i = 0; i < seen.size(); ++i) {
+     const auto existing = std::ranges::find_if(
+@@ -38,7 +40,7 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+   // A pad that has an XInput slot keeps it as its user, whatever order a driver lists it in.
+   for (size_t i = 0; i < seen.size(); ++i) {
+     const i32 slot = seen[i].pad.identity.xinput_slot;
+-    if (!fresh[i] || seen[i].synthetic || slot < 0 || slot >= static_cast<i32>(kMaxUsers) ||
++    if (!slots_are_users || !fresh[i] || seen[i].synthetic || slot < 0 || slot >= static_cast<i32>(kMaxUsers) ||
+         taken(static_cast<u32>(slot))) {
+       continue;
+     }
+@@ -46,7 +48,14 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+     fresh[i] = false;
+   }
+ 
+-  for (size_t i = 0; i < seen.size(); ++i) {
++  std::vector<size_t> order(seen.size());
++  std::iota(order.begin(), order.end(), size_t{0});
++  if (!slots_are_users) {
++    std::ranges::stable_sort(order, {}, [&](size_t i) {
++      return static_cast<u32>(seen[i].pad.identity.xinput_slot);
++    });
++  }
++  for (size_t i : order) {
+     if (!fresh[i]) {
+       continue;
+     }
+@@ -66,14 +75,20 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
+                            [](const Device& a, const Device& b) { return a.ordinal < b.ordinal; });
+ }
+ 
++u32 GetFirstPadUser(const std::vector<Device>& devices, bool keyboard_own_user) {
++  return keyboard_own_user && std::ranges::any_of(devices, [](const Device& device) {
++           return device.synthetic && device.counts;
++         });
++}
++
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared) {
++                                                          bool shared, u32 first_pad_user) {
+   std::array<std::vector<DeviceKey>, kMaxUsers> users;
+   for (const Device& device : devices) {
+     if (shared || device.synthetic) {
+       users[0].push_back(device.key);
+-    } else if (device.ordinal < kMaxUsers) {
+-      users[device.ordinal].push_back(device.key);
++    } else if (device.ordinal < kMaxUsers - first_pad_user) {
++      users[device.ordinal + first_pad_user].push_back(device.key);
+     }
+   }
+   return users;
+diff --git a/src/hid/input_internal.h b/src/hid/input_internal.h
+index 127d06afb..ee10d85e7 100644
+--- a/src/hid/input_internal.h
++++ b/src/hid/input_internal.h
+@@ -111,17 +111,28 @@ class ActiveDeviceTracker {
+  *
+  * @param previous The list from the last enumeration.
+  * @param seen The enumerated list, ordered on return.
++ * @param slots_are_users True when a new pad takes its XInput slot as its ordinal. Otherwise the
++ *        slots only order the new pads, and the first one takes the lowest free ordinal.
+  */
+-void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& seen);
++void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& seen,
++                    bool slots_are_users = true);
++
++/**
++ * Returns the user of the first pad, which is 1 when the keyboard keeps user 0 for itself.
++ *
++ * @param keyboard_own_user The hid.input_keyboard_own_user setting.
++ */
++u32 GetFirstPadUser(const std::vector<Device>& devices, bool keyboard_own_user);
+ 
+ /**
+  * Assigns devices to users.
+  *
+  * @param shared True when every device feeds user 0.
++ * @param first_pad_user The user that the pad with ordinal 0 feeds.
+  * @return The devices of each user in list order. Devices without an ordinal go to user 0.
+  */
+ std::array<std::vector<DeviceKey>, kMaxUsers> AssignUsers(const std::vector<Device>& devices,
+-                                                          bool shared);
++                                                          bool shared, u32 first_pad_user = 0);
+ 
+ /** Makes the keystrokes of one user from the sequence of pad states it reads. */
+ class KeystrokeSynth {
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 479250d9e..1663c3f78 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -78,6 +78,7 @@ struct InputSystem::State {
+   detail::ActiveDeviceTracker active;
+   std::array<detail::KeystrokeSynth, detail::kMaxUsers> synth;
+   std::array<bool, detail::kMaxUsers> connected{};
++  u32 first_pad_user = 0;
+   std::array<u16, detail::kMaxUsers> consumed{};
+   std::array<u16, detail::kMaxUsers> presses{};
+   std::array<u32, detail::kMaxUsers> packet{};
+@@ -172,7 +173,10 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
+     }
+   }
+ 
+-  detail::AssignOrdinals(devices, seen);
++  const rex::hid::InputSettings& settings = owner.GetSettings();
++  const bool shared = settings.shared_pads.Get();
++  const bool keyboard_own_user = !shared && settings.input_keyboard_own_user.Get();
++  detail::AssignOrdinals(devices, seen, !keyboard_own_user);
+   for (detail::Device& device : seen) {
+     if (const detail::Device* old = FindDeviceLocked(device.key)) {
+       device.seen_buttons = old->seen_buttons;
+@@ -185,7 +189,15 @@ void InputSystem::State::RefreshDevicesLocked(std::vector<ConnectionEvent>& even
+     }
+   }
+   devices = std::move(seen);
+-  users = detail::AssignUsers(devices, owner.GetSettings().shared_pads.Get());
++  first_pad_user = detail::GetFirstPadUser(devices, keyboard_own_user);
++  users = detail::AssignUsers(devices, shared, first_pad_user);
++  for (u32 user = 0; user < detail::kMaxUsers; ++user) {
++    for (const detail::DeviceKey& key : users[user]) {
++      if (const detail::Device* device = FindDeviceLocked(key); device && device->counts) {
++        REXHID_INFO("Local input slot {}: {}", user, device->pad.name);
++      }
++    }
++  }
+   UpdateConnectionsLocked(events);
+ }
+ 
+@@ -644,6 +656,36 @@ Result<rex::hid::PadInfo> InputSystem::GetPadInfo(u32 user) {
+   return result;
+ }
+ 
++bool InputSystem::IsUserConnected(u32 user) {
++  State& state = *state_;
++  std::vector<ConnectionEvent> events;
++  bool connected = false;
++  {
++    std::lock_guard lock(state.mutex);
++    if (state.started && user < detail::kMaxUsers) {
++      state.RefreshDevicesLocked(events);
++      connected = state.connected[user];
++    }
++  }
++  state.Fire(events);
++  return connected;
++}
++
++u32 InputSystem::GetPlayerNumber(u32 user) {
++  State& state = *state_;
++  std::vector<ConnectionEvent> events;
++  u32 number = user + 1;
++  {
++    std::lock_guard lock(state.mutex);
++    if (state.started) {
++      state.RefreshDevicesLocked(events);
++      number -= state.first_pad_user;
++    }
++  }
++  state.Fire(events);
++  return number;
++}
++
+ ScopeGuard InputSystem::OnConnectionChange(MoveOnlyFunction<void(u32 user, bool connected)> fn) {
+   auto entry = std::make_shared<Listener>();
+   entry->fn = std::move(fn);
+diff --git a/src/hid/input_system.h b/src/hid/input_system.h
+index 0ea23209d..d7f55ee26 100644
+--- a/src/hid/input_system.h
++++ b/src/hid/input_system.h
+@@ -39,6 +39,8 @@ class InputSystem final : public rex::hid::IInputSystem {
+   [[nodiscard]] Result<rex::hid::PadKeystroke> GetKeystroke(u32 user,
+                                                             KeystrokeSource sources) override;
+   [[nodiscard]] Result<rex::hid::PadInfo> GetPadInfo(u32 user) override;
++  [[nodiscard]] bool IsUserConnected(u32 user) override;
++  [[nodiscard]] u32 GetPlayerNumber(u32 user) override;
+   [[nodiscard]] ScopeGuard OnConnectionChange(
+       MoveOnlyFunction<void(u32 user, bool connected)> fn) override;
+   void AcquireUIBlock() override;
+diff --git a/src/xam/user_profile.cpp b/src/xam/user_profile.cpp
+index 0e9192c77..a3efd868e 100644
+--- a/src/xam/user_profile.cpp
++++ b/src/xam/user_profile.cpp
+@@ -139,19 +139,18 @@ void UserProfile::LoadSetting(UserProfile::Setting* setting) {
+   }
+ }
+ 
+-bool UserProfile::GetDisplayName(u32 user_index, std::string* name) const {
++bool UserProfile::GetDisplayName(u32 user_index, u32 player_number, std::string* name) const {
+   const XAMSettings& settings = GetXAMSettings();
+   if (user_index >= settings.local_player_names.size() || !name) {
+     return false;
+   }
+-  const rex::Setting<std::string>* configured = settings.local_player_names[user_index];
+-  if (configured && NormalizeUserDisplayName(configured->Get(), name)) {
+-    return true;
+-  }
+-  if (user_index != 0) {
+-    return false;
++  if (player_number >= 1 && player_number <= settings.local_player_names.size()) {
++    const rex::Setting<std::string>* configured = settings.local_player_names[player_number - 1];
++    if (configured && NormalizeUserDisplayName(configured->Get(), name)) {
++      return true;
++    }
+   }
+-  *name = name_;
++  *name = user_index == 0 ? name_ : "Player " + std::to_string(player_number);
+   return true;
+ }
+ 
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 7b1e246d2..c40ac1842 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -22,6 +22,7 @@
+ #include <rex/xam/content_manager.h>
+ #include <rex/xam/user_display_name.h>
+ #include <rex/xam/user_profile.h>
++#include <rex/hid/input_system.h>
+ #include <rex/kernel/thread_registry.h>
+ #include <rex/types.h>
+ #include <rex/string/text.h>
+@@ -43,6 +44,32 @@ namespace xam {
+ 
+ using namespace rex::kernel;
+ 
++namespace {
++
++/** Users 1 to 3 are signed in as offline guests while a pad feeds them. */
++bool IsGuestUser(u32 user_index) {
++  if (user_index == 0 || user_index >= rex::hid::IInputSystem::kMaxUsers) {
++    return false;
++  }
++  rex::hid::IInputSystem* input = CurrentXAM().GetInput();
++  return input && input->IsUserConnected(user_index);
++}
++
++u64 GetGuestXUID(u32 user_index) {
++  return CurrentXAM().GetUserProfile().GetXUID() + user_index;
++}
++
++bool GetUserDisplayName(u32 user_index, std::string* name) {
++  if (user_index != 0 && !IsGuestUser(user_index)) {
++    return false;
++  }
++  rex::hid::IInputSystem* input = CurrentXAM().GetInput();
++  const u32 player_number = input ? input->GetPlayerNumber(user_index) : user_index + 1;
++  return CurrentXAM().GetUserProfile().GetDisplayName(user_index, player_number, name);
++}
++
++}  // namespace
++
+ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, MappedU64 xuid_ptr) {
+   REX_ASSERT(type_mask == 1 || type_mask == 2 || type_mask == 3 || type_mask == 4 ||
+              type_mask == 7);
+@@ -59,6 +86,9 @@ i32 XamUserGetXUID_entry(u32 user_index, u32 type_mask, MappedU64 xuid_ptr) {
+         xuid = user_profile.GetXUID();
+         result = kernel::X_E_SUCCESS;
+       }
++    } else if ((type_mask & 1) && IsGuestUser(user_index)) {
++      xuid = GetGuestXUID(user_index);
++      result = kernel::X_E_SUCCESS;
+     }
+   } else {
+     result = kernel::X_E_INVALIDARG;
+@@ -73,6 +103,8 @@ u32 XamUserGetSigninState_entry(u32 user_index) {
+     if (user_index == 0) {
+       auto& user_profile = CurrentXAM().GetUserProfile();
+       signin_state = user_profile.GetSigninState();
++    } else if (IsGuestUser(user_index)) {
++      signin_state = 1;
+     }
+   }
+   return signin_state;
+@@ -95,15 +127,14 @@ i32 XamUserGetSigninInfo_entry(u32 user_index, [[maybe_unused]] u32 flags,
+   }
+ 
+   std::memset(info, 0, sizeof(X_USER_SIGNIN_INFO));
+-  if (user_index) {
++  std::string name;
++  if (!GetUserDisplayName(user_index, &name)) {
+     return static_cast<i32>(kernel::X_E_NO_SUCH_USER);
+   }
+ 
+   auto& user_profile = CurrentXAM().GetUserProfile();
+-  info->xuid = user_profile.GetXUID();
+-  info->signin_state = user_profile.GetSigninState();
+-  std::string name;
+-  user_profile.GetDisplayName(user_index, &name);
++  info->xuid = user_index ? GetGuestXUID(user_index) : user_profile.GetXUID();
++  info->signin_state = user_index ? 1 : user_profile.GetSigninState();
+   rex::string::CopyTruncating(info->name, name, rex::CountOf(info->name));
+   return kernel::X_E_SUCCESS;
+ }
+@@ -113,9 +144,8 @@ u32 XamUserGetName_entry(u32 user_index, MappedString buffer, u32 buffer_len) {
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+   std::string user_name;
+-  if (!user_profile.GetDisplayName(user_index, &user_name)) {
++  if (!GetUserDisplayName(user_index, &user_name)) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+ 
+@@ -138,9 +168,8 @@ u32 XamUserGetGamerTag_entry(u32 user_index, MappedWString buffer, u32 buffer_le
+     return kernel::X_E_INVALIDARG;
+   }
+ 
+-  auto& user_profile = CurrentXAM().GetUserProfile();
+   std::string display_name;
+-  if (!user_profile.GetDisplayName(user_index, &display_name)) {
++  if (!GetUserDisplayName(user_index, &display_name)) {
+     return kernel::X_E_NO_SUCH_USER;
+   }
+   auto user_name = rex::string::ToUTF16(display_name);
+@@ -199,7 +228,7 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+     return kernel::X_ERROR_INSUFFICIENT_BUFFER;
+   }
+ 
+-  if (!by_xuid && user_index) {
++  if (!by_xuid && user_index && !IsGuestUser(user_index)) {
+     if (overlapped) {
+       CurrentTitle().overlapped_dispatcher.Complete(
+           CurrentTitle().membase.HostToGuestVirtual(overlapped),
+@@ -340,7 +369,7 @@ u32 XamUserCheckPrivilege_entry(u32 user_index, [[maybe_unused]] u32 mask, Mappe
+       return kernel::X_ERROR_INVALID_PARAMETER;
+     }
+ 
+-    if (user_index) {
++    if (user_index && !IsGuestUser(user_index)) {
+       return kernel::X_ERROR_NO_SUCH_USER;
+     }
+   }
+diff --git a/tests/unit/hid/input_harness.h b/tests/unit/hid/input_harness.h
+index 60d604e11..d4f147ba5 100644
+--- a/tests/unit/hid/input_harness.h
++++ b/tests/unit/hid/input_harness.h
+@@ -110,8 +110,11 @@ class FakeProvider final : public rex::Module, public rex::IDriverModule {
+ 
+ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+  public:
+-  explicit InputApp(std::string names, bool shared = false)
+-      : ObjectApp("input_test"), names_(std::move(names)), shared_(shared) {}
++  explicit InputApp(std::string names, bool shared = false, bool keyboard_own_user = false)
++      : ObjectApp("input_test"),
++        names_(std::move(names)),
++        shared_(shared),
++        keyboard_own_user_(keyboard_own_user) {}
+ 
+   std::function<void(rex::hid::IInputSystem&)> body;
+   rex::test::BodyFailure failure;
+@@ -135,6 +138,8 @@ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+     REX_TRY_VOID(GetInput().GetSettings().drivers.SetText(rex::SettingLayer::kTitle, names_));
+     REX_TRY_VOID(GetInput().GetSettings().shared_pads.SetText(rex::SettingLayer::kTitle,
+                                                               shared_ ? "true" : "false"));
++    REX_TRY_VOID(GetInput().GetSettings().input_keyboard_own_user.SetText(
++        rex::SettingLayer::kTitle, keyboard_own_user_ ? "true" : "false"));
+     return rex::Ok();
+   }
+ 
+@@ -153,14 +158,15 @@ class InputApp final : public rex::test::ObjectApp<rex::app::App> {
+  private:
+   std::string names_;
+   bool shared_;
++  bool keyboard_own_user_;
+   rex::test::TempFolder folder_{"rex_input_"};
+   FakeProvider provider_;
+ };
+ 
+ inline void Run(const std::string& names, std::function<void(rex::hid::IInputSystem&)> body,
+-                bool shared = false) {
++                bool shared = false, bool keyboard_own_user = false) {
+   g_fake = {};
+-  InputApp app(names, shared);
++  InputApp app(names, shared, keyboard_own_user);
+   app.body = std::move(body);
+   const bool started = static_cast<bool>(app.Start());
+   app.Finish();
+diff --git a/tests/unit/hid/input_system_test.cpp b/tests/unit/hid/input_system_test.cpp
+index 9755ea2e4..84dc91097 100644
+--- a/tests/unit/hid/input_system_test.cpp
++++ b/tests/unit/hid/input_system_test.cpp
+@@ -110,6 +110,55 @@ REX_TEST_CASE("two pads with ids reversed against the slots keep their users", "
+   });
+ }
+ 
++REX_TEST_CASE("a keyboard with its own user moves pads up one user", "[hid]") {
++  rex::test_input::Run(
++      "fake_a",
++      [](rex::hid::IInputSystem& input) {
++        // The pad sits in XInput slot 1 and is still the first pad.
++        g_fake[0].devices = {MakePad(1, 1)};
++        g_fake[0].states[1] = Buttons(rex::hid::kPadB);
++        ++g_fake[0].revision;
++        CHECK(input.IsUserConnected(0));
++        CHECK_FALSE(input.IsUserConnected(1));
++        CHECK(input.GetPlayerNumber(0) == 1);
++
++        REQUIRE(input.GetSettings().mnk_mode.Set(true));
++        CHECK(input.IsUserConnected(0));
++        CHECK(input.IsUserConnected(1));
++        CHECK_FALSE(input.IsUserConnected(2));
++        CHECK(input.GetPlayerNumber(1) == 1);
++        CHECK(input.GetState(0)->state.buttons == 0);
++        CHECK(input.GetState(1)->state.buttons == rex::hid::kPadB);
++      },
++      false, true);
++}
++
++REX_TEST_CASE("pads past the last user are dropped behind the keyboard", "[hid]") {
++  rex::test_input::Run(
++      "fake_a",
++      [](rex::hid::IInputSystem& input) {
++        REQUIRE(input.GetSettings().mnk_mode.Set(true));
++        g_fake[0].devices = {MakePad(1, -1), MakePad(2, -1), MakePad(3, -1), MakePad(4, -1)};
++        for (u64 id = 1; id <= 4; ++id) {
++          g_fake[0].states[id] = Buttons(static_cast<u16>(1u << id));
++        }
++        ++g_fake[0].revision;
++        CHECK(input.GetState(3)->state.buttons == 1u << 3);
++        g_fake[0].devices.erase(g_fake[0].devices.begin());
++        ++g_fake[0].revision;
++        CHECK_FALSE(input.IsUserConnected(1));
++        CHECK(input.GetState(2)->state.buttons == 1u << 2);
++      },
++      false, true);
++}
++
++REX_TEST_CASE("the idle pad never makes a connected user", "[hid]") {
++  rex::test_input::Run("fake_a", [](rex::hid::IInputSystem& input) {
++    CHECK_FALSE(input.IsUserConnected(0));
++    CHECK(input.GetState(0).has_value());
++  });
++}
++
+ REX_TEST_CASE("guide masked when off", "[hid]") {
+   Run("fake_a", [](rex::hid::IInputSystem& input) {
+     g_fake[0].devices = {MakePad(1, 0)};
+diff --git a/tests/unit/kernel/setting_keys_test.cpp b/tests/unit/kernel/setting_keys_test.cpp
+index 23889c19b..d9b41962e 100644
+--- a/tests/unit/kernel/setting_keys_test.cpp
++++ b/tests/unit/kernel/setting_keys_test.cpp
+@@ -50,6 +50,7 @@ constexpr Expected kSettings[] = {
+     {"gpu.anisotropic_override", "3"},
+     {"hid.drivers", "sdl3"},
+     {"hid.shared_pads", "false"},
++    {"hid.input_keyboard_own_user", "false"},
+     {"hid.vibration", "true"},
+     {"hid.guide_button", "false"},
+     {"hid.left_stick_deadzone", "0"},

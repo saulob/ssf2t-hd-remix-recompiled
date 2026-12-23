@@ -1,0 +1,49 @@
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+index bbb38a510..80922c67c 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_rtl.cpp
+@@ -15,6 +15,10 @@
+ #include <cstddef>
+ #include <string>
+ 
++#if defined(__x86_64__) || defined(_M_X64)
++#include <immintrin.h>
++#endif
++
+ #include <rex/chrono.h>
+ #include <rex/kernel/xboxkrnl.h>
+ #include <rex/logging/log_category.h>
+@@ -526,6 +530,16 @@ u32 RtlInitializeCriticalSectionAndSpinCount_entry(GuestPtrT<X_RTL_CRITICAL_SECT
+   return status;
+ }
+ 
++constexpr int kCriticalSectionIdleSpins = 256;
++
++inline void SpinPause() {
++#if defined(__x86_64__) || defined(_M_X64)
++  _mm_pause();
++#elif defined(__aarch64__)
++  __builtin_arm_yield();
++#endif
++}
++
+ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
+   u32 cur_thread = KernelThread::GetCallingThread()->GetGuestObject();
+   u32 spin_count = cs->header.absolute * 256;
+@@ -558,6 +572,16 @@ void RtlEnterCriticalSection_entry(GuestPtrT<X_RTL_CRITICAL_SECTION> cs) {
+     }
+   }
+ 
++  // Brief pause-spin before entering kernel wait; only free locks without waiters read -1.
++  for (int i = 0; i < kCriticalSectionIdleSpins; ++i) {
++    if (cs->lock_count.Load(std::memory_order_relaxed) == -1 && TryAcquireLockCount(*cs)) {
++      cs->owning_thread = cur_thread;
++      cs->recursion_count = 1;
++      return;
++    }
++    SpinPause();
++  }
++
+   if (AddLockCount(*cs, 1) != 0) {
+     AcquireContended(cs);
+   }

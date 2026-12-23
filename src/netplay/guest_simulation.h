@@ -4,7 +4,7 @@
 #include <cstring>
 #include <vector>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "netplay/guest_netplay.h"

@@ -1,0 +1,394 @@
+diff --git a/src/gpu/xenos/draw_state.h b/src/gpu/xenos/draw_state.h
+index 8a367f4a3..e0970af2b 100644
+--- a/src/gpu/xenos/draw_state.h
++++ b/src/gpu/xenos/draw_state.h
+@@ -706,4 +706,43 @@ REX_GPU_XENOS_API bool GetResolveInfo(const XenosSettings& settings,
+                                       bool fixed_rgba16_truncated_to_minus_1_to_1,
+                                       ResolveRequest& info_out);
+ 
++struct ResolveTextureCopy {
++  u32 dest_base;
++  u32 dest_pitch_texels;
++  xenos::TextureFormat format;
++  xenos::Endian endian;
++  u32 width;
++  u32 height;
++  u32 fill_x;
++  u32 fill_y;
++  bool red_blue_swapped;
++};
++
++struct ResolveTextureCopyRegion {
++  u32 source_x;
++  u32 source_y;
++  u32 dest_x;
++  u32 dest_y;
++  u32 width;
++  u32 height;
++};
++inline constexpr u32 kMaxResolveTextureCopyRegions = 16;
++
++inline u32 GetResolveTextureCopyRegions(const ResolveTextureCopy& copy, u32 width, u32 height,
++                                        ResolveTextureCopyRegion* regions) {
++  u32 fill_x = copy.fill_x, fill_y = copy.fill_y;
++  u32 count = 0;
++  regions[count++] = {fill_x, fill_y, fill_x, fill_y, width - fill_x, height - fill_y};
++  for (u32 x = 0; x < fill_x; ++x) {
++    regions[count++] = {fill_x, fill_y, x, fill_y, 1, height - fill_y};
++  }
++  for (u32 y = 0; y < fill_y; ++y) {
++    regions[count++] = {fill_x, fill_y, fill_x, y, width - fill_x, 1};
++    for (u32 x = 0; x < fill_x; ++x) {
++      regions[count++] = {fill_x, fill_y, x, y, 1, 1};
++    }
++  }
++  return count;
++}
++
+ }  // namespace rex::gpu::draw_state
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 4684e3923..92c57eaa3 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -1453,4 +1453,93 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+   }
+ }
+ 
++RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextureCopy(
++    const draw_state::ResolveRequest& resolve_info, draw_state::ResolveTextureCopy& copy_out,
++    RenderTarget*& source_out) {
++  if (!settings_.resolve_copy_into_textures.Get()) {
++    return ResolveTextureCopyResult::kDisabled;
++  }
++  if (resolve_info.IsCopyingDepth()) {
++    return ResolveTextureCopyResult::kDepth;
++  }
++  const draw_state::ResolveEDRAMLayout& edram_info = resolve_info.color_edram_info;
++  if (edram_info.msaa_samples != xenos::MSAASamples::k1X) {
++    return ResolveTextureCopyResult::kMsaa;
++  }
++  const xenos::reg::RB_COPY_DEST_INFO& dest_info = resolve_info.copy_dest_info;
++  auto edram_format = static_cast<xenos::ColorRenderTargetFormat>(edram_info.format);
++  auto dest_format = static_cast<xenos::TextureFormat>(dest_info.copy_dest_format);
++  bool is_2_10_10_10 =
++      edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10 ||
++      edram_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10;
++  if (!(edram_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
++        dest_format == xenos::TextureFormat::k_8_8_8_8) &&
++      !(is_2_10_10_10 && dest_format == xenos::TextureFormat::k_2_10_10_10)) {
++    return ResolveTextureCopyResult::kFormat;
++  }
++  if (dest_info.copy_dest_exp_bias || dest_info.copy_dest_array ||
++      static_cast<u32>(dest_info.copy_dest_endian) >
++          static_cast<u32>(xenos::Endian128::k16in32) ||
++      !xenos::IsSingleCopySampleSelected(
++          resolve_info.copy_dest_coordinate_info.copy_sample_select)) {
++    return ResolveTextureCopyResult::kFormat;
++  }
++
++  u32 dest_base = GetRegisterFile()[std::to_underlying(xenos::Register::RB_COPY_DEST_BASE)];
++  if (resolve_info.copy_dest_base != dest_base || (dest_base & 0xFFF) ||
++      resolve_info.copy_dest_coordinate_info.offset_x_div_8 ||
++      resolve_info.copy_dest_coordinate_info.offset_y_div_8 ||
++      resolve_info.coordinate_info.edram_offset_x_div_8 ||
++      resolve_info.coordinate_info.edram_offset_y_div_8 ||
++      edram_info.base_tiles != (resolve_info.color_original_base & (xenos::kEDRAMTileCount - 1))) {
++    return ResolveTextureCopyResult::kOffset;
++  }
++
++  u32 span_base, span_row_length, span_rows, span_pitch;
++  resolve_info.GetCopyEDRAMTileSpan(span_base, span_row_length, span_rows, span_pitch);
++  GetResolveCopyRectanglesToDump(span_base, span_row_length, span_rows, span_pitch,
++                                 resolve_texture_copy_rectangles_);
++  if (resolve_texture_copy_rectangles_.size() != 1) {
++    return ResolveTextureCopyResult::kAliasing;
++  }
++  const ResolveCopyDumpRectangle& rectangle = resolve_texture_copy_rectangles_.front();
++  if (rectangle.row_first || rectangle.rows != span_rows || rectangle.row_first_start ||
++      rectangle.row_last_end != span_row_length) {
++    return ResolveTextureCopyResult::kAliasing;
++  }
++  RenderTargetKey key = rectangle.render_target->GetKey();
++  if (key.is_depth || key.msaa_samples != xenos::MSAASamples::k1X ||
++      key.base_tiles != span_base || key.GetPitchTiles() != span_pitch) {
++    return ResolveTextureCopyResult::kAliasing;
++  }
++  xenos::ColorRenderTargetFormat key_format = key.GetColorFormat();
++  bool key_is_2_10_10_10 =
++      key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10 ||
++      key_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_AS_10_10_10_10;
++  if (is_2_10_10_10 ? !key_is_2_10_10_10
++                    : key_format != xenos::ColorRenderTargetFormat::k_8_8_8_8) {
++    return ResolveTextureCopyResult::kAliasing;
++  }
++  u32 width = resolve_info.coordinate_info.width_div_8 << xenos::kResolveAlignmentPixelsLog2;
++  u32 height = resolve_info.height_div_8 << xenos::kResolveAlignmentPixelsLog2;
++  if (width > key.GetWidth() ||
++      height > GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples)) {
++    return ResolveTextureCopyResult::kAliasing;
++  }
++
++  copy_out.dest_base = dest_base;
++  copy_out.dest_pitch_texels = resolve_info.copy_dest_coordinate_info.pitch_aligned_div_32
++                               << xenos::kTextureTileWidthHeightLog2;
++  copy_out.format = dest_format;
++  copy_out.endian = static_cast<xenos::Endian>(dest_info.copy_dest_endian);
++  copy_out.width = width;
++  copy_out.height = height;
++  bool fill = edram_info.fill_half_pixel_offset != 0;
++  copy_out.fill_x = fill ? GetDrawResolutionScaleX() >> 1 : 0;
++  copy_out.fill_y = fill ? GetDrawResolutionScaleY() >> 1 : 0;
++  copy_out.red_blue_swapped = dest_info.copy_dest_swap != 0;
++  source_out = rectangle.render_target;
++  return ResolveTextureCopyResult::kEligible;
++}
++
+ }  // namespace rex::gpu
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index 70d467cf0..daf4a775d 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -505,6 +505,19 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+                                       std::vector<ResolveCopyDumpRectangle>& rectangles_out,
+                                       std::vector<ResolveCopyDispatch>& dispatches_out) const;
+ 
++  enum class ResolveTextureCopyResult : u8 {
++    kEligible,
++    kDisabled,
++    kDepth,
++    kMsaa,
++    kFormat,
++    kOffset,
++    kAliasing,
++  };
++  ResolveTextureCopyResult PlanResolveTextureCopy(const draw_state::ResolveRequest& resolve_info,
++                                                  draw_state::ResolveTextureCopy& copy_out,
++                                                  RenderTarget*& source_out);
++
+   /**
+    * Prepares the render targets and transfers for clearing in a resolve. resolve_info comes from
+    * draw_state::GetResolveInfo.
+@@ -540,6 +553,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+   u32 draw_resolution_scale_x_;
+   u32 draw_resolution_scale_y_;
+ 
++  std::vector<ResolveCopyDumpRectangle> resolve_texture_copy_rectangles_;
++
+   DrawExtentEstimator draw_extent_estimator_;
+ 
+   struct OwnershipRange {
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 8f921483c..3938d31b5 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -181,6 +181,20 @@ u32 TextureCache::GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle)
+   return host_swizzle;
+ }
+ 
++u32 TextureCache::SwapRedBlueSwizzle(u32 host_swizzle) {
++  u32 swapped = 0;
++  for (u32 i = 0; i < 4; ++i) {
++    u32 component = (host_swizzle >> (3 * i)) & 0b111;
++    if (component == xenos::REXGPU_SWIZZLE_R) {
++      component = xenos::REXGPU_SWIZZLE_B;
++    } else if (component == xenos::REXGPU_SWIZZLE_B) {
++      component = xenos::REXGPU_SWIZZLE_R;
++    }
++    swapped |= component << (3 * i);
++  }
++  return swapped;
++}
++
+ bool TextureCache::PrepareTextureLoad(Texture& texture, PendingTextureLoad& pending_load_out,
+                                       PendingSharedMemoryRange* pending_ranges_out,
+                                       size_t& pending_range_count_out) {
+@@ -256,6 +270,9 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+   REX_PERF_ADD("texture_load_bytes",
+                i64{pending_load.load_base ? texture.GetGuestBaseSize() : 0u} +
+                    i64{pending_load.load_mips ? texture.GetGuestMipsSize() : 0u});
++  if (pending_load.load_base) {
++    SetTextureRedBlueSwapped(texture, false);
++  }
+ 
+   // Scaled resolves are watched too, to detect CPU reuse of the memory.
+   texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
+@@ -275,6 +292,8 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+   texture_bindings_outdated_check_ &= ~used_texture_mask;
+ 
+   u32 bindings_changed = 0;
++  u32 textures_updated = 0;
++  u32 old_host_swizzles[xenos::kTextureFetchConstantCount];
+   // Up to two textures per binding and two ranges per texture.
+   PendingTextureLoad pending_texture_loads[2 * xenos::kTextureFetchConstantCount];
+   size_t pending_texture_load_count = 0;
+@@ -311,6 +330,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+       }
+     }
+     u32 textures_remaining = used_texture_mask & ~texture_bindings_in_sync_;
++    textures_updated = textures_remaining;
+     while (rex::bit_scan_forward(textures_remaining, &index)) {
+       u32 index_bit = UINT32_C(1) << index;
+       textures_remaining &= ~index_bit;
+@@ -331,7 +351,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+         binding.Reset();
+         continue;
+       }
+-      u32 old_host_swizzle = binding.host_swizzle;
++      old_host_swizzles[index] = binding.host_swizzle;
+       binding.host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));
+       binding.integer_scale_bits = GetIntegerScaleBits(
+           fetch.format, fetch.num_format, binding.host_swizzle, binding.swizzled_signs);
+@@ -342,7 +362,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+       bool any_sign_is_not_signed = xenos::HasNonSignedComponent(binding.swizzled_signs);
+       bool any_sign_is_signed = xenos::HasSignedComponent(binding.swizzled_signs);
+       if (key_changed || binding.integer_scale_bits != old_integer_scale_bits ||
+-          binding.host_swizzle != old_host_swizzle ||
+           any_sign_is_not_signed != any_sign_was_not_signed ||
+           any_sign_is_signed != any_sign_was_signed) {
+         bindings_changed |= index_bit;
+@@ -419,11 +438,81 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+       }
+     }
+   }
++  u32 swizzles_remaining = textures_updated;
++  u32 index = 0;
++  while (rex::bit_scan_forward(swizzles_remaining, &index)) {
++    swizzles_remaining &= ~(UINT32_C(1) << index);
++    TextureBinding& binding = texture_bindings_[index];
++    if (!binding.key.is_valid) {
++      continue;
++    }
++    if (binding.texture && binding.texture->IsContentRedBlueSwapped()) {
++      binding.host_swizzle = SwapRedBlueSwizzle(binding.host_swizzle);
++      xenos::TextureFetch fetch = regs.GetTextureFetch(index);
++      binding.integer_scale_bits = GetIntegerScaleBits(fetch.format, fetch.num_format,
++                                                       binding.host_swizzle, binding.swizzled_signs);
++    }
++    if (binding.host_swizzle != old_host_swizzles[index]) {
++      bindings_changed |= UINT32_C(1) << index;
++    }
++  }
+   if (bindings_changed) {
+     UpdateHostTextureBindings(bindings_changed);
+   }
+ }
+ 
++u32 TextureCache::FindResolveCopyTargets(const draw_state::ResolveTextureCopy& copy,
++                                         Texture** targets_out, u32 max_targets) {
++  u32 dest_page = (copy.dest_base & 0x1FFFFFFF) >> 12;
++  if (!dest_page) {
++    return 0;
++  }
++  bool scaled = IsDrawResolutionScaled();
++  u32 count = 0;
++  for (const auto& [key, texture_ptr] : textures_) {
++    if (count >= max_targets) {
++      break;
++    }
++    if (key.base_page != dest_page || key.format != copy.format ||
++        key.endianness != copy.endian || !key.tiled ||
++        key.dimension != xenos::DataDimension::k2DOrStacked || key.depth_or_array_size_minus_1 ||
++        key.mip_max_level || key.signed_separate || static_cast<bool>(key.scaled_resolve) != scaled ||
++        (static_cast<u32>(key.pitch) << xenos::kTextureTileWidthHeightLog2) != copy.dest_pitch_texels ||
++        key.GetWidth() > copy.width || key.GetHeight() > copy.height ||
++        key.GetWidth() * GetDrawResolutionScaleX() <= copy.fill_x ||
++        key.GetHeight() * GetDrawResolutionScaleY() <= copy.fill_y ||
++        IsSignedVersionSeparateForFormat(key)) {
++      continue;
++    }
++    Texture& texture = *texture_ptr;
++    if (texture.GetOutdatedMask() || texture.GetGuestMipsSize() ||
++        !texture.GetGuestLayout().packed_level) {
++      continue;
++    }
++    targets_out[count++] = &texture;
++  }
++  return count;
++}
++
++void TextureCache::SetTextureRedBlueSwapped(Texture& texture, bool swapped) {
++  if (texture.IsContentRedBlueSwapped() == swapped) {
++    return;
++  }
++  // The texture is valid again, so RequestTextures would keep the old swizzle of its other bindings.
++  for (u32 i = 0; i < xenos::kTextureFetchConstantCount; ++i) {
++    if (texture_bindings_[i].texture == &texture) {
++      texture_bindings_in_sync_ &= ~(UINT32_C(1) << i);
++    }
++  }
++  texture.SetContentRedBlueSwapped(swapped);
++}
++
++void TextureCache::EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped) {
++  SetTextureRedBlueSwapped(texture, red_blue_swapped);
++  texture.MarkAsUsed();
++  texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
++}
++
+ const char* TextureCache::TextureKey::GetLogDimensionName(xenos::DataDimension dimension) {
+   switch (dimension) {
+     case xenos::DataDimension::k1D:
+diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
+index 0e68e2df3..9fa12dcad 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.h
++++ b/src/gpu/xenos/pipeline/texture/cache.h
+@@ -24,6 +24,7 @@
+ #include <rex/utility.h>
+ #include <rex/xenos/texture.h>
+ #include <rex/xenos/register.h>
++#include "gpu/xenos/draw_state.h"
+ #include "gpu/xenos/shared_memory.h"
+ #include "gpu/xenos/xenos_settings.h"
+ #include <rex/xenos/fetch.h>
+@@ -85,6 +86,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   }
+ 
+   static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
++  static u32 SwapRedBlueSwizzle(u32 host_swizzle);
+ 
+   void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
+   void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
+@@ -213,6 +215,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+ 
+     void WatchCallback(bool is_mip);
+ 
++    bool IsContentRedBlueSwapped() const { return content_red_blue_swapped_; }
++    void SetContentRedBlueSwapped(bool swapped) { content_red_blue_swapped_ = swapped; }
++
+     /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
+     void MarkAsUsed();
+ 
+@@ -242,6 +247,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+     Texture* used_next_;
+     bool in_usage_list_;
+     bool force_load_3d_tiling_ = false;
++    bool content_red_blue_swapped_ = false;
+ 
+     // Accessed within the global critical region to synchronize with shared memory.
+     bool base_outdated_ = false;
+@@ -463,6 +469,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   /** Called when a texture binding changes, for the implementation to update dependent state. */
+   virtual void UpdateHostTextureBindings(u32 /*fetch_constant_mask*/) {}
+ 
++  void SetTextureRedBlueSwapped(Texture& texture, bool swapped);
++  u32 FindResolveCopyTargets(const draw_state::ResolveTextureCopy& copy, Texture** targets_out,
++                             u32 max_targets);
++  void EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped);
++
+  private:
+   // Trivial, so the request arrays are not cleared on each call.
+   struct PendingTextureLoad {
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 35273eb46..006341598 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -105,6 +105,9 @@ class XenosSettings : public SettingOwner {
+               "Use full range for SNORM16 render targets");
+   REX_SETTING(bool, direct_host_resolve, true,
+               "Resolve from host render targets to shared memory when possible");
++  REX_SETTING(bool, resolve_copy_into_textures, true,
++              "Copy resolved single-sampled render targets straight into the textures that "
++              "sample the result instead of loading them again from the resolved memory");
+   REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
+ 
+  protected:

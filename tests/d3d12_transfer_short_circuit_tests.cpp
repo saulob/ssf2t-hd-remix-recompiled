@@ -1,4 +1,4 @@
-// D3D12 transfer-pass short-circuit (patches/rexglue-sdk/0041-d3d12-transfer-short-circuit.windows.patch):
+// D3D12 transfer-pass short-circuit (patches/rexglue-sdk/0042-d3d12-draw-state-memo.windows.patch):
 // a draw with no pending render target transfer and no resolve clear skips
 // D3D12RenderTargetCache::PerformTransfersAndResolveClears. The predicate and the wiring are checked here;
 // the render target cache runs only with a GPU, so the patch text is inspected instead.
@@ -72,15 +72,15 @@ void TestPatchContent() {
   std::printf("patch guard and wiring\n");
   const std::string patch =
       ReadFile(std::string(SSF2T_SOURCE_DIR) +
-               "/patches/rexglue-sdk/0041-d3d12-transfer-short-circuit.windows.patch");
+               "/patches/rexglue-sdk/0042-d3d12-draw-state-memo.windows.patch");
   CHECK(!patch.empty());
 
-  // The cvar and its default.
-  CHECK(Has(patch, "REXCVAR_DECLARE(bool, ssf2t_d3d12_transfer_short_circuit);"));
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(ssf2t_d3d12_transfer_short_circuit, true,"));
+  // The setting, shared with the render target memo, and its default.
+  CHECK(Has(ReadFile(std::string(SSF2T_SOURCE_DIR) + "/patches/rexglue-sdk/0040-gpu-draw-state-memo.patch"),
+            "REX_SETTING(bool, gpu_draw_state_memo, true,"));
 
   // Conservative guard: a clear keeps the pass.
-  CHECK(Has(patch, "REXCVAR_GET(ssf2t_d3d12_transfer_short_circuit) &&"));
+  CHECK(Has(patch, "if (IsDrawStateMemoEnabled() &&"));
   CHECK(Has(patch, "!(render_target_resolve_clear_values && resolve_clear_rectangle)"));
 
   // The transfer scan and the early return.
@@ -91,7 +91,7 @@ void TestPatchContent() {
 
   // Placed at the top of PerformTransfersAndResolveClears, before anything is recorded.
   const size_t function = Find(patch, "void D3D12RenderTargetCache::PerformTransfersAndResolveClears(");
-  const size_t path_assert = Find(patch, "assert_true(GetPath() == Path::kHostRenderTargets);");
+  const size_t path_assert = Find(patch, "REX_ASSERT(GetPath() == Path::kHostRenderTargets);");
   const size_t guard = Find(patch, "!(render_target_resolve_clear_values && resolve_clear_rectangle)");
   const size_t clear_rect = Find(patch, "clear_rect.left = LONG(GuestToHostX(");
   CHECK(function != std::string::npos);

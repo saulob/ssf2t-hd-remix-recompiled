@@ -1,0 +1,16 @@
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 4387c6e3f..35c5cf076 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -155,6 +155,11 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+ 
+   vsync_worker_running_ = true;
+   auto thread = guest_interrupts_->StartHostThread("GPU VSync", [this](const std::stop_token&) {
++#if REX_PLATFORM_WIN32
++    if (auto* current = rex::platform::Thread::GetCallingThread()) {
++      current->SetPriority(rex::platform::ThreadPriority::kAboveNormal);
++    }
++#endif
+     f64 refresh_rate_hz = std::max(1.0, static_cast<f64>(title_info_.video_mode.refresh_rate));
+     u64 guest_tick_frequency = Clock::GetGuestTickFrequency();
+     u64 no_vsync_interval_ticks = std::max(static_cast<u64>(1), guest_tick_frequency / 1000);

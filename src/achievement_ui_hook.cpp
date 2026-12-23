@@ -2,7 +2,7 @@
 
 #include <utility>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "title_update_image.h"
 

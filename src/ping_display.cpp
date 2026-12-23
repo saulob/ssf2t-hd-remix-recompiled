@@ -1,42 +1,36 @@
 #include "ping_display.h"
 
+#include <memory>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/ui/imgui_dialog.h>
-#include <rex/ui/keybinds.h>
+#include <rex/ui/ui_system.h>
 
 #include "corner_overlay.h"
 #include "frame_counter.h"
 #include "online_runtime.h"
-#include "settings.h"
-
-REXCVAR_DECLARE(bool, ssf2t_online_ping_display);
+#include "port_settings.h"
 
 namespace ssf2t {
 namespace {
 
-class PingOverlay final : public rex::ui::ImGuiDialog {
+class PingOverlay final : public rex::ui::DialogBase {
  public:
-  explicit PingOverlay(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
- protected:
-  void OnDraw(ImGuiIO&) override {
-    if (!PingVisible(REXCVAR_GET(ssf2t_online_enabled), REXCVAR_GET(ssf2t_online_ping_display))) return;
+  bool Draw(ImGuiIO&) override {
+    if (!PingVisible(Settings().online_enabled.Get(), Settings().online_ping_display.Get())) return true;
     const auto [link, rtt] = Online().netplay_info();
-    const bool counter = FrameCounterVisible(REXCVAR_GET(ssf2t_show_frame_counter), GetGuestFrameStats());
+    const bool counter = FrameCounterVisible(Settings().show_frame_counter.Get(), GetGuestFrameStats());
     DrawCornerText(PingText(MeasuredRtt(link, rtt)), PingSlot(counter));
+    return true;
   }
 };
 
 }  // namespace
 
-void CreatePingDisplay(rex::ui::ImGuiDrawer* drawer) {
-  new PingOverlay(drawer);  // retained by the drawer for the session
-  rex::ui::RegisterBind("bind_ssf2t_ping_display", kPingDisplayKey, "Toggle ping display", [] {
-    if (!REXCVAR_GET(ssf2t_online_enabled)) return;
-    rex::cvar::SetFlagByName("ssf2t_online_ping_display", REXCVAR_GET(ssf2t_online_ping_display) ? "false" : "true");
-  });
+void CreatePingDisplay(rex::ui::IUISystem& ui) { ui.AddDialog(std::make_unique<PingOverlay>()); }
+
+void TogglePingDisplay() {
+  if (!Settings().online_enabled.Get()) return;
+  (void)Settings().online_ping_display.Set(rex::SettingLayer::kRuntime, !Settings().online_ping_display.Get());
 }
 
 }  // namespace ssf2t

@@ -9,12 +9,10 @@
 #include <string>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
+#include <rex/hid/input_system.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/fighter_identity.h"
 #include "character/host_rollback.h"
@@ -37,15 +35,8 @@
 #include "online_setting.h"
 #include "player_match_guest.h"
 #include "player_match_net.h"
+#include "port_settings.h"
 #include "title_update_image.h"
-
-REXCVAR_DEFINE_BOOL(ssf2t_netplay_determinism_test, false, "SSF2T",
-                    "Developer: replays offline fight frames and logs determinism checks");
-REXCVAR_DEFINE_STRING(ssf2t_netplay_role, ssf2t::kDefaultNetplayRole, "SSF2T",
-                      "Developer: off, host or join. Plays one Local Versus fight against another instance of "
-                      "the game over UDP (see Peer Address)");
-REXCVAR_DEFINE_STRING(ssf2t_netplay_peer_address, ssf2t::kDefaultNetplayPeerAddress, "SSF2T",
-                      "Developer: IPv4 address of the Host instance, used when Netplay Test is Join");
 
 REX_EXTERN(__imp__base013_sub_823E90C0);
 REX_EXTERN(__imp__base013_sub_8223DDB8);
@@ -155,7 +146,7 @@ void LogTrace(np::Frame frame, const char* pass, const PassTrace& trace) {
 // Developer only: a value saved while the toggle was shown to everyone must not keep sampling a player's fights.
 bool DeterminismTestOn() {
   static const bool developer = ssf2t::DeveloperControlsEnabled();
-  return developer && REXCVAR_GET(ssf2t_netplay_determinism_test);
+  return developer && ssf2t::Settings().netplay_determinism_test.Get();
 }
 
 template <typename G>
@@ -267,13 +258,12 @@ uint64_t NetplayNowMs() {
 np::PadSample RawPad(uint32_t user, np::InputWord word) {
   np::PadSample sample;
   sample.word = word;
-  rex::Runtime* runtime = REX_KERNEL_STATE() ? REX_KERNEL_STATE()->emulator() : nullptr;
-  auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
-  rex::input::X_INPUT_STATE state{};
-  if (input && input->GetState(user, &state) == 0) {
-    sample.buttons = state.gamepad.buttons;
-    sample.stick_x = np::StickDirection(state.gamepad.thumb_lx);
-    sample.stick_y = np::StickDirection(state.gamepad.thumb_ly);
+  rex::hid::IInputSystem* input = REX_INPUT();
+  if (!input) return sample;
+  if (const auto reading = input->GetState(user)) {
+    sample.buttons = reading->state.buttons;
+    sample.stick_x = np::StickDirection(reading->state.thumb_lx);
+    sample.stick_y = np::StickDirection(reading->state.thumb_ly);
   }
   return sample;
 }
@@ -432,13 +422,13 @@ class FightRuntime {
       plan.peer = ssf2t::netplay::Endpoint{usable ? address : 0, assignment->peer_port};
       return true;
     }
-    const std::string role = REXCVAR_GET(ssf2t_netplay_role);
+    const std::string role = ssf2t::Settings().netplay_role.Get();
     if (!ssf2t::NetplayTestRole(role)) return false;
     plan = {};
     plan.host = role == ssf2t::kNetplayRoleHost;
     if (!plan.host) {
       uint32_t address = 0;
-      plan.bad_address = !ssf2t::netplay::ParseIPv4(REXCVAR_GET(ssf2t_netplay_peer_address), address);
+      plan.bad_address = !ssf2t::netplay::ParseIPv4(ssf2t::Settings().netplay_peer_address.Get(), address);
       plan.peer = ssf2t::netplay::Endpoint{address, ssf2t::kNetplayHostPort};
     }
     return true;

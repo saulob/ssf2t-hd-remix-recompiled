@@ -50,13 +50,13 @@ void TestRemovedModulesAreGone(const fs::path& root) {
 }
 
 void TestNoDebugKeyDispatch(const fs::path& root) {
-  const std::regex listener(R"(VirtualKey::kF(1|4|5|6|7|8)\b)");
+  const std::regex listener(R"(VirtualKey::kF(1|4|5|6|8)\b)");
   const std::vector<std::string> names = {"debug-hotkey",    "debug-key",   "DebugBridge",   "DebugMove",
                                           "DebugKey",        "ArcadeBridge", "FinalBossRequest",
                                           "AttachEvilRyuDebugKeys", "AttachArcadeDebugKeys"};
   for (const fs::path& path : Sources(root)) {
     const std::string text = ReadText(path);
-    Check(!std::regex_search(text, listener), "F1 and F4-F8 have no key listener");
+    Check(!std::regex_search(text, listener), "F1, F4-F6 and F8 have no key listener");
     for (const std::string& name : names) Check(!Has(text, name), "no debug hotkey command or log name remains");
   }
 }

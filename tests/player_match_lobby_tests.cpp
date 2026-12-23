@@ -129,7 +129,7 @@ void TestLeaveCompletesInsteadOfFailing() {
   CHECK(Has(hook, "SessionLeave(ctx, base, __imp__tu023_sub_839C2F98, \"XSessionLeaveRemote\", false)"));
   const size_t begin = hook.find("static void SessionLeave(");
   const std::string leave = hook.substr(begin, hook.find("static void SessionStart(", begin) - begin);
-  CHECK(Has(leave, "REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, 0);"));
+  CHECK(Has(leave, "rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->Complete(overlapped, {.result = 0});"));
   CHECK(Has(leave, "ctx.r3.u64 = ssf2t::kErrorIoPending;"));
   // Offline the SDK path stays.
   CHECK(Has(leave, "if (!CurrentLive().available) {") && Has(leave, "original(ctx, base);"));
@@ -221,7 +221,7 @@ void TestInvitePlayerAndAcceptInviteHooks() {
   // Online play never reaches the Guide stub; offline keeps the SDK call.
   CHECK(Has(show, "if (!CurrentLive().available) {") && Has(show, "player_match invite open"));
   CHECK(Has(show, "ctx.r3.u64 = 0;"));
-  CHECK(Has(hook, "REX_KERNEL_STATE()->BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));"));
+  CHECK(Has(hook, "REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));"));
   CHECK(Has(hook, "choice = ChooseInviteOwner(accepted_by, g_owner.user(), g_activity, int32_t(g_live_user.load()));"));
   CHECK(Has(hook, "REX_HOOK_RAW(base013_sub_839C5180) { Base::PadPoll(") &&
         Has(hook, "REX_HOOK_RAW(tu023_sub_839C58E0) { Update::PadPoll("));
@@ -235,7 +235,7 @@ void TestInvitePlayerAndAcceptInviteHooks() {
   CHECK(!Has(ui, "hallenge") && !Has(ReadSource("launcher.cpp"), "Challenge"));
   CHECK(!Has(ReadSource("online_page.cpp"), "hallenge"));
   CHECK(Has(ReadSource("../CMakeLists.txt"), "src/invite_ui.cpp"));
-  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "CreateInviteUi(imgui_drawer(),"));
+  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "CreateInviteUi(ui);"));
 }
 
 }  // namespace
@@ -307,7 +307,7 @@ void TestGuestSearchWaitsForTheServiceAnswer() {
   const std::string deferred = hook.substr(wait, begin - wait);
   CHECK(Has(deferred, "while (ssf2t::Online().PlayerMatchSearchPending(epoch) && std::chrono::steady_clock::now() < limit)"));
   CHECK(Has(deferred, "ssf2t::Online().PlayerMatchResults(epoch));"));
-  CHECK(Has(deferred, "REX_KERNEL_STATE()->CompleteOverlappedDeferred("));
+  CHECK(Has(deferred, "rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->CompleteDeferred("));
   CHECK(Has(hook, "constexpr std::chrono::seconds kSearchWaitLimit(7);"));
 }
 

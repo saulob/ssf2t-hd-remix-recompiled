@@ -164,8 +164,8 @@ void TestNoFeatureIsPlatformOnly() {
       } else if (code.starts_with("#elif") && !platform.empty()) {
         platform.back() = platform.back() || Has(code, "_WIN32") || Has(code, "__linux__");
       }
-      const bool feature = code.starts_with("REXCVAR_DEFINE") || code.starts_with("REX_HOOK_RAW(") ||
-                           code.starts_with("SSF2T_NET_HOOK(") || Has(code, "VirtualKey::kF");
+      const bool feature = code.starts_with("REX_SETTING(") || code.starts_with("REX_HOOK_RAW(") ||
+                           code.starts_with("SSF2T_NET_HOOK(") || Has(code, "VirtualKey::kF") || Has(code, "ImGuiKey_F");
       if (!feature) continue;
       ++features;
       const bool platform_only = std::find(platform.begin(), platform.end(), true) != platform.end();
@@ -213,8 +213,9 @@ void TestCMakeBuildsEveryFeatureOnBothPlatforms() {
   Check(Has(cmake, "list(APPEND SSF2T_SOURCES src/clipboard_win32.cpp)") &&
             Has(cmake, "list(APPEND SSF2T_SOURCES src/clipboard_sdl.cpp)"),
         "one platform lost its clipboard implementation (friend code Copy/Paste)");
-  Check(Has(cmake, "rexglue_configure_target(ssf2t_hd_remix GPU_PLUGINS xenos)"),
-        "the Xenos GPU plugin (D3D12 on Windows, Vulkan on Linux) is no longer configured for every platform");
+  Check(Has(cmake, "\nrexglue_configure_target(ssf2t_hd_remix ${SSF2T_REXGLUE_STAGE_ARGS})") &&
+            !Has(Read("cmake/ssf2t_rexglue.cmake"), "EXCLUDE rexgpu"),
+        "the ReXGlue modules (D3D12 on Windows, Vulkan on Linux) are no longer staged for every platform");
 
   // Every source file is built somewhere: an orphan is a feature one platform silently lost.
   for (const auto& entry : fs::recursive_directory_iterator(Root() / "src")) {

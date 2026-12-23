@@ -1,19 +1,19 @@
 #include "guest_image.h"
 
-extern const rex::PPCImageInfo base013_PPCImageConfig;
+rex::kernel::RecompiledModule& base013_GetRecompiledModule();
 #if SSF2T_TITLE_UPDATE_IMAGE
-extern const rex::PPCImageInfo tu023_PPCImageConfig;
+rex::kernel::RecompiledModule& tu023_GetRecompiledModule();
 #endif
 
 namespace ssf2t {
 
-const rex::PPCImageInfo& GuestImageConfig(GuestVersion guest) {
+rex::kernel::RecompiledModule& GuestImage(GuestVersion guest) {
 #if SSF2T_TITLE_UPDATE_IMAGE
   if (guest == GuestVersion::kTitleUpdate023) {
-    return tu023_PPCImageConfig;
+    return tu023_GetRecompiledModule();
   }
 #endif
-  return base013_PPCImageConfig;
+  return base013_GetRecompiledModule();
 }
 
 }  // namespace ssf2t

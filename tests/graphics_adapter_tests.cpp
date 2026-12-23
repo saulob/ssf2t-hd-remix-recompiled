@@ -234,12 +234,12 @@ void TestRegistration() {
   std::printf("setting, launcher row and startup\n");
   const std::string src = SSF2T_SRC_DIR;
   const std::string settings = ReadFile(src + "/settings.cpp");
-  CHECK(Has(settings, "REXCVAR_DEFINE_STRING(ssf2t_graphics_adapter, \"auto\","));
+  CHECK(Has(ReadFile(src + "/port_settings.h"), "REX_SETTING(std::string, graphics_adapter, \"auto\","));
   CHECK(Has(settings, "      \"ssf2t_graphics_adapter\",\n      \"ssf2t_aspect_ratio\",") ||
         Has(settings, "      \"ssf2t_graphics_adapter\",\r\n      \"ssf2t_aspect_ratio\","));
   CHECK(Has(settings, "      kTearingSetting,\n      \"ssf2t_graphics_adapter\",\n") ||
         Has(settings, "      kTearingSetting,\r\n      \"ssf2t_graphics_adapter\",\r\n"));
-  CHECK(Has(settings, "rex::cvar::SetFlagByName(kBackendAdapterCvar, std::to_string(*index));"));
+  CHECK(Has(settings, "SetSettingText(kBackendAdapterCvar, std::to_string(*index), layer);"));
   CHECK(Has(ReadFile(src + "/graphics_adapters.h"), "inline constexpr char kBackendAdapterCvar[] = \"d3d12_adapter\";"));
   CHECK(Has(ReadFile(src + "/graphics_adapters.h"), "inline constexpr char kBackendAdapterCvar[] = \"vulkan_device\";"));
 
@@ -252,8 +252,9 @@ void TestRegistration() {
 
   const std::string app = ReadFile(src + "/ssf2t_hd_remix_app.h");
   const size_t load = app.find("LoadPlayerSettings(");
-  const size_t apply = app.find("ApplyGraphicsAdapter();");
+  const size_t apply = app.find("ApplyStartupSettings();");
   CHECK(load != std::string::npos && apply != std::string::npos && load < apply);
+  CHECK(Has(settings, "void ApplyStartupSettings() {") && Has(settings, "  ApplyGraphicsAdapter(kLayer);"));
 }
 
 }  // namespace

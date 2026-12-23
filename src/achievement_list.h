@@ -5,29 +5,33 @@
 #include <utility>
 #include <vector>
 
-#include <rex/system/achievement_store.h>
+#include <rex/title.h>
 
 #include "overlay_rules.h"
 
 namespace ssf2t {
 
 struct AchievementEntry {
-  rex::system::AchievementInfo info;
+  rex::Achievement info;
   bool unlocked = false;
 };
+
+inline std::vector<AchievementEntry> InGameOrder(std::vector<AchievementEntry> entries) {
+  std::stable_sort(entries.begin(), entries.end(),
+                   [](const AchievementEntry& a, const AchievementEntry& b) { return a.info.id < b.info.id; });
+  return entries;
+}
 
 // The store's achievements in the game's own order with their unlock state. The in-game overlay and the launcher
 // both list this, and nothing else holds achievement state.
 template <typename Manager>
-std::vector<AchievementEntry> ListAchievements(const Manager& manager) {
+std::vector<AchievementEntry> ListAchievements(Manager& manager) {
   std::vector<AchievementEntry> entries;
   for (auto& info : manager.ListAchievements()) {
     const bool unlocked = manager.IsUnlocked(info.id);
     entries.push_back({std::move(info), unlocked});
   }
-  std::stable_sort(entries.begin(), entries.end(),
-                   [](const AchievementEntry& a, const AchievementEntry& b) { return a.info.id < b.info.id; });
-  return entries;
+  return InGameOrder(std::move(entries));
 }
 
 inline AchievementSummary Summarize(const std::vector<AchievementEntry>& entries) {

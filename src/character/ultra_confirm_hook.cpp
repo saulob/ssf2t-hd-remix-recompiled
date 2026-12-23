@@ -1,7 +1,7 @@
 #include <chrono>
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_moves.h"
 #include "character/secret_select.h"

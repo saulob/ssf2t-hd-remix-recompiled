@@ -3,8 +3,9 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 
@@ -40,8 +41,8 @@ uint32_t BuildArgbTexture(const uint8_t* pixels, uint32_t width, uint32_t height
   if (!PlausibleGuestAddress(wrapper) || LoadBE32(GuestHost(base, wrapper), 0) != kArgbTextureWrapperSize) return 0;
   const uint32_t object = wrapper + kArgbTextureObject;
   if (LoadBE32(GuestHost(base, object + kArgbTextureObjectBytes), 0) != bytes) return 0;
-  const uint32_t stream = REX_KERNEL_MEMORY()->SystemHeapAlloc(kArgbStreamHeader + bytes);
-  const uint32_t cursor = REX_KERNEL_MEMORY()->SystemHeapAlloc(4);
+  const uint32_t stream = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kArgbStreamHeader + bytes);
+  const uint32_t cursor = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(4);
   if (stream == 0 || cursor == 0) return 0;
   GuestStore8(base, stream, 0);
   GuestStoreBE32(base, stream + 1, kArgbStreamRetile);
@@ -51,8 +52,8 @@ uint32_t BuildArgbTexture(const uint8_t* pixels, uint32_t width, uint32_t height
   ctx.r4.u64 = cursor;
   H::ReadTexture(ctx, base);
   ctx = saved;
-  REX_KERNEL_MEMORY()->SystemHeapFree(stream);
-  REX_KERNEL_MEMORY()->SystemHeapFree(cursor);
+  REX_RUNTIME()->GetGuestHeap().SystemHeapFree(stream);
+  REX_RUNTIME()->GetGuestHeap().SystemHeapFree(cursor);
   GuestStore8(base, wrapper + kArgbTextureFileFlags, file_flags);
   return wrapper;
 }

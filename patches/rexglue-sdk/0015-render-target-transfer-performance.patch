@@ -1,0 +1,320 @@
+diff --git a/src/gpu/xenos/draw_extent_estimator.cpp b/src/gpu/xenos/draw_extent_estimator.cpp
+index 13ee4b5e9..ffd6e41a9 100644
+--- a/src/gpu/xenos/draw_extent_estimator.cpp
++++ b/src/gpu/xenos/draw_extent_estimator.cpp
+@@ -48,6 +48,70 @@ void DrawExtentEstimator::PositionYExportSink::Export(xenos::ucode::ExportRegist
+   }
+ }
+ 
++void DrawExtentEstimator::PositionExportSink::Export(xenos::ucode::ExportRegister export_register,
++                                                     const f32* value, u32 value_mask) {
++  if (export_register == xenos::ucode::ExportRegister::kVSPosition) {
++    for (u32 i = 0; i < 4; ++i) {
++      if (value_mask & (static_cast<u32>(1) << i)) {
++        position[i] = value[i];
++      }
++    }
++    position_mask |= value_mask & 0b1111;
++  } else if (export_register == xenos::ucode::ExportRegister::kVSPointSizeEdgeFlagKillVertex) {
++    if (value_mask & 0b0100) {
++      vertex_kill = std::bit_cast<u32>(value[2]);
++    }
++  }
++}
++
++bool DrawExtentEstimator::GetAutoIndexedVertexPositions(const Shader& vertex_shader,
++                                                        u32 vertex_count,
++                                                        f32 (*positions_out)[4]) {
++  REX_PROFILE_SCOPE("gpu");
++
++  const xenos::RegisterFile& regs = register_file_;
++
++  auto vgt_draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
++  if (vgt_draw_initiator.source_select != xenos::SourceSelect::kAutoIndex ||
++      vgt_draw_initiator.num_indices < vertex_count) {
++    return false;
++  }
++  if (xenos::IsMajorModeExplicit(vgt_draw_initiator.major_mode, vgt_draw_initiator.prim_type) &&
++      regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
++          xenos::VGTOutputPath::kTessellationEnable) {
++    return false;
++  }
++  if (vertex_shader.GetType() != xenos::ShaderType::kVertex || !vertex_shader.IsUcodeAnalyzed() ||
++      !ShaderInterpreter::CanInterpretShader(vertex_shader)) {
++    return false;
++  }
++
++  u32 index_offset = regs.Get<xenos::reg::VGT_INDX_OFFSET>().indx_offset;
++  u32 min_index = regs.Get<xenos::reg::VGT_MIN_VTX_INDX>().min_indx;
++  u32 max_index = regs.Get<xenos::reg::VGT_MAX_VTX_INDX>().max_indx;
++
++  shader_interpreter_.SetShader(vertex_shader);
++  PositionExportSink position_export_sink;
++  shader_interpreter_.SetExportSink(&position_export_sink);
++  bool complete = true;
++  for (u32 i = 0; i < vertex_count; ++i) {
++    u32 vertex_index = std::min(max_index, std::max(min_index, (i + index_offset) & 0xFFFFFF));
++    position_export_sink.Reset();
++    shader_interpreter_.GetTempRegisters()[0] = static_cast<f32>(vertex_index);
++    shader_interpreter_.Execute();
++    if ((position_export_sink.vertex_kill & ~(UINT32_C(1) << 31)) ||
++        position_export_sink.position_mask != 0b1111) {
++      complete = false;
++      break;
++    }
++    for (u32 j = 0; j < 4; ++j) {
++      positions_out[i][j] = position_export_sink.position[j];
++    }
++  }
++  shader_interpreter_.SetExportSink(nullptr);
++  return complete;
++}
++
+ u32 DrawExtentEstimator::EstimateVertexMaxY(const Shader& vertex_shader) {
+   REX_PROFILE_SCOPE("gpu");
+ 
+diff --git a/src/gpu/xenos/draw_extent_estimator.h b/src/gpu/xenos/draw_extent_estimator.h
+index 4b551e893..ca4a70de1 100644
+--- a/src/gpu/xenos/draw_extent_estimator.h
++++ b/src/gpu/xenos/draw_extent_estimator.h
+@@ -49,7 +49,25 @@ class DrawExtentEstimator {
+    */
+   u32 EstimateMaxY(bool try_to_estimate_vertex_max_y, const Shader& vertex_shader);
+ 
++  bool GetAutoIndexedVertexPositions(const Shader& vertex_shader, u32 vertex_count,
++                                     f32 (*positions_out)[4]);
++
+  private:
++  class PositionExportSink : public ShaderInterpreter::ExportSink {
++   public:
++    void Export(xenos::ucode::ExportRegister export_register, const f32* value,
++                u32 value_mask) override;
++
++    void Reset() {
++      position_mask = 0;
++      vertex_kill = 0;
++    }
++
++    f32 position[4] = {};
++    u32 position_mask = 0;
++    u32 vertex_kill = 0;
++  };
++
+   class PositionYExportSink : public ShaderInterpreter::ExportSink {
+    public:
+     void Export(xenos::ucode::ExportRegister export_register, const f32* value,
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 3dd263086..af6010a6d 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -947,6 +947,186 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+   return true;
+ }
+ 
++u32 RenderTargetCache::GetDrawOverwrittenRenderTargets(
++    xenos::reg::RB_DEPTHCONTROL normalized_depth_control, u32 normalized_color_mask,
++    const Shader& vertex_shader, const Shader* pixel_shader, Transfer::Rectangle& rectangle_out,
++    bool& depth_only_out) {
++  depth_only_out = false;
++  const xenos::RegisterFile& regs = GetRegisterFile();
++
++  if ((normalized_depth_control.z_enable &&
++       normalized_depth_control.zfunc != xenos::CompareFunction::kAlways) ||
++      (normalized_depth_control.stencil_enable &&
++       (normalized_depth_control.stencilfunc != xenos::CompareFunction::kAlways ||
++        (normalized_depth_control.backface_enable &&
++         normalized_depth_control.stencilfunc_bf != xenos::CompareFunction::kAlways)))) {
++    return 0;
++  }
++  auto draw_initiator = regs.Get<xenos::reg::VGT_DRAW_INITIATOR>();
++  if (draw_initiator.prim_type != xenos::PrimitiveType::kRectangleList ||
++      draw_initiator.num_indices != 3 ||
++      draw_initiator.source_select != xenos::SourceSelect::kAutoIndex) {
++    return 0;
++  }
++
++  u32 overwritten = 0;
++  bool depth_only = false;
++  if (normalized_depth_control.z_enable && normalized_depth_control.z_write_enable &&
++      normalized_depth_control.zfunc == xenos::CompareFunction::kAlways) {
++    bool stencil_replaced =
++        normalized_depth_control.stencil_enable &&
++        normalized_depth_control.stencilzpass == xenos::StencilOp::kReplace &&
++        regs.Get<xenos::reg::RB_STENCILREFMASK>().stencilwritemask == UINT8_MAX;
++    if (stencil_replaced && normalized_depth_control.backface_enable) {
++      stencil_replaced =
++          normalized_depth_control.stencilzpass_bf == xenos::StencilOp::kReplace &&
++          regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF)
++                  .stencilwritemask == UINT8_MAX;
++    }
++    if (stencil_replaced) {
++      overwritten |= 1;
++    } else {
++      depth_only = true;
++    }
++  }
++  for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++    if (((normalized_color_mask >> (4 * i)) & 0b1111) != 0b1111) {
++      continue;
++    }
++    auto blend_control = regs.Get<xenos::reg::RB_BLENDCONTROL>(
++        xenos::reg::RB_BLENDCONTROL::kRTRegisterIndices[i]);
++    if (blend_control.color_srcblend != xenos::BlendFactor::kOne ||
++        blend_control.color_destblend != xenos::BlendFactor::kZero ||
++        blend_control.color_comb_fcn != xenos::BlendOp::kAdd ||
++        blend_control.alpha_srcblend != xenos::BlendFactor::kOne ||
++        blend_control.alpha_destblend != xenos::BlendFactor::kZero ||
++        blend_control.alpha_comb_fcn != xenos::BlendOp::kAdd) {
++      continue;
++    }
++    overwritten |= static_cast<u32>(1) << (1 + i);
++  }
++  if (!overwritten && !depth_only) {
++    return 0;
++  }
++
++  auto sc_mode_cntl = regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
++  if (sc_mode_cntl.cull_front || sc_mode_cntl.cull_back ||
++      sc_mode_cntl.poly_mode != xenos::PolygonModeEnable::kDisabled) {
++    return 0;
++  }
++  auto surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
++  if (surface_info.msaa_samples != xenos::MSAASamples::k1X) {
++    u32 sample_mask =
++        (static_cast<u32>(1) << (static_cast<u32>(1) << static_cast<u32>(surface_info.msaa_samples))) -
++        1;
++    if ((regs[std::to_underlying(xenos::Register::PA_SC_AA_MASK)] & sample_mask) != sample_mask) {
++      return 0;
++    }
++  }
++  if (pixel_shader && (!pixel_shader->IsUcodeAnalyzed() || pixel_shader->DoesKillPixels() ||
++                       pixel_shader->IsDepthWritten())) {
++    return 0;
++  }
++  auto color_control = regs.Get<xenos::reg::RB_COLORCONTROL>();
++  if (color_control.alpha_to_mask_enable ||
++      (color_control.alpha_test_enable &&
++       color_control.alpha_func != xenos::CompareFunction::kAlways)) {
++    return 0;
++  }
++  auto clip_cntl = regs.Get<xenos::reg::PA_CL_CLIP_CNTL>();
++  bool clip_disable = clip_cntl.clip_disable;
++  if (!clip_disable && clip_cntl.ucp_ena) {
++    return 0;
++  }
++
++  f32 positions[3][4];
++  if (!GetDrawExtentEstimator().GetAutoIndexedVertexPositions(vertex_shader, 3, positions)) {
++    return 0;
++  }
++  auto vte_cntl = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
++  f32 x[3], y[3];
++  for (u32 i = 0; i < 3; ++i) {
++    const f32* position = positions[i];
++    f32 w = vte_cntl.vtx_w0_fmt ? position[3] : 1.0f / position[3];
++    f32 z = vte_cntl.vtx_z_fmt ? position[2] * w : position[2];
++    if (!(w > 0.0f) || (!clip_disable && !(z >= 0.0f && z <= w))) {
++      return 0;
++    }
++    f32 vertex_x = position[0];
++    f32 vertex_y = position[1];
++    if (!vte_cntl.vtx_xy_fmt) {
++      vertex_x /= w;
++      vertex_y /= w;
++    }
++    if (!clip_disable && !(std::abs(vertex_x) <= 1.0f && std::abs(vertex_y) <= 1.0f)) {
++      return 0;
++    }
++    if (vte_cntl.vport_x_scale_ena) {
++      vertex_x *= regs.Get<f32>(xenos::Register::PA_CL_VPORT_XSCALE);
++    }
++    if (vte_cntl.vport_x_offset_ena) {
++      vertex_x += regs.Get<f32>(xenos::Register::PA_CL_VPORT_XOFFSET);
++    }
++    if (vte_cntl.vport_y_scale_ena) {
++      vertex_y *= regs.Get<f32>(xenos::Register::PA_CL_VPORT_YSCALE);
++    }
++    if (vte_cntl.vport_y_offset_ena) {
++      vertex_y += regs.Get<f32>(xenos::Register::PA_CL_VPORT_YOFFSET);
++    }
++    if (!std::isfinite(vertex_x) || !std::isfinite(vertex_y)) {
++      return 0;
++    }
++    x[i] = vertex_x;
++    y[i] = vertex_y;
++  }
++
++  f32 x0 = std::min({x[0], x[1], x[2]});
++  f32 x1 = std::max({x[0], x[1], x[2]});
++  f32 y0 = std::min({y[0], y[1], y[2]});
++  f32 y1 = std::max({y[0], y[1], y[2]});
++  for (u32 i = 0; i < 3; ++i) {
++    if ((x[i] != x0 && x[i] != x1) || (y[i] != y0 && y[i] != y1)) {
++      return 0;
++    }
++    for (u32 j = 0; j < i; ++j) {
++      if (x[i] == x[j] && y[i] == y[j]) {
++        return 0;
++      }
++    }
++  }
++
++  f32 offset_x = 0.0f, offset_y = 0.0f;
++  if (sc_mode_cntl.vtx_window_offset_enable) {
++    auto window_offset = regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>();
++    offset_x += static_cast<f32>(window_offset.window_x_offset);
++    offset_y += static_cast<f32>(window_offset.window_y_offset);
++  }
++  if (regs.Get<xenos::reg::PA_SU_VTX_CNTL>().pix_center == xenos::PixelCenter::kD3DZero) {
++    offset_x += 0.5f;
++    offset_y += 0.5f;
++  }
++  draw_state::Scissor scissor;
++  draw_state::GetScissor(regs, scissor, false);
++  auto to_pixel = [](f32 value) { return static_cast<i32>(std::clamp(value, -65536.0f, 65536.0f)); };
++  i32 rect_x0 =
++      std::max(to_pixel(std::ceil(x0 + offset_x + 0.5f)), static_cast<i32>(scissor.offset[0]));
++  i32 rect_y0 =
++      std::max(to_pixel(std::ceil(y0 + offset_y + 0.5f)), static_cast<i32>(scissor.offset[1]));
++  i32 rect_x1 = std::min(to_pixel(std::floor(x1 + offset_x - 0.5f)),
++                         static_cast<i32>(scissor.offset[0] + scissor.extent[0]));
++  i32 rect_y1 = std::min(to_pixel(std::floor(y1 + offset_y - 0.5f)),
++                         static_cast<i32>(scissor.offset[1] + scissor.extent[1]));
++  if (rect_x0 >= rect_x1 || rect_y0 >= rect_y1) {
++    return 0;
++  }
++  rectangle_out.x_pixels = static_cast<u32>(rect_x0);
++  rectangle_out.y_pixels = static_cast<u32>(rect_y0);
++  rectangle_out.width_pixels = static_cast<u32>(rect_x1 - rect_x0);
++  rectangle_out.height_pixels = static_cast<u32>(rect_y1 - rect_y0);
++  depth_only_out = depth_only;
++  return overwritten;
++}
++
+ void RenderTargetCache::PixelShaderInterlockFullEDRAMBarrierPlaced() {
+   REX_ASSERT(GetPath() == Path::kPixelShaderInterlock);
+   OwnershipRange empty_range(xenos::kEDRAMTileCount, RenderTargetKey(), RenderTargetKey(),
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index a40e816ce..fe079655d 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -160,6 +160,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+ 
+   const xenos::RegisterFile& GetRegisterFile() const { return register_file_; }
+   const XenosSettings& GetXenosSettings() const { return settings_; }
++  DrawExtentEstimator& GetDrawExtentEstimator() { return draw_extent_estimator_; }
+ 
+   virtual bool IsGammaFormatHostStorageSeparate() const = 0;
+ 
+@@ -510,6 +511,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+                                             RenderTarget*& color_render_target_out,
+                                             std::vector<Transfer>& color_transfers_out);
+ 
++  u32 GetDrawOverwrittenRenderTargets(xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
++                                      u32 normalized_color_mask, const Shader& vertex_shader,
++                                      const Shader* pixel_shader,
++                                      Transfer::Rectangle& rectangle_out, bool& depth_only_out);
++
+   virtual void RequestPixelShaderInterlockBarrier() {}
+ 
+   /** Clears the ownership ranges after a barrier committed interlocked writes to all EDRAM. */

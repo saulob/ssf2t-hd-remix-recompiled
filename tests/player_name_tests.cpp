@@ -195,7 +195,7 @@ void TestSaveGuard() {
   const std::string settings = ReadFile(std::string(SSF2T_SRC_DIR) + "/settings.cpp");
   const std::string launcher = ReadFile(std::string(SSF2T_SRC_DIR) + "/launcher.cpp");
   CHECK(Has(settings, "name->second = player.default_name;"));
-  CHECK(Has(settings, "local_player_name::SdkValue(rex::cvar::GetFlagByName(player.key)"));
+  CHECK(Has(settings, "local_player_name::SdkValue(SettingText(player.key)"));
   CHECK(Has(launcher, "local_player_name::AcceptEdit("));
   CHECK(Has(launcher, "ImGuiInputTextFlags_CallbackEdit"));
   CHECK(names::SdkValue(std::string(40, 'x'), "Player 2").empty());
@@ -207,12 +207,13 @@ void TestSettingsWiring() {
   std::printf("settings, reset, launcher and patch are wired\n");
   const std::string src = SSF2T_SRC_DIR;
   const std::string settings = ReadFile(src + "/settings.cpp");
+  const std::string port_settings = ReadFile(src + "/port_settings.h");
   const std::string launcher = ReadFile(src + "/launcher.cpp");
-  const std::string patch = ReadFile(src + "/../patches/rexglue-sdk/0054-local-user-display-names.patch");
+  const std::string patch = ReadFile(src + "/../patches/rexglue-sdk/0057-local-user-display-names.patch");
   for (const PlayerNameSetting& player : kPlayerNames) {
-    CHECK(Has(settings, std::string("REXCVAR_DEFINE_STRING(") + player.key + ", \"" + player.default_name + "\""));
+    CHECK(Has(port_settings, "REX_SETTING(std::string, " + std::string(player.key).substr(6) + ", \"" + player.default_name + "\""));
     CHECK(Has(settings, std::string("\"") + player.key + "\","));
-    CHECK(Has(patch, std::string("REXCVAR_DEFINE_STRING(") + player.sdk_key + ", \"\""));
+    CHECK(Has(patch, std::string("REX_SETTING(std::string, ") + player.sdk_key + ", \"\""));
   }
   CHECK(Has(settings, "ApplyPlayerNames();"));
   CHECK(Has(launcher, "ui.Section(kPlayerNamesTitle, true)"));
@@ -220,11 +221,11 @@ void TestSettingsWiring() {
   CHECK(std::string(kPlayerNamesTitle) == "Local player names");
   CHECK(Has(launcher, "kPlayerNamesHelp"));
   CHECK(kPlayerNames.size() == 2);
-  CHECK(!Has(settings, "ssf2t_player_3_name") && !Has(settings, "ssf2t_player_4_name"));
+  CHECK(!Has(port_settings, "player_3_name") && !Has(port_settings, "player_4_name"));
   CHECK(!Has(ReadFile(src + "/settings.h"), "ssf2t_player_3_name"));
   CHECK(!Has(ReadFile(src + "/player_name_setting.h"), "player_4"));
   for (const char* sdk : {"local_player_3_name", "local_player_4_name"}) {
-    CHECK(Has(patch, std::string("REXCVAR_DEFINE_STRING(") + sdk + ", \"\""));
+    CHECK(Has(patch, std::string("REX_SETTING(std::string, ") + sdk + ", \"\""));
   }
   // Local names belong to Local Match only; Online Match uses the Online name.
   CHECK(std::string(kPlayerNamesHelp) == "Names shown in Local Match. Online Match uses your Online name.");
@@ -233,15 +234,17 @@ void TestSettingsWiring() {
     CHECK(std::string(player.key) != "ssf2t_online_name" && std::string(player.sdk_key) != "ssf2t_online_name");
   }
 
-  CHECK(Has(patch, "user_index == 0 ? REX_KERNEL_STATE()->user_profile()->name()"));
-  CHECK(Has(patch, "input ? input->PlayerNumber(user_index) : 0"));
-  CHECK(Has(patch, "UserDisplayName(0)"));
-  CHECK(Has(patch, "+  profile_id_ = \"User\";"));
-  CHECK(Has(patch, "+  const std::string& profile_id() const { return profile_id_; }"));
+  const std::string slots = ReadFile(src + "/../patches/rexglue-sdk/0074-local-player-slots-and-guest-signin.patch");
+  CHECK(Has(slots, "+  *name = user_index == 0 ? name_ : \"Player \" + std::to_string(player_number);"));
+  CHECK(Has(slots, "input ? input->GetPlayerNumber(user_index) : user_index + 1;"));
+  CHECK(Has(slots, "+  if (!GetUserDisplayName(user_index, &name)) {"));
+  // The profile folder keeps the fixed profile name, whatever name the player shows.
+  CHECK(Has(patch, "+  const std::string& GetProfileID() const { return name_; }"));
+  CHECK(!Has(patch, "\n+  name_ =") && !Has(slots, "\n+  name_ ="));
   CHECK(Has(patch, "kGameUserContentDirName / user_name"));
-  CHECK(Has(patch, "user_profile()->profile_id());"));
+  CHECK(Has(patch, "to_path(user_profile_.GetProfileID());"));
   CHECK(!Has(patch, "\n+  xuid_ =") && !Has(patch, "\n-  xuid_ ="));
-  CHECK(!Has(patch, "\n+uint64_t GuestXuid") && !Has(patch, "\n-uint64_t GuestXuid"));
+  CHECK(!Has(slots, "\n+  xuid_ =") && Has(slots, "return CurrentXAM().GetUserProfile().GetXUID() + user_index;"));
   CHECK(!Has(patch, "DEBUG_SAULO"));
 }
 

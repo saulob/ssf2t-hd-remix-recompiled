@@ -49,10 +49,10 @@ bool Before(const std::string& text, const char* a, const char* b) {
 }
 
 struct FakeManager {
-  std::vector<rex::system::AchievementInfo> infos;
+  std::vector<rex::Achievement> infos;
   std::vector<uint32_t> unlocked;
 
-  std::vector<rex::system::AchievementInfo> ListAchievements() const { return infos; }
+  std::vector<rex::Achievement> ListAchievements() const { return infos; }
   bool IsUnlocked(uint32_t id) const {
     for (uint32_t u : unlocked) {
       if (u == id) return true;
@@ -66,7 +66,7 @@ FakeManager Store() {
   const uint32_t gamerscores[12] = {20, 25, 10, 20, 30, 30, 10, 5, 10, 15, 15, 10};
   FakeManager manager;
   for (uint32_t i = 12; i >= 1; --i) {
-    rex::system::AchievementInfo info;
+    rex::Achievement info;
     info.id = i;
     info.label = "Name " + std::to_string(i);
     info.description = "Done " + std::to_string(i);
@@ -86,7 +86,8 @@ void TestFitWindowExtent() {
 }
 
 void TestCleanStoreIsLocked() {
-  const std::vector<AchievementEntry> entries = ListAchievements(Store());
+  FakeManager store = Store();
+  const std::vector<AchievementEntry> entries = ListAchievements(store);
   CHECK(entries.size() == 12);
   for (const AchievementEntry& entry : entries) CHECK(!entry.unlocked);
   const AchievementSummary summary = Summarize(entries);
@@ -95,7 +96,8 @@ void TestCleanStoreIsLocked() {
 }
 
 void TestListIsInGameOrder() {
-  const std::vector<AchievementEntry> entries = ListAchievements(Store());
+  FakeManager store = Store();
+  const std::vector<AchievementEntry> entries = ListAchievements(store);
   for (size_t i = 0; i < entries.size(); ++i) CHECK(entries[i].info.id == i + 1);
 }
 
@@ -121,7 +123,8 @@ void TestUnknownUnlockIdsAreIgnored() {
 }
 
 void TestEmptyStore() {
-  const AchievementSummary summary = Summarize(ListAchievements(FakeManager{}));
+  FakeManager empty;
+  const AchievementSummary summary = Summarize(ListAchievements(empty));
   CHECK(summary.total == 0 && summary.unlocked == 0 && summary.total_gamerscore == 0);
 }
 
@@ -297,7 +300,7 @@ void TestLauncherPageIsReadOnly() {
 
 void TestOverlayClosesOnBackAndEscape() {
   const std::string modal = ReadSource("modal_dialog.cpp");
-  CHECK(Has(modal, "VirtualKey::kEscape"));
+  CHECK(Has(modal, "ImGui::IsKeyPressed(ImGuiKey_Escape, false)"));
   CHECK(Has(modal, "ImGuiKey_GamepadFaceRight"));
   CHECK(Has(modal, "close_.Request()"));
   CHECK(Has(modal, "close_.Step(pressed_.any()"));
@@ -308,18 +311,18 @@ void TestOverlayClosesOnBackAndEscape() {
 
 void TestAppWiresF7AndControllerGate() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "CreateAchievementsOverlay() override"));
+  CHECK(Has(app, "{ImGuiKey_F7, [this] { ToggleAchievements(); }}"));
   CHECK(Has(app, "ToggleOverlay("));
-  CHECK(Has(app, "SetActiveCallback"));
+  CHECK(Has(ReadSource("window_host.cpp"), "GameInputActive(g_cursor.overlay_open(), true, ui_wants_mouse)"));
   CHECK(Has(app, "ModalDialog::AnyOpen()"));
   CHECK(Has(app, "SetAchievementsOpener"));
   CHECK(Has(app, "ApplyAchievementsStyle"));
-  CHECK(Has(app, "delete achievements_;"));
+  CHECK(Has(app, "achievements_.reset();") && Has(app, "achievements_guard_ = {};"));
 }
 
 void TestWindowCloseHardExits() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  const size_t start = app.find("void OnClosing(");
+  const size_t start = app.find("static void OnWindowClose(");
   CHECK(start != std::string::npos);
   const std::string body = app.substr(start, app.find("\n  }\n", start) - start);
   CHECK(Has(body, "PrepareHardExit();"));
@@ -344,12 +347,12 @@ void TestAchievementCodeStaysOffline() {
   }
 }
 
-// F7 belongs to ReXGlue's achievements bind; no other host key of the port may take it.
+// The app wires F7 to the achievements overlay; no other listener may read it.
 void TestF7IsNotTakenElsewhere() {
   const char* files[] = {"frame_counter.cpp", "window_host.cpp", "launcher.cpp", "modal_dialog.cpp"};
   for (const char* name : files) {
     const std::string text = ReadSource(name);
-    CHECK(!Has(text, "kF7"));
+    CHECK(!Has(text, "kF7") || std::string(name) == "window_host.cpp");
     CHECK(!Has(text, "ImGuiKey_F7"));
     CHECK(!Has(text, "\"F7\""));
   }

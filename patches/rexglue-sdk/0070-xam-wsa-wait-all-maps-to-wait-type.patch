@@ -1,0 +1,21 @@
+WSAWaitForMultipleEvents passes its wait-all flag to the kernel wait as the wait type, where 0 waits for all objects
+and 1 for any. A guest asking for any of its socket events waits for all of them, and the successful result 0 only ever
+names the first, so the others are never serviced.
+
+diff --git a/src/xam/xam_net.cpp b/src/xam/xam_net.cpp
+index 1fca83751..ec7148df4 100644
+--- a/src/xam/xam_net.cpp
++++ b/src/xam/xam_net.cpp
+@@ -548,10 +548,11 @@ u32 NetDll_WSAWaitForMultipleEvents_entry(u32 num_events, MappedU32 events, u32
+   be_u32* guest_handles = events;
+   const std::vector<kernel::X_HANDLE> handles(guest_handles, guest_handles + num_events);
+ 
++  const u32 wait_type = wait_all ? 0 : 1;
+   kernel::X_STATUS result = 0;
+   do {
+     result = CurrentTitle().threads.GetObjectWaiter().WaitGuestObjects(
+-        handles, wait_all, 6, 1, alertable, timeout != ~u32{0} ? &timeout_wait : nullptr);
++        handles, wait_type, 6, 1, alertable, timeout != ~u32{0} ? &timeout_wait : nullptr);
+   } while (result == kernel::X_STATUS_ALERTED);
+ 
+   if (kernel::XFAILED(result)) {

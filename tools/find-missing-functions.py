@@ -1,5 +1,5 @@
 """Finds code that is reached only through data pointers, vtables or lis/addi pairs and that
-ReXGlue v0.10.0 codegen did not register as a function. Classifies each candidate and writes
+ReXGlue codegen did not register as a function. Classifies each candidate and writes
 the HIGH-confidence ones to config/discovered-functions.toml.
 
   python tools/find-missing-functions.py                report only

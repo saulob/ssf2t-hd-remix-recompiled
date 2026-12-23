@@ -3,7 +3,7 @@
 #include <atomic>
 #include <chrono>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/akuma_navigation.h"
 #include "character/secret_select.h"

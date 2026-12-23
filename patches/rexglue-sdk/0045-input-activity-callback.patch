@@ -1,0 +1,126 @@
+diff --git a/include/rex/hid/input_system.h b/include/rex/hid/input_system.h
+index 6a34d27b2..7adff9bf2 100644
+--- a/include/rex/hid/input_system.h
++++ b/include/rex/hid/input_system.h
+@@ -10,6 +10,7 @@
+ 
+ #pragma once
+ 
++#include <functional>
+ #include <memory>
+ #include <span>
+ #include <string>
+@@ -47,6 +48,18 @@ class REX_HID_API InputSettings final : public SettingOwner {
+   REX_SETTING(bool, mnk_passthrough, false, "Keys reach the title as keystrokes");
+ };
+ 
++/**
++ * Sets the function called on the thread that reads a pad when the state a user would read
++ * changes. Passive: the state returned to the title is not altered. The call runs without any
++ * input system lock held. Pass an empty function to stop the calls.
++ *
++ * @param device The pad the user reads, 0 when no pad is attached.
++ * @param synthetic True for the keyboard and mouse and the idle pad.
++ */
++using InputActivityCallback =
++    std::function<void(PadDeviceID device, bool synthetic, const PadState& state)>;
++REX_HID_API void SetInputActivityCallback(InputActivityCallback callback);
++
+ /**
+  * Merges the selected drivers into four users. A pad seen by two drivers
+  * counts once, from the driver listed first in hid.drivers. User 0 always has a pad, a neutral
+diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
+index 7619cf3ad..479250d9e 100644
+--- a/src/hid/input_system.cpp
++++ b/src/hid/input_system.cpp
+@@ -2,6 +2,9 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstring>
++#include <map>
++#include <mutex>
+ #include <utility>
+ 
+ #include <rex/chrono.h>
+@@ -400,18 +403,80 @@ void InputSystem::Stop() {
+   state.started = false;
+ }
+ 
++namespace {
++
++struct InputActivity {
++  std::mutex mutex;
++  InputActivityCallback callback;
++  std::map<std::pair<u32, u64>, PadState> last_state;
++};
++
++InputActivity& Activity() {
++  static InputActivity activity;
++  return activity;
++}
++
++struct PendingActivity {
++  bool valid = false;
++  u32 source = 0;
++  PadDeviceID device;
++  bool synthetic = false;
++  PadState state;
++};
++
++void NotifyInputActivity(const PendingActivity& pending) {
++  InputActivity& activity = Activity();
++  InputActivityCallback callback;
++  {
++    std::lock_guard lock(activity.mutex);
++    if (!activity.callback) {
++      return;
++    }
++    const auto key = std::make_pair(pending.source, pending.device.value);
++    auto [it, inserted] = activity.last_state.try_emplace(key, pending.state);
++    if (!inserted && std::memcmp(&it->second, &pending.state, sizeof(PadState)) == 0) {
++      return;
++    }
++    it->second = pending.state;
++    callback = activity.callback;
++  }
++  callback(pending.device, pending.synthetic, pending.state);
++}
++
++}  // namespace
++
++void SetInputActivityCallback(InputActivityCallback callback) {
++  InputActivity& activity = Activity();
++  std::lock_guard lock(activity.mutex);
++  activity.callback = std::move(callback);
++  activity.last_state.clear();
++}
++
+ Result<InputSystem::PadReading> InputSystem::GetState(u32 user) {
+   State& state = *state_;
+   std::vector<ConnectionEvent> events;
+   Result<PadReading> result = std::unexpected(NotFound("input is not started"));
++  PendingActivity activity;
+   {
+     std::lock_guard lock(state.mutex);
+     if (state.started) {
+       state.RefreshDevicesLocked(events);
+       result = state.ReadUserLocked(user);
++      if (result) {
++        detail::DeviceKey chosen;
++        if (state.ChooseDeviceLocked(user, chosen)) {
++          const detail::Device* device = state.FindDeviceLocked(chosen);
++          activity = {true, chosen.source, chosen.id, device && device->synthetic, result->state};
++        } else {
++          activity = {true, 0, kInvalidPadDeviceID, false, result->state};
++        }
++      }
+     }
+   }
+   state.Fire(events);
++  if (activity.valid) {
++    NotifyInputActivity(activity);
++  }
+   return result;
+ }
+ 

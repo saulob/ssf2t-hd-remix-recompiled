@@ -1,34 +1,44 @@
-diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
-index 76cc877..5e53d78 100644
---- a/src/system/xmemory.cpp
-+++ b/src/system/xmemory.cpp
-@@ -2023,10 +2023,6 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
-   auto global_lock = global_critical_region_.Acquire();
- 
-   uint32_t parent_base_address = GetPhysicalAddress(base_address);
--  if (!parent_heap_->Release(parent_base_address, out_region_size)) {
--    REXSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
--    return false;
--  }
- 
-   // Must invalidate here because the range being released may be reused in
-   // another mapping of physical memory - but callback flags are set in each
-@@ -2041,7 +2037,17 @@ bool PhysicalHeap::Release(uint32_t base_address, uint32_t* out_region_size) {
-     TriggerCallbacks(std::move(global_lock), base_address, region_size, true, true);
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 28eda1945..48913f8f5 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -2096,13 +2096,16 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
    }
  
--  return BaseHeap::Release(base_address, out_region_size);
-+  // This view first, the parent second: TriggerCallbacks drops the global lock,
-+  // and pages the parent has already freed could be pinned by another thread on
-+  // top of this view's stale entries.
-+  if (!BaseHeap::Release(base_address, nullptr)) {
+   std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);
++  // Invalidate the view before its physical pages can be reused.
++  if (!BaseHeap::ReleaseLocked(base_address, nullptr)) {
 +    return false;
 +  }
-+  if (!parent_heap_->Release(parent_base_address, out_region_size)) {
-+    REXSYS_ERROR("PhysicalHeap::Release failed due to parent heap failure");
-+    return false;
-+  }
++  ObservePhysicalHeap();
+   if (!parent_heap_->ReleaseLocked(parent_base_address, out_region_size)) {
+     DeferLog(rex::log::Level::kError, "PhysicalHeap::Release failed due to parent heap failure");
+     return false;
+   }
+-  ObservePhysicalHeap();
+-
+-  return BaseHeap::ReleaseLocked(base_address, out_region_size);
 +  return true;
  }
  
- bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
+ bool PhysicalHeap::Protect(u32 address, u32 size, u32 protect, u32* old_protect) {
+diff --git a/src/kernel/physical_heap_observer.h b/src/kernel/physical_heap_observer.h
+index 794ea1c2b..e6fa057e5 100644
+--- a/src/kernel/physical_heap_observer.h
++++ b/src/kernel/physical_heap_observer.h
+@@ -12,12 +12,12 @@
+ 
+ namespace rex::kernel {
+ 
+-/** Called by a physical heap between the change to its parent heap and the change to itself. */
++/** Called by a physical heap between the changes to its parent heap and to itself. */
+ using PhysicalHeapObserver = void (*)();
+ 
+ /**
+- * Replaces the observer that PhysicalHeap Release, Decommit and Protect call after they change the
+- * parent heap and before they change the view, with the heap locks of the call held.
++ * Replaces the observer that PhysicalHeap Release, Decommit and Protect call between the changes
++ * to the parent heap and to the view (Release changes the view first), with the heap locks held.
+  *
+  * @param observer The observer, or nullptr for none.
+  */

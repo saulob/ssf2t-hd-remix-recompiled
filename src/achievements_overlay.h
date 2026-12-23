@@ -2,19 +2,16 @@
 
 #include <functional>
 
-#include <rex/system/achievement_manager.h>
-#include <rex/ui/overlay/achievement_icon_cache.h>
-#include <rex/ui/style.h>
-
+#include "achievement_icons.h"
 #include "achievement_list.h"
 #include "modal_dialog.h"
 
-namespace rex {
-class Runtime;
-}  // namespace rex
+namespace rex::kernel {
+class TitleRuntime;
+}  // namespace rex::kernel
 
 namespace rex::ui {
-class ImmediateDrawer;
+struct AchievementsStyle;
 }  // namespace rex::ui
 
 namespace ssf2t {
@@ -22,20 +19,19 @@ namespace ssf2t {
 // The launcher's orange over ReXGlue's achievements colours.
 void ApplyAchievementsStyle(rex::ui::AchievementsStyle& style);
 
-// ReXGlue's achievements list, sized and centred for the viewport, with a B Back footer. It deletes itself when
-// closed and calls `closed` as it goes.
+// ReXGlue's achievements list, sized and centred for the viewport, with a B Back footer. The UI system owns it; it
+// calls `closed` as it goes.
 class AchievementsOverlay final : public ModalDialog {
  public:
-  AchievementsOverlay(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* immediate_drawer, rex::Runtime* runtime,
-                      rex::system::AchievementManager* achievements, std::function<void()> closed);
-  ~AchievementsOverlay() override;
+  AchievementsOverlay(rex::ui::IUISystem& ui, rex::kernel::TitleRuntime& title, std::function<void()> closed);
 
  protected:
   void DrawContent(ImGuiIO& io) override;
+  void OnClose() override;
 
  private:
-  rex::system::AchievementManager* achievements_;
-  rex::ui::AchievementIconCache icon_cache_;
+  rex::kernel::TitleRuntime& title_;
+  AchievementIconCache icons_;
   std::function<void()> closed_;
   bool focused_ = false;
 };

@@ -1,5 +1,5 @@
 // Stress test for the ReXGlue physical heap release order (see patches/rexglue-sdk/0001-physical-release-order.patch).
-// Several threads allocate and release physical memory at once; with the stock v0.10.0 order,
+// Several threads allocate and release physical memory at once; with the stock v0.15.0 order,
 // some releases fail because another thread's allocation lost its page-table entry.
 // Run: ssf2t_physical_heap_stress   (exit code 0 = no failed release)
 
@@ -9,8 +9,7 @@
 #include <thread>
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/heap.h>
 
 namespace {
 
@@ -23,7 +22,7 @@ struct Result {
   uint32_t release_failures = 0;
 };
 
-Result Hammer(rex::memory::BaseHeap* heap) {
+Result Hammer(rex::kernel::BaseHeap* heap) {
   std::atomic<uint32_t> alloc_failures{0};
   std::atomic<uint32_t> release_failures{0};
   std::atomic<bool> go{false};
@@ -36,8 +35,8 @@ Result Hammer(rex::memory::BaseHeap* heap) {
         uint32_t address = 0;
         if (!heap->Alloc(
                 4096, 4096,
-                rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
-                rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, false,
+                rex::kernel::kMemoryAllocationReserve | rex::kernel::kMemoryAllocationCommit,
+                rex::kernel::kMemoryProtectRead | rex::kernel::kMemoryProtectWrite, false,
                 &address)) {
           ++alloc_failures;
           continue;
@@ -58,16 +57,15 @@ Result Hammer(rex::memory::BaseHeap* heap) {
 }  // namespace
 
 int main() {
-  rex::InitLogging();
-  rex::memory::Memory memory;
+  rex::kernel::GuestAddressSpace memory;
   if (!memory.Initialize()) {
-    std::printf("Memory::Initialize failed\n");
+    std::printf("GuestAddressSpace::Initialize failed\n");
     return 2;
   }
 
   bool ok = true;
   for (uint32_t base : kPhysicalViews) {
-    auto* heap = const_cast<rex::memory::BaseHeap*>(memory.LookupHeap(base));
+    auto* heap = const_cast<rex::kernel::BaseHeap*>(memory.LookupHeap(base));
     if (!heap) {
       std::printf("no heap at %08X\n", base);
       return 2;

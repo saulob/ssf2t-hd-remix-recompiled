@@ -4,8 +4,8 @@
 
 namespace ssf2t {
 
-// The log file this run is writing: the configured `log_file`, or the target of the logger's file
-// sink. Empty when file logging is not active.
+// The log file this run is writing: the session log attached by AttachSessionLog. Empty when file logging is not
+// active.
 std::filesystem::path ActiveLogFile();
 
 }  // namespace ssf2t

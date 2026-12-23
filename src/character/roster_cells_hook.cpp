@@ -2,8 +2,8 @@
 #include <cstdint>
 #include <filesystem>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/akuma_navigation.h"
 #include "character/evil_ryu_sprites.h"

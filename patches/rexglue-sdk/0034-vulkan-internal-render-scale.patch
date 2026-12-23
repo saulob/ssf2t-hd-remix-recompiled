@@ -1,0 +1,308 @@
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 4cc88e9e2..9bc9ce59f 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -839,6 +839,10 @@ bool VulkanCommandProcessor::SetupContext() {
+         "emulator, reducing to {}x{}",
+         draw_resolution_scale_x, draw_resolution_scale_y);
+   }
++  u32 host_scale_quarters_x, host_scale_quarters_y;
++  TextureCache::GetConfigInternalRenderScale(GetXenosSettings(), draw_resolution_scale_x,
++                                             draw_resolution_scale_y, host_scale_quarters_x,
++                                             host_scale_quarters_y);
+   if (draw_resolution_scale_x > 1 || draw_resolution_scale_y > 1) {
+     REXGPU_WARN(
+         "Vulkan draw resolution scaling is experimental and may not affect all "
+@@ -881,6 +885,7 @@ bool VulkanCommandProcessor::SetupContext() {
+   render_target_cache_ = std::make_unique<VulkanRenderTargetCache>(
+       *register_file_, GetXenosSettings(), physical_memory_, draw_resolution_scale_x,
+       draw_resolution_scale_y, *this);
++  render_target_cache_->SetHostScaleQuarters(host_scale_quarters_x, host_scale_quarters_y);
+   if (!render_target_cache_->Initialize(shared_memory_binding_count)) {
+     REXGPU_FAIL(false, "Failed to initialize the render target cache");
+   }
+@@ -3742,13 +3747,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, u32 index
+ 
+   bool host_render_targets_used =
+       render_target_cache_->GetPath() == RenderTargetCache::Path::kHostRenderTargets;
+-  u32 draw_resolution_scale_x = texture_cache_->GetDrawResolutionScaleX();
+-  u32 draw_resolution_scale_y = texture_cache_->GetDrawResolutionScaleY();
++  u32 host_scale_quarters_x = render_target_cache_->GetHostScaleQuartersX();
++  u32 host_scale_quarters_y = render_target_cache_->GetHostScaleQuartersY();
+ 
+   draw_state::HostViewport viewport_info;
+   // maxViewportDimensions alone suffices since viewportBoundsRange[1] is at least twice as large.
+-  if (host_viewport_cache_.Get(
+-          GetXenosSettings(), regs, draw_resolution_scale_x, draw_resolution_scale_y, false,
++  if (host_viewport_cache_.GetAtHostScale(
++          GetXenosSettings(), regs, host_scale_quarters_x, host_scale_quarters_y, false,
+           device_properties.maxViewportDimensions[0], device_properties.maxViewportDimensions[1],
+           true, normalized_depth_control,
+           host_render_targets_used && render_target_cache_->IsDepthFloat24ConvertedInPixelShader(),
+@@ -4796,12 +4801,16 @@ void VulkanCommandProcessor::CompleteOcclusionQueries(bool wait) {
+ }
+ 
+ u64 VulkanCommandProcessor::NormalizeOcclusionSamples(u64 samples) const {
+-  if (samples == 0 || !texture_cache_) {
++  if (samples == 0 || !texture_cache_ || !render_target_cache_) {
+     return samples;
+   }
+-  u64 scale_x = texture_cache_->GetDrawResolutionScaleX();
+-  u64 scale_y = texture_cache_->GetDrawResolutionScaleY();
+-  u64 scale = scale_x * scale_y;
++  u64 quarters_x = render_target_cache_->GetHostScaleQuartersX();
++  u64 quarters_y = render_target_cache_->GetHostScaleQuartersY();
++  if ((quarters_x | quarters_y) & 3) {
++    u64 scale_sixteenths = quarters_x * quarters_y;
++    return (samples * 16 + (scale_sixteenths >> 1)) / scale_sixteenths;
++  }
++  u64 scale = (quarters_x >> 2) * (quarters_y >> 2);
+   if (scale <= 1) {
+     return samples;
+   }
+@@ -5568,8 +5577,8 @@ void VulkanCommandProcessor::UpdateDynamicState(
+   REX_PROFILE_SCOPE("gpu");
+ 
+   const xenos::RegisterFile& regs = *register_file_;
+-  u32 draw_resolution_scale_x = texture_cache_ ? texture_cache_->GetDrawResolutionScaleX() : 1;
+-  u32 draw_resolution_scale_y = texture_cache_ ? texture_cache_->GetDrawResolutionScaleY() : 1;
++  u32 host_scale_quarters_x = render_target_cache_->GetHostScaleQuartersX();
++  u32 host_scale_quarters_y = render_target_cache_->GetHostScaleQuartersY();
+ 
+   // Window parameters follow r200UpdateWindow in Mesa's r200_state.c.
+ 
+@@ -5592,10 +5601,7 @@ void VulkanCommandProcessor::UpdateDynamicState(
+ 
+   draw_state::Scissor scissor;
+   draw_state::GetScissor(regs, scissor);
+-  scissor.offset[0] *= draw_resolution_scale_x;
+-  scissor.offset[1] *= draw_resolution_scale_y;
+-  scissor.extent[0] *= draw_resolution_scale_x;
+-  scissor.extent[1] *= draw_resolution_scale_y;
++  draw_state::ScaleScissorToHost(scissor, host_scale_quarters_x, host_scale_quarters_y);
+   VkRect2D scissor_rect;
+   scissor_rect.offset.x = static_cast<i32>(scissor.offset[0]);
+   scissor_rect.offset.y = static_cast<i32>(scissor.offset[1]);
+@@ -5614,7 +5620,7 @@ void VulkanCommandProcessor::UpdateDynamicState(
+     // Non square resolution scaling takes the max scale, as extra bias beats Z fighting.
+     depth_bias_slope_factor *=
+         xenos::kPolygonOffsetScaleSubpixelUnit *
+-        static_cast<f32>(std::max(draw_resolution_scale_x, draw_resolution_scale_y));
++        (static_cast<f32>(std::max(host_scale_quarters_x, host_scale_quarters_y)) * 0.25f);
+     // Compares the bit patterns so NaN does not invalidate on every draw.
+     dynamic_depth_bias_update_needed_ |= std::bit_cast<u32>(dynamic_depth_bias_constant_factor_) !=
+                                          std::bit_cast<u32>(depth_bias_constant_factor);
+@@ -5999,10 +6005,10 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+     system_constants_.point_constant_diameter[1] = point_constant_diameter_y;
+     // 2 because 1 in NDC is half the viewport axis, and 0.5 turns diameter into radius.
+     f32 point_screen_diameter_to_ndc_radius_x =
+-        static_cast<f32>(draw_resolution_scale_x) /
++        (static_cast<f32>(render_target_cache_->GetHostScaleQuartersX()) * 0.25f) /
+         static_cast<f32>(std::max(viewport_info.xy_extent[0], u32{1}));
+     f32 point_screen_diameter_to_ndc_radius_y =
+-        static_cast<f32>(draw_resolution_scale_y) /
++        (static_cast<f32>(render_target_cache_->GetHostScaleQuartersY()) * 0.25f) /
+         static_cast<f32>(std::max(viewport_info.xy_extent[1], u32{1}));
+     dirty |= system_constants_.point_screen_diameter_to_ndc_radius[0] !=
+              point_screen_diameter_to_ndc_radius_x;
+diff --git a/src/gpu/xenos/vulkan/pipeline_cache.cpp b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+index bfab660d3..de060d4e0 100644
+--- a/src/gpu/xenos/vulkan/pipeline_cache.cpp
++++ b/src/gpu/xenos/vulkan/pipeline_cache.cpp
+@@ -83,13 +83,16 @@ VulkanPipelineCache::~VulkanPipelineCache() {
+ }
+ 
+ std::unique_ptr<SPIRVShaderTranslator> VulkanPipelineCache::CreateShaderTranslator() const {
+-  return std::make_unique<SPIRVShaderTranslator>(
++  auto translator = std::make_unique<SPIRVShaderTranslator>(
+       SPIRVShaderTranslator::Features(command_processor_.GetVulkanDevice()),
+       render_target_cache_.IsMSAA2xAttachmentsSupported(),
+       render_target_cache_.IsMSAA2xNoAttachmentsSupported(),
+       render_target_cache_.GetPath() == RenderTargetCache::Path::kPixelShaderInterlock,
+       render_target_cache_.GetDrawResolutionScaleX(),
+       render_target_cache_.GetDrawResolutionScaleY());
++  translator->SetHostScaleQuarters(render_target_cache_.GetHostScaleQuartersX(),
++                                   render_target_cache_.GetHostScaleQuartersY());
++  return translator;
+ }
+ 
+ bool VulkanPipelineCache::Initialize() {
+diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
+index e2246915d..7664763a8 100644
+--- a/src/gpu/xenos/vulkan/render_target_cache.cpp
++++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
+@@ -199,6 +199,13 @@ bool VulkanRenderTargetCache::Initialize(u32 shared_memory_binding_count) {
+       path_ = Path::kHostRenderTargets;
+     }
+   }
++  if (path_ != Path::kHostRenderTargets && AreHostRenderTargetsReduced()) {
++    SetHostScaleQuarters(GetDrawResolutionScaleX() << 2, GetDrawResolutionScaleY() << 2);
++    REXGPU_WARN(
++        "The internal render scale needs the host render target path, drawing at {}x{} of the "
++        "guest resolution instead",
++        GetDrawResolutionScaleX(), GetDrawResolutionScaleY());
++  }
+ 
+   constexpr VkFormatFeatureFlags kUsedDepthFormatFeatures =
+       VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+@@ -1808,9 +1815,9 @@ std::unique_ptr<RenderTargetCache::RenderTarget> VulkanRenderTargetCache::Create
+   image_create_info.pNext = nullptr;
+   image_create_info.flags = 0;
+   image_create_info.imageType = VK_IMAGE_TYPE_2D;
+-  image_create_info.extent.width = key.GetWidth() * GetDrawResolutionScaleX();
++  image_create_info.extent.width = GuestToHostX(key.GetWidth());
+   image_create_info.extent.height =
+-      GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples) * GetDrawResolutionScaleY();
++      GuestToHostY(GetRenderTargetHeight(key.pitch_tiles_at_32bpp, key.msaa_samples));
+   image_create_info.extent.depth = 1;
+   image_create_info.mipLevels = 1;
+   image_create_info.arrayLayers = 1;
+@@ -2047,6 +2054,10 @@ void VulkanRenderTargetCache::RenderTargetReused(RenderTarget& render_target,
+ 
+ bool VulkanRenderTargetCache::IsHostDepthEncodingDifferent(
+     xenos::DepthRenderTargetFormat format) const {
++  // The host depth is stored in the EDRAM buffer at the draw resolution scale.
++  if (AreHostRenderTargetsReduced()) {
++    return false;
++  }
+   switch (format) {
+     case xenos::DepthRenderTargetFormat::kD24S8:
+       return !IsDepthUnorm24VulkanFormatSupported();
+@@ -2237,10 +2248,10 @@ VulkanRenderTargetCache::GetHostRenderTargetsFramebuffer(
+     host_extent.height = xenos::kTexture2DCubeMaxWidthHeight;
+   }
+   // Clamp to the device limit, as no attachments impose one when there are none.
+-  host_extent.width = std::min(host_extent.width * GetDrawResolutionScaleX(),
+-                               device_properties.maxFramebufferWidth);
+-  host_extent.height = std::min(host_extent.height * GetDrawResolutionScaleY(),
+-                                device_properties.maxFramebufferHeight);
++  host_extent.width =
++      std::min(GuestToHostX(host_extent.width), device_properties.maxFramebufferWidth);
++  host_extent.height =
++      std::min(GuestToHostY(host_extent.height), device_properties.maxFramebufferHeight);
+   framebuffer_create_info.width = host_extent.width;
+   framebuffer_create_info.height = host_extent.height;
+   framebuffer_create_info.layers = 1;
+@@ -2559,8 +2570,8 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+ 
+   // Unsigned numbers are used throughout, with bitcasting to signed at texture fetch.
+ 
+-  u32 tile_width_samples = xenos::kEDRAMTileWidthSamples * GetDrawResolutionScaleX();
+-  u32 tile_height_samples = xenos::kEDRAMTileHeightSamples * GetDrawResolutionScaleY();
++  u32 tile_width_samples = GuestToHostX(xenos::kEDRAMTileWidthSamples);
++  u32 tile_height_samples = GuestToHostY(xenos::kEDRAMTileHeightSamples);
+ 
+   uint_vector_temp.clear();
+   uint_vector_temp.push_back(0);
+@@ -4371,13 +4382,11 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+   VkClearRect resolve_clear_rect;
+   if (resolve_clear_needed) {
+     resolve_clear_rect.rect.offset.x =
+-        static_cast<i32>(resolve_clear_rectangle->x_pixels * GetDrawResolutionScaleX());
++        static_cast<i32>(GuestToHostX(resolve_clear_rectangle->x_pixels));
+     resolve_clear_rect.rect.offset.y =
+-        static_cast<i32>(resolve_clear_rectangle->y_pixels * GetDrawResolutionScaleY());
+-    resolve_clear_rect.rect.extent.width =
+-        resolve_clear_rectangle->width_pixels * GetDrawResolutionScaleX();
+-    resolve_clear_rect.rect.extent.height =
+-        resolve_clear_rectangle->height_pixels * GetDrawResolutionScaleY();
++        static_cast<i32>(GuestToHostY(resolve_clear_rectangle->y_pixels));
++    resolve_clear_rect.rect.extent.width = GuestToHostX(resolve_clear_rectangle->width_pixels);
++    resolve_clear_rect.rect.extent.height = GuestToHostY(resolve_clear_rectangle->height_pixels);
+     resolve_clear_rect.baseArrayLayer = 0;
+     resolve_clear_rect.layerCount = 1;
+   }
+@@ -4774,13 +4783,13 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+             const Transfer::Rectangle& stencil_clear_rectangle =
+                 transfer_stencil_clear_rectangles[j];
+             stencil_clear_rect_write_ptr->rect.offset.x =
+-                static_cast<i32>(stencil_clear_rectangle.x_pixels * GetDrawResolutionScaleX());
++                static_cast<i32>(GuestToHostX(stencil_clear_rectangle.x_pixels));
+             stencil_clear_rect_write_ptr->rect.offset.y =
+-                static_cast<i32>(stencil_clear_rectangle.y_pixels * GetDrawResolutionScaleY());
++                static_cast<i32>(GuestToHostY(stencil_clear_rectangle.y_pixels));
+             stencil_clear_rect_write_ptr->rect.extent.width =
+-                stencil_clear_rectangle.width_pixels * GetDrawResolutionScaleX();
++                GuestToHostX(stencil_clear_rectangle.width_pixels);
+             stencil_clear_rect_write_ptr->rect.extent.height =
+-                stencil_clear_rectangle.height_pixels * GetDrawResolutionScaleY();
++                GuestToHostY(stencil_clear_rectangle.height_pixels);
+             stencil_clear_rect_write_ptr->baseArrayLayer = 0;
+             stencil_clear_rect_write_ptr->layerCount = 1;
+             ++stencil_clear_rect_write_ptr;
+@@ -4802,9 +4811,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+       transfer_viewport.maxDepth = 1.0f;
+       command_processor_.SetViewport(transfer_viewport);
+       f32 pixels_to_ndc_x =
+-          (2.0f / transfer_viewport.width) * static_cast<f32>(GetDrawResolutionScaleX());
++          (2.0f / transfer_viewport.width) * (static_cast<f32>(GetHostScaleQuartersX()) * 0.25f);
+       f32 pixels_to_ndc_y =
+-          (2.0f / transfer_viewport.height) * static_cast<f32>(GetDrawResolutionScaleY());
++          (2.0f / transfer_viewport.height) * (static_cast<f32>(GetHostScaleQuartersY()) * 0.25f);
+       VkRect2D transfer_scissor;
+       transfer_scissor.offset.x = 0;
+       transfer_scissor.offset.y = 0;
+@@ -5378,14 +5387,59 @@ VkPipeline VulkanRenderTargetCache::GetDumpPipeline(DumpPipelineKey key) {
+       builder.createBinOp(spv::OpUDiv, type_uint, source_tile_index, source_pitch_tiles);
+   spv::Id source_tile_index_x =
+       builder.createBinOp(spv::OpUMod, type_uint, source_tile_index, source_pitch_tiles);
++  // The source texture is at the host scale, and the EDRAM at the draw resolution scale.
++  spv::Id source_tile_sample_x = tile_sample_x;
++  spv::Id source_tile_sample_y = tile_sample_y;
++  spv::Id const_source_tile_width = const_tile_width;
++  spv::Id const_source_tile_height = const_tile_height;
++  if (AreHostRenderTargetsReduced()) {
++    // The sample of the EDRAM scale gets the value of the source pixel its center is in.
++    auto resample_axis = [&](spv::Id tile_sample, u32 source_msaa_log2, u32 host_scale_quarters,
++                             u32 draw_resolution_scale) {
++      spv::Id pixel = tile_sample;
++      spv::Id sample_bits = const_uint_0;
++      if (source_msaa_log2) {
++        pixel = builder.createBinOp(spv::OpShiftRightLogical, type_uint, tile_sample,
++                                    builder.makeUintConstant(source_msaa_log2));
++        sample_bits =
++            builder.createBinOp(spv::OpBitwiseAnd, type_uint, tile_sample,
++                                builder.makeUintConstant((UINT32_C(1) << source_msaa_log2) - 1));
++      }
++      spv::Id pixel_center_doubled = builder.createBinOp(
++          spv::OpIAdd, type_uint,
++          builder.createBinOp(spv::OpIMul, type_uint, pixel, builder.makeUintConstant(2)),
++          builder.makeUintConstant(1));
++      spv::Id host_pixel = builder.createBinOp(
++          spv::OpUDiv, type_uint,
++          builder.createBinOp(spv::OpIMul, type_uint, pixel_center_doubled,
++                              builder.makeUintConstant(host_scale_quarters)),
++          builder.makeUintConstant(draw_resolution_scale << 3));
++      return builder.createBinOp(
++          spv::OpIAdd, type_uint,
++          builder.createBinOp(spv::OpIMul, type_uint, host_pixel,
++                              builder.makeUintConstant(UINT32_C(1) << source_msaa_log2)),
++          sample_bits);
++    };
++    source_tile_sample_x =
++        resample_axis(tile_sample_x, static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k4X),
++                      GetHostScaleQuartersX(), GetDrawResolutionScaleX());
++    source_tile_sample_y =
++        resample_axis(tile_sample_y, static_cast<u32>(key.msaa_samples >= xenos::MSAASamples::k2X),
++                      GetHostScaleQuartersY(), GetDrawResolutionScaleY());
++    const_source_tile_width = builder.makeUintConstant(
++        GuestToHostX(xenos::kEDRAMTileWidthSamples) >> static_cast<u32>(format_is_64bpp));
++    const_source_tile_height =
++        builder.makeUintConstant(GuestToHostY(xenos::kEDRAMTileHeightSamples));
++  }
++  // Combines the source tile offset and the sample index within the tile.
+   spv::Id source_sample_x = builder.createBinOp(
+       spv::OpIAdd, type_uint,
+-      builder.createBinOp(spv::OpIMul, type_uint, const_tile_width, source_tile_index_x),
+-      tile_sample_x);
++      builder.createBinOp(spv::OpIMul, type_uint, const_source_tile_width, source_tile_index_x),
++      source_tile_sample_x);
+   spv::Id source_sample_y = builder.createBinOp(
+       spv::OpIAdd, type_uint,
+-      builder.createBinOp(spv::OpIMul, type_uint, const_tile_height, source_tile_index_y),
+-      tile_sample_y);
++      builder.createBinOp(spv::OpIMul, type_uint, const_source_tile_height, source_tile_index_y),
++      source_tile_sample_y);
+   spv::Id source_pixel_x = source_sample_x, source_pixel_y = source_sample_y;
+   spv::Id source_sample_id = spv::NoResult;
+   if (source_is_multisampled) {

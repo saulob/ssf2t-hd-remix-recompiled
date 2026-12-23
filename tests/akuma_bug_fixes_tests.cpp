@@ -420,7 +420,7 @@ void TestSources() {
   Check(Has(pt_br, std::string(kAkumaBugFixesHelp) + "\t"), "the help is translated");
 
   const std::string hooks = Source("src/character/akuma_bug_fixes.cpp");
-  Check(Has(hooks, "REXCVAR_DEFINE_BOOL(ssf2t_akuma_bug_fixes, false"), "the cvar defaults to false");
+  Check(Has(Source("src/port_settings.h"), "REX_SETTING(bool, akuma_bug_fixes, false"), "the setting defaults to false");
   for (const char* hook : {"base013_sub_82389310", "tu023_sub_823893E0", "base013_sub_8238D028", "tu023_sub_8238D018"}) {
     Check(Has(hooks, std::string("REX_HOOK_RAW(") + hook), std::string("hooked ") + hook);
   }

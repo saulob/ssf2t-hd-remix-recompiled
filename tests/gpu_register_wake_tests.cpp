@@ -1,6 +1,6 @@
-// Runtime patches 0049 to 0052 (patches/rexglue-sdk): progress wakes after the read pointer and scratch writes,
-// bulk register writes everywhere except registers with write side effects, the signed scissor compare and the
-// Windows host thread affinity. The register range rule is mirrored here; the patch text is checked for the wiring.
+// GPU register writes and wakes: progress wakes after the read pointer and scratch writes and the Windows host thread
+// affinity (patches/rexglue-sdk 0038 and 0043), and the runtime's own bulk register writes and signed scissor compare.
+// The register range rule is mirrored here; the patch text and the SDK source are checked for the wiring.
 // Run: ssf2t_gpu_register_wake_tests
 
 #include <cstdint>
@@ -8,6 +8,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+
+#include "sdk_source.h"
 
 namespace {
 
@@ -40,7 +42,9 @@ struct Span {
 };
 
 constexpr uint32_t kRegisterCount = 0x5003;
-constexpr Span kShaderConstants{0x4000, 0x4927};
+constexpr Span kFloatConstants{0x4000, 0x47FF};
+constexpr Span kFetchConstants{0x4800, 0x48BF};
+constexpr Span kBoolLoopConstants{0x4900, 0x4927};
 constexpr Span kScratch{0x0578, 0x057F};
 constexpr Span kCoherStatus{0x0A31, 0x0A31};
 constexpr Span kLut{0x1922, 0x1925};
@@ -50,7 +54,8 @@ bool Overlaps(uint32_t first, uint32_t last, Span span) {
 }
 
 bool SideEffectFree(uint32_t first, uint32_t last) {
-  return first <= last && last < kRegisterCount && !Overlaps(first, last, kShaderConstants) &&
+  return first <= last && last < kRegisterCount && !Overlaps(first, last, kFloatConstants) &&
+         !Overlaps(first, last, kFetchConstants) && !Overlaps(first, last, kBoolLoopConstants) &&
          !Overlaps(first, last, kScratch) && !Overlaps(first, last, kCoherStatus) && !Overlaps(first, last, kLut);
 }
 
@@ -70,26 +75,36 @@ void TestRegisterRanges() {
 }
 
 void TestPatchContent() {
-  const std::string wake = ReadPatch("0049-command-processor-progress-wake.patch");
-  CHECK(Has(wake, "+      WakeGuestWordWaiters(memory_->TranslatePhysical(read_ptr_writeback_ptr_));"));
-  CHECK(Has(wake, "+      WakeGuestWordWaiters(memory_->TranslatePhysical(mem_addr));"));
+  const std::string wake = ReadPatch("0038-command-processor-progress-wake.patch");
+  CHECK(Has(wake, "+  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, read_ptr_writeback_ptr_, sizeof(u32)));"));
+  CHECK(Has(wake, "+      WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, mem_addr, sizeof(u32)));"));
 
-  const std::string ranges = ReadPatch("0050-gpu-side-effect-free-register-ranges.patch");
-  CHECK(Has(ranges, "bool IsSideEffectFreeRegisterRange(uint32_t first_index, uint32_t last_index)"));
-  CHECK(Has(ranges, "!overlaps(XE_GPU_REG_SCRATCH_REG0, XE_GPU_REG_SCRATCH_REG7) &&"));
-  CHECK(Has(ranges, "!overlaps(XE_GPU_REG_COHER_STATUS_HOST, XE_GPU_REG_COHER_STATUS_HOST) &&"));
-  CHECK(Has(ranges, "!overlaps(XE_GPU_REG_DC_LUT_RW_INDEX, XE_GPU_REG_DC_LUT_30_COLOR);"));
-  CHECK(Has(ranges, "-bool IsContextRegisterRange("));
+  const std::string affinity = ReadPatch("0043-d3d12-host-threads-avoid-cpu0.windows.patch");
+  CHECK(Has(affinity, "REX_SETTING(bool, gpu_host_threads_avoid_cpu0, true"));
+  CHECK(Has(affinity, "std::popcount(static_cast<u64>(process_mask)) < 8"));
+  CHECK(Has(affinity, "return static_cast<u64>(process_mask) & ~static_cast<u64>(0b11);"));
+  CHECK(Has(affinity, "async_submission_thread_->SetAffinityMask(host_thread_affinity_mask);"));
+}
 
-  const std::string scissor = ReadPatch("0051-draw-extent-scissor-signed-compare.patch");
-  CHECK(Has(scissor, "+        if (scissor_bottom >= int32_t(xenos::kTexture2DCubeMaxWidthHeight)) {"));
-  CHECK(Has(scissor, "+          if (scissor_right >= int32_t(xenos::kTexture2DCubeMaxWidthHeight)) {"));
-
-  const std::string affinity = ReadPatch("0052-d3d12-host-threads-avoid-cpu0.windows.patch");
-  CHECK(Has(affinity, "REXCVAR_DEFINE_BOOL(gpu_host_threads_avoid_cpu0, true"));
-  CHECK(Has(affinity, "std::popcount(uint64_t(process_mask)) < 8"));
-  CHECK(Has(affinity, "return uint64_t(process_mask) & ~uint64_t(0b11);"));
-  CHECK(Has(affinity, "async_submission_thread_->set_affinity_mask(host_thread_affinity_mask);"));
+void TestSdkSource() {
+  const std::filesystem::path sdk = ssf2t::test::SdkSource(SSF2T_SOURCE_DIR);
+  if (sdk.empty()) {
+    std::printf("note: the SDK source is not on this machine, its register ranges and scissor are not checked\n");
+    return;
+  }
+  const std::string processor = ssf2t::test::ReadUnixText(sdk / "src/gpu/xenos/command_processor.cpp");
+  for (const char* range :
+       {"{xenos::Register::SCRATCH_REG0, xenos::Register::SCRATCH_REG7},",
+        "{xenos::Register::COHER_STATUS_HOST, xenos::Register::COHER_STATUS_HOST},",
+        "{xenos::Register::DC_LUT_RW_INDEX, xenos::Register::DC_LUT_30_COLOR},",
+        "{xenos::Register::SHADER_CONSTANT_000_X, xenos::Register::SHADER_CONSTANT_511_W},",
+        "{xenos::Register::SHADER_CONSTANT_FETCH_00_0, xenos::Register::SHADER_CONSTANT_FETCH_31_5},",
+        "{xenos::Register::SHADER_CONSTANT_BOOL_000_031, xenos::Register::SHADER_CONSTANT_LOOP_31},"}) {
+    CHECK(Has(processor, range));
+  }
+  const std::string scissor = ssf2t::test::ReadUnixText(sdk / "src/gpu/xenos/draw_extent_estimator.cpp");
+  CHECK(Has(scissor, "if (scissor_bottom >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {"));
+  CHECK(Has(scissor, "if (scissor_right >= static_cast<i32>(xenos::kTexture2DCubeMaxWidthHeight)) {"));
 }
 
 }  // namespace
@@ -97,6 +112,7 @@ void TestPatchContent() {
 int main() {
   TestRegisterRanges();
   TestPatchContent();
+  TestSdkSource();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

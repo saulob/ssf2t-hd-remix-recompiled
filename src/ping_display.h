@@ -6,7 +6,7 @@
 #include "online/online_service.h"
 
 namespace rex::ui {
-class ImGuiDrawer;
+class IUISystem;
 }  // namespace rex::ui
 
 namespace ssf2t {
@@ -25,7 +25,8 @@ inline std::optional<int> MeasuredRtt(online::NetplayLink link, const std::optio
 
 inline constexpr char kPingDisplayKey[] = "F3";
 
-// Adds the in-game Ping panel and its F3 toggle.
-void CreatePingDisplay(rex::ui::ImGuiDrawer* drawer);
+// Adds the in-game Ping panel, which TogglePingDisplay (F3) shows and hides while Online play is on.
+void CreatePingDisplay(rex::ui::IUISystem& ui);
+void TogglePingDisplay();
 
 }  // namespace ssf2t

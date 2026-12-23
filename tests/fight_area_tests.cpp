@@ -361,8 +361,11 @@ void CheckGameRamInPhysicalHeap() {
   CHECK(GuestHostOffset(0xDFFFFFFF) == 0);
   CHECK(GuestHostOffset(G::kGameRam) == 0);
   CHECK(GuestHostOffset(kMatchStepTable) == 0);
-#ifdef _WIN32
+  // ReXGlue 0.15 hides the 64 KiB granularity shift in its memory map instead of in the code.
+#if defined(_WIN32) && REX_PHYSICAL_OFFSET_IN_CODE
   CHECK(kPhysicalHeapHostOffset == 0x1000);
+#else
+  CHECK(kPhysicalHeapHostOffset == 0);
 #endif
 
   static uint8_t host[0x2000] = {};
@@ -1232,7 +1235,7 @@ void TestSettingsAreIndependent() {
 
 void TestWiring() {
   const std::string settings = ReadSource("settings.cpp");
-  CHECK(settings.find("REXCVAR_DEFINE_STRING(ssf2t_fight_area, \"original\"") != std::string::npos);
+  CHECK(ReadSource("port_settings.h").find("REX_SETTING(std::string, fight_area, \"original\"") != std::string::npos);
   CHECK(settings.find("      kFightAreaSetting,") != std::string::npos);
   CHECK(settings.find("  ApplyFightArea();") != std::string::npos);
   const std::string launcher = ReadSource("launcher.cpp");

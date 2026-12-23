@@ -2,7 +2,7 @@
 
 #include <cstdlib>
 
-#include <rex/filesystem.h>
+#include <rex/platform/file.h>
 
 namespace ssf2t {
 
@@ -13,7 +13,7 @@ std::filesystem::path PortFolder() {
     return std::filesystem::path(appimage).parent_path();
   }
 #endif
-  return rex::filesystem::GetExecutableFolder();
+  return rex::platform::GetExecutableFolder();
 }
 
 }  // namespace ssf2t

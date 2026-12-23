@@ -1,7 +1,7 @@
 #include <cstdint>
 #include <utility>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/ultra_fighters.h"
 #include "character/ultra_navigation.h"

@@ -133,8 +133,8 @@ void TestHooksHaveCounterparts() {
 
 void TestBuildSelectorsCoverBothImages() {
   const std::string image = ReadText(Root() / "src/guest_image.cpp");
-  Check(image.find("return tu023_PPCImageConfig;") != std::string::npos &&
-            image.find("return base013_PPCImageConfig;") != std::string::npos,
+  Check(image.find("return tu023_GetRecompiledModule();") != std::string::npos &&
+            image.find("return base013_GetRecompiledModule();") != std::string::npos,
         "src/guest_image.cpp no longer selects both recompiled images");
   const std::string packet = ReadText(Root() / "src/netplay/packet.h");
   Check(packet.find("kBase013 = 1,") != std::string::npos && packet.find("kTitleUpdate023 = 2,") != std::string::npos,

@@ -1,0 +1,43 @@
+NtReadFile, NtReadFileScatter and NtWriteFile write the status block when the request fails.
+
+v0.12.0 left the IO_STATUS_BLOCK untouched when the file object reported an error, so a title that polls the block
+instead of the return value read whatever the block held before the call and could take a failed read or write for
+a finished one. The v0.10.0 runtime always wrote the status and a zero byte count, which is restored here. The event
+and the completion routine are still not signalled for a failed request. Shared.
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_io.cpp b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+index c017a3ebf..3010a6b9f 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_io.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_io.cpp
+@@ -339,6 +339,10 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, MappedVoid apc_routine_p
+ 
+       // Signal the event only after the info is written.
+       signal_event = true;
++    } else if (io_status_block) {
++      // A title polls the block, not the return value, to learn how a request ended.
++      io_status_block->status = result;
++      io_status_block->information = 0;
+     }
+   }
+ 
+@@ -404,6 +408,10 @@ u32 NtReadFileScatter_entry(u32 file_handle, u32 event_handle, MappedVoid apc_ro
+ 
+       // Signal the event only after the info is written.
+       signal_event = true;
++    } else if (io_status_block) {
++      // A title polls the block, not the return value, to learn how a request ended.
++      io_status_block->status = result;
++      io_status_block->information = 0;
+     }
+   }
+ 
+@@ -456,6 +464,10 @@ u32 NtWriteFile_entry(u32 file_handle, u32 event_handle, u32 apc_routine, Mapped
+ 
+       // Signal the event only after the info is written.
+       signal_event = true;
++    } else if (io_status_block) {
++      // A title polls the block, not the return value, to learn how a request ended.
++      io_status_block->status = result;
++      io_status_block->information = 0;
+     }
+   }
+ 

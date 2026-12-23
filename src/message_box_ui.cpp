@@ -3,14 +3,15 @@
 #include <cfloat>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
 
 #include <imgui.h>
 
-#include <rex/ui/imgui_dialog.h>
-#include <rex/ui/imgui_drawer.h>
+#include <rex/ui/style.h>
+#include <rex/ui/ui_system.h>
 
 #include "launcher.h"
 #include "localization/ui_text.h"
@@ -34,8 +35,7 @@ struct Pending {
   std::function<void(MessageBoxResult)> done;
 };
 
-rex::ui::ImGuiDrawer* g_drawer = nullptr;
-std::function<void(std::function<void()>)> g_post;
+rex::ui::IUISystem* g_ui = nullptr;
 std::mutex g_mutex;
 std::deque<Pending> g_pending;
 bool g_opening = false;  // UI thread only
@@ -47,8 +47,8 @@ bool ConfirmHeld() {
 
 class GuestMessageBox final : public ModalDialog {
  public:
-  GuestMessageBox(rex::ui::ImGuiDrawer* drawer, Pending pending)
-      : ModalDialog(drawer), request_(std::move(pending.request)), done_(std::move(pending.done)),
+  GuestMessageBox(rex::ui::IUISystem& ui, Pending pending)
+      : ModalDialog(ui), request_(std::move(pending.request)), done_(std::move(pending.done)),
         selected_(request_.focused) {}
 
   ~GuestMessageBox() override {
@@ -57,7 +57,7 @@ class GuestMessageBox final : public ModalDialog {
 
  protected:
   void DrawContent(ImGuiIO& io) override {
-    const auto& style = imgui_drawer()->style().achievements;
+    const auto& style = ui().GetStyle().achievements;
     const float width = FitWindowExtent(io.DisplaySize.x, kMinWidth, kMaxWidth);
     ImGui::PushFont(LauncherRegularFont());
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
@@ -65,23 +65,23 @@ class GuestMessageBox final : public ModalDialog {
     ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.0f), ImVec2(width, FLT_MAX));
     ImGui::SetNextWindowBgAlpha(0.94f);
     if (!focused_) ImGui::SetNextWindowFocus();
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, style.window_padding);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, style.item_spacing);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.window_padding.x, style.window_padding.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.item_spacing.x, style.item_spacing.y));
     if (ImGui::Begin("##guest_message_box", nullptr, kWindowFlags)) {
       // A press still held from the game's menu must not choose here.
       if (!armed_ && !ConfirmHeld()) armed_ = true;
       if (!request_.title.empty()) {
-        ImGui::TextColored(style.header_text, "%s", request_.title.c_str());
+        ImGui::TextColored(ToImVec4(style.header_text), "%s", request_.title.c_str());
         ImGui::Separator();
       }
       ImGui::Spacing();
       ImGui::TextWrapped("%s", request_.text.c_str());
       ImGui::Spacing();
       ImGui::Spacing();
-      DrawButtons(style.progress_bar);
+      DrawButtons(ToImVec4(style.progress_bar));
       ImGui::Spacing();
       ImGui::PushFont(nullptr, ImGui::GetFontSize() * kHintScale);
-      ImGui::TextColored(style.header_text, "%s", Tr("A  Select     B  Cancel"));
+      ImGui::TextColored(ToImVec4(style.header_text), "%s", Tr("A  Select     B  Cancel"));
       ImGui::PopFont();
     }
     ImGui::End();
@@ -131,14 +131,12 @@ void OpenNext() {
     next = std::move(g_pending.front());
     g_pending.pop_front();
   }
-  new GuestMessageBox(g_drawer, std::move(next));
+  g_ui->AddDialog(std::make_unique<GuestMessageBox>(*g_ui, std::move(next)));
 }
 
 // Opens a waiting box once no other overlay is up; a box that never opens is answered as cancelled.
-class MessageBoxWatcher final : public rex::ui::ImGuiDialog {
+class MessageBoxWatcher final : public rex::ui::DialogBase {
  public:
-  explicit MessageBoxWatcher(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-
   ~MessageBoxWatcher() override {
     std::deque<Pending> left;
     {
@@ -148,24 +146,23 @@ class MessageBoxWatcher final : public rex::ui::ImGuiDialog {
     for (Pending& pending : left) pending.done(CancelledBox());
   }
 
- protected:
-  void OnDraw(ImGuiIO&) override {
-    if (g_opening || ModalDialog::AnyOpen()) return;
+  bool Draw(ImGuiIO&) override {
+    if (g_opening || ModalDialog::AnyOpen()) return true;
     {
       std::lock_guard<std::mutex> lock(g_mutex);
-      if (g_pending.empty()) return;
+      if (g_pending.empty()) return true;
     }
     g_opening = true;
-    g_post(OpenNext);
+    g_ui->PostTask(OpenNext);
+    return true;
   }
 };
 
 }  // namespace
 
-void CreateMessageBoxUi(rex::ui::ImGuiDrawer* drawer, std::function<void(std::function<void()>)> post) {
-  g_drawer = drawer;
-  g_post = std::move(post);
-  new MessageBoxWatcher(drawer);  // retained by the drawer for the session
+void CreateMessageBoxUi(rex::ui::IUISystem& ui) {
+  g_ui = &ui;
+  ui.AddDialog(std::make_unique<MessageBoxWatcher>());
   SetMessageBoxOpener([](MessageBoxRequest request, std::function<void(MessageBoxResult)> done) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_pending.push_back({std::move(request), std::move(done)});

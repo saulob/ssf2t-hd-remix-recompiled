@@ -1,0 +1,50 @@
+diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
+index f37f346f3..f1afaedad 100644
+--- a/src/gpu/xenos/command_processor.cpp
++++ b/src/gpu/xenos/command_processor.cpp
+@@ -338,12 +338,22 @@ void CommandProcessor::WorkerThreadMain() {
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+       const u64 idle_start = rex::Clock::GetHostTickCount();
+ #endif
++      constexpr u32 kIdleYieldCount = 32;
+       PrepareForWait();
++      bool poll_background_work = PollBackgroundWork();
++      u32 loop_count = 0;
+       do {
+-        const int wait_time_ms = 5;
+-        rex::platform::Wait(write_ptr_index_event_.get(), true,
+-                            std::chrono::milliseconds(wait_time_ms));
++        if (loop_count < kIdleYieldCount) {
++          rex::platform::MaybeYield();
++          loop_count++;
++        } else {
++          rex::platform::Wait(write_ptr_index_event_.get(), true,
++                              std::chrono::milliseconds(poll_background_work ? 1 : 5));
++        }
+         write_ptr_index = write_ptr_index_.load();
++        if (poll_background_work) {
++          poll_background_work = PollBackgroundWork();
++        }
+       } while (worker_running_ && !HasPendingFns() &&
+                (write_ptr_index == 0xBAADF00D || read_ptr_index_ == write_ptr_index));
+       ReturnFromWait();
+@@ -1131,6 +1141,7 @@ bool CommandProcessor::ExecutePacketType3_WAIT_REG_MEM(memory::RingBuffer* reade
+                                ? static_cast<u32>(reader->GetReadOffset() / sizeof(u32))
+                                : primary_packet_start_);
+       }
++      PollBackgroundWork();
+       PrepareForWait(is_memory, poll_reg_addr, attempts);
+       back_off();
+       if (wait >= 0x100) {
+diff --git a/src/gpu/xenos/command_processor.h b/src/gpu/xenos/command_processor.h
+index a255c1e20..136722ab0 100644
+--- a/src/gpu/xenos/command_processor.h
++++ b/src/gpu/xenos/command_processor.h
+@@ -295,6 +295,7 @@ class REX_GPU_XENOS_API CommandProcessor : public rex::NonCopyable {
+    * @param attempt Back-off attempt counter for this packet, as passed to PrepareForWait.
+    */
+   virtual void ReturnFromWait(bool is_memory = false, u32 address = 0, u32 attempt = 0);
++  virtual bool PollBackgroundWork() { return false; }
+ 
+   u32 ExecutePrimaryBuffer(u32 start_index, u32 end_index);
+   virtual void OnPrimaryBufferEnd() {}

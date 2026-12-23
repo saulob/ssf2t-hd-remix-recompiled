@@ -49,15 +49,15 @@ std::string Between(const std::string& source, const char* from, const char* to)
   return source.substr(start, end == std::string::npos ? std::string::npos : end - start);
 }
 
-rex::input::X_INPUT_GAMEPAD Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
+rex::hid::PadState Pad(uint16_t buttons = 0, int16_t thumb_lx = 0, int16_t thumb_ly = 0,
                                 int16_t thumb_rx = 0, int16_t thumb_ry = 0,
                                 uint8_t left_trigger = 0, uint8_t right_trigger = 0) {
-  rex::input::X_INPUT_GAMEPAD pad{};
-  pad.buttons.set(buttons);
-  pad.thumb_lx.set(thumb_lx);
-  pad.thumb_ly.set(thumb_ly);
-  pad.thumb_rx.set(thumb_rx);
-  pad.thumb_ry.set(thumb_ry);
+  rex::hid::PadState pad{};
+  pad.buttons = buttons;
+  pad.thumb_lx = thumb_lx;
+  pad.thumb_ly = thumb_ly;
+  pad.thumb_rx = thumb_rx;
+  pad.thumb_ry = thumb_ry;
   pad.left_trigger = left_trigger;
   pad.right_trigger = right_trigger;
   return pad;
@@ -105,16 +105,18 @@ void TestCursorHider() {
 
 void TestControllerActivityFilter() {
   std::printf("controller activity filter\n");
-  using namespace rex::input;
+  using namespace rex::hid;
+  constexpr int kThumbDeadzone = ControllerActivityFilter::kThumbDeadzone;
+  constexpr int kTriggerThreshold = ControllerActivityFilter::kTriggerThreshold;
 
   ControllerActivityFilter buttons;
   CHECK(!buttons.Update(Pad()));
-  CHECK(buttons.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(!buttons.Update(Pad(X_INPUT_GAMEPAD_A)));
-  CHECK(buttons.Update(Pad(X_INPUT_GAMEPAD_A | X_INPUT_GAMEPAD_B)));
-  CHECK(!buttons.Update(Pad(X_INPUT_GAMEPAD_B)));
-  CHECK(buttons.Update(Pad(X_INPUT_GAMEPAD_B | X_INPUT_GAMEPAD_DPAD_UP)));
-  CHECK(!buttons.Update(Pad(X_INPUT_GAMEPAD_B)));
+  CHECK(buttons.Update(Pad(kPadA)));
+  CHECK(!buttons.Update(Pad(kPadA)));
+  CHECK(buttons.Update(Pad(kPadA | kPadB)));
+  CHECK(!buttons.Update(Pad(kPadB)));
+  CHECK(buttons.Update(Pad(kPadB | kPadDPadUp)));
+  CHECK(!buttons.Update(Pad(kPadB)));
   CHECK(!buttons.Update(Pad()));
 
   ControllerActivityFilter thumbs;
@@ -165,7 +167,7 @@ void TestWindowModes() {
   std::printf("window modes\n");
   // The same rule runs in Windowed and Borderless Fullscreen: the host must not gate hiding on the mode.
   const std::string host = ReadSource("window_host.cpp");
-  CHECK(!Has(Between(host, "void UpdateCursor()", "void RestoreCursor()"), "IsFullscreen"));
+  CHECK(!Has(Between(host, "void UpdateCursor()", "void OnControllerActivity("), "IsFullscreen"));
 
   CursorHider windowed;
   CursorHider fullscreen;
@@ -179,23 +181,23 @@ void TestWindowModes() {
 void TestCursorWiring() {
   std::printf("cursor wiring\n");
   const std::string host = ReadSource("window_host.cpp");
-  CHECK(Has(host, "void OnMouseMove(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseDown(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnMouseWheel(rex::ui::MouseEvent& e) override"));
-  CHECK(Has(host, "void OnKeyDown(rex::ui::KeyEvent& e) override"));
-  CHECK(Has(host, "void OnLostFocus(rex::ui::UISetupEvent&) override"));
-  CHECK(Has(host, "void OnGotFocus(rex::ui::UISetupEvent&) override"));
+  const std::string events = Between(host, "void OnInputEvent(rex::InputEvent& event) override", "private:");
+  for (const char* type : {"case Type::kMotion:", "case Type::kButtonDown:", "case Type::kWheel:", "case Type::kKeyDown:"}) {
+    CHECK(Has(events, type));
+  }
+  CHECK(Has(events, "g_cursor.MouseActivity();") && Has(events, "g_cursor.KeyboardActivity();"));
+  CHECK(Has(Between(host, "void OnUIEvent(", "void OnInputEvent("), "g_cursor.SetFocused(g_ui.load()->IsFocused());"));
   CHECK(Has(host, "SetInputActivityCallback(OnControllerActivity)"));
-  CHECK(Has(host, "CreateCursorSync"));
+  CHECK(Has(Between(host, "class HotkeyWatcher", "WindowHost window_host;"), "UpdateCursor();"));
+  CHECK(Has(host, "GetImGuiIO().WantCaptureMouse"));
   CHECK(!Has(host, "kCursorHideDelay"));
   CHECK(!Has(host, "CursorHider::Clock"));
   CHECK(!Has(host, "last_motion_"));
   CHECK(!Has(host, "CursorTick"));
 
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "AttachWindowHost(window(), app_context(), [this]"));
-  CHECK(Has(app, "WantCaptureMouse"));
-  CHECK(Has(app, "CreateCursorSync(imgui_drawer())"));
+  CHECK(Has(app, "AttachWindowHost(ui, GetInput(),"));
+  CHECK(Has(app, "DetachWindowHost();"));
 
   const std::string modal = ReadSource("modal_dialog.cpp");
   CHECK(Has(modal, "SetCursorOverlayOpen(true)"));
@@ -208,7 +210,7 @@ void TestCursorWiring() {
 
 void TestInputActivityPatch() {
   std::printf("input activity patch\n");
-  std::ifstream in(std::string(SSF2T_SRC_DIR) + "/../patches/rexglue-sdk/0048-input-activity-callback.patch",
+  std::ifstream in(std::string(SSF2T_SRC_DIR) + "/../patches/rexglue-sdk/0045-input-activity-callback.patch",
                    std::ios::binary);
   std::ostringstream text;
   text << in.rdbuf();
@@ -216,13 +218,13 @@ void TestInputActivityPatch() {
   CHECK(Has(patch, "SetInputActivityCallback"));
   CHECK(Has(patch, "NotifyInputActivity"));
   CHECK(Has(patch, "std::memcmp"));
-  CHECK(Has(patch, "g_input_activity_callback(id, gamepad)"));
+  CHECK(Has(patch, "callback(pending.device, pending.synthetic, pending.state);"));
 }
 
 void TestWiring() {
   std::printf("render resolution title wiring\n");
   const std::string settings = ReadSource("settings.cpp");
-  CHECK(Has(settings, "REXCVAR_DEFINE_BOOL(ssf2t_show_render_resolution, false"));
+  CHECK(Has(ReadSource("port_settings.h"), "REX_SETTING(bool, show_render_resolution, false"));
   CHECK(Has(settings, "\"ssf2t_show_render_resolution\","));  // saved and reset with the other game settings
 
   const std::string launcher = ReadSource("launcher.cpp");

@@ -1,12 +1,12 @@
 #pragma once
 
-#include <rex/image_info.h>
+#include <rex/kernel/recompiled_module.h>
 
 #include "game_files.h"
 
 namespace ssf2t {
 
-// The layout and function table of the recompiled image for `guest`.
-const rex::PPCImageInfo& GuestImageConfig(GuestVersion guest);
+// The recompiled code for `guest`.
+rex::kernel::RecompiledModule& GuestImage(GuestVersion guest);
 
 }  // namespace ssf2t

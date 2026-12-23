@@ -1,12 +1,12 @@
 #include "character/akuma_bug_fixes.h"
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "netplay/guest_netplay.h"
 #include "netplay_setting.h"
+#include "port_settings.h"
 #include "title_update_image.h"
 
 REX_EXTERN(base013_sub_821C4FF0);
@@ -15,9 +15,6 @@ REX_EXTERN(tu023_sub_821C5110);
 #endif
 
 namespace ssf2t::character {
-
-REXCVAR_DEFINE_BOOL(ssf2t_akuma_bug_fixes, false, "SSF2T",
-                    "Fix the unintended HD Remix Akuma behaviors documented by David Sirlin");
 
 namespace {
 
@@ -74,9 +71,9 @@ void Report(Reported what) {
 
 template <typename H, typename G>
 void SyncAkumaFixes(uint8_t* base) {
-  const bool option = REXCVAR_GET(ssf2t_akuma_bug_fixes);
+  const bool option = Settings().akuma_bug_fixes.Get();
   if (!option && !g_fixes_active) return Report(Reported::kOff);
-  const bool developer_netplay = NetplayTestRole(rex::cvar::GetFlagByName(kNetplayRoleSetting));
+  const bool developer_netplay = NetplayTestRole(Settings().netplay_role.Get());
   const bool active = AkumaBugFixesActive(option, *GuestHost(base, G::kGameMode), developer_netplay);
   GuestFrames frames{base};
   const uint32_t actions = RemixAkumaActions(frames, H::kRemixFighterData);

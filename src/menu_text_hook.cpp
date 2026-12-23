@@ -1,6 +1,6 @@
 #include "menu_text.h"
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "title_update_image.h"
 

@@ -6,9 +6,11 @@
 #include <thread>
 #include <utility>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/object/notification_broadcaster.h>
+#include <rex/kernel/thread_registry.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "title_update_image.h"
 
@@ -45,7 +47,7 @@ void ShowMessageBox(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   REXLOG_INFO("message box shown title=\"{}\" buttons={} focused={} caller={:08X}", request.title, count,
               request.focused, uint32_t(ctx.lr));
 
-  auto run = [request = std::move(request), result_ptr, base]() mutable -> rex::X_RESULT {
+  auto run = [request = std::move(request), result_ptr, base]() mutable -> rex::kernel::CompletionOptions {
     auto promise = std::make_shared<std::promise<ssf2t::MessageBoxResult>>();
     std::future<ssf2t::MessageBoxResult> answer = promise->get_future();
     g_open(std::move(request), [promise](ssf2t::MessageBoxResult result) { promise->set_value(result); });
@@ -53,15 +55,14 @@ void ShowMessageBox(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     if (result.button) ssf2t::StoreBE32(const_cast<uint8_t*>(ssf2t::GuestHost(base, result_ptr)), 0, *result.button);
     REXLOG_INFO("message box closed status={} button={}", result.status,
                 result.button ? int32_t(*result.button) : -1);
-    return result.status;
+    return {.result = result.status};
   };
-  auto pre = [] { REX_KERNEL_STATE()->BroadcastNotification(kSystemUiNotification, true); };
+  auto pre = [] { REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kSystemUiNotification, true); };
   auto post = [] {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    REX_KERNEL_STATE()->BroadcastNotification(kSystemUiNotification, false);
+    REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kSystemUiNotification, false);
   };
-  REX_KERNEL_STATE()->CompleteOverlappedDeferred(std::function<rex::X_RESULT()>(std::move(run)), overlapped, pre,
-                                                 post);
+  rex::AppInterfaces::Get<rex::kernel::IOverlappedDispatcher>()->CompleteDeferred(overlapped, std::move(run), pre, post);
   ctx.r3.u64 = kErrorIoPending;
 }
 

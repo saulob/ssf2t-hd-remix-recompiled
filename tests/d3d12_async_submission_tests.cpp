@@ -1,11 +1,13 @@
-// D3D12 asynchronous submission (patches/rexglue-sdk/0045-d3d12-async-submission.windows.patch): the
+// D3D12 asynchronous submission (patches/rexglue-sdk/0041-d3d12-async-submission.windows.patch): the
 // recorded commands of a submission are replayed, executed and fenced by a dedicated thread instead
 // of the GPU command processor thread. The state machine, the recorded-stream ownership (SwapStream),
 // the command allocator lifetime it drives and the two call-site predicates are mirrored here; the
 // D3D12 calls themselves, which need a device, are inspected in the patch text.
 // Run: ssf2t_d3d12_async_submission_tests
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -13,6 +15,7 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -60,6 +63,18 @@ int Count(const std::string& text, const char* needle) {
 }
 
 // Lines the patch deletes, ignoring the --- headers.
+// Every changed line of one kind, joined without white space, so a reindented or rewrapped line still matches.
+std::string ChangedText(const std::string& patch, char sign) {
+  std::istringstream lines(patch);
+  std::string text;
+  for (std::string line; std::getline(lines, line);) {
+    if (line.empty() || line[0] != sign || (line.size() > 1 && line[1] == sign)) continue;
+    std::copy_if(line.begin() + 1, line.end(), std::back_inserter(text), [](unsigned char c) { return !std::isspace(c); });
+    text += '\n';
+  }
+  return text;
+}
+
 int CountRemovedLines(const std::string& patch) {
   int count = 0;
   for (size_t at = 0; at < patch.size(); ++at) {
@@ -909,12 +924,12 @@ void TestPatchWiring() {
   std::printf("patch wiring\n");
   const std::string patch =
       ReadFile(std::string(SSF2T_SOURCE_DIR) +
-               "/patches/rexglue-sdk/0045-d3d12-async-submission.windows.patch");
+               "/patches/rexglue-sdk/0041-d3d12-async-submission.windows.patch");
   CHECK(!patch.empty());
 
-  // The cvars and their defaults.
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(d3d12_async_submission, true, \"GPU/D3D12\","));
-  CHECK(Has(patch, "REXCVAR_DEFINE_UINT32(d3d12_async_submission_draws, 2000, \"GPU/D3D12\","));
+  // The settings and their defaults.
+  CHECK(Has(patch, "REX_SETTING(bool, async_submission, true,"));
+  CHECK(Has(patch, "REX_SETTING(u32, async_submission_draws, 2000,"));
   CHECK(Has(patch, "kRequiresRestart"));
 
   // The state machine itself.
@@ -929,11 +944,11 @@ void TestPatchWiring() {
       Has(patch, "std::vector<std::unique_ptr<DeferredCommandList>> async_submission_free_lists_;"));
   CHECK(Has(patch, "bool async_submission_busy_ = false;"));
   CHECK(Has(patch, "bool async_submission_stop_ = false;"));
-  CHECK(Has(patch, "uint32_t draws_since_submission_ = 0;"));
-  CHECK(Has(patch, "void SwapStream(DeferredCommandList& other) { command_stream_.swap("
+  CHECK(Has(patch, "u32 draws_since_submission_ = 0;"));
+  CHECK(Has(patch, "void SwapStream(DeferredCommandList& other) { std::swap(command_stream_, "
                    "other.command_stream_); }"));
   CHECK(Has(patch, "+  async_submission_work_cv_.notify_one();"));
-  CHECK(Has(patch, "+  rex::thread::Wait(async_submission_thread_.get(), false);"));
+  CHECK(Has(patch, "+  rex::platform::Wait(async_submission_thread_.get(), false);"));
 
   // The worker is joined before the object's members are destroyed, and a second start cannot create
   // a second worker.
@@ -945,7 +960,7 @@ void TestPatchWiring() {
   CHECK(Has(patch, "+    return;\n+  }\n+  async_submission_stop_ = false;"));
 
   // Started on setup and stopped on shutdown, after everything queue-side has been awaited.
-  CHECK(Has(patch, "if (REXCVAR_GET(d3d12_async_submission)) {"));
+  CHECK(Has(patch, "if (GetD3D12Settings().async_submission.Get()) {"));
   CHECK(Has(patch, "+    StartAsyncSubmission();"));
   const size_t shutdown = Find(patch, "void D3D12CommandProcessor::ShutdownContext() {");
   const size_t await_all = Find(patch, "  AwaitAllQueueOperationsCompletion();");
@@ -974,12 +989,10 @@ void TestPatchWiring() {
   CHECK(execute < close && close < execute_lists && execute_lists < signal && signal < recycle);
 
   // The fence value only increases on the recording thread; the worker signals it after execution.
-  CHECK(Has(patch, "      // The submission thread signals this value once the list has been "
-                   "executed."));
   CHECK(Has(patch, "+      ++submission_current_;"));
 
-  // The synchronous path is kept for the cvar being off and for a failed thread creation.
-  CHECK(Has(patch, "thread_ = rex::thread::Thread::Create({}, [this]() { AsyncSubmissionThread(); "
+  // The synchronous path is kept for the setting being off and for a failed thread creation.
+  CHECK(Has(patch, "thread_ = rex::platform::Thread::Create({}, [this]() { AsyncSubmissionThread(); "
                    "});"));
   CHECK(Has(patch, "submitting synchronously"));
   const size_t branch = Find(patch, "+    if (async_submission_enabled_) {");
@@ -1002,14 +1015,20 @@ void TestPatchWiring() {
   CHECK(Has(patch, "        !active_occlusion_query_.valid && CanEndSubmissionImmediately()) {"));
   CHECK(Has(patch, "+    draws_since_submission_ = 0;"));
 
-  // Windows only, and nothing removed besides the seven submission lines moved into the else
-  // branch and the defaulted destructor that now joins the worker.
+  // Windows only, and nothing removed besides the submission lines moved into the else branch
+  // and the defaulted destructor that now joins the worker.
   CHECK(!Has(patch, "vulkan"));
   CHECK(!Has(patch, "VK_"));
-  CHECK(CountRemovedLines(patch) == 8);
+  CHECK(CountRemovedLines(patch) == 22);
+  std::string added = ChangedText(patch, '+');
+  std::erase(added, '\n');
+  std::istringstream removed(ChangedText(patch, '-'));
+  for (std::string line; std::getline(removed, line);) {
+    CHECK(line == "D3D12CommandProcessor::~D3D12CommandProcessor()=default;" || Has(added, line.c_str()));
+  }
 
   // No CPU affinity, no telemetry and no progress logs of this optimization.
-  CHECK(!Has(patch, "set_affinity_mask"));
+  CHECK(!Has(patch, "SetAffinityMask"));
   CHECK(!Has(patch, "GetHostThreadAffinityMask"));
   CHECK(!Has(patch, "DEBUG_SAULO"));
   CHECK(Count(patch, "REXGPU_") == 1);

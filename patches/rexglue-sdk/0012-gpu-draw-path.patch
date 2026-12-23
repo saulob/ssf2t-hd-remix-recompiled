@@ -1,0 +1,22 @@
+diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
+index 6296a1acf..35273eb46 100644
+--- a/src/gpu/xenos/xenos_settings.h
++++ b/src/gpu/xenos/xenos_settings.h
+@@ -66,7 +66,7 @@ class XenosSettings : public SettingOwner {
+               "Force convert quad lists to triangle lists");
+   REX_SETTING(bool, force_convert_triangle_fans_to_lists, false,
+               "Force convert triangle fans to lists");
+-  REX_SETTING(i32, primitive_processor_cache_min_indices, 0,
++  REX_SETTING(i32, primitive_processor_cache_min_indices, 4096,
+               "Minimum indices for primitive processor cache", Range{0, 1000000});
+   REX_SETTING(bool, half_pixel_offset, true, "Enable half pixel offset");
+   REX_SETTING(bool, resolve_resolution_scale_fill_half_pixel_offset, true,
+@@ -75,7 +75,7 @@ class XenosSettings : public SettingOwner {
+               "Execute the unclipped draw vertex shader on the CPU");
+   REX_SETTING(bool, execute_unclipped_draw_vs_on_cpu_with_scissor, false,
+               "Execute the unclipped draw vertex shader on the CPU with scissor");
+-  REX_SETTING(bool, clear_memory_page_state, true,
++  REX_SETTING(bool, clear_memory_page_state, false,
+               "Refresh the page valid state from GPU written memory at frame end. Turning it off "
+               "lowers CPU cost but may break memory coherency");
+   REX_SETTING(bool, exact_write_invalidation, false,

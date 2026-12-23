@@ -1,0 +1,83 @@
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
+index 8e9b78209..4684e3923 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.cpp
++++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
+@@ -289,8 +289,28 @@ RenderTargetCache::~RenderTargetCache() {
+   ShutdownCommon();
+ }
+ 
++void RenderTargetCache::SetEdramTilesDirty(u32 start_tiles, u32 length_tiles, bool dirty) {
++  u32 end_tiles =
++      (start_tiles & (xenos::kEDRAMTileCount - 1)) + std::min(length_tiles, xenos::kEDRAMTileCount);
++  start_tiles &= xenos::kEDRAMTileCount - 1;
++  auto apply = [&](u32 first, u32 last) {
++    while (first < last) {
++      u32 count = std::min(64 - (first & 63), last - first);
++      u64 mask = (count == 64 ? ~static_cast<u64>(0) : ((static_cast<u64>(1) << count) - 1)) << (first & 63);
++      u64& word = edram_dirty_tiles_[first >> 6];
++      word = dirty ? (word | mask) : (word & ~mask);
++      first += count;
++    }
++  };
++  apply(start_tiles, std::min(end_tiles, xenos::kEDRAMTileCount));
++  if (end_tiles > xenos::kEDRAMTileCount) {
++    apply(0, end_tiles - xenos::kEDRAMTileCount);
++  }
++}
++
+ void RenderTargetCache::InitializeCommon() {
+   REX_ASSERT(ownership_ranges_.empty());
++  SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
+   ownership_ranges_.emplace(std::piecewise_construct, std::forward_as_tuple(static_cast<u32>(0)),
+                             std::forward_as_tuple(xenos::kEDRAMTileCount, RenderTargetKey(),
+                                                   RenderTargetKey(), RenderTargetKey()));
+@@ -298,6 +318,7 @@ void RenderTargetCache::InitializeCommon() {
+ 
+ void RenderTargetCache::DestroyAllRenderTargets() noexcept {
+   ownership_ranges_.clear();
++  SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
+   render_targets_.clear();
+   render_targets_host_memory_usage_ = 0;
+   REX_PERF_SET("render_targets_live", 0);
+@@ -947,6 +968,10 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+     return false;
+   }
+ 
++  SetEdramTilesDirty(depth_render_target_key.base_tiles + depth_clear_start_tiles_base_relative,
++                     depth_clear_length_tiles, true);
++  SetEdramTilesDirty(color_render_target_key.base_tiles + color_clear_start_tiles_base_relative,
++                     color_clear_length_tiles, true);
+   clear_rectangle_out = clear_rectangle;
+   depth_render_target_out = depth_render_target;
+   depth_transfers_out.clear();
+@@ -1391,6 +1416,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+           }
+         }
+       }
++      SetEdramTilesDirty(it->first, it->second.end_tiles - it->first, true);
+       it->second.render_target = dest;
+       if (host_depth_encoding_different) {
+         it->second.GetHostDepthRenderTarget(dest.GetDepthFormat()) = dest;
+diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
+index aa211e309..70d467cf0 100644
+--- a/src/gpu/xenos/pipeline/render_target/cache.h
++++ b/src/gpu/xenos/pipeline/render_target/cache.h
+@@ -458,6 +458,10 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+     REX_ASSERT(GetPath() == Path::kHostRenderTargets);
+     return last_update_transfers_;
+   }
++  void SetEdramTilesDirty(u32 start_tiles, u32 length_tiles, bool dirty);
++  bool IsEdramTileDirty(u32 tile) const {
++    return (edram_dirty_tiles_[(tile & (xenos::kEDRAMTileCount - 1)) >> 6] >> (tile & 63)) & 1;
++  }
+   void GetLastUpdateUsedTiles(u32 slot, u32& start_tiles_out, u32& length_tiles_out) const {
+     if (last_update_used_render_targets_[slot] != last_update_accumulated_render_targets_[slot]) {
+       start_tiles_out = 0;
+@@ -646,6 +650,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+       }
+     }
+   }
++  u64 edram_dirty_tiles_[xenos::kEDRAMTileCount / 64] = {};
+ 
+   /** May hold null after a failed creation, to prevent attempting to create it twice. */
+   std::unordered_map<RenderTargetKey, std::unique_ptr<RenderTarget>, RenderTargetKey::Hasher>

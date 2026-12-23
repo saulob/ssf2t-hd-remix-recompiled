@@ -4,9 +4,10 @@
 #include <cstring>
 #include <tuple>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_audio.h"
 #include "character/ultra_audio.h"
@@ -76,7 +77,7 @@ std::atomic<int> g_violent_announcer_frames{0};
 std::atomic<int> g_round_end_ko_slot{-1};
 std::atomic<int> g_round_end_ko_side{-1};
 
-uint32_t GuestAlloc(uint32_t bytes) { return REX_KERNEL_MEMORY()->SystemHeapAlloc(bytes); }
+uint32_t GuestAlloc(uint32_t bytes) { return REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes); }
 
 // The guest's Sound.cpp loader accepts 16-bit PCM beside XMA2 and keeps it big endian in a format record of its own, so
 // a slot built the same way mixes through the guest's own voices: same volume, pan, pause and voice stealing.

@@ -91,9 +91,8 @@ const char kGameflow[] =
 
 void TestSetting() {
   std::printf("skip intro setting\n");
-  CHECK(Has(ReadSource("settings.h"), "REXCVAR_DECLARE(bool, ssf2t_skip_intro);"));
-  CHECK(Has(ReadSource("settings.cpp"),
-            "REXCVAR_DEFINE_BOOL(ssf2t_skip_intro, false, \"SSF2T\", \"Start directly at the title screen\");"));
+  CHECK(Has(ReadSource("port_settings.h"),
+            "REX_SETTING(bool, skip_intro, false, \"Start directly at the title screen\");"));
   const std::string settings = ReadSource("settings.cpp");
   const std::string keys = Between(settings, "std::vector<std::string> GameSettingKeys() {", "  return keys;");
   CHECK(Has(keys, "\"ssf2t_skip_intro\","));
@@ -444,7 +443,7 @@ void TestHooksOfBothBuilds() {
   CHECK(Has(ReadText(Root() / "CMakeLists.txt"), "src/skip_intro_hook.cpp"));
 
   const std::string parse = Between(parse_hooks, "static void ParseXml(PPCContext& ctx", "// Parses `xml` in place of");
-  const size_t fsm_gate = parse.find("if (guest_text && REXCVAR_GET(ssf2t_skip_intro) && StartsLikeGameflowFsm(guest_text)) {");
+  const size_t fsm_gate = parse.find("if (guest_text && ssf2t::Settings().skip_intro.Get() && StartsLikeGameflowFsm(guest_text)) {");
   const size_t fsm_patch = parse.find("ParsePatched(ctx, base, original, *patched)");
   CHECK(fsm_gate != std::string::npos && fsm_patch > fsm_gate && fsm_patch < parse.rfind("original(ctx, base);"));
 
@@ -475,7 +474,7 @@ void TestBootLogoGate() {
 
   const std::string hook = ReadSource("skip_intro_hook.cpp");
   const std::string step = Between(hook, "void BootLogoStep(PPCContext& ctx", "}  // namespace");
-  const size_t gate = step.find("if (ssf2t::SkipsBootLogos(REXCVAR_GET(ssf2t_skip_intro), step, base[G::kBootLogoFinished])) {");
+  const size_t gate = step.find("if (ssf2t::SkipsBootLogos(ssf2t::Settings().skip_intro.Get(), step, base[G::kBootLogoFinished])) {");
   const size_t release = step.find("ReleaseTexture(ctx, base, textures, G::kCapcomLogo);");
   const size_t write = step.find("ssf2t::StoreBE32(base, G::kBootLogoState, ssf2t::kBootLogosEndStep);");
   const size_t log = step.find("REXLOG_INFO(\"skip intro: startup presentation bypassed guest={}\", G::kName);");
@@ -597,7 +596,7 @@ void TestNoSideEffects() {
   const std::string header = ReadSource("skip_intro.h");
   const std::string hook = ReadSource("skip_intro_hook.cpp");
   const std::string parse = ReadSource("online_menu_hook.cpp");
-  const std::string skip_branch = Between(parse, "if (guest_text && REXCVAR_GET(ssf2t_skip_intro)", "original(ctx, base);");
+  const std::string skip_branch = Between(parse, "if (guest_text && ssf2t::Settings().skip_intro.Get()", "original(ctx, base);");
   CHECK(!skip_branch.empty());
   for (const std::string* text : {&header, &hook, &skip_branch}) {
     CHECK(!Has(*text, "IsNewlyPressed") && !Has(*text, "title_to_main") && !Has(*text, "GameFlowSignal"));

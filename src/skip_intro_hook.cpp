@@ -1,9 +1,10 @@
 #include <cstdint>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
+#include "port_settings.h"
 #include "settings.h"
 #include "skip_intro.h"
 #include "title_update_image.h"
@@ -34,7 +35,7 @@ void ReleaseTexture(PPCContext& ctx, uint8_t* base, const TextureCalls& calls, u
 template <typename G>
 void BootLogoStep(PPCContext& ctx, uint8_t* base, PPCFunc* original, const TextureCalls& textures) {
   const uint32_t step = ssf2t::LoadBE32(base, G::kBootLogoState);
-  if (ssf2t::SkipsBootLogos(REXCVAR_GET(ssf2t_skip_intro), step, base[G::kBootLogoFinished])) {
+  if (ssf2t::SkipsBootLogos(ssf2t::Settings().skip_intro.Get(), step, base[G::kBootLogoFinished])) {
     const uint64_t caller = ctx.lr;
     ReleaseTexture(ctx, base, textures, G::kCapcomLogo);
     ssf2t::StoreBE32(base, G::kBootLogoState, ssf2t::kBootLogosEndStep);

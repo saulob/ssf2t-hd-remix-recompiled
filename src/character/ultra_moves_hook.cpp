@@ -1,8 +1,9 @@
 #include <array>
 #include <cstdint>
 
-#include <rex/hook.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_actions.h"
 #include "character/evil_ryu_audio.h"
@@ -261,7 +262,7 @@ uint32_t ActionTableAddress(const uint8_t* base, uint32_t fighter) {
   return LoadBE32(GuestHost(base, H::kActionTables + uint32_t(slot) * 4), 0);
 }
 
-uint32_t GuestAlloc(uint32_t bytes) { return REX_KERNEL_MEMORY()->SystemHeapAlloc(bytes); }
+uint32_t GuestAlloc(uint32_t bytes) { return REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes); }
 
 template <typename H>
 const EvilActionTable* TableFor(uint8_t* base, uint32_t fighter) {

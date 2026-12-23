@@ -63,10 +63,10 @@ void TestOnlineDefaultsToOff() {
   CHECK(std::string_view(kOnlineNameSetting) == "ssf2t_online_name");
   CHECK(std::string_view(kOnlinePingSetting) == "ssf2t_online_ping_display");
   CHECK(std::string_view(kDefaultOnlineNameValue) == "Player");
-  const std::string runtime = ReadSource("online_runtime.cpp");
-  CHECK(Has(runtime, "REXCVAR_DEFINE_BOOL(ssf2t_online_enabled, ssf2t::kDefaultOnlineEnabled, \"SSF2T\""));
-  CHECK(Has(runtime, "REXCVAR_DEFINE_STRING(ssf2t_online_name, ssf2t::kDefaultOnlineNameValue, \"SSF2T\""));
-  CHECK(Has(runtime, "REXCVAR_DEFINE_BOOL(ssf2t_online_ping_display, ssf2t::kDefaultOnlinePing, \"SSF2T\""));
+  const std::string runtime = ReadSource("port_settings.h");
+  CHECK(Has(runtime, "REX_SETTING(bool, online_enabled, kDefaultOnlineEnabled,"));
+  CHECK(Has(runtime, "REX_SETTING(std::string, online_name, kDefaultOnlineNameValue,"));
+  CHECK(Has(runtime, "REX_SETTING(bool, online_ping_display, kDefaultOnlinePing,"));
 }
 
 void TestOnlineNamePersists() {
@@ -107,11 +107,11 @@ void TestInfiniteTimeIsLockedOutWhileOnline() {
   CHECK(std::string_view(kInfiniteTimeOnlineNotice) == "Infinite Time is disabled while Online play is enabled.");
 
   const std::string settings = ReadSource("settings.cpp");
-  CHECK(Has(settings, "InfiniteTimeActive(REXCVAR_GET(ssf2t_infinite_time), REXCVAR_GET(ssf2t_online_enabled))"));
-  CHECK(Has(settings, "if (!InfiniteTimeToggleAllowed(REXCVAR_GET(ssf2t_online_enabled)))"));
+  CHECK(Has(settings, "InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get())"));
+  CHECK(Has(settings, "if (!InfiniteTimeToggleAllowed(Settings().online_enabled.Get()))"));
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Has(app, "ShowInfiniteTimeMessage(kInfiniteTimeOnlineNotice"));
-  CHECK(Has(app, "InfiniteTimeActive(REXCVAR_GET(ssf2t_infinite_time), REXCVAR_GET(ssf2t_online_enabled))"));
+  CHECK(Has(app, "InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get())"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Has(launcher, "ui.Info(kInfiniteTimeLabel, kInfiniteTimeOnlineNotice)"));
@@ -132,8 +132,8 @@ void TestOnlyInfiniteTimeIsLockedAndVisualSettingsStayAvailable() {
   CHECK(uses == 1);
   const std::string settings = ReadSource("settings.cpp");
   size_t gates = 0;
-  for (size_t at = settings.find("ssf2t_online_enabled"); at != std::string::npos;
-       at = settings.find("ssf2t_online_enabled", at + 1)) {
+  for (size_t at = settings.find("Settings().online_enabled.Get()"); at != std::string::npos;
+       at = settings.find("Settings().online_enabled.Get()", at + 1)) {
     ++gates;
   }
   CHECK(gates == 2);
@@ -153,7 +153,8 @@ void TestPingDisplayRules() {
   CHECK(PingText(MeasuredRtt(online::NetplayLink::kFighting, 42)) == "Ping: 42 ms");
   CHECK(std::string_view(kPingDisplayKey) == "F3");
   const std::string ping = ReadSource("ping_display.cpp");
-  CHECK(Has(ping, "kPingDisplayKey") && !Has(ping, "\"F9\""));
+  CHECK(Has(ping, "void TogglePingDisplay()") && !Has(ping, "F9"));
+  CHECK(Has(ReadSource("ssf2t_hd_remix_app.h"), "{ImGuiKey_F3, TogglePingDisplay}"));
   CHECK(Has(ping, "Online().netplay_info()"));
   CHECK(Has(ping, "DrawCornerText(PingText(MeasuredRtt(link, rtt)), PingSlot(counter));"));
   CHECK(Has(ReadSource("frame_counter.cpp"), "DrawCornerText(FrameCounterText(stats), FrameCounterSlot());"));
@@ -288,8 +289,8 @@ void TestLobbyVisibilitySettingDefaultsToOffAndReachesTheRuntime() {
   CHECK(std::string_view(kOnlineLobbySetting) == "ssf2t_online_lobby_visible");
   CHECK(std::string_view(kOnlineLobbyLabel) == "Show me in Lobby");
   const std::string runtime = ReadSource("online_runtime.cpp");
-  CHECK(Has(runtime, "REXCVAR_DEFINE_BOOL(ssf2t_online_lobby_visible, ssf2t::kDefaultOnlineLobby, \"SSF2T\""));
-  CHECK(Has(runtime, "settings.lobby_visible = REXCVAR_GET(ssf2t_online_lobby_visible);"));
+  CHECK(Has(ReadSource("port_settings.h"), "REX_SETTING(bool, online_lobby_visible, kDefaultOnlineLobby,"));
+  CHECK(Has(runtime, "settings.lobby_visible = Settings().online_lobby_visible.Get();"));
   CHECK(Has(ReadSource("settings.cpp"), "      kOnlineLobbySetting,\n"));
   CHECK(Has(ReadSource("online_page.cpp"), "edited.lobby_visible = settings.GetBool(kOnlineLobbySetting, kDefaultOnlineLobby);"));
   CHECK(!online::UserSettings{}.lobby_visible);
@@ -535,7 +536,9 @@ void TestLocalAndOnlineNamesAreSeparate() {
   CHECK(Has(ReadSource("player_match_hook.cpp"), "live.name = profile.name;"));
   CHECK(Has(ReadSource("player_match_net_hook.cpp"), "? ssf2t::Online().Profile()"));
   const std::string settings = ReadSource("settings.cpp");
-  const size_t apply = settings.find("void ApplyPlayerNames() {");
+  const size_t apply = settings.find("void ApplyPlayerNames(rex::SettingLayer layer) {");
+  CHECK(apply != std::string::npos);
+  if (apply == std::string::npos) return;
   const std::string apply_names = settings.substr(apply, settings.find("\n}\n", apply) - apply);
   CHECK(!Has(apply_names, "online") && !Has(apply_names, "Online"));
 }
@@ -602,7 +605,7 @@ void TestPlayerMatchAssignmentDrivesTheSessionNotTheDeveloperSetting() {
   CHECK(Has(hook, "(!online_driven_ || base[G::kGameMode] == kOnlineGameMode)"));
   CHECK(Has(hook, "player_match rollback takeover guest={}"));
   const size_t online = hook.find("ssf2t::Online().Assignment()");
-  const size_t legacy = hook.find("REXCVAR_GET(ssf2t_netplay_role)", online);
+  const size_t legacy = hook.find("ssf2t::Settings().netplay_role.Get()", online);
   CHECK(online != std::string::npos && legacy != std::string::npos && online < legacy);
   CHECK(Has(hook, "PumpOnlineService();"));
   CHECK(Has(hook, "Online().SetNetplayLink("));
@@ -611,10 +614,12 @@ void TestPlayerMatchAssignmentDrivesTheSessionNotTheDeveloperSetting() {
 
 void TestGameRuntimeReconnectsWithoutTheLauncher() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  const size_t skipped = app.find("if (!show_launcher_) {");
-  const size_t configured = app.find("ConfigureOnline(defaults.user_data_root, guest_);", skipped);
-  const size_t applied = app.find("ApplyMultisampling();", skipped);
-  CHECK(skipped != std::string::npos && configured != std::string::npos && configured < applied);
+  const size_t session = app.find("void RunSession() {");
+  const size_t skipped = app.find("} else {", session);
+  const size_t configured = app.find("ConfigureOnline(user_data_.root, guest_);", skipped);
+  const size_t launched = app.find("if (LaunchTitle()) {", skipped);
+  CHECK(session != std::string::npos && skipped != std::string::npos && configured != std::string::npos);
+  CHECK(launched != std::string::npos && configured < launched);
   const std::string runtime = ReadSource("online_runtime.cpp");
   CHECK(Has(runtime, "online runtime reconnect begin"));
   CHECK(Has(runtime, "kLockAttempts"));
@@ -637,7 +642,7 @@ void TestPlayerMatchHooksCoverBothGuests() {
 
 void TestOnlineOffIsTheOnlyGateForTheNetwork() {
   const std::string runtime = ReadSource("online_runtime.cpp");
-  CHECK(Has(runtime, "settings.enabled = REXCVAR_GET(ssf2t_online_enabled);"));
+  CHECK(Has(runtime, "settings.enabled = Settings().online_enabled.Get();"));
   const std::string service = ReadSource("online/online_service.cpp");
   CHECK(Has(service, "if (!settings_.enabled) return;"));
 }
@@ -900,7 +905,7 @@ void TestLauncherGatesPlayOnTheConnectionTest() {
   CHECK(Has(settings, "      kConnectionTestSetting,\n"));
   CHECK(Has(settings, "file.Set(key, TomlValue(key, value));\n  }\n  if (!file.Save()) {\n    REXLOG_ERROR(\"Cannot write "
                       "player settings to {}\", Utf8(player_file_.filename()));\n    return false;\n  }\n  return true;"));
-  CHECK(Has(ReadSource("online_runtime.cpp"), "REXCVAR_DEFINE_STRING(ssf2t_online_connection_test, \"\", \"SSF2T\","));
+  CHECK(Has(ReadSource("port_settings.h"), "REX_SETTING(std::string, online_connection_test, \"\","));
 }
 
 // The gate is launcher-only: the game's own socket, bound after PLAY, keeps its lifecycle.

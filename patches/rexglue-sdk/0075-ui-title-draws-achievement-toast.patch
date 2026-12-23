@@ -1,0 +1,49 @@
+diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
+index b82f73b88..920d9ae73 100644
+--- a/src/ui/ui_event.cpp
++++ b/src/ui/ui_event.cpp
+@@ -311,7 +311,6 @@ Result<void> UISystem::AttachTitle(const TitleInfo& info, IAchievementRegistry&
+   const bool ran = RunSynchronous([&s, &info, &achievements] {
+     s.title_info = info;
+     s.achievements = &achievements;
+-    s.CreateToast();
+   });
+   if (!ran) {
+     return Err(ErrorCategory::kRuntime, "the UI system stopped");
+@@ -327,24 +326,6 @@ void UISystem::DetachTitle() {
+   });
+ }
+ 
+-void UISystem::State::CreateToast() {
+-  if (!achievements || !imgui || !overlay_context) {
+-    return;
+-  }
+-  std::lock_guard lock(toast_mutex);
+-  if (toast) {
+-    return;
+-  }
+-  toast = std::make_unique<ui::AchievementToastDialog>(*overlay_context);
+-  imgui->AddDialog(*toast);
+-  toast_listener = achievements->OnAchievementUnlocked([this](const Achievement& achievement) {
+-    std::lock_guard callback_lock(toast_mutex);
+-    if (toast) {
+-      toast->Push(achievement);
+-    }
+-  });
+-}
+-
+ void UISystem::State::ReleaseToast() {
+   toast_listener = {};
+   std::lock_guard lock(toast_mutex);
+diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
+index 5d03a4260..3efa9fe4d 100644
+--- a/src/ui/ui_state.h
++++ b/src/ui/ui_state.h
+@@ -198,7 +198,6 @@ struct UISystem::State {
+   void SyncOverlayBlock();
+   void DestroyPrompts() const;
+   void CreateImGui();
+-  void CreateToast();
+   void ReleaseToast();
+ };
+ 

@@ -3,8 +3,9 @@
 #include <cstring>
 #include <string_view>
 
-#include <rex/hook.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/ppc/hook.h>
 
 #include "character/character_moves.h"
 #include "character/fighter_identity.h"
@@ -51,7 +52,7 @@ constexpr uint32_t kTauntsPerCharacter = 6;
 constexpr uint32_t kTauntRowBytes = kTauntsPerCharacter * 4;
 
 uint32_t GuestName(uint8_t* base, std::string_view text) {
-  const uint32_t name = REX_KERNEL_MEMORY()->SystemHeapAlloc(uint32_t(text.size() + 1));
+  const uint32_t name = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(uint32_t(text.size() + 1));
   if (name) {
     char* out = reinterpret_cast<char*>(GuestHost(base, name));
     std::memcpy(out, text.data(), text.size());

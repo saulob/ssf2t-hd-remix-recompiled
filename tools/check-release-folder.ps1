@@ -14,10 +14,12 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
+. (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 if (-not $PackageTable) { $PackageTable = Join-Path $Root 'src\character\character_packages.h' }
 $CharacterPackages = Get-CharacterPackages $PackageTable
 $CharacterFolder = 'assets\characters'
-$RequiredFiles = @('ssf2t_hd_remix.exe', 'trg-updater.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'ssf2t_hd_remix.toml', 'README.txt', 'LICENSE')
+$RuntimeDlls = @(Get-RuntimeDllNames (Get-RuntimeLayout 'Release'))
+$RequiredFiles = @('ssf2t_hd_remix.exe', 'trg-updater.exe', 'ssf2t_hd_remix.toml', 'README.txt', 'LICENSE') + $RuntimeDlls
 $LicenseFiles = @('ReXGlue-LICENSE.txt', 'THIRD-PARTY-LICENSES.txt')
 $AssetFiles = @('assets\launcher\header-art.png', 'assets\launcher\sponsor-heart.png')
 # Names that mean game data, a package, saves, settings, caches or logs.

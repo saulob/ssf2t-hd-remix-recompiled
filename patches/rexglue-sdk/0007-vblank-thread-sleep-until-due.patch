@@ -1,0 +1,24 @@
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 0a70a47c3..4387c6e3f 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -176,11 +176,14 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+           [this] { MarkVblank(); }, [this] { return vsync_worker_running_.load(); });
+       const u64 current_time = Clock::QueryGuestTickCount();
+       const u64 next_time = last_frame_time + interval_ticks;
+-      const u64 remaining_ticks = next_time > current_time ? next_time - current_time : 0;
+-      rex::platform::SleepFor(std::min<std::chrono::nanoseconds>(
+-          std::chrono::nanoseconds(
+-              static_cast<i64>(static_cast<f64>(remaining_ticks) * nanoseconds_per_tick)),
+-          kLongestSleep));
++      if (next_time <= current_time) {
++        continue;
++      }
++      const f64 remaining_ns = static_cast<f64>(next_time - current_time) * nanoseconds_per_tick /
++                               std::max(Clock::GetGuestTimeScalar(), 1e-3);
++      const auto sleep = std::chrono::nanoseconds{static_cast<i64>(std::clamp(
++          remaining_ns, 1e6, std::chrono::duration<f64, std::nano>{kLongestSleep}.count()))};
++      rex::platform::SleepFor(sleep);
+     }
+   });
+   if (!thread) {

@@ -6,20 +6,29 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 
-#include <rex/cvar.h>
-#include <rex/filesystem.h>
-#include <rex/input/input_system.h>
-#include <rex/logging.h>
-#include <rex/rex_app.h>
-#include <rex/runtime.h>
-#include <rex/system.h>
+#include <rex/app/title_app.h>
+#include <rex/hid/input_system.h>
+#include <rex/kernel/module.h>
+#include <rex/kernel/object/module_object.h>
+#include <rex/kernel/object/object_table.h>
+#include <rex/kernel/title_exit.h>
+#include <rex/kernel/title_paths.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/types/xex.h>
+#include <rex/logging/log_category.h>
+#include <rex/logging/logger.h>
+#include <rex/path_settings.h>
+#include <rex/platform/file.h>
+#include <rex/title.h>
+#include <rex/ui/style.h>
+#include <rex/ui/ui_event.h>
+#include <rex/ui/ui_system.h>
 #include <rex/version.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/user_module.h>
-#include <rex/ui/flags.h>
-#include <rex/ui/keybinds.h>
-#include <rex/ui/windowed_app_context.h>
+#include <rex/xam/achievement_manager.h>
 
 #include "achievement_toast.h"
 #include "achievement_ui.h"
@@ -44,7 +53,6 @@
 #include "infinite_time.h"
 #include "infinite_time_ui.h"
 #include "online_runtime.h"
-#include "online_setting.h"
 #include "ping_display.h"
 #include "input_summary.h"
 #include "internal_render_scale.h"
@@ -55,6 +63,7 @@
 #include "overlay_rules.h"
 #include "platform.h"
 #include "session_log.h"
+#include "setting_access.h"
 #include "settings.h"
 #include "system_info.h"
 #include "trg/game_helpers.h"
@@ -63,64 +72,358 @@
 
 namespace ssf2t {
 
-class SuperStreetFighterApp : public rex::ReXApp {
+class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::IUIEventListener {
  public:
-  SuperStreetFighterApp(rex::ui::WindowedAppContext& ctx, GuestVersion guest)
-      : rex::ReXApp(ctx, "ssf2t_hd_remix", GuestImageConfig(guest)), guest_(guest) {}
-
   // The recompiled image is fixed when the app is built, so it follows the game files found now. Files that are not
   // ready show the launcher, and Play restarts the program if the files it installs call for the other image.
-  static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext& ctx) {
+  static int Main(const rex::CLIArgList& args) {
+    InitializeProcessUptime();
     SetApplicationId();
-    const GuestVersion guest = SelectGuest(CheckGameFiles(DefaultGameDataRoot())).value_or(GuestVersion::kBase013);
-    InstallGuestFunctionTable(GuestImageConfig(guest).func_mappings);
-    return std::make_unique<SuperStreetFighterApp>(ctx, guest);
+    const GuestVersion guest = SelectGuest(CheckGameFiles(GameDataRoot(args))).value_or(GuestVersion::kBase013);
+    InstallGuestFunctionTable(GuestImage(guest).GetImage().func_mappings);
+    SuperStreetFighterApp app(guest, args);
+    if (app.Init(args)) {
+      app.RunSession();
+    }
+    return app.Shutdown();
   }
 
  protected:
-  void OnConfigurePaths(rex::PathConfig& paths) override {
-    shipped_config_ = paths.config_path;
+  // Runs before the SDK reads the command line, so the port's files and derived values go in the layers under it.
+  rex::Result<void> OnConfigure(rex::SettingsRegistry& registry) override {
+    RegisterSettingAliases(registry);
+    REX_TRY_VOID(registry.Register(Settings()));
+    settings_registered_ = true;
+
+    constexpr rex::SettingLayer kTitle = rex::SettingLayer::kTitle;
     const std::filesystem::path port_folder = PortFolder();
-    if (paths.game_data_root.empty()) {
-      paths.game_data_root = DefaultGameDataRoot();
+    ChooseUserData(port_folder);
+    REX_TRY_VOID(root.SetText(kTitle, Utf8(port_folder)));
+    REX_TRY_VOID(REX_PATHS().user_root.SetText(kTitle, Utf8(user_data_.root)));
+    REX_TRY_VOID(REX_PATHS().cache_root.SetText(kTitle, Utf8(user_data_.root / "cache")));
+    REX_TRY_VOID(REX_PATHS().config_file.SetText(kTitle, ""));
+    REX_TRY_VOID(GetTitleRuntime().GetTitlePaths().game_root.SetText(kTitle, Utf8(game_data_root_)));
+    REX_TRY_VOID(GetUI().GetSettings().title.SetText(kTitle, kWindowTitle));
+    // The session log is the port's own file, which can be handed to a restarted process and discarded.
+    REX_TRY_VOID(REX_LOGGER().file.SetText(rex::SettingLayer::kRuntime, "false"));
+    OpenSessionLog(port_folder);
+    InstallCrashReports();
+    LogUserData();
+
+    shipped_config_ = rex::platform::GetExecutableFolder() / "ssf2t_hd_remix.toml";
+    (void)LoadSettingsFile(shipped_config_, kTitle);
+    LoadPlayerSettings(PlayerSettingsPath(user_data_.root));
+    ApplyCommandLineSettings(args_);
+    ApplyDetailedLogging();
+    InstallSessionLogCleanup();
+    RemoveDiscardedSessionLogs();
+    LogIdentity();
+    SetUpCharacterPackages();
+    ApplyStartupSettings();
+
+    game_settings_.Capture(PlayerSettingsPath(user_data_.root), shipped_config_);
+    show_launcher_ = ShouldShowLauncher(game_data_root_);
+    if (show_launcher_) {
+      PrepareLauncherWindow();
     }
-    ChooseUserData(paths, port_folder);
-    if (const auto inherited = TakeInheritedSessionLog({port_folder / "logs", paths.user_data_root / "logs"})) {
-      rex::cvar::SetFlagFromCommandLine("log_file", Utf8(*inherited));
-      InstallCrashReports();
+    ApplyWindow(rex::SettingLayer::kFile, MonitorForSetting(Settings().monitor.Get()).scale);
+    return rex::Ok();
+  }
+
+  rex::Result<void> OnInit() override {
+    rex::ui::IUISystem& ui = GetUI();
+    if (!ui.HasWindow()) {
+      ShowGraphicsFailure();
+      return rex::Err(rex::ErrorCategory::kRuntime, "no window");
     }
-    // ReXGlue writes its logs beside the executable, which is read-only inside an AppImage.
-    const bool appimage = port_folder != rex::filesystem::GetExecutableFolder();
-    if (appimage && rex::cvar::GetFlagByName("log_file").empty()) {
-      const std::filesystem::path logs = LogsFolder(port_folder, paths.user_data_root, {}, appimage);
-      if (const std::filesystem::path file = NextLogFile(logs, "ssf2t_hd_remix"); !file.empty()) {
-        rex::cvar::SetFlagByName("log_file", Utf8(file));
+#if !defined(_WIN32)
+    // SDL lists the displays only once it has started, which on Linux is after OnConfigure.
+    if (show_launcher_) {
+      PrepareLauncherWindow();
+    }
+    ApplyWindow(rex::SettingLayer::kRuntime, WindowContentScale(ui));
+#endif
+    game_settings_.CaptureLateRegistered();
+    game_settings_.MarkWindowCreated();
+    game_settings_.MarkRuntimeBuilt();
+    if (!show_launcher_ && ShiftHeldAfterWindowOpened()) {
+      show_launcher_ = true;
+    }
+    LoadLauncherFonts(&ui.GetFonts(), WindowContentScale(ui));
+    ui.PostTask([&ui] { ApplyAchievementsStyle(ui.GetStyle().achievements); });
+    ApplyWindowIcon();
+    listener_guard_ = ui.AddEventListener(*this);
+    return rex::Ok();
+  }
+
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    RequireSelectedImage(title);
+    LogSession();
+    rex::ui::IUISystem& ui = GetUI();
+    AttachWindowHost(ui, GetInput(),
+                     {{ImGuiKey_F2, ToggleFrameCounter},
+                      {ImGuiKey_F3, TogglePingDisplay},
+                      {ImGuiKey_F7, [this] { ToggleAchievements(); }},
+                      {ImGuiKey_F10, [this] { ToggleInfiniteTimeFromKey(); }}});
+    CheckWindowDisplay(WindowNativeHandle(ui), Settings().monitor.Get());
+    CreateFrameCounter(ui);
+    CreatePingDisplay(ui);
+    CreateInviteUi(ui);
+    CreateMessageBoxUi(ui);
+    CreateInfiniteTimeNotice(ui);
+    SetInfiniteTimeXexSupported(InfiniteTimeXexSupported(game_data_root_));
+    QueueStartupInfiniteTimeNotice(
+        InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get()));
+    toast_ = std::make_unique<AchievementToast>(ui, title);
+    toast_guard_ = ui.AddDialog(*toast_);
+    unlock_guard_ = title.GetAchievementManager().RegisterNotificationCallback(
+        [toast = toast_.get()](const rex::xam::AchievementEvent& event) { toast->Push(event.achievement); });
+    SetAchievementsOpener([this] { GetUI().PostTask([this] { OpenAchievements(); }); });
+    return rex::Ok();
+  }
+
+  // The program ends with the game, as a console returns to the dashboard; the SDK would ask first.
+  void OnTitleExit(rex::kernel::TitleExitReason reason) override {
+    const bool failed = reason == rex::kernel::TitleExitReason::kTitleDataError ||
+                        reason == rex::kernel::TitleExitReason::kBugCheck;
+    rex::app::RequestShutdown(failed ? 1 : 0);
+  }
+
+  void OnTitleUnload(rex::kernel::TitleRuntime&) override { CloseTitleUi(); }
+
+  void OnShutdown() override {
+    CloseTitleUi();
+    listener_guard_ = {};
+    DetachWindowHost();
+    REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
+  }
+
+  void OnRelease() override {
+    FinalizeSessionLog();
+    if (settings_registered_) {
+      REX_SETTINGS().Unregister(Settings());
+      settings_registered_ = false;
+    }
+    TitleApp::OnRelease();
+  }
+
+  // A graphics driver that cannot start fails while the providers come up, before OnInit.
+  void ReportError(std::string_view message) override {
+    if (failure_shown_) {
+      return;
+    }
+    if (GetPhase() == rex::app::AppPhase::kProviders) {
+      REXLOG_ERROR("{}", message);
+      ShowGraphicsFailure();
+      return;
+    }
+    TitleApp::ReportError(message);
+  }
+
+  // The port writes crashes to the session log and shows no dialog.
+  rex::platform::CrashReporterOptions GetCrashOptions() override { return {.show_dialog = false}; }
+
+ private:
+  enum class LauncherChoice { kNone, kPlay, kQuit };
+
+  SuperStreetFighterApp(GuestVersion guest, const rex::CLIArgList& args)
+      : TitleApp("ssf2t_hd_remix", GuestImage(guest)),
+        guest_(guest),
+        args_(args),
+        game_data_root_(GameDataRoot(args)) {}
+
+  void RunSession() {
+    if (show_launcher_) {
+      OpenLauncher();
+      while (launcher_choice_ == LauncherChoice::kNone && RunFrame()) {
       }
+      if (launcher_choice_ != LauncherChoice::kPlay) {
+        return;
+      }
+      game_settings_.Apply();
+      ApplyDetailedLogging();
+    } else {
+      ConfigureOnline(user_data_.root, guest_);
+    }
+    if (LaunchTitle()) {
+      Run();
     }
   }
 
-  bool SetupPresentation() override {
-    if (rex::ReXApp::SetupPresentation()) {
-      return true;
+  void OnInputEvent(rex::InputEvent&) override {}
+
+  void OnUIEvent(const rex::ui::UIEvent& event) override {
+    if (event.GetType() == rex::ui::UIEvent::Type::kDPIChanged) {
+      UpdateLauncherFonts(WindowContentScale(GetUI()));
+    } else if (event.GetType() == rex::ui::UIEvent::Type::kClose) {
+      OnWindowClose();
     }
+  }
+
+  // Window close ends the process without teardown: the guest main thread may be inside D3D code that never waits.
+  static void OnWindowClose() {
+    REXLOG_INFO("Window closing, hard-exiting process.");
+    DiscardSessionLogBeforeHardExit();
+    PrepareHardExit();
+    std::_Exit(0);
+  }
+
+  void OpenLauncher() {
+    REXLOG_INFO("Launcher shown");
+    LauncherCallbacks callbacks;
+    callbacks.play = [this] { launcher_choice_ = LauncherChoice::kPlay; };
+    callbacks.window_changed = [this] { return game_settings_.WindowChanged() || game_settings_.RuntimeChanged(); };
+    callbacks.guest_changed = [this] { return NeedsOtherGuest(CheckGameFiles(game_data_root_), guest_); };
+    callbacks.restart = [this] {
+      if (!RelaunchSelf(L"--ssf2t_skip_launcher=true")) {
+        return false;
+      }
+      GetUI().PostTask([] {
+        REXLOG_INFO("Restarted in a new window; hard-exiting this process.");
+        PrepareHardExit();
+        std::_Exit(0);
+      });
+      return true;
+    };
+    callbacks.quit = [this] { launcher_choice_ = LauncherChoice::kQuit; };
+    callbacks.window_handle = [this] { return WindowNativeHandle(GetUI()); };
+    callbacks.window_fullscreen = [this] { return GetUI().IsFullscreen(); };
+    callbacks.set_window_fullscreen = [this](bool fullscreen) {
+      (void)GetUI().GetSettings().fullscreen.Set(rex::SettingLayer::kRuntime, fullscreen);
+    };
+    const std::filesystem::path port_folder = PortFolder();
+    const std::filesystem::path logs = LogsFolder(port_folder, user_data_.root, ActiveLogFile(), IsAppImage(port_folder));
+    GetUI().AddDialog(CreateLauncher({game_data_root_, user_data_.root, PlayerSettingsPath(user_data_.root), logs,
+                                      user_data_.outcome},
+                                     game_settings_, std::move(callbacks)));
+  }
+
+  // The recompiled code belongs to one executable version; any other image in guest memory must not run.
+  void RequireSelectedImage(rex::kernel::TitleRuntime& title) const {
+    const std::string loaded = LoadedExecutableVersion(title);
+    if (LoadedVersionMatches(guest_, loaded)) {
+      REXLOG_INFO("Game executable: version {}", loaded);
+      return;
+    }
+    const std::string message = DescribeLoadedVersionMismatch(guest_, loaded);
+    REXLOG_ERROR("{}", message);
+    rex::ShowMessageBox(rex::MessageType::kError, message);
+    PrepareHardExit();
+    std::_Exit(1);
+  }
+
+  static std::string LoadedExecutableVersion(rex::kernel::TitleRuntime& title) {
+    const auto module =
+        title.GetObjectTable().Get<rex::kernel::ModuleObject>(title.GetModuleRegistry().GetExecutable().value_or(0));
+    rex::kernel::XEXOptExecutionInfo* info = nullptr;
+    if (!module || rex::kernel::XFAILED(module->GetOptHeader(rex::kernel::kXEXHeaderExecutionInfo,
+                                                                      reinterpret_cast<void**>(&info))) ||
+        info == nullptr) {
+      return {};
+    }
+    return FormatXexVersion(info->version_value);
+  }
+
+  void LogSession() {
+    rex::ui::IUISystem& ui = GetUI();
+    const int monitor = game_settings_.GetInt("monitor", Settings().monitor.Get());
+    StartupWindowInfo window;
+    window.fullscreen = ui.IsFullscreen();
+    window.selected_width = game_settings_.GetInt("window_width", Settings().window_width.Get());
+    window.selected_height = game_settings_.GetInt("window_height", Settings().window_height.Get());
+    window.configured_width = Settings().window_width.Get();
+    window.configured_height = Settings().window_height.Get();
+    const DrawableSize drawable = CurrentDrawableSize(ui);
+    window.output_width = drawable.width;
+    window.output_height = drawable.height;
+    window.controller = ControllerSummary();
+    LogStartupDiagnostics(game_settings_, MonitorForSetting(monitor), monitor, game_data_root_, window);
+    REXLOG_INFO("{}", DescribeInternalRenderResolution(
+                          std::max(1, int(Settings().resolution_scale.Get())), Settings().internal_render_scale.Get(),
+                          GuestWidth(ParseAspectRatio(Settings().aspect_ratio.Get()))));
+#if defined(_WIN32)
+    REXLOG_INFO("Scheduling: {}", trg::TuneProcessScheduling());
+#endif
+  }
+
+  void ToggleInfiniteTimeFromKey() {
+    if (!InfiniteTimeToggleAllowed(Settings().online_enabled.Get())) {
+      ShowInfiniteTimeMessage(kInfiniteTimeOnlineNotice, kInfiniteTimeToggleNoticeSeconds);
+      return;
+    }
+    ShowInfiniteTimeNotice(ToggleInfiniteTime(game_settings_), kInfiniteTimeToggleNoticeSeconds);
+  }
+
+  void ToggleAchievements() {
+    switch (ToggleOverlay(achievements_ != nullptr, ModalDialog::AnyOpen())) {
+      case OverlayToggle::kClose:
+        achievements_->RequestClose();
+        break;
+      case OverlayToggle::kOpen:
+        GetUI().PostTask([this] { OpenAchievements(); });
+        break;
+      case OverlayToggle::kNone:
+        break;
+    }
+  }
+
+  void OpenAchievements() {
+    if (achievements_ || ModalDialog::AnyOpen() || !GetTitleRuntime().IsLoaded()) {
+      return;
+    }
+    achievements_ =
+        std::make_unique<AchievementsOverlay>(GetUI(), GetTitleRuntime(), [this] { CloseAchievementsSoon(); });
+    achievements_guard_ = GetUI().AddDialog(*achievements_);
+  }
+
+  // The overlay calls this from its own last frame, so it is destroyed after that frame.
+  void CloseAchievementsSoon() {
+    GetUI().PostTask([this] { CloseAchievements(); });
+  }
+
+  void CloseAchievements() {
+    achievements_guard_ = {};
+    achievements_.reset();
+  }
+
+  void CloseTitleUi() {
+    SetAchievementsOpener({});
+    unlock_guard_ = {};
+    toast_guard_ = {};
+    toast_.reset();
+    CloseAchievements();
+  }
+
+  void ShowGraphicsFailure() {
+    failure_shown_ = true;
     REXLOG_WARN("Graphics unavailable; opening the launcher without graphics");
     RunLauncherWithoutGraphics(DescribeGameFiles());
-    return false;
   }
 
-  void OnPostInitLogging() override {
-    InitializeProcessUptime();
-    InstallCrashReports();
+  void OpenSessionLog(const std::filesystem::path& port_folder) {
+    std::filesystem::path file;
+    if (const auto inherited = TakeInheritedSessionLog({port_folder / "logs", user_data_.root / "logs"})) {
+      file = *inherited;
+    } else if (const auto chosen = args_.Get("log_file"); chosen && !chosen->empty()) {
+      file = PathFromUtf8(std::string(*chosen));
+    } else {
+      file = NextLogFile(LogsFolder(port_folder, user_data_.root, {}, IsAppImage(port_folder)), "ssf2t_hd_remix");
+    }
+    if (file.empty() || !AttachSessionLog(file)) {
+      REXLOG_WARN("The session log could not be opened");
+    }
+  }
+
+  void LogUserData() const {
     const UserDataMessage message = DescribeUserData(user_data_);
     if (message.warning) {
       REXLOG_WARN("{}", message.text);
     } else {
       REXLOG_INFO("{}", message.text);
     }
-    LoadPlayerSettings(PlayerSettingsPath(user_data_root()));
-    ApplyDetailedLogging();
-    InstallSessionLogCleanup();
-    RemoveDiscardedSessionLogs();
+  }
+
+  void LogIdentity() const {
     const ApplicationIdentity identity{
         .product = "Super Street Fighter II Turbo HD Remix",
         .version = SSF2T_PORT_VERSION,
@@ -131,234 +434,18 @@ class SuperStreetFighterApp : public rex::ReXApp {
     };
     REXLOG_INFO("{}", FormatApplicationVersion(identity));
     REXLOG_INFO("{}", FormatBuildIdentity(identity));
-    REXLOG_INFO("{}", GameFilesLogText(CheckGameFiles(game_data_root())));
-    SetUpCharacterPackages();
-    ApplyGraphicsAdapter();
+    REXLOG_INFO("{}", GameFilesLogText(CheckGameFiles(game_data_root_)));
   }
 
-  void OnConfigureFonts(ImFontAtlas* atlas) override {
-    LoadLauncherFonts(atlas, window() ? float(window()->GetDpi()) / float(window()->GetMediumDpi()) : 1.0f);
-  }
-
-  void OnConfigureStyle(ImGuiStyle&, rex::ui::Style& ui_style) override {
-    ApplyAchievementsStyle(ui_style.achievements);
-  }
-
-  void OnDpiScaleChanged(float scale) override {
-    UpdateLauncherFonts(imgui_drawer(), immediate_drawer(), scale);
-  }
-
-  void OnPreSetup(rex::RuntimeConfig&) override {
-    game_settings_.Capture(PlayerSettingsPath(user_data_root()), shipped_config_);
-    show_launcher_ = ShouldShowLauncher(game_data_root());
-    if (show_launcher_) {
-      PrepareLauncherWindow();
-    }
-    game_settings_.MarkWindowCreated();
-  }
-
-  std::optional<rex::PathConfig> OnFinalizePaths(const rex::PathConfig& defaults,
-                                                 std::function<void(rex::PathConfig)> resume) override {
-    if (window()) {
-      window()->SetTitle(kWindowTitle);
-    }
-    ApplyWindowIcon();
-    game_settings_.CaptureLateRegistered();
-    if (!show_launcher_ && ShiftHeldAfterWindowOpened()) {
-      show_launcher_ = true;
-    }
-    if (!show_launcher_) {
-      ConfigureOnline(defaults.user_data_root, guest_);
-      ApplyMultisampling();
-      ApplyAspectRatio();
-      ApplyInternalRenderPath();
-      ApplyLanguage();
-      ApplyPlayerNames();
-      ApplyFightArea();
-      ApplyInfiniteTime();
-      return defaults;
-    }
-    if (!imgui_drawer()) {
-      ConfigureOnline(defaults.user_data_root, guest_);
-      game_settings_.Apply();
-      return defaults;
-    }
-    REXLOG_INFO("Launcher shown");
-    LauncherCallbacks callbacks;
-    callbacks.play = [this, resume, defaults] {
-      app_context().CallInUIThreadDeferred([this, resume, defaults] {
-        game_settings_.Apply();
-        ApplyDetailedLogging();
-        resume(defaults);
-      });
-    };
-    callbacks.window_changed = [this] { return game_settings_.WindowChanged(); };
-    callbacks.guest_changed = [this] { return NeedsOtherGuest(CheckGameFiles(game_data_root()), guest_); };
-    callbacks.restart = [this] {
-      if (!RelaunchSelf(L"--ssf2t_skip_launcher=true")) {
-        return false;
-      }
-      app_context().CallInUIThreadDeferred([] {
-        REXLOG_INFO("Restarted in a new window; hard-exiting this process.");
-        PrepareHardExit();
-        std::_Exit(0);
-      });
-      return true;
-    };
-    callbacks.quit = [this] { app_context().CallInUIThreadDeferred([this] { app_context().QuitFromUIThread(); }); };
-    callbacks.window_handle = [this] { return window() ? window()->GetNativeWindowHandle() : nullptr; };
-    callbacks.window_fullscreen = [this] { return window() && window()->IsFullscreen(); };
-    callbacks.set_window_fullscreen = [this](bool fullscreen) {
-      if (window()) {
-        window()->SetFullscreen(fullscreen);
-      }
-    };
-    const std::filesystem::path port_folder = PortFolder();
-    const std::filesystem::path logs_dir = LogsFolder(port_folder, defaults.user_data_root, ActiveLogFile(),
-                                                      port_folder != rex::filesystem::GetExecutableFolder());
-    ShowLauncher(imgui_drawer(),
-                 {defaults.game_data_root, defaults.user_data_root, PlayerSettingsPath(defaults.user_data_root),
-                  logs_dir, user_data_.outcome, immediate_drawer()},
-                 game_settings_, std::move(callbacks));
-    return std::nullopt;
-  }
-
-  // The recompiled code belongs to one executable version; any other image in guest memory must not run.
-  void OnPostLoadXexImage() override {
-    const std::string loaded = LoadedExecutableVersion();
-    if (LoadedVersionMatches(guest_, loaded)) {
-      REXLOG_INFO("Game executable: version {}", loaded);
-      return;
-    }
-    const std::string message = DescribeLoadedVersionMismatch(guest_, loaded);
-    REXLOG_ERROR("{}", message);
-    rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, message);
-    PrepareHardExit();
-    std::_Exit(1);
-  }
-
-  void LaunchModule() override {
-    const int monitor = game_settings_.GetInt("monitor", std::atoi(rex::cvar::GetFlagByName("monitor").c_str()));
-    StartupWindowInfo startup_window;
-    startup_window.fullscreen = window() != nullptr && window()->IsFullscreen();
-    startup_window.selected_width =
-        game_settings_.GetInt("window_width", std::atoi(rex::cvar::GetFlagByName("window_width").c_str()));
-    startup_window.selected_height =
-        game_settings_.GetInt("window_height", std::atoi(rex::cvar::GetFlagByName("window_height").c_str()));
-    startup_window.configured_width =
-        window() != nullptr ? int(window()->GetDesiredLogicalWidth()) : startup_window.selected_width;
-    startup_window.configured_height =
-        window() != nullptr ? int(window()->GetDesiredLogicalHeight()) : startup_window.selected_height;
-    const DrawableSize drawable = CurrentDrawableSize(window());
-    startup_window.output_width = drawable.width;
-    startup_window.output_height = drawable.height;
-    startup_window.controller = ControllerSummary();
-    LogStartupDiagnostics(game_settings_, MonitorForSetting(monitor), monitor, game_data_root(), startup_window);
-    SetInfiniteTimeXexSupported(InfiniteTimeXexSupported(game_data_root()));
-    if (window()) {
-      AttachInfiniteTimeKey(window(), [this] {
-        if (!InfiniteTimeToggleAllowed(REXCVAR_GET(ssf2t_online_enabled))) {
-          ShowInfiniteTimeMessage(kInfiniteTimeOnlineNotice, kInfiniteTimeToggleNoticeSeconds);
-          return;
-        }
-        ShowInfiniteTimeNotice(ToggleInfiniteTime(game_settings_), kInfiniteTimeToggleNoticeSeconds);
-      });
-    }
-    QueueStartupInfiniteTimeNotice(
-        InfiniteTimeActive(REXCVAR_GET(ssf2t_infinite_time), REXCVAR_GET(ssf2t_online_enabled)));
-    ReXApp::LaunchModule();
-  }
-
-  // ReXGlue's debug (F3), console (Backtick) and settings (F4) overlays are developer tools; F3 is the Ping display here.
-  void OnCreateDialogs(rex::ui::ImGuiDrawer*) override {
-    for (const char* bind : kRemovedSdkBinds) rex::ui::UnregisterBind(bind);
-  }
-
-  void OnPostSetup() override {
-    REXLOG_INFO("{}", DescribeInternalRenderResolution(
-                          std::max(1, std::atoi(rex::cvar::GetFlagByName("resolution_scale").c_str())),
-                          std::atoi(rex::cvar::GetFlagByName("ssf2t_internal_render_scale").c_str()),
-                          GuestWidth(ParseAspectRatio(rex::cvar::GetFlagByName("ssf2t_aspect_ratio")))));
-#if defined(_WIN32)
-    REXLOG_INFO("Scheduling: {}", trg::TuneProcessScheduling());
-#endif
-    AttachWindowHost(window(), app_context(), [this] {
-      rex::ui::ImGuiDrawer* drawer = imgui_drawer();
-      return drawer && drawer->GetIO().WantCaptureMouse;
-    });
-    if (window()) {
-      CheckWindowDisplay(window()->GetNativeWindowHandle(), REXCVAR_GET(monitor));
-    }
-    if (window() && imgui_drawer()) {
-      CreateFrameCounter(imgui_drawer());
-      CreatePingDisplay(imgui_drawer());
-      CreateInviteUi(imgui_drawer(),
-                     [this](std::function<void()> work) { app_context().CallInUIThreadDeferred(std::move(work)); });
-      CreateMessageBoxUi(imgui_drawer(),
-                         [this](std::function<void()> work) { app_context().CallInUIThreadDeferred(std::move(work)); });
-      CreateInfiniteTimeNotice(imgui_drawer());
-      CreateCursorSync(imgui_drawer());
-      ModalDialog::AttachEscapeKey(window());
-      // Replaces ReXApp's own callback, which would let the controller through while the overlay is open.
-      if (auto* input = static_cast<rex::input::InputSystem*>(runtime()->input_system())) {
-        input->SetActiveCallback([this] { return GameInputActive(); });
-      }
-      SetAchievementsOpener([this] { app_context().CallInUIThreadDeferred([this] { OpenAchievements(); }); });
-    }
-  }
-
-  void OnShutdown() override {
-    // ReXApp destroys the window before the runtime; the input drivers must detach while it still exists.
-    if (auto* input = runtime() ? runtime()->input_system() : nullptr) {
-      input->Shutdown();
-    }
-    ModalDialog::DetachEscapeKey();
-    DetachInfiniteTimeKey();
-    delete achievements_;
-    DetachWindowHost();
-    REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
-  }
-
-  // Window close ends the process without teardown: the guest main thread may be inside D3D code that never waits.
-  void OnClosing(rex::ui::UIEvent&) override {
-    REXLOG_INFO("Window closing, hard-exiting process.");
-    DiscardSessionLogBeforeHardExit();
-    PrepareHardExit();
-    std::_Exit(0);
-  }
-
-  // F7 toggles the overlay. The overlay is owned here, not by ReXApp.
-  std::unique_ptr<rex::ui::ImGuiDialog> CreateAchievementsOverlay() override {
-    switch (ToggleOverlay(achievements_ != nullptr, ModalDialog::AnyOpen())) {
-      case OverlayToggle::kClose:
-        achievements_->RequestClose();
-        break;
-      case OverlayToggle::kOpen:
-        OpenAchievements();
-        break;
-      case OverlayToggle::kNone:
-        break;
-    }
-    return nullptr;
-  }
-
-  std::unique_ptr<rex::ui::AchievementNotificationDialog> CreateAchievementNotificationDialog() override {
-    if (!imgui_drawer() || !immediate_drawer() || !runtime()) {
-      return nullptr;
-    }
-    return std::make_unique<AchievementToast>(imgui_drawer(), immediate_drawer(), runtime());
-  }
-
- private:
   // Before the launcher: its Online page and the online service ask which fighters this install can offer.
   void SetUpCharacterPackages() {
-    const std::filesystem::path packages = character::CharacterPackageFolder(rex::filesystem::GetExecutableFolder());
+    const std::filesystem::path packages = character::CharacterPackageFolder(rex::platform::GetExecutableFolder());
     character::SetEvilRyuPaletteDirectory(packages);
     character::SetEvilSpriteDirectory(packages);
     character::SetEvilAudioDirectory(packages);
     character::SetViolentKenDirectory(packages);
     character::SetUltraEndingDirectory(packages);
-    character::SetRosterCellDirectories(packages, game_data_root());
+    character::SetRosterCellDirectories(packages, game_data_root_);
     character::SetViolentKenAudioDirectory(packages);
     const character::CharacterPackageReport report = character::ValidateCharacterPackages(packages);
     for (size_t index = 0; index < report.statuses.size(); ++index) {
@@ -370,71 +457,59 @@ class SuperStreetFighterApp : public rex::ReXApp {
                 report.evil_ryu ? "ready" : "disabled", report.violent_ken ? "ready" : "disabled");
   }
 
-  static std::filesystem::path DefaultGameDataRoot() {
-    const std::string configured = REXCVAR_GET(game_data_root);
-    return configured.empty() ? PortFolder() / "game" : std::filesystem::path(configured);
+  static std::optional<std::filesystem::path> PathArgument(const rex::CLIArgList& args, std::string_view flat,
+                                                           std::string_view name) {
+    for (const std::string_view key : {flat, name}) {
+      if (const auto value = args.Get(key); value && !value->empty()) {
+        return PathFromUtf8(std::string(*value));
+      }
+    }
+    return std::nullopt;
+  }
+
+  static std::filesystem::path GameDataRoot(const rex::CLIArgList& args) {
+    return PathArgument(args, "game_data_root", "title.game_root").value_or(PortFolder() / "game");
+  }
+
+  static bool IsAppImage(const std::filesystem::path& port_folder) {
+    return port_folder != rex::platform::GetExecutableFolder();
   }
 
   GraphicsFallbackInfo DescribeGameFiles() const {
-    switch (CheckGameFiles(game_data_root()).state) {
+    switch (CheckGameFiles(game_data_root_).state) {
       case GameFiles::kReady:
-        return {Utf8(game_data_root()), "Ready", true};
+        return {Utf8(game_data_root_), "Ready", true};
       case GameFiles::kUnsupported:
-        return {Utf8(game_data_root()), "Unsupported version", false};
-
+        return {Utf8(game_data_root_), "Unsupported version", false};
       case GameFiles::kUpdateUnsupported:
-        return {Utf8(game_data_root()), "Unsupported Title Update", false};
+        return {Utf8(game_data_root_), "Unsupported Title Update", false};
       default:
-        return {Utf8(game_data_root()), "Setup required", false};
+        return {Utf8(game_data_root_), "Setup required", false};
     }
   }
 
-  std::string LoadedExecutableVersion() const {
-    if (!runtime() || !runtime()->kernel_state()) {
-      return {};
-    }
-    auto module = runtime()->kernel_state()->GetExecutableModule();
-    rex::xex2_opt_execution_info* info = nullptr;
-    if (!module || XFAILED(module->GetOptHeader(rex::XEX_HEADER_EXECUTION_INFO, &info)) || info == nullptr) {
-      return {};
-    }
-    return FormatXexVersion(info->version_value);
-  }
-
-  bool GameInputActive() const {
-    rex::ui::ImGuiDrawer* drawer = imgui_drawer();
-    return ssf2t::GameInputActive(ModalDialog::AnyOpen(), drawer && drawer->HasDialogs(),
-                                  drawer && drawer->GetIO().WantCaptureMouse);
-  }
-
-  void OpenAchievements() {
-    if (achievements_ || ModalDialog::AnyOpen() || !runtime() || !runtime()->kernel_state() || !imgui_drawer() ||
-        !immediate_drawer()) {
-      return;
-    }
-    achievements_ = new AchievementsOverlay(imgui_drawer(), immediate_drawer(), runtime(), &achievements(), [this] {
-      achievements_ = nullptr;
-    });
-  }
-
-  // The cache folder ReXGlue derived from the system root follows the user data root unless it was set explicitly.
-  void ChooseUserData(rex::PathConfig& paths, const std::filesystem::path& port_folder) {
-    user_data_ = SelectUserData({port_folder, paths.user_data_root, !REXCVAR_GET(user_data_root).empty()});
-    if (user_data_.root == paths.user_data_root) {
-      return;
-    }
-    paths.user_data_root = user_data_.root;
-    if (REXCVAR_GET(cache_root).empty()) {
-      paths.cache_root = user_data_.root / "cache";
-    }
+  void ChooseUserData(const std::filesystem::path& port_folder) {
+    const auto chosen = PathArgument(args_, "user_data_root", "app.user_root");
+    user_data_ = SelectUserData(
+        {port_folder, chosen.value_or(rex::platform::GetUserFolder() / "ssf2t_hd_remix"), chosen.has_value()});
   }
 
   const GuestVersion guest_;
+  const rex::CLIArgList args_;
+  const std::filesystem::path game_data_root_;
   std::filesystem::path shipped_config_;
   GameSettings game_settings_;
   UserDataSelection user_data_;
-  AchievementsOverlay* achievements_ = nullptr;
+  LauncherChoice launcher_choice_ = LauncherChoice::kNone;
+  std::unique_ptr<AchievementToast> toast_;
+  std::unique_ptr<AchievementsOverlay> achievements_;
+  rex::ScopeGuard listener_guard_;
+  rex::ScopeGuard toast_guard_;
+  rex::ScopeGuard unlock_guard_;
+  rex::ScopeGuard achievements_guard_;
   bool show_launcher_ = false;
+  bool settings_registered_ = false;
+  bool failure_shown_ = false;
 };
 
 }  // namespace ssf2t

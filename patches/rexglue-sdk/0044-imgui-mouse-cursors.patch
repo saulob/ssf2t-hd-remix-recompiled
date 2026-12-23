@@ -1,0 +1,183 @@
+diff --git a/include/rex/ui/window.h b/include/rex/ui/window.h
+index 6413b7ead..3f7f526ae 100644
+--- a/include/rex/ui/window.h
++++ b/include/rex/ui/window.h
+@@ -90,6 +90,8 @@ enum class CursorShape : u8 {
+   kResizeNWSE,
+   kHand,
+   kNotAllowed,
++  kWait,
++  kProgress,
+ };
+ 
+ }  // namespace rex::ui
+diff --git a/src/ui/imgui_host.cpp b/src/ui/imgui_host.cpp
+index b9161c455..8d78fb0f9 100644
+--- a/src/ui/imgui_host.cpp
++++ b/src/ui/imgui_host.cpp
+@@ -364,8 +364,29 @@ bool ImGuiHost::NeedsContinuousPaint() const {
+          });
+ }
+ 
++void ImGuiHost::ApplyMouseCursor(ImGuiMouseCursor cursor) {
++  if (!hooks_.set_cursor_shape || cursor == applied_cursor_) {
++    return;
++  }
++  static constexpr CursorShape kShapes[] = {
++      CursorShape::kArrow,      CursorShape::kTextInput, CursorShape::kResizeAll,
++      CursorShape::kResizeNS,   CursorShape::kResizeEW,  CursorShape::kResizeNESW,
++      CursorShape::kResizeNWSE, CursorShape::kHand,      CursorShape::kWait,
++      CursorShape::kProgress,   CursorShape::kNotAllowed,
++  };
++  static_assert(std::size(kShapes) == ImGuiMouseCursor_COUNT);
++  applied_cursor_ = cursor;
++  hooks_.set_cursor_shape(cursor >= 0 && cursor < ImGuiMouseCursor_COUNT
++                              ? kShapes[cursor]
++                              : CursorShape::kArrow);
++}
++
+ ImDrawData* ImGuiHost::BuildFrame() {
+-  if (dialogs_.empty() || IsDrawingDialogs()) {
++  if (dialogs_.empty()) {
++    ApplyMouseCursor(ImGuiMouseCursor_Arrow);
++    return nullptr;
++  }
++  if (IsDrawingDialogs()) {
+     return nullptr;
+   }
+   ContextScope scope(context_);
+@@ -399,6 +420,9 @@ ImDrawData* ImGuiHost::BuildFrame() {
+   retired_.clear();
+ 
+   ImGui::SetCurrentContext(context_);
++  if (!(io.ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange)) {
++    ApplyMouseCursor(ImGui::GetMouseCursor());
++  }
+   ImGui::Render();
+   ImDrawData* draw_data = ImGui::GetDrawData();
+ 
+diff --git a/src/ui/imgui_host.h b/src/ui/imgui_host.h
+index c7ccce947..37639973a 100644
+--- a/src/ui/imgui_host.h
++++ b/src/ui/imgui_host.h
+@@ -24,6 +24,7 @@
+ #include <rex/types.h>
+ #include <rex/ui/ui_system.h>
+ #include <rex/ui/ui_event.h>
++#include <rex/ui/window.h>
+ 
+ #include "ui/input_capture.h"
+ 
+@@ -37,6 +38,7 @@ class ImGuiHost final {
+     MoveOnlyFunction<std::string()> get_clipboard;
+     MoveOnlyFunction<void(std::string_view)> set_clipboard;
+     MoveOnlyFunction<void()> dialogs_changed;
++    MoveOnlyFunction<void(CursorShape)> set_cursor_shape;
+   };
+ 
+   explicit ImGuiHost(Hooks hooks);
+@@ -65,6 +67,7 @@ class ImGuiHost final {
+ 
+  private:
+   void Initialize();
++  void ApplyMouseCursor(ImGuiMouseCursor cursor);
+   void ClearInput();
+   void OnKey(InputEvent& e, bool is_down);
+   void OnKeyChar(InputEvent& e);
+@@ -98,6 +101,7 @@ class ImGuiHost final {
+   bool reset_mouse_position_after_next_frame_ = false;
+   bool text_input_active_ = false;
+   bool changed_ = false;
++  ImGuiMouseCursor applied_cursor_ = ImGuiMouseCursor_Arrow;
+   u32 display_width_ = 0;
+   u32 display_height_ = 0;
+   f32 content_scale_ = 1.0f;
+diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
+index febd5c3bc..71b00982a 100644
+--- a/src/ui/sdl3/sdl3_ui_driver.cpp
++++ b/src/ui/sdl3/sdl3_ui_driver.cpp
+@@ -130,6 +130,10 @@ SDL_SystemCursor ToSystemCursor(CursorShape shape) {
+       return SDL_SYSTEM_CURSOR_POINTER;
+     case CursorShape::kNotAllowed:
+       return SDL_SYSTEM_CURSOR_NOT_ALLOWED;
++    case CursorShape::kWait:
++      return SDL_SYSTEM_CURSOR_WAIT;
++    case CursorShape::kProgress:
++      return SDL_SYSTEM_CURSOR_PROGRESS;
+   }
+   return SDL_SYSTEM_CURSOR_DEFAULT;
+ }
+@@ -164,7 +168,7 @@ struct SDL3UIDriver::State {
+   bool quit_requested = false;
+   PointerMode pointer_mode = PointerMode::kFree;
+   bool relative = false;
+-  std::array<SDL_Cursor*, 9> cursors{};
++  std::array<SDL_Cursor*, 11> cursors{};
+   std::thread::id main_thread;
+   IUIEventListener* listener = nullptr;
+ #if REX_PLATFORM_MAC
+diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
+index fca804274..1ac123932 100644
+--- a/src/ui/ui_event.cpp
++++ b/src/ui/ui_event.cpp
+@@ -45,8 +45,7 @@ void UISystem::State::ApplyPointerMode(PointerMode mode) {
+   }
+   driver->SetPointerMode(mode);
+   applied_pointer_mode = mode;
+-  driver->SetCursorShape(mode == PointerMode::kFree && !cursor_hidden_by_timeout,
+-                         rex::ui::CursorShape::kArrow);
++  driver->SetCursorShape(mode == PointerMode::kFree && !cursor_hidden_by_timeout, cursor_shape);
+   REXUI_DEBUG("pointer mode {}", mode == PointerMode::kFree     ? "free"
+                                  : mode == PointerMode::kHidden ? "hidden"
+                                                                 : "locked");
+@@ -106,7 +105,7 @@ void UISystem::State::OnInputEvent(InputEvent& event) {
+     if (cursor_hidden_by_timeout) {
+       cursor_hidden_by_timeout = false;
+       if (applied_pointer_mode == PointerMode::kFree) {
+-        driver->SetCursorShape(true, rex::ui::CursorShape::kArrow);
++        driver->SetCursorShape(true, cursor_shape);
+       }
+     }
+   }
+diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
+index 28dc8cc3e..05570ab2e 100644
+--- a/src/ui/ui_state.h
++++ b/src/ui/ui_state.h
+@@ -142,6 +142,7 @@ struct UISystem::State {
+   f32 content_scale = 1.0f;
+   PointerMode applied_pointer_mode = PointerMode::kFree;
+   bool cursor_hidden_by_timeout = false;
++  rex::ui::CursorShape cursor_shape = rex::ui::CursorShape::kArrow;
+   bool block_acquired = false;
+   std::atomic<bool> block_held{false};
+   std::chrono::steady_clock::time_point last_pointer_motion;
+diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
+index 0664bbddb..9bbbe7302 100644
+--- a/src/ui/ui_system.cpp
++++ b/src/ui/ui_system.cpp
+@@ -285,6 +285,12 @@ void UISystem::State::CreateImGui() {
+       owner.PostTask([this] { SyncOverlayBlock(); });
+     }
+   };
++  hooks.set_cursor_shape = [this](rex::ui::CursorShape shape) {
++    cursor_shape = shape;
++    if (applied_pointer_mode == PointerMode::kFree && !cursor_hidden_by_timeout) {
++      driver->SetCursorShape(true, shape);
++    }
++  };
+   imgui = std::make_unique<ui::ImGuiHost>(std::move(hooks));
+   imgui->SetDialogCounter(&dialog_count);
+   imgui->SetDisplay(window_width, window_height, content_scale);
+diff --git a/src/ui/window_settings.cpp b/src/ui/window_settings.cpp
+index 32ab09dc6..2a3765757 100644
+--- a/src/ui/window_settings.cpp
++++ b/src/ui/window_settings.cpp
+@@ -111,7 +111,7 @@ void UISystem::State::WatchWindowSettings() {
+       if (cursor_hidden_by_timeout) {
+         cursor_hidden_by_timeout = false;
+         if (applied_pointer_mode == PointerMode::kFree) {
+-          driver->SetCursorShape(true, rex::ui::CursorShape::kArrow);
++          driver->SetCursorShape(true, cursor_shape);
+         }
+       }
+     });

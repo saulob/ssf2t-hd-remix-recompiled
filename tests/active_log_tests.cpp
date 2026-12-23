@@ -1,16 +1,17 @@
 // Crash reporting must target the log of the current run, never the newest log in the folder:
-// ActiveLogFile follows the logger's file sink (or a configured log_file), and the run's own
-// sequential log is created by the SDK. Run: ssf2t_active_log_tests
+// ActiveLogFile is the session log the app attached, empty before and after it.
+// Run: ssf2t_active_log_tests
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
+#include "log_filter.h"
 
 namespace {
 
@@ -30,6 +31,11 @@ void Touch(const std::filesystem::path& file) {
   std::ofstream(file, std::ios::binary | std::ios::app);
 }
 
+std::string ReadText(const std::filesystem::path& file) {
+  std::ifstream in(file, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 }  // namespace
 
 int main() {
@@ -42,26 +48,30 @@ int main() {
   Touch(dir / "ssf2t_active_log_test_001.log");
   Touch(dir / "ssf2t_active_log_test_002.log");
 
-  rex::LogConfig config;
-  config.app_name = "ssf2t_active_log_test";
-  config.log_dir = dir.string();
-  rex::InitLogging(config);
+  std::printf("no active log before a session log is attached\n");
+  CHECK(ssf2t::ActiveLogFile().empty());
 
   const std::filesystem::path active = dir / "ssf2t_active_log_test_003.log";
   std::printf("active log is the run's own file, not the newest existing one\n");
+  CHECK(ssf2t::AttachSessionLog(active));
   const std::filesystem::path detected = ssf2t::ActiveLogFile();
   std::printf("  active log: %s\n", detected.string().c_str());
   CHECK(detected == active);
   CHECK(detected != dir / "ssf2t_active_log_test_002.log");
   CHECK(std::filesystem::exists(active));
 
-  std::printf("a configured log_file wins over the sequential naming\n");
-  const std::filesystem::path configured = dir / "configured.log";
-  rex::cvar::SetFlagByName("log_file", configured.string());
-  CHECK(ssf2t::ActiveLogFile() == configured);
-
-  rex::cvar::SetFlagByName("log_file", "");
+  std::printf("a second attach is refused and keeps the first file\n");
+  CHECK(!ssf2t::AttachSessionLog(dir / "other.log"));
   CHECK(ssf2t::ActiveLogFile() == active);
+
+  std::printf("a closed log takes no more lines\n");
+  REXLOG_INFO("line before the close");
+  CHECK(ssf2t::CloseLogFile());
+  CHECK(!ssf2t::CloseLogFile());
+  CHECK(ssf2t::ActiveLogFile().empty());
+  REXLOG_INFO("line after the close");
+  CHECK(ReadText(active).find("line before the close") != std::string::npos);
+  CHECK(ReadText(active).find("line after the close") == std::string::npos);
 
   std::filesystem::remove_all(dir, ec);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

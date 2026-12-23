@@ -208,14 +208,16 @@ $Suites = @(
     @('log filter and session log', 'log_filter', 'Core runtime'),
     @('lifecycle', 'lifecycle', 'Core runtime'),
     @('physical heap stress', 'physical_heap_stress!', 'Core runtime'),
-    @('title thread shutdown', 'title_thread_shutdown', 'Core runtime')
+    @('title thread shutdown', 'title_thread_shutdown', 'Core runtime'),
+    @('dispatch thread shutdown (repeated in child processes)', 'dispatch_shutdown', 'Core runtime'),
+    @('runtime modules (load, missing driver, memory)', 'runtime_modules', 'Core runtime')
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
     'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
-    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock'
+    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules'
 )
 
 $Plan = [Collections.Generic.List[object]]::new()
@@ -250,6 +252,7 @@ Add-Step (New-ValidationStep -Id 'windows/codegen_verify' -Name 'codegen scanner
         }
     })
 Add-ScriptStep 'windows/guest_code' 'guest symbol prefix (base013_/tu023_)' @('Base013', 'TU023', 'Hooks and patches') 'test-guest-code.ps1'
+Add-ScriptStep 'windows/rexglue_runtime' 'ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale modules, patch series, code generator)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-rexglue-runtime.ps1'
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
@@ -299,12 +302,12 @@ foreach ($mutation in @(
 
 # ---- Windows build and C++ suites ------------------------------------------------------------------------------
 
-$SdkRoot = Join-Path $Root 'tools\rexglue\win-amd64'
+$RuntimeLayout = Get-RuntimeLayout $Config $Root
 $BuildData = @{ Requires = @(); Compiled = $false; BadRuntime = $false; Ninja = ''; Targets = @('ssf2t_runtime_tests') }
 
 $PrepareBuild = {
     param($step)
-    $problems = @(Test-PatchedRuntime $SdkRoot)
+    $problems = @(Test-PatchedRuntime $RuntimeLayout)
     if ($problems.Count) { return @{ Status = 'FAIL'; Detail = "tools\rexglue does not hold the patched runtime; run tools\build.ps1 first ($($problems -join '; '))" } }
     if (-not (Test-Path (Join-Path $BuildDir 'build.ninja'))) { return @{ Status = 'FAIL'; Detail = "$BuildDir is not configured; run tools\build.ps1 first" } }
     if (-not (Select-String -Path (Join-Path $BuildDir 'CMakeCache.txt') -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet)) {
@@ -344,11 +347,13 @@ $PrepareBuild = {
 $CheckRuntime = {
     param($step, $status)
     if ($status -ne 'PASS') { return }
-    $suffix = @{ RelWithDebInfo = 'rd'; Release = '' }[$Config]
-    $dll = Join-Path $BuildDir "rexruntime$suffix.dll"
-    if ((Get-FileSha256 $dll) -ne (Get-FileSha256 (Join-Path $SdkRoot "bin\rexruntime$suffix.dll"))) {
+    $wrong = @(Get-RuntimeDllNames $RuntimeLayout | Where-Object {
+            $dll = Join-Path $BuildDir $_
+            -not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Get-FileSha256 $dll) -ne (Get-FileSha256 (Join-Path $RuntimeLayout.SdkDir "bin\$_"))
+        }) + @(Get-ForeignRuntimeDlls $RuntimeLayout $BuildDir)
+    if ($wrong.Count) {
         $step.Data.BadRuntime = $true
-        return @{ Status = 'FAIL'; Detail = "$dll is not the patched runtime" }
+        return @{ Status = 'FAIL'; Detail = "$BuildDir does not hold exactly the patched $Config runtime: $($wrong -join ', ')" }
     }
 }
 

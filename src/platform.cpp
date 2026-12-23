@@ -21,8 +21,8 @@
 #include <imgui.h>
 #endif
 
-#include <rex/filesystem.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
+#include <rex/platform/file.h>
 
 #include "active_log.h"
 #include "crash_report.h"
@@ -30,15 +30,6 @@
 #include "relaunch_command.h"
 #include "session_log.h"
 #include "window_host.h"
-
-#if defined(_WIN32)
-// The NVIDIA Optimus and AMD switchable graphics drivers run programs exporting these on the
-// discrete GPU.
-extern "C" {
-__declspec(dllexport) DWORD NvOptimusEnablement = 1;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
-}
-#endif
 
 namespace ssf2t {
 namespace {
@@ -613,7 +604,7 @@ void DrawLauncherWithoutGraphics(SDL_Window* window, const SoftwareText& text, S
 }
 
 SDL_Surface* LoadApplicationIcon() {
-  const std::filesystem::path icon_file = rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" /
+  const std::filesystem::path icon_file = rex::platform::GetExecutableFolder() / ".." / "share" / "icons" /
                                           "hicolor" / "256x256" / "apps" / "ssf2t_hd_remix.png";
   return SDL_LoadPNG(Utf8(icon_file).c_str());
 }
@@ -720,7 +711,7 @@ void ApplyWindowIcon() {
   if (!window) {
     return;
   }
-  const std::filesystem::path icon_file = rex::filesystem::GetExecutableFolder() / ".." / "share" / "icons" /
+  const std::filesystem::path icon_file = rex::platform::GetExecutableFolder() / ".." / "share" / "icons" /
                                           "hicolor" / "256x256" / "apps" / "ssf2t_hd_remix.png";
   if (SDL_Surface* icon = SDL_LoadPNG(Utf8(icon_file).c_str())) {
     SDL_SetWindowIcon(window, icon);

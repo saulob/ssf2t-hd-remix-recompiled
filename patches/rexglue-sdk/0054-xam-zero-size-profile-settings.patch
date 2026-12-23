@@ -1,0 +1,24 @@
+diff --git a/src/xam/xam_user.cpp b/src/xam/xam_user.cpp
+index 9da1adb3e..e443a04f4 100644
+--- a/src/xam/xam_user.cpp
++++ b/src/xam/xam_user.cpp
+@@ -152,7 +152,7 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+   const bool by_xuid = xuid_count && xuids;
+   const u32 xuid_entries = by_xuid ? xuid_count : 1;
+ 
+-  if (setting_count < 1 || setting_count > 32) {
++  if (setting_count < 1 || setting_count > 32 || !setting_ids) {
+     return kernel::X_ERROR_INVALID_PARAMETER;
+   }
+ 
+@@ -186,9 +186,7 @@ u32 XamUserReadProfileSettingsEx([[maybe_unused]] u32 title_id, u32 user_index,
+ 
+   u32 needed_size = needed_header_size + needed_data_size;
+   if (!buffer || buffer_size < needed_size) {
+-    if (!buffer_size) {
+-      *buffer_size_ptr = needed_size;
+-    }
++    *buffer_size_ptr = needed_size;
+     return kernel::X_ERROR_INSUFFICIENT_BUFFER;
+   }
+ 

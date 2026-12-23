@@ -1,13 +1,13 @@
 // Window-close lifecycle policy: a host window close hard-exits without runtime teardown, while a normal
-// guest exit keeps the graceful teardown in OnShutdown. The launcher reaches the game only through Play, and a
+// guest exit keeps the graceful teardown. The launcher reaches the game only through Play, and a
 // controller drives it only while the program is in front. Read from the sources (the calls need the running
 // game and a window).
 // Run: ssf2t_lifecycle_tests
 
 #include <cstdio>
-#include <fstream>
-#include <sstream>
 #include <string>
+
+#include "sdk_source.h"
 
 namespace {
 
@@ -24,10 +24,7 @@ int g_checks = 0;
   } while (0)
 
 std::string ReadSource(const char* name) {
-  std::ifstream in(std::string(SSF2T_SRC_DIR) + "/" + name, std::ios::binary);
-  std::ostringstream text;
-  text << in.rdbuf();
-  return text.str();
+  return ssf2t::test::ReadUnixText(std::string(SSF2T_SRC_DIR) + "/" + name);
 }
 
 bool Has(const std::string& text, const char* needle) {
@@ -64,13 +61,14 @@ std::string FunctionBody(const std::string& source, const char* declaration) {
 void TestHostWindowCloseHardExits() {
   std::printf("host window close hard-exits without runtime teardown\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "void OnClosing(rex::ui::UIEvent&) override"));
-  const std::string body = FunctionBody(app, "void OnClosing(");
+  const std::string event = FunctionBody(app, "void OnUIEvent(");
+  CHECK(Has(Between(event, "Type::kClose)", "}"), "OnWindowClose();"));
+  CHECK(Has(app, "listener_guard_ = ui.AddEventListener(*this);"));
+  const std::string body = FunctionBody(app, "static void OnWindowClose(");
   CHECK(Has(body, "PrepareHardExit();"));
   CHECK(Has(body, "std::_Exit(0);"));
-  CHECK(!Has(body, "ShutdownLogging"));
   CHECK(!Has(body, "TerminateTitle"));
-  CHECK(!Has(body, "StopTitleThreads"));
+  CHECK(!Has(body, "Unload("));
   CHECK(!Has(body, "Shutdown("));
   CHECK(!Has(body, "DetachWindowHost"));
 }
@@ -80,16 +78,26 @@ void TestNormalExitKeepsTeardown() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Has(app, "void OnShutdown() override"));
   const std::string body = FunctionBody(app, "void OnShutdown(");
-  CHECK(Has(body, "input->Shutdown();"));
+  CHECK(Has(body, "CloseTitleUi();"));
   CHECK(Has(body, "DetachWindowHost();"));
+  // The window host's input callback goes before the runtime releases the input system.
+  CHECK(Has(Between(ReadSource("window_host.cpp"), "void DetachWindowHost(", "GuestFrameStats GetGuestFrameStats("), "rex::hid::SetInputActivityCallback(nullptr);"));
+  const std::string exit = FunctionBody(app, "void OnTitleExit(");
+  CHECK(Has(exit, "rex::app::RequestShutdown("));
+  CHECK(!Has(exit, "_Exit"));
+  CHECK(Has(FunctionBody(app, "void OnTitleUnload("), "CloseTitleUi();") ||
+        Has(app, "void OnTitleUnload(rex::kernel::TitleRuntime&) override { CloseTitleUi(); }"));
 }
 
 void TestCrashReportsInstalled() {
   std::printf("single-log crash reporting is installed once logging starts\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  const std::string post_init = FunctionBody(app, "void OnPostInitLogging(");
-  CHECK(Has(post_init, "InstallCrashReports();"));
-  CHECK(!Has(FunctionBody(app, "void OnPostSetup("), "InstallCrashReports();"));
+  const std::string configure = FunctionBody(app, "rex::Result<void> OnConfigure(");
+  const size_t log = configure.find("OpenSessionLog(port_folder);");
+  const size_t crash = configure.find("InstallCrashReports();");
+  CHECK(log != std::string::npos && crash != std::string::npos && log < crash);
+  CHECK(Count(app, "InstallCrashReports();") == 1);
+  CHECK(Has(app, "GetCrashOptions() override { return {.show_dialog = false}; }"));
 
   const std::string platform = ReadSource("platform.cpp");
   const std::string install = Between(platform, "void InstallCrashReports(", "UiFontFiles FindUiFonts(");
@@ -111,24 +119,22 @@ void TestCrashReportsInstalled() {
 void TestSessionLogFinalizationWiring() {
   std::printf("clean-session log deletion is wired to the normal and hard exits\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  const std::string post_init = Between(app, "void OnPostInitLogging(", "void OnConfigureFonts(");
-  CHECK(Has(post_init, "InstallSessionLogCleanup();"));
+  CHECK(Has(FunctionBody(app, "rex::Result<void> OnConfigure("), "InstallSessionLogCleanup();"));
 
-  const std::string closing =
-      Between(app, "void OnClosing(", "std::unique_ptr<rex::ui::ImGuiDialog> CreateAchievementsOverlay");
+  const std::string closing = FunctionBody(app, "static void OnWindowClose(");
   CHECK(Has(closing, "DiscardSessionLogBeforeHardExit();"));
   CHECK(Has(closing, "PrepareHardExit();"));
   CHECK(Has(closing, "std::_Exit(0);"));
   CHECK(!Has(closing, "FinalizeSessionLog"));
-  CHECK(!Has(closing, "ShutdownLogging"));
-  CHECK(!Has(Between(app, "void OnShutdown() override", "void OnClosing("), "FinalizeSessionLog();"));
+  CHECK(!Has(FunctionBody(app, "void OnShutdown("), "FinalizeSessionLog();"));
+  CHECK(Has(FunctionBody(app, "void OnRelease("), "FinalizeSessionLog();"));
 
   const std::string session = ReadSource("session_log.cpp");
   CHECK(Has(session, "ActiveLogFile()"));
   CHECK(Has(session, "DetailedLoggingEnabled()"));
   CHECK(Has(session, "CRASH REPORT"));
   CHECK(Has(session, "std::atexit("));
-  CHECK(Has(session, "ShutdownLogging()"));
+  CHECK(Has(session, "CloseLogFile()"));
   CHECK(Has(session, "std::filesystem::remove("));
 }
 
@@ -145,7 +151,7 @@ void TestNoSeparateCrashArtifacts() {
 void TestIntentionalExitsWriteNoCrashBlock() {
   std::printf("window close and normal shutdown never write a crash block\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  const std::string closing = FunctionBody(app, "void OnClosing(");
+  const std::string closing = FunctionBody(app, "static void OnWindowClose(");
   CHECK(Has(closing, "PrepareHardExit();"));
   CHECK(Has(closing, "std::_Exit(0);"));
   CHECK(!Has(closing, "CrashReport"));
@@ -156,8 +162,12 @@ void TestIntentionalExitsWriteNoCrashBlock() {
 void TestOnlyPlayStartsTheGame() {
   std::printf("only an explicit Play resumes the runtime; the updater cannot\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Count(app, "resume(") == 1);
-  CHECK(Has(Between(app, "callbacks.play =", "callbacks.window_changed ="), "resume(defaults);"));
+  CHECK(Count(app, "LaunchTitle()") == 1);
+  CHECK(Count(app, "launcher_choice_ = LauncherChoice::kPlay;") == 1);
+  CHECK(Has(Between(app, "callbacks.play =", "callbacks.window_changed ="), "LauncherChoice::kPlay;"));
+  const std::string session = FunctionBody(app, "void RunSession(");
+  const size_t gate = session.find("if (launcher_choice_ != LauncherChoice::kPlay) {");
+  CHECK(gate != std::string::npos && gate < session.find("LaunchTitle()"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Count(launcher, "cb_.play") == 1);

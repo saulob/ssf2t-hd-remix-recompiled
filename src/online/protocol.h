@@ -187,7 +187,7 @@ struct HelloFields {
   bool presence = true;  // false: a short session that is not shown to friends (the connection test)
   bool relay = false;    // this client can play a match through the service's relay
   bool telemetry = false;  // this client reports its online fights, anonymously
-  SecretCapabilities secret;  // the secret characters this client understands and has turned on
+  SecretCapabilities secret{};  // the secret characters this client understands and has turned on
 };
 
 std::string EncodeHello(int seq, const HelloFields& hello);

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# The Linux work tree that tools/test.sh builds in, on the Linux filesystem (a Windows drive under /mnt is slow and
-# its files all look executable). Source it after defining fail(); nothing runs until a function is called.
+# The Linux work tree that tools/test.sh and tools/package-linux.sh build in, on the Linux filesystem (a Windows drive
+# under /mnt is slow and its files all look executable). Source it after defining fail(); nothing runs until a function is called.
 #
 #   sync_sources ROOT WORK    copy the repository into WORK (the game files stay in ROOT and are linked)
-#   ensure_sdk ROOT WORK      the extracted ReXGlue SDK in WORK, with the runtime and GPU plugin built from the patches
+#   ensure_sdk ROOT WORK [CONFIG]     sets SDK to the pinned ReXGlue SDK extracted in WORK, with the libraries and headers
+#                             of CONFIG (Release) built from the patches
 #   ensure_node WORK          sets NODE to a Node.js that has node:sqlite (the local lobby needs it)
 #   ensure_appimage_tools ROOT WORK   sets APPIMAGETOOL and APPIMAGE_RUNTIME (pinned appimagetool, patched runtime)
+
+# shellcheck source=rexglue-stack.sh
+. "$(dirname "${BASH_SOURCE[0]}")/rexglue-stack.sh"
 
 APPIMAGETOOL_VERSION=1.9.1
 APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
@@ -29,26 +33,23 @@ sync_sources() {
   ln -sfn "$root/game" "$work/game"
 }
 
+# The SDK of a CMake build folder is a cache entry, so a folder configured for another one keeps using it.
+cache_names_other_sdk() {  # build_dir sdk_dir
+  local cache="$1/CMakeCache.txt" named
+  [ -f "$cache" ] || return 1
+  named="$(sed -n 's/^rexglue_DIR:[A-Z]*=//p' "$cache")"
+  [ -n "$named" ] && [ "$(realpath -m -- "$named")" != "$(realpath -m -- "$2/lib/cmake/rexglue")" ]
+}
+
 ensure_sdk() {
-  local root="$1" work="$2" baseline="$1/patches/rexglue-sdk/baseline.env" version sha zip sdk="$2/tools/rexglue/linux-amd64"
-  version="$(sed -n 's|^SDK_VERSION=||p' "$baseline" | tr -d '\r')"
-  sha="$(sed -n 's|^SDK_LINUX_ZIP_SHA256=||p' "$baseline" | tr -d '\r' | tr 'A-F' 'a-f')"
-  if [ ! -f "$sdk/lib/cmake/rexglue/rexglueConfigVersion.cmake" ]; then
-    zip="$root/tools/rexglue/rexglue-sdk-$version-linux-amd64.zip"
-    [ -f "$zip" ] || fail "missing $zip (tools/codegen.ps1 downloads it)"
-    echo "$sha  $zip" | sha256sum -c --status - || fail "$zip does not match its pinned SHA-256"
-    mkdir -p "$work/tools/rexglue"
-    rm -rf "$sdk"
-    unzip -q -o "$zip" -d "$work/tools/rexglue" || fail "cannot extract $zip"
+  local root="$1" work="$2" config="${3:-Release}" baseline="$1/patches/rexglue-sdk/baseline.env" patched="$2/tools/build-patched-rexruntime.sh"
+  SDK="$(rexglue_sdk_dir "$work" "$baseline")"
+  rexglue_prepare_sdk "$work" "$baseline" "$root/tools/rexglue/rexglue-sdk-$(rexglue_baseline "$baseline" SDK_VERSION)-linux-amd64.zip"
+  if ! bash "$patched" --check "$SDK" --config "$config" >/dev/null 2>&1; then
+    echo "== Building the patched ReXGlue runtime (needs git and network the first time)"
+    bash "$patched" "$SDK" --config "$config" || fail "the patched ReXGlue runtime could not be built"
   fi
-  grep -qF "set(PACKAGE_VERSION \"$version\")" "$sdk/lib/cmake/rexglue/rexglueConfigVersion.cmake" ||
-    fail "$sdk is not ReXGlue $version"
-  if ! bash "$work/tools/build-patched-rexruntime.sh" --check "$sdk" >/dev/null 2>&1; then
-    echo "== Building the patched ReXGlue runtime and GPU plugin (needs git and network the first time)"
-    bash "$work/tools/build-patched-rexruntime.sh" "$sdk" "$work/rexglue-sdk-src" ||
-      fail "the patched ReXGlue runtime could not be built"
-  fi
-  bash "$work/tools/build-patched-rexruntime.sh" --check "$sdk" >/dev/null || fail "the patched ReXGlue runtime check failed"
+  bash "$patched" --check "$SDK" --config "$config" || fail "the patched ReXGlue runtime check failed"
 }
 
 has_sqlite_node() {  # node

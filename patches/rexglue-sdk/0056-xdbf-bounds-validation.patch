@@ -1,0 +1,13 @@
+diff --git a/src/filesystem/xdbf.cpp b/src/filesystem/xdbf.cpp
+index 9832d85ea..210020219 100644
+--- a/src/filesystem/xdbf.cpp
++++ b/src/filesystem/xdbf.cpp
+@@ -40,7 +40,7 @@ std::optional<T> LoadAt(const XDBFBlock& block, size_t offset) {
+ 
+ XDBFTitleData::XDBFTitleData(const u8* data, size_t data_size)
+     : data_(data), data_size_(data_size) {
+-  if (!data || data_size <= sizeof(XDBFHeader)) {
++  if (!data || data_size < sizeof(XDBFHeader)) {
+     data_ = nullptr;
+     return;
+   }

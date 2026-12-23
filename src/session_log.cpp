@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-#include <rex/logging.h>
+#include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "log_filter.h"
@@ -138,7 +138,7 @@ std::filesystem::path DiscardableSessionLog() {
   if (file.empty()) {
     return {};
   }
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   std::error_code ec;
   if (!std::filesystem::exists(file, ec) || ec || LogContainsCrashReport(file)) {
     return {};
@@ -176,8 +176,7 @@ void FinalizeSessionLog() {
   if (file.empty()) {
     return;
   }
-  ReleaseMinimalLogFilter();
-  rex::ShutdownLogging();
+  CloseLogFile();
   DeleteSessionLog(file);
 }
 
@@ -212,7 +211,7 @@ void RemoveDiscardedSessionLogs() {
 }
 
 void PrepareHardExit() {
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
 }
 
 void BeginSessionLogHandoff() {
@@ -221,7 +220,7 @@ void BeginSessionLogHandoff() {
     return;
   }
 
-  rex::FlushLogging();
+  REX_LOGGER().Flush();
   g_handed_off.store(true, std::memory_order_release);
 #if defined(_WIN32)
   const std::wstring path = file.wstring();

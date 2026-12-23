@@ -1,4 +1,4 @@
-// Common render target draw state memoization (patches/rexglue-sdk/0044-gpu-draw-state-memo.patch):
+// Common render target draw state memoization (patches/rexglue-sdk/0040-gpu-draw-state-memo.patch):
 // a draw claiming exactly the same render target ranges as the previous update, with the ownership
 // unchanged since, skips ChangeOwnership. The memo condition, its invalidation by a generation
 // counter and the conservative recording are mirrored here; the cache runs only with a GPU, so the
@@ -174,25 +174,25 @@ void TestInterlockAndDisabled() {
 void TestPatchContent() {
   std::printf("patch memo keys, invalidation and wiring\n");
   const std::string patch =
-      ReadFile(std::string(SSF2T_SOURCE_DIR) + "/patches/rexglue-sdk/0044-gpu-draw-state-memo.patch");
+      ReadFile(std::string(SSF2T_SOURCE_DIR) + "/patches/rexglue-sdk/0040-gpu-draw-state-memo.patch");
   CHECK(!patch.empty());
 
   // The cvar and its default.
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(gpu_draw_state_memo, true, \"GPU\","));
+  CHECK(Has(patch, "REX_SETTING(bool, gpu_draw_state_memo, true,"));
 
   // The memo state.
-  CHECK(Has(patch, "uint64_t ownership_generation_ = 1;"));
-  CHECK(Has(patch, "uint64_t ownership_memo_generation_ = 0;"));
-  CHECK(Has(patch, "uint32_t ownership_memo_count_ = 0;"));
+  CHECK(Has(patch, "u64 ownership_generation_ = 1;"));
+  CHECK(Has(patch, "u64 ownership_memo_generation_ = 0;"));
+  CHECK(Has(patch, "u32 ownership_memo_count_ = 0;"));
   CHECK(Has(patch, "RenderTargetKey ownership_memo_keys_[1 + xenos::kMaxColorRenderTargets];"));
-  CHECK(Has(patch, "uint32_t ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets];"));
-  CHECK(Has(patch, "uint32_t ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets];"));
+  CHECK(Has(patch, "u32 ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets] = {};"));
+  CHECK(Has(patch, "u32 ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets] = {};"));
 
   // Every change of ownership_ranges_ increments the generation.
   CHECK(Count(patch, "++ownership_generation_;") == 4);
 
   // The guard compares the generation, the count and every key, start and length.
-  CHECK(Has(patch, "if (!interlock_barrier_only && REXCVAR_GET(gpu_draw_state_memo) &&"));
+  CHECK(Has(patch, "if (!interlock_barrier_only && IsDrawStateMemoEnabled() &&"));
   CHECK(Has(patch, "ownership_memo_generation_ == ownership_generation_ &&"));
   CHECK(Has(patch, "ownership_memo_count_ == edram_bases_sorted_count) {"));
   CHECK(Has(patch, "ownership_memo_keys_[i] != rt_keys[edram_bases_sorted[i].second] ||"));

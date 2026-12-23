@@ -5,9 +5,10 @@
 
 .DESCRIPTION
   First runs codegen.ps1, which regenerates only a missing or out-of-date game image: the 0.0.1.3 image always, and the
-  0.0.2.3 image only when default.xexp is present. Without default.xexp the build holds the 0.0.1.3 game alone. Then makes sure the patched ReXGlue runtime and GPU plugin in tools\rexglue match the baseline and
-  patches\rexglue-sdk, rebuilding them with build-patched-rexruntime.ps1 when they do not. After the build it
-  makes sure the DLLs next to the executable are the ones in tools\rexglue, and it never launches without that.
+  0.0.2.3 image only when default.xexp is present. Without default.xexp the build holds the 0.0.1.3 game alone. Then makes
+  sure the ReXGlue runtime of the configuration in tools\rexglue matches the baseline and the patches in
+  patches\rexglue-sdk, rebuilding it with build-patched-rexruntime.ps1 when it does not. After the build it makes sure the
+  DLLs next to the executable are the ones in tools\rexglue, and it never launches without that.
 
 .EXAMPLE
   .\tools\build.ps1              # incremental build only
@@ -31,7 +32,7 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
-$SdkRoot = Join-Path $Root 'tools\rexglue\win-amd64'
+$Runtime = Get-RuntimeLayout $Config
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
 $GameData = Join-Path $Root 'game\extracted'
 $UserData = Join-Path $BuildDir 'user_data'
@@ -68,27 +69,22 @@ if (-not (Test-Path $Xexp)) {
 # regenerates only an image that is missing or out of date.
 & $GuestCodegen
 if ($LASTEXITCODE) { throw "codegen failed ($LASTEXITCODE)" }
-if (-not (Test-Path (Join-Path $SdkRoot 'lib\cmake\rexglue'))) { throw 'Missing tools\rexglue (run tools\codegen.ps1 first)' }
+Initialize-RexglueSdk $Runtime
 $TitleUpdateImage = Test-Path (Join-Path $Root 'generated\tu\ssf2t-guest.stamp')
 if ($RequireTitleUpdate -and -not $TitleUpdateImage) { throw 'A universal build needs the 0.0.2.3 image: extract default.xexp into game\extracted and run tools\codegen.ps1' }
 $TitleUpdateSetting = if ($TitleUpdateImage) { 'ON' } else { 'OFF' }
 Write-Host "Game versions built in: 0.0.1.3$(if ($TitleUpdateImage) { ', 0.0.2.3' })"
 
 function Assert-RuntimeReady {
-    $problems = @(Test-StagedRuntime $SdkRoot $BuildDir $Config)
-    if ($Config -ne 'Debug') { $problems += @(Test-PatchedRuntime $SdkRoot) }
+    $problems = @(Test-StagedRuntime $Runtime $BuildDir) + @(Test-PatchedRuntime $Runtime)
     if (-not $problems.Count) { return }
     Write-Host ''
     Write-Host 'RUNTIME CHECK FAILED' -ForegroundColor Red
     foreach ($problem in $problems) { Write-Host "  $problem" -ForegroundColor Red }
-    throw 'The files next to ssf2t_hd_remix.exe are not the current ReXGlue runtime and GPU plugin from tools\rexglue'
+    throw 'The files next to ssf2t_hd_remix.exe are not the current ReXGlue runtime from tools\rexglue'
 }
 
-if ($Config -eq 'Debug') {
-    Write-Host 'ReXGlue patches: not applied to the Debug runtime (stock rexruntimed.dll and rexgpu-xenosd.dll)'
-} else {
-    Update-PatchedRuntime $SdkRoot $Jobs
-}
+Update-PatchedRuntime $Runtime $Jobs
 
 $SavedEnv = [Environment]::GetEnvironmentVariables()
 try {
@@ -126,9 +122,14 @@ try {
         (Select-String -Path $cache -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet) -and
         (Select-String -Path $cache -SimpleMatch "SSF2T_TITLE_UPDATE_IMAGE:STRING=$TitleUpdateSetting" -Quiet) -and
         (Select-String -Path $cache -SimpleMatch "CMAKE_CXX_COMPILER:FILEPATH=$($ClangXX -replace '\\', '/')" -Quiet)
-    if (-not $configured) {
+    # A cache keeps the package folders of the SDK it was configured with, and CMake would mix them with the new one.
+    $staleSdk = @(Get-StaleSdkCacheEntries $Runtime $BuildDir)
+    $fresh = @(if ($staleSdk.Count) { '--fresh' })
+    if ($staleSdk.Count) { Write-Host "The build folder was configured with another ReXGlue SDK ($($staleSdk -join ', ')); configuring it again from scratch." }
+    Remove-ForeignRuntimeDlls $Runtime $BuildDir
+    if (-not $configured -or $staleSdk.Count) {
         Write-Host 'Configuring...'
-        & $CMake -S $Root -B $BuildDir -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DSSF2T_TITLE_UPDATE_IMAGE=$TitleUpdateSetting" `
+        & $CMake -S $Root -B $BuildDir @fresh -G Ninja "-DCMAKE_BUILD_TYPE=$Config" "-DSSF2T_TITLE_UPDATE_IMAGE=$TitleUpdateSetting" `
             "-DCMAKE_CXX_COMPILER:FILEPATH=$ClangXX" "-DCMAKE_LINKER:FILEPATH=$LldLink" "-DCMAKE_MAKE_PROGRAM:FILEPATH=$Ninja"
         if ($LASTEXITCODE) { throw "CMake configure failed ($LASTEXITCODE)" }
     }
@@ -144,10 +145,8 @@ try {
     foreach ($name in $SavedEnv.Keys) { Set-Item "Env:$name" $SavedEnv[$name] }
 }
 
-Sync-StagedRuntime $SdkRoot $BuildDir $Config
-$suffix = @{ Debug = 'd'; RelWithDebInfo = 'rd'; Release = '' }[$Config]
-$required = @('ssf2t_hd_remix.exe', 'trg-updater.exe', 'ssf2t_hd_remix.toml') + (Get-RuntimeDllNames $Config)
-if ($Config -ne 'Release') { $required += "TracyClient$suffix.dll" }
+Sync-StagedRuntime $Runtime $BuildDir
+$required = @('ssf2t_hd_remix.exe', 'trg-updater.exe', 'ssf2t_hd_remix.toml') + @(Get-RuntimeDllNames $Runtime)
 foreach ($file in $required) {
     $path = Join-Path $BuildDir $file
     if (-not (Test-Path $path)) { throw "Build output is missing $path" }
@@ -162,7 +161,7 @@ Write-Host '===================================================='
 Write-Host ' BUILD SUCCESSFUL'
 Write-Host '===================================================='
 Write-Host "  $Exe"
-Write-Host "  runtime: $((Get-RuntimeDllNames $Config) -join ', ') match tools\rexglue"
+Write-Host "  runtime: $(Get-RuntimeSummary $Runtime); its $(@(Get-RuntimeDllNames $Runtime).Count) DLLs match tools\rexglue"
 Write-Host "  character packages: $($CharacterPackages.Count - $CharacterProblems.Count) of $($CharacterPackages.Count) staged"
 Write-Host ''
 

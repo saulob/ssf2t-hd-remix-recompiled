@@ -48,6 +48,10 @@ automatically; it has not been tried between real players over the internet.
 Both players must run the same game image (the original game or Title Update 1) and the same netplay build. A friend
 on another image shows `Game versions do not match`, and their Player Matches are never listed.
 
+The netplay build is `kNetplayBuild` in `src/netplay/packet.h`. It goes up when two builds could simulate the same inputs
+differently. It is 4 since the move to ReXGlue 0.15, whose code generator handles floating point flush mode, carry and
+conversions differently from 0.10, so a player on an older build cannot be matched with one on this build.
+
 While Online play is signed in, the game sees a title-local Xbox LIVE profile: signed in, multiplayer allowed, the
 Online name as gamer name and a stable XUID derived from the friend code (never from the private token). The profile
 belongs to the controller that chose Online Match. Create Player Match has no Number of Players setting; the lobby is
@@ -293,8 +297,7 @@ understand them.
 - The Worker keeps both players' capabilities with the match and tells each seat `secret: {peer, effective}` (in the
   join answer, `match.created`, the resume answer and `match.secret` events). `effective.<character>` is supports and
   enabled on both sides; it is identical for both seats. The client checks that answer against its own options and can
-  only shrink it. The lobby protocol stays 3 and `kNetplayBuild` is unchanged, so older clients and an older Worker keep
-  working and simply never get a secret character.
+  only shrink it. The lobby protocol stays 3, and an older Worker keeps working and simply never gives a secret character.
 - The Online page shows the options as `Enabled locally` / `Off` outside a match and, inside one, `Available`,
   `Disabled locally`, `Disabled by opponent`, `Unsupported by opponent`, `Unsupported by the service` or `Waiting for
   opponent`.

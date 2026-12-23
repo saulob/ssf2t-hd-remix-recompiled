@@ -1,6 +1,6 @@
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
 #include "character/ultra_fight.h"
 #include "character/ultra_gameplay.h"

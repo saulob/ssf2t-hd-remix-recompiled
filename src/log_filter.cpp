@@ -1,24 +1,17 @@
 #include "log_filter.h"
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
-#include <string>
 #include <string_view>
 #include <utility>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <spdlog/sinks/base_sink.h>
-#include <spdlog/sinks/rotating_file_sink.h>
+#include <rex/logging/logger.h>
 
-REXCVAR_DEFINE_BOOL(detailed_logging, true, "SSF2T",
-                    "Keep logs for normal sessions (crash logs are always preserved)")
-    .allowed({"true", "false"});
+#include "port_settings.h"
 
 namespace ssf2t {
-
-spdlog::sink_ptr UnwrapLogSink(const spdlog::sink_ptr& sink);
-
 namespace {
 
 // Informational lines kept in Minimal mode: the first-line facts a failure report needs.
@@ -48,170 +41,50 @@ constexpr std::string_view kEssentialInfo[] = {
     "Restarted in a new window",
 };
 
-// Forwards the messages Minimal mode keeps to the next sink. `spdlog` locks the wrapper and the
-// target separately, so it stays safe once the game's threads log.
-class MinimalLogSink final : public spdlog::sinks::base_sink<std::mutex> {
+// Routine lines stop at this size, so a session left running cannot fill the disk; warnings go on to twice the size.
+constexpr uint64_t kMaxLogBytes = 100ull * 1024 * 1024;
+
+// The logger calls Write under its sink lock, so the file sink needs no lock of its own.
+class SessionLogSink final : public rex::log::ILogSink {
  public:
-  explicit MinimalLogSink(spdlog::sink_ptr target) : target_(std::move(target)) {}
+  explicit SessionLogSink(std::unique_ptr<rex::log::LogFileSink> file) : file_(std::move(file)) {}
 
-  const spdlog::sink_ptr& target() const { return target_; }
+  void SetMinimal(bool minimal) { minimal_.store(minimal, std::memory_order_release); }
+  bool minimal() const { return minimal_.load(std::memory_order_acquire); }
+  const std::filesystem::path& path() const { return file_->GetPath(); }
 
- protected:
-  void sink_it_(const spdlog::details::log_msg& msg) override {
-    const std::string_view category(msg.logger_name.data(), msg.logger_name.size());
-    const std::string_view message(msg.payload.data(), msg.payload.size());
-    if (ShouldLogInMinimalMode(msg.level, category, message)) {
-      target_->log(msg);
-    }
-  }
-
-  void flush_() override { target_->flush(); }
-  void set_pattern_(const std::string& pattern) override { target_->set_pattern(pattern); }
-  void set_formatter_(std::unique_ptr<spdlog::formatter> formatter) override {
-    target_->set_formatter(std::move(formatter));
-  }
-
- private:
-  spdlog::sink_ptr target_;
-};
-
-// The SDK logs bare "Execution complete" when the guest thread ends; the port writes the final line with uptime.
-class ExitMessageSink final : public spdlog::sinks::base_sink<std::mutex> {
- public:
-  explicit ExitMessageSink(spdlog::sink_ptr target) : target_(std::move(target)) {}
-
-  const spdlog::sink_ptr& target() const { return target_; }
-
- protected:
-  void sink_it_(const spdlog::details::log_msg& msg) override {
-    const std::string_view category(msg.logger_name.data(), msg.logger_name.size());
-    const std::string_view message(msg.payload.data(), msg.payload.size());
-    if (category == "core" && message == "Execution complete") {
+  void Write(const rex::log::Message& message) override {
+    if (minimal() && !ShouldLogInMinimalMode(message.level, message.category, message.text)) {
       return;
     }
-    if (target_->should_log(msg.level)) {
-      target_->log(msg);
+    if (written_ >= 2 * kMaxLogBytes || (written_ >= kMaxLogBytes && message.level < rex::log::Level::kWarn)) {
+      return;
     }
+    written_ += message.text.size() + kLineOverhead;
+    file_->Write(message);
   }
 
-  void flush_() override { target_->flush(); }
-  void set_pattern_(const std::string& pattern) override { target_->set_pattern(pattern); }
-  void set_formatter_(std::unique_ptr<spdlog::formatter> formatter) override {
-    target_->set_formatter(std::move(formatter));
-  }
+  void Flush() override { file_->Flush(); }
 
  private:
-  spdlog::sink_ptr target_;
+  static constexpr uint64_t kLineOverhead = 48;
+
+  std::unique_ptr<rex::log::LogFileSink> file_;
+  uint64_t written_ = 0;
+  std::atomic<bool> minimal_{false};
 };
 
-spdlog::sink_ptr g_filter;
-
-// spdlog offers no way to close a rotating sink's file while the logger registry keeps the sink alive.
-template <typename Tag, typename Tag::type Member>
-struct MemberAccess {
-  friend typename Tag::type Reach(Tag) { return Member; }
-};
-
-using RotatingSink = spdlog::sinks::rotating_file_sink_mt;
-
-struct FileHelperTag {
-  using type = spdlog::details::file_helper RotatingSink::*;
-  friend type Reach(FileHelperTag);
-};
-
-struct SinkMutexTag {
-  using type = std::mutex spdlog::sinks::base_sink<std::mutex>::*;
-  friend type Reach(SinkMutexTag);
-};
-
-template struct MemberAccess<FileHelperTag, &RotatingSink::file_helper_>;
-template struct MemberAccess<SinkMutexTag, &spdlog::sinks::base_sink<std::mutex>::mutex_>;
-
-// The GPU plugin registers its category on first use; do it here so its logger takes the filter.
-void RegisterBuiltInCategories() {
-  (void)rex::log::core();
-  (void)rex::log::cpu();
-  (void)rex::log::apu();
-  (void)rex::log::gpu();
-  (void)rex::log::krnl();
-  (void)rex::log::sys();
-  (void)rex::log::fs();
-}
-
-spdlog::sink_ptr FindFileSink() {
-  for (const rex::LogCategoryEntry& entry : rex::GetAllCategories()) {
-    if (!entry.logger) {
-      continue;
-    }
-    for (const spdlog::sink_ptr& sink : entry.logger->sinks()) {
-      const spdlog::sink_ptr file = UnwrapLogSink(sink);
-      if (dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(file.get()) != nullptr) {
-        return file;
-      }
-    }
-  }
-  if (spdlog::logger* core = rex::GetLoggerRaw(rex::log::core()); core != nullptr) {
-    for (const spdlog::sink_ptr& sink : core->sinks()) {
-      const spdlog::sink_ptr file = UnwrapLogSink(sink);
-      if (dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(file.get()) != nullptr) {
-        return file;
-      }
-    }
-  }
-  return {};
-}
-
-void ReplaceFileChain(const spdlog::sink_ptr& file, const spdlog::sink_ptr& top) {
-  for (const rex::LogCategoryEntry& entry : rex::GetAllCategories()) {
-    if (!entry.logger) {
-      continue;
-    }
-    for (spdlog::sink_ptr& sink : entry.logger->sinks()) {
-      if (UnwrapLogSink(sink) == file) {
-        sink = top;
-      }
-    }
-  }
-}
-
-void RebuildFileFilter() {
-  RegisterBuiltInCategories();
-  const spdlog::sink_ptr file = FindFileSink();
-  g_filter.reset();
-  if (!file) {
-    return;
-  }
-
-  auto exit_filter = std::make_shared<ExitMessageSink>(file);
-  exit_filter->set_level(file->level());
-  spdlog::sink_ptr top = exit_filter;
-  if (!DetailedLoggingEnabled()) {
-    auto minimal = std::make_shared<MinimalLogSink>(exit_filter);
-    minimal->set_level(file->level());
-    top = minimal;
-    g_filter = minimal;
-  }
-  ReplaceFileChain(file, top);
-}
+std::mutex g_mutex;
+std::unique_ptr<SessionLogSink> g_sink;
+rex::ScopeGuard g_guard;
 
 }  // namespace
 
-spdlog::sink_ptr UnwrapLogSink(const spdlog::sink_ptr& sink) {
-  if (const auto* filter = dynamic_cast<MinimalLogSink*>(sink.get()); filter != nullptr) {
-    return UnwrapLogSink(filter->target());
-  }
-  if (const auto* filter = dynamic_cast<ExitMessageSink*>(sink.get()); filter != nullptr) {
-    return UnwrapLogSink(filter->target());
-  }
-  return sink;
-}
-
-bool ShouldLogInMinimalMode(spdlog::level::level_enum level, std::string_view category,
-                            std::string_view message) {
-  if (level >= spdlog::level::warn) {
+bool ShouldLogInMinimalMode(rex::log::Level level, std::string_view category, std::string_view message) {
+  if (level >= rex::log::Level::kWarn) {
     return true;
   }
-  if (level < spdlog::level::info) {
+  if (level < rex::log::Level::kInfo) {
     return false;
   }
   if (category == "gpu" && message.starts_with("DXGI adapter:")) {
@@ -225,36 +98,61 @@ bool ShouldLogInMinimalMode(spdlog::level::level_enum level, std::string_view ca
   return false;
 }
 
-bool DetailedLoggingEnabled() {
-  return rex::cvar::GetFlagByName("detailed_logging") != "false";
-}
+bool DetailedLoggingEnabled() { return Settings().detailed_logging.Get(); }
 
-void ApplyDetailedLogging() {
-  RebuildFileFilter();
-}
-
-bool CloseLogFile() {
-  const spdlog::sink_ptr sink = FindFileSink();
-  auto* file = dynamic_cast<RotatingSink*>(sink.get());
-  if (file == nullptr) {
+bool AttachSessionLog(const std::filesystem::path& file) {
+  std::lock_guard lock(g_mutex);
+  if (g_sink) {
     return false;
   }
-  file->set_level(spdlog::level::off);
-  std::lock_guard lock(file->*Reach(SinkMutexTag{}));
-  (file->*Reach(FileHelperTag{})).close();
+  rex::log::LineFormat format;
+  format.timestamp = rex::log::TimestampStyle::kDateTime;
+  format.category = true;
+  format.thread = true;
+  format.color = false;
+  auto opened = rex::log::LogFileSink::Open(file, format);
+  if (!opened) {
+    return false;
+  }
+  g_sink = std::make_unique<SessionLogSink>(std::move(*opened));
+  g_sink->SetMinimal(!DetailedLoggingEnabled());
+  g_guard = REX_LOGGER().AddSink(*g_sink);
   return true;
 }
 
-bool MinimalLogFilterInstalled() {
-  return g_filter != nullptr;
+void ApplyDetailedLogging() {
+  const bool minimal = !DetailedLoggingEnabled();
+  std::lock_guard lock(g_mutex);
+  if (g_sink) {
+    g_sink->SetMinimal(minimal);
+  }
 }
 
-void ReleaseMinimalLogFilter() {
-  const spdlog::sink_ptr file = FindFileSink();
-  if (file) {
-    ReplaceFileChain(file, file);
+bool MinimalLogFilterInstalled() {
+  std::lock_guard lock(g_mutex);
+  return g_sink != nullptr && g_sink->minimal();
+}
+
+bool CloseLogFile() {
+  std::unique_ptr<SessionLogSink> sink;
+  rex::ScopeGuard guard;
+  {
+    std::lock_guard lock(g_mutex);
+    sink = std::move(g_sink);
+    guard = std::move(g_guard);
   }
-  g_filter.reset();
+  if (!sink) {
+    return false;
+  }
+  // Removing the sink waits for a line being written, so it is destroyed only once no thread can reach it.
+  guard.Reset();
+  sink->Flush();
+  return true;
+}
+
+std::filesystem::path SessionLogFile() {
+  std::lock_guard lock(g_mutex);
+  return g_sink ? g_sink->path() : std::filesystem::path{};
 }
 
 }  // namespace ssf2t

@@ -108,13 +108,13 @@ void TestIdentity() {
       .version = "0.6.1",
       .build_config = "RelWithDebInfo",
       .architecture = "x86-64",
-      .sdk = "0.10.0",
+      .sdk = "0.15.0",
       .backend = "Direct3D 12",
   };
   CHECK(ssf2t::FormatApplicationVersion(identity) == "Super Street Fighter II Turbo HD Remix port 0.6.1");
   const std::string build = ssf2t::FormatBuildIdentity(identity);
   CHECK(Has(build, "Build: RelWithDebInfo x86-64"));
-  CHECK(Has(build, "ReXGlue SDK 0.10.0"));
+  CHECK(Has(build, "ReXGlue SDK 0.15.0"));
   CHECK(Has(build, "Direct3D 12"));
 }
 

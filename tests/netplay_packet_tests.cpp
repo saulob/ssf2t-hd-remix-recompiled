@@ -329,7 +329,7 @@ void TestFrameZeroBodies() {
   bad[kHeaderSize + 9] = 2;
   CHECK(!Decode(bad.data(), bad.size()).has_value());
   // A build without the setup agreement would leave its peer waiting at frame 0, so it is refused at Hello.
-  CHECK(kNetplayBuild == 3);
+  CHECK(kNetplayBuild == 4);
 }
 
 // The header's reserved word carries the sender's fight count, so a late packet of an earlier fight is recognised.

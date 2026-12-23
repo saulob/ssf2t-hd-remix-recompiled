@@ -1,0 +1,153 @@
+Adds IFileSystemFactory::OpenXEXTitleXDBF to read a title's XDBF from its XEX file without loading the title.
+
+The launcher shows a title's achievements before the title loads. The factory already parses and decodes an XEX and wraps
+an XDBF, but only a loaded title could find the resource. OpenXEXTitleXDBF decodes the XEX, finds the resource named
+after the title id with its table, offset and size checked against the header and the decoded image, and returns the
+validated XDBF with the bytes it reads. The interface version moves to 5.
+
+diff --git a/include/rex/filesystem/file_system_factory.h b/include/rex/filesystem/file_system_factory.h
+index 91bb94c78..0942e154e 100644
+--- a/include/rex/filesystem/file_system_factory.h
++++ b/include/rex/filesystem/file_system_factory.h
+@@ -16,6 +16,7 @@
+ #include <optional>
+ #include <span>
+ #include <string_view>
++#include <vector>
+ 
+ #include <rex/filesystem/file_system.h>
+ #include <rex/filesystem/file_system_provider.h>
+@@ -30,8 +31,15 @@ namespace rex::filesystem {
+ class IContainerImage;
+ struct XContentPackageHeader;
+ 
++/** A title's XDBF read out of its XEX file without loading the title. */
++struct XEXTitleXDBF {
++  u32 title_id = 0;
++  std::vector<u8> data;                 /**< The XDBF resource, which xdbf reads. */
++  std::unique_ptr<IXDBFTitleData> xdbf; /**< Valid, and destroyed before the module unloads. */
++};
++
+ /** Creates file systems and parsers. Its objects must be destroyed before the module unloads. */
+-REX_DECLARE_INTERFACE(IFileSystemFactory, 4)
++REX_DECLARE_INTERFACE(IFileSystemFactory, 5)
+ /**
+  * Creates an empty mount table.
+  *
+@@ -65,6 +73,15 @@ REX_DECLARE_INTERFACE(IFileSystemFactory, 4)
+   [[nodiscard]] virtual std::unique_ptr<IXDBFTitleData> OpenXDBF(const u8* data,
+                                                                  size_t data_size) = 0;
+ 
++  /**
++   * Decodes an XEX and reads the XDBF resource named after its title id.
++   *
++   * @param xex_file The whole XEX file.
++   * @return The title id and the XDBF, kNotFound when the XEX has no title resource, kFormat for a
++   * header, resource table or image that does not hold together.
++   */
++  [[nodiscard]] virtual Result<XEXTitleXDBF> OpenXEXTitleXDBF(std::span<const u8> xex_file) = 0;
++
+   /**
+    * Parses the PE headers of a decoded image.
+    *
+diff --git a/src/filesystem/filesystem_module.h b/src/filesystem/filesystem_module.h
+index 2bd064535..785accfa7 100644
+--- a/src/filesystem/filesystem_module.h
++++ b/src/filesystem/filesystem_module.h
+@@ -1,11 +1,12 @@
+ #pragma once
+ 
+ #include <array>
++#include <format>
+ #include <functional>
+ #include <memory>
+ #include <span>
+-#include <vector>
+ #include <string_view>
++#include <vector>
+ 
+ #include <rex/filesystem/file_system.h>
+ #include <rex/filesystem/file_system_factory.h>
+@@ -64,6 +65,68 @@ class FileSystemModule final : public Module, public IFileSystemFactory {
+     return std::make_unique<XDBFTitleData>(data, data_size);
+   }
+ 
++  Result<XEXTitleXDBF> OpenXEXTitleXDBF(std::span<const u8> xex_file) override {
++    auto parsed = XEXImage::Parse(xex_file);
++    if (!parsed) {
++      return Err<XEXTitleXDBF>(parsed.error());
++    }
++    XEXImage& image = *parsed;
++    const auto* execution =
++        image.GetOptHeader<kernel::XEXOptExecutionInfo>(kernel::kXEXHeaderExecutionInfo);
++    const auto* resources =
++        image.GetOptHeader<kernel::XEXOptResourceInfo>(kernel::kXEXHeaderResourceInfo);
++    const std::optional<u32> base = image.GetOptHeaderValue(kernel::kXEXHeaderImageBaseAddress);
++    if (!execution || !resources || !base) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kNotFound,
++                               "the XEX has no execution info, resource table or base address");
++    }
++    const std::span<const u8> header = image.GetHeaderBytes();
++    const u8* table = reinterpret_cast<const u8*>(resources);
++    const u8* header_end = header.data() + header.size();
++    const u32 table_size = static_cast<u32>(resources->size);
++    if (table < header.data() || static_cast<size_t>(header_end - table) < sizeof(be_u32) ||
++        table_size < sizeof(be_u32) || table_size > static_cast<size_t>(header_end - table)) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kFormat,
++                               "the XEX resource table lies outside the header");
++    }
++    XEXTitleXDBF out;
++    out.title_id = static_cast<u32>(execution->title_id);
++    const std::string name = std::format("{:08X}", out.title_id);
++    const size_t count = (table_size - sizeof(be_u32)) / sizeof(kernel::XEXResource);
++    const kernel::XEXResource* found = nullptr;
++    for (size_t i = 0; i < count; ++i) {
++      if (std::string_view(resources->resources[i].name, 8) == name) {
++        found = &resources->resources[i];
++        break;
++      }
++    }
++    if (!found) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kNotFound, "the XEX has no title resource");
++    }
++    constexpr u32 kMaxImageSize = 512u * 1024u * 1024u;
++    const u32 image_size = image.GetImageSize();
++    if (image_size == 0 || image_size > kMaxImageSize) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kFormat, "the XEX image size is not usable");
++    }
++    std::vector<u8> decoded(image_size);
++    if (auto result = image.Decode(xex_file, decoded); !result) {
++      return Err<XEXTitleXDBF>(result.error());
++    }
++    const u32 address = static_cast<u32>(found->address);
++    const u32 size = static_cast<u32>(found->size);
++    if (address < *base || size == 0 ||
++        static_cast<u64>(address - *base) + size > decoded.size()) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kFormat, "the title resource lies outside the image");
++    }
++    const u8* first = decoded.data() + (address - *base);
++    out.data.assign(first, first + size);
++    out.xdbf = std::make_unique<XDBFTitleData>(out.data.data(), out.data.size());
++    if (!out.xdbf->IsValid()) {
++      return Err<XEXTitleXDBF>(ErrorCategory::kFormat, "the title resource is not a valid XDBF");
++    }
++    return out;
++  }
++
+   Result<PEInfo> ParsePE(std::span<const u8> image) override { return filesystem::ParsePE(image); }
+ 
+   std::optional<XEXOptHeaderEntry> FindXEXOptHeader(std::span<const u8> header,
+diff --git a/tests/unit/filesystem/filesystem_module_test.cpp b/tests/unit/filesystem/filesystem_module_test.cpp
+index 994588d84..ac0829973 100644
+--- a/tests/unit/filesystem/filesystem_module_test.cpp
++++ b/tests/unit/filesystem/filesystem_module_test.cpp
+@@ -56,6 +56,9 @@ REX_TEST_CASE("The file system factory creates the container parsers", "[filesys
+   CHECK_FALSE(
+       files->FindXEXOptHeader(std::span<const rex::u8>{}, rex::kernel::kXEXHeaderEntryPoint));
+   CHECK_FALSE(files->OpenXDBF(nullptr, 0)->IsValid());
++  CHECK_FALSE(files->OpenXEXTitleXDBF(std::span<const rex::u8>{}));
++  const std::vector<rex::u8> garbage(256, 0xFF);
++  CHECK_FALSE(files->OpenXEXTitleXDBF(garbage));
+ }
+ 
+ namespace {

@@ -3,15 +3,16 @@
 #include <cstring>
 #include <string>
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/logging/log_category.h>
+#include <rex/ppc/hook.h>
 
 #include "guest_memory.h"
 #include "localization/active_language.h"
 #include "netplay/fight_snapshot.h"
 #include "netplay_setting.h"
+#include "port_settings.h"
 #include "title_update_image.h"
 
 namespace ssf2t::character {
@@ -52,7 +53,7 @@ struct VersusCpuHooks {
 
   static void CycleOpponent(uint8_t* base) {
     const int empty = EmptySide(base);
-    if (Mode(base) != kLocalVersusGameMode || NetplayTestRole(rex::cvar::GetFlagByName(kNetplayRoleSetting)) ||
+    if (Mode(base) != kLocalVersusGameMode || NetplayTestRole(ssf2t::Settings().netplay_role.Get()) ||
         empty < 0) {
       return;
     }
@@ -103,7 +104,7 @@ struct VersusCpuHooks {
 
   static uint32_t WriteCpuName(uint8_t* base, const std::string& text) {
     static uint32_t name = 0;
-    if (name == 0) name = REX_KERNEL_MEMORY()->SystemHeapAlloc(kCpuNameBytes);
+    if (name == 0) name = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(kCpuNameBytes);
     if (name == 0) return 0;
     std::memcpy(GuestHost(base, name), text.c_str(), text.size() + 1);
     return name;

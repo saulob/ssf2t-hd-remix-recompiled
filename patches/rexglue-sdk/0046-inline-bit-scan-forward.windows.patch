@@ -1,0 +1,36 @@
+Defines rex::bit_scan_forward inline in math.h. The GPU plugin calls it in its per-draw loops (constant maps, render
+target and texture bindings), and the out-of-line definition in the runtime DLL made each call go through the import
+table. The runtime no longer exports it; the port's own code does not call it.
+
+diff --git a/include/rex/bit.h b/include/rex/bit.h
+index c1f0cfc32..20062679e 100644
+--- a/include/rex/bit.h
++++ b/include/rex/bit.h
+@@ -203,11 +203,8 @@ inline u8 tzcnt(i64 v) {
+  * @return False when v is 0, leaving out_first_set_index invalid.
+  */
+ inline bool bit_scan_forward(u32 v, u32* out_first_set_index) {
+-  if (v == 0) {
+-    return false;
+-  }
+-  *out_first_set_index = static_cast<u32>(std::countr_zero(v));
+-  return true;
++  *out_first_set_index = v ? static_cast<u32>(std::countr_zero(v)) : UINT32_MAX;
++  return v != 0;
+ }
+ 
+ /**
+@@ -217,11 +214,8 @@ inline bool bit_scan_forward(u32 v, u32* out_first_set_index) {
+  * @return False when v is 0, leaving out_first_set_index invalid.
+  */
+ inline bool bit_scan_forward(u64 v, u32* out_first_set_index) {
+-  if (v == 0) {
+-    return false;
+-  }
+-  *out_first_set_index = static_cast<u32>(std::countr_zero(v));
+-  return true;
++  *out_first_set_index = v ? static_cast<u32>(std::countr_zero(v)) : UINT32_MAX;
++  return v != 0;
+ }
+ 
+ /**

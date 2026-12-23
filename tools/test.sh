@@ -168,7 +168,19 @@ scripts_parse() {
   for script in "$SRC"/tools/*.sh; do bash -n "$script" || return 1; done
   sh -n "$SRC/packaging/linux/AppRun"
 }
+rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
+
+gate_self_test() {
+  local BUILD="$TMP" REFUSED="" DETAIL="" state expected
+  local -A STATUS=() S_EXE=([probe]=ssf2t_never_built)
+  for state in FAIL:BLOCKED PASS:FAIL; do
+    STATUS[build_suites]="${state%:*}" expected="${state#*:}"
+    if exe_ready probe || [ "$REFUSED" != "$expected" ]; then
+      echo "a missing suite after a build that is ${state%:*} is '$REFUSED', not $expected"; return 1
+    fi
+  done
+}
 
 production_check() {
   local count
@@ -289,7 +301,10 @@ if [ -z "$BUILD_DIR" ]; then
   echo "== ReXGlue SDK and patched runtime"
   ensure_sdk "$ROOT" "$WORK"
   echo "== Configure"
-  (cd "$WORK" && cmake -S . -B "$WORK/out/build/parity" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20     -DCMAKE_CXX_COMPILER=clang++-20 -DSSF2T_TITLE_UPDATE_IMAGE=ON >/dev/null) || fail "cmake could not configure $WORK"
+  bash "$WORK/tools/build-patched-rexruntime.sh" --clean-staged "$WORK/out/build/parity" --config Release || fail "cannot clean $WORK/out/build/parity"
+  FRESH=()
+  ! cache_names_other_sdk "$WORK/out/build/parity" "$SDK" || FRESH=(--fresh)
+  (cd "$WORK" && cmake ${FRESH[@]+"${FRESH[@]}"} -S . -B "$WORK/out/build/parity" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20     -DCMAKE_CXX_COMPILER=clang++-20 -DSSF2T_TITLE_UPDATE_IMAGE=ON >/dev/null) || fail "cmake could not configure $WORK"
   echo "@@WORK $WORK"
   echo "@@BUILD $WORK/out/build/parity"
   [ "$PREPARE" = 1 ] && exit 0
@@ -400,18 +415,21 @@ SUITES=(
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
   "physical heap stress|ssf2t_physical_heap_stress|$A_CORE"
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
+  "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
+  "runtime modules (load, missing driver, memory)|ssf2t_runtime_modules_tests|$A_CORE"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch log_path log_filter
- active_log diagnostics guest_clock '
+ active_log diagnostics guest_clock dispatch_shutdown runtime_modules '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {
-  local file label failures=0 highest="" glibc local_hits path
+  local file label failures=0 highest="" glibc local_hits path libs
+  mapfile -t libs < <(sed "s|^|$SDK/lib/|" <<<"$RUNTIME_LIBS")
   echo "== Shipped runtime libraries and the production link"
-  for file in "$SDK/lib/librexruntime.so" "$SDK/lib/librexgpu-xenos.so" "$BUILD/ssf2t_linux_production_check"; do
+  for file in "${libs[@]}" "$BUILD/ssf2t_linux_production_check"; do
     [ -f "$file" ] || { echo "PARITY FAIL: missing $file"; failures=$((failures + 1)); continue; }
     check_elf_file "$(basename "$file")" "$file" ' libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libwayland-client.so.0 ' ||
       failures=$((failures + $?))
@@ -423,12 +441,15 @@ inspect_binaries() {
     check_elf_glibc "$(basename "$file")" "$glibc" || failures=$((failures + 1))
     [ -n "$glibc" ] && highest="$(printf '%s\n%s\n' "$highest" "$glibc" | sort -V | tail -1)"
   done
-  for file in "$SDK/lib/librexruntime.so" "$SDK/lib/librexgpu-xenos.so" "$BUILD/ssf2t_linux_production_check"; do
+  for file in "${libs[@]}" "$BUILD/ssf2t_linux_production_check"; do
     glibc="$(readelf -V -W "$file" 2>/dev/null | elf_glibc_text)"
     [ -n "$glibc" ] && highest="$(printf '%s\n%s\n' "$highest" "$glibc" | sort -V | tail -1)"
   done
   echo "@ENV|highest_glibc=GLIBC_$highest|" >>"$REC"
   echo "  highest GLIBC symbol version required by any Linux binary built or shipped here: GLIBC_$highest (baseline GLIBC_$MAX_GLIBC)"
+  echo "== C++ data symbols shared by the program and the runtime libraries"
+  bash "$SRC/tools/check-elf-abi.sh" "$BUILD/ssf2t_linux_production_check" "${libs[@]}" ||
+    { echo "PARITY FAIL: Linux binary uses other C++ library headers than the ReXGlue libraries"; failures=$((failures + 1)); }
   echo "== Local paths in the production link"
   for path in "$ROOT" "$WORK" "$HOME" 'S:\' "/mnt/s/"; do
     if grep -qaF -- "$path" "$BUILD/ssf2t_linux_production_check"; then
@@ -495,8 +516,8 @@ int main(int argc, char** argv) {
 STUB
   printf 'void ssf2t_stub_library(void) {}\n' >"$fix/lib.c"
   clang-20 -O1 -g -Wl,-rpath,'$ORIGIN' "$fix/stub.c" -o "$bin/$BIN_NAME" || return 1
-  clang-20 -shared -fPIC -O1 -Wl,-rpath,'$ORIGIN' "$fix/lib.c" -o "$bin/librexruntime.so" || return 1
-  clang-20 -shared -fPIC -O1 -Wl,-rpath,'$ORIGIN' "$fix/lib.c" -o "$bin/librexgpu-xenos.so" || return 1
+  clang-20 -shared -fPIC -O1 -Wl,-rpath,'$ORIGIN' "$fix/lib.c" -o "$fix/lib.so" || return 1
+  for package in $RUNTIME_LIBS; do cp "$fix/lib.so" "$bin/$package"; done
   cp "$SRC/config/ssf2t_hd_remix.toml" "$bin/$BIN_NAME.toml"
   cp "$SRC/assets/launcher/header-art.png" "$bin/assets/launcher/header-art.png"
   cp "$SRC/assets/launcher/sponsor-heart.png" "$bin/assets/launcher/sponsor-heart.png"
@@ -555,7 +576,10 @@ forbidden_case "DEBUG_SAULO diagnostics" "DEBUG_SAULO in file" "echo DEBUG_SAULO
   forbidden_case "a symbolic link" "symbolic link" "ln -s usr/bin/$BIN_NAME link" || failed=1
   forbidden_case "an unlisted file" "unexpected AppDir contents" "touch usr/bin/extra.bin" || failed=1
   forbidden_case "an absolute RUNPATH on the program" "RPATH/RUNPATH" "patchelf --set-rpath /opt/lib usr/bin/$BIN_NAME" || failed=1
-  forbidden_case "a build folder as RUNPATH of the runtime" "RPATH/RUNPATH" "patchelf --set-rpath '\$ORIGIN:$WORK/tools/rexglue/linux-amd64/lib' usr/bin/librexruntime.so" || failed=1
+  forbidden_case "a build folder as RUNPATH of the runtime" "RPATH/RUNPATH" "patchelf --set-rpath '\$ORIGIN:$WORK/tools/rexglue/lib' usr/bin/librexkernel.so" || failed=1
+  forbidden_case "the ReXGlue 0.10 runtime" "unexpected AppDir contents" "touch usr/bin/librexruntime.so" || failed=1
+  forbidden_case "a missing ReXGlue library" "unexpected AppDir contents" "rm usr/bin/librexkernel.so" || failed=1
+  forbidden_case "another configuration's ReXGlue library" "unexpected AppDir contents" "touch usr/bin/librexkerneld.so" || failed=1
   forbidden_case "a program without an \$ORIGIN RUNPATH" "RPATH/RUNPATH" "patchelf --remove-rpath usr/bin/$BIN_NAME" || failed=1
   forbidden_case "a desktop file naming another window class" "StartupWMClass" "sed -i 's/^StartupWMClass=.*/StartupWMClass=other/' $APP_ID.desktop" || failed=1
   return $failed
@@ -615,7 +639,9 @@ step build_suites "build the C++ suites" "$A_CORE" 3600 1 "" "" build_suites
 step policy_self_test "policy self-test (GLIBC, RUNPATH, dependencies)" "$A_GLIBC;$A_RPATH;$A_DEPS;$A_PKG" 900 0 "" "" policy_self_test
 step codegen_selftest "codegen scanner self-test" "$A_CORE" 900 0 "" "" codegen_selftest
 step guest_code "generated guest code matches config/guest" "$A_B13;$A_TU" 900 0 "" "" guest_code
+step rexglue_stack "ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale libraries, patch series, guest images)" "$A_BDIR;$A_PKG;$A_B13;$A_TU" 900 0 "" "" rexglue_stack
 step scripts_parse "Linux scripts parse (tools/*.sh, AppRun)" "$A_PKG" 900 0 "" "" scripts_parse
+step gate_self_test "gate self-test: a suite a failed build left out is BLOCKED, not FAIL" "$A_GATE" 900 0 "" "" gate_self_test
 step appimage_pins "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG" 900 0 "" "" appimage_pins
 step node_service "online service (Worker, Node)" "$NODE_AREAS" 900 0 "" "" in_lobby --test 'test/*.test.js'
 step node_fights "fight telemetry (Worker, Node)" "$A_FIGHT;$A_WORKER;$A_NET;$A_MULTI" 900 0 "" "" in_lobby --test test/fights.test.js test/wire.test.js
@@ -720,7 +746,7 @@ BUILD="$BUILD_DIR"
 SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD/CMakeCache.txt")"
 [ -f "$SRC/CMakeLists.txt" ] || fail "$BUILD names the source folder '$SRC', which has no CMakeLists.txt"
 WORK="$SRC"
-SDK="$SRC/tools/rexglue/linux-amd64"
+SDK="$(rexglue_sdk_dir "$SRC" "$SRC/patches/rexglue-sdk/baseline.env")"
 echo "@@ENV build_dir=$BUILD"
 echo "@@ENV source_dir=$SRC"
 record PASS "tools/test.sh --build-dir used the configured build folder $BUILD (sources $SRC)" "$A_BDIR"
@@ -797,10 +823,10 @@ start() {  # id
 exe_ready() {  # id; sets REFUSED and DETAIL
   local exe
   for exe in ${S_EXE[$1]}; do
-    if [ ! -x "$BUILD/$exe" ]; then REFUSED=FAIL; DETAIL="$exe was not built"; return 1; fi
     if [ "${STATUS[build_suites]:-PASS}" != PASS ] && ! ninja -C "$BUILD" -n "$exe" 2>/dev/null | grep -q 'no work to do'; then
       REFUSED=BLOCKED; DETAIL="build_suites failed and $exe is not up to date"; return 1
     fi
+    if [ ! -x "$BUILD/$exe" ]; then REFUSED=FAIL; DETAIL="$exe was not built"; return 1; fi
   done
 }
 

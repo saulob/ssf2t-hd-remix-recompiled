@@ -1,4 +1,4 @@
-// D3D12 sampler parameter memoization (patches/rexglue-sdk/0042-d3d12-sampler-memo.windows.patch):
+// D3D12 sampler parameter memoization (patches/rexglue-sdk/0042-d3d12-draw-state-memo.windows.patch):
 // GetSamplerParameters is called only when the active shader, the fetch constants or anisotropic_override
 // changed. The memo keys and their invalidation are checked here; the command processor runs only with a
 // GPU, so the patch text is inspected instead.
@@ -63,7 +63,7 @@ void TestMemoKey() {
   CHECK(!SamplersUnchanged(true, (const void*)1, (const void*)1, 7, 8, 3, 3));
   // An anisotropic_override change invalidates.
   CHECK(!SamplersUnchanged(true, (const void*)1, (const void*)1, 7, 7, 3, 4));
-  // The cvar turns it off.
+  // The setting turns it off.
   CHECK(!SamplersUnchanged(false, (const void*)1, (const void*)1, 7, 7, 3, 3));
 }
 
@@ -71,21 +71,22 @@ void TestPatchContent() {
   std::printf("patch memo keys and invalidation\n");
   const std::string patch =
       ReadFile(std::string(SSF2T_SOURCE_DIR) +
-               "/patches/rexglue-sdk/0042-d3d12-sampler-memo.windows.patch");
+               "/patches/rexglue-sdk/0042-d3d12-draw-state-memo.windows.patch");
   CHECK(!patch.empty());
 
-  // The cvar and its default.
-  CHECK(Has(patch, "REXCVAR_DECLARE(bool, ssf2t_d3d12_sampler_memo);"));
-  CHECK(Has(patch, "REXCVAR_DEFINE_BOOL(ssf2t_d3d12_sampler_memo, true,"));
+  // The setting, shared with the render target memo, and its default.
+  CHECK(Has(patch, "sampler_memo_enabled = render_target_cache_->IsDrawStateMemoEnabled();"));
+  CHECK(Has(ReadFile(std::string(SSF2T_SOURCE_DIR) + "/patches/rexglue-sdk/0040-gpu-draw-state-memo.patch"),
+            "REX_SETTING(bool, gpu_draw_state_memo, true,"));
 
   // The memo state.
-  CHECK(Has(patch, "uint64_t fetch_constants_generation_ = 1;"));
+  CHECK(Has(patch, "u64 fetch_constants_generation_ = 1;"));
   CHECK(Has(patch, "const D3D12Shader* sampler_memo_shader_vertex_ = nullptr;"));
   CHECK(Has(patch, "const D3D12Shader* sampler_memo_shader_pixel_ = nullptr;"));
-  CHECK(Has(patch, "uint64_t sampler_memo_fetch_generation_vertex_ = 0;"));
-  CHECK(Has(patch, "uint64_t sampler_memo_fetch_generation_pixel_ = 0;"));
-  CHECK(Has(patch, "int32_t sampler_memo_anisotropic_override_vertex_ = 0;"));
-  CHECK(Has(patch, "int32_t sampler_memo_anisotropic_override_pixel_ = 0;"));
+  CHECK(Has(patch, "u64 sampler_memo_fetch_generation_vertex_ = 0;"));
+  CHECK(Has(patch, "u64 sampler_memo_fetch_generation_pixel_ = 0;"));
+  CHECK(Has(patch, "i32 sampler_memo_anisotropic_override_vertex_ = 0;"));
+  CHECK(Has(patch, "i32 sampler_memo_anisotropic_override_pixel_ = 0;"));
 
   // The fetch generation changes on every fetch constant write and at frame open.
   CHECK(Count(patch, "++fetch_constants_generation_;") == 3);

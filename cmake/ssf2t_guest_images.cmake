@@ -4,36 +4,13 @@
 # SSF2T_TITLE_UPDATE_IMAGE: AUTO builds the Title Update image when generated/tu exists, ON requires it (releases),
 # OFF leaves it out.
 
-set(REXSDK_VERSION "" CACHE STRING "Override SDK version (leave empty for default)")
-if(REXSDK_VERSION)
-    find_package(rexglue ${REXSDK_VERSION} EXACT QUIET CONFIG)
-else()
-    find_package(rexglue 0.10.0 QUIET CONFIG)
-endif()
-if(NOT rexglue_FOUND)
-    message(FATAL_ERROR "ReXGlue SDK not found: run tools/codegen.ps1 to unpack it into tools/rexglue")
-endif()
-message(STATUS "Found ReXGlue SDK ${REXGLUE_VERSION_STRING} at ${rexglue_DIR}")
-
 set(SSF2T_TITLE_UPDATE_IMAGE "AUTO" CACHE STRING "Build the Title Update (0.0.2.3) image: AUTO, ON or OFF")
 set_property(CACHE SSF2T_TITLE_UPDATE_IMAGE PROPERTY STRINGS AUTO ON OFF)
 set(REXGLUE_RECOMP_DEBUG_INFO "line-tables-only" CACHE STRING
     "Debug info level for generated code: line-tables-only, full, or none")
 
-# Guest SEH scopes emit __try/__except, which traps hardware faults only under asynchronous EH.
-set(SSF2T_RECOMP_OPTIONS "")
-if(WIN32)
-    if(MSVC)
-        list(APPEND SSF2T_RECOMP_OPTIONS /EHa)
-    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        list(APPEND SSF2T_RECOMP_OPTIONS -fasync-exceptions)
-    endif()
-endif()
-if(REXGLUE_RECOMP_DEBUG_INFO STREQUAL "none")
-    list(APPEND SSF2T_RECOMP_OPTIONS $<$<CXX_COMPILER_ID:Clang,AppleClang,GNU>:-g0>)
-elseif(REXGLUE_RECOMP_DEBUG_INFO STREQUAL "line-tables-only")
-    list(APPEND SSF2T_RECOMP_OPTIONS $<$<CXX_COMPILER_ID:Clang,AppleClang>:-gline-tables-only>)
-endif()
+# The SDK's own options for recompiled code: asynchronous EH or unwind tables, and at least -O1.
+rexglue_recomp_options(SSF2T_RECOMP_OPTIONS _ssf2t_recomp_optimized)
 
 # generated/<image> as an object library. Its stamp is a configure dependency and an input of every object, so a
 # regenerated image reconfigures the build and recompiles; the precompiled header comes from the same directory.
@@ -52,7 +29,7 @@ function(ssf2t_add_guest_image name image)
         COMPILE_OPTIONS "${SSF2T_RECOMP_OPTIONS}"
         OBJECT_DEPENDS "${_stamp}")
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${_dir}")
-    target_link_libraries(${name} PRIVATE rex::runtime)
+    target_link_libraries(${name} PRIVATE rex::sdk)
     rexglue_apply_target_settings(${name})
     # The options go on the target as well: CMake compiles the header from its own cmake_pch.hxx.cxx, which carries
     # none of the source properties, and clang rejects a PCH whose EH mode disagrees with the TU including it.

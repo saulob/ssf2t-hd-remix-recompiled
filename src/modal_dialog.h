@@ -4,13 +4,13 @@
 
 #include <imgui.h>
 
-#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/ui_system.h>
 
 #include "imgui_gamepad.h"
 #include "overlay_rules.h"
 
 namespace rex::ui {
-class Window;
+class IUISystem;
 }  // namespace rex::ui
 
 namespace ssf2t {
@@ -18,29 +18,28 @@ namespace ssf2t {
 // Base of the in-game overlays: the cheat menu, the achievements list and the download content notice. At most one
 // is open at a time. While it is, and until what was pressed in it is released, the game reads neither the keyboard
 // nor the controller, so closing with B or Escape never also presses it in the game.
-class ModalDialog : public rex::ui::ImGuiDialog {
+class ModalDialog : public rex::ui::DialogBase {
  public:
   static bool AnyOpen();
-
-  // Escape closes the open dialog before the ImGui drawer or the game see it.
-  static void AttachEscapeKey(rex::ui::Window* window);
-  static void DetachEscapeKey();
 
   void RequestClose() { close_.Request(); }
 
  protected:
-  explicit ModalDialog(rex::ui::ImGuiDrawer* drawer);
+  explicit ModalDialog(rex::ui::IUISystem& ui);
   ~ModalDialog() override;
 
   virtual void DrawContent(ImGuiIO& io) = 0;
 
-  void OnDraw(ImGuiIO& io) final;
+  bool Draw(ImGuiIO& io) final;
   // Runs inside the last frame; the in-game overlays share this ImGui context.
   void OnClose() override;
+
+  rex::ui::IUISystem& ui() const { return ui_; }
 
  private:
   void TrackPressedKeys();
 
+  rex::ui::IUISystem& ui_;
   ImGuiGamepad gamepad_;
   std::bitset<ImGuiKey_NamedKey_COUNT> pressed_;
   ImGuiConfigFlags saved_nav_flags_ = 0;

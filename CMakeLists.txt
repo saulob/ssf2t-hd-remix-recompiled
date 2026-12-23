@@ -6,16 +6,11 @@ project(ssf2t_hd_remix VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Where tools/codegen.ps1 unpacks the pinned SDK.
-if(WIN32)
-    set(SSF2T_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/win-amd64")
-else()
-    set(SSF2T_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/rexglue/linux-amd64")
-endif()
-list(APPEND CMAKE_PREFIX_PATH "${SSF2T_SDK_DIR}")
+add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 
 add_compile_options("$<$<CONFIG:Release>:-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>")
 
+include(cmake/ssf2t_rexglue.cmake)
 include(cmake/ssf2t_guest_images.cmake)
 
 # TRG Launcher: third_party/trg-launcher, or a local checkout named by SSF2T_TRG_LAUNCHER_DIR.
@@ -108,17 +103,20 @@ if(_hotkeys_pos EQUAL -1 OR _ctrl_s_pos EQUAL -1 OR _text_guard_pos EQUAL -1 OR 
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_trg_patched_dir}/src/launcher.cpp")
 
-# The launcher draws inside the runtime's own Dear ImGui frame, so it must use the ImGui compiled into rexruntime.
+# The launcher draws inside the runtime's own Dear ImGui frame, so it must use the ImGui rexbase exports.
 add_library(ssf2t_imgui INTERFACE)
-target_link_libraries(ssf2t_imgui INTERFACE rex::runtime)
+target_link_libraries(ssf2t_imgui INTERFACE rex::sdk)
 set(TRG_LAUNCHER_IMGUI_TARGET ssf2t_imgui CACHE STRING "" FORCE)
 set(TRG_LAUNCHER_STANDALONE OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_FETCH_DEPS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${_trg_patched_dir}" trg-launcher)
-# Written for C++17: in C++20 and later u8string() is a different type.
-set_target_properties(trg_launcher PROPERTIES CXX_STANDARD 17)
-target_compile_definitions(trg_launcher PRIVATE _CRT_SECURE_NO_WARNINGS)
+# ReXGlue's ImGui configuration header needs C++20 or later, but the launcher is written for C++17's u8string().
+set_target_properties(trg_launcher PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+# Without char8_t the launcher builds UTF-8 paths with u8path, which C++20 deprecates.
+target_compile_options(trg_launcher PRIVATE -fno-char8_t -Wno-deprecated-declarations)
+find_package(Threads REQUIRED)
+target_link_libraries(trg_launcher PUBLIC Threads::Threads)
 get_directory_property(SSF2T_TRG_VERSION DIRECTORY "${_trg_patched_dir}" DEFINITION PROJECT_VERSION)
 
 set(SSF2T_NETPLAY_SOURCES
@@ -177,7 +175,6 @@ else()
     list(APPEND SSF2T_ONLINE_SOURCES src/online/websocket_posix.cpp)
     list(APPEND SSF2T_ONLINE_LIBS Threads::Threads ${CMAKE_DL_LIBS})
 endif()
-find_package(Threads REQUIRED)
 
 set(SSF2T_SOURCES
     src/main.cpp
@@ -273,11 +270,14 @@ set(SSF2T_SOURCES
     src/ping_display.cpp
     src/platform.cpp
     src/port_folder.cpp
+    src/port_settings.cpp
     src/session_log.cpp
+    src/setting_access.cpp
     src/settings.cpp
     src/skip_intro_hook.cpp
     src/stfs.cpp
     src/system_info.cpp
+    src/ui_texture.cpp
     src/update_config.cpp
     src/updater/github_release.cpp
     src/updater/json.cpp
@@ -336,31 +336,20 @@ else()
 endif()
 
 target_include_directories(ssf2t_hd_remix PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(ssf2t_hd_remix PRIVATE rex::runtime ${SSF2T_GUEST_IMAGES})
+target_include_directories(ssf2t_hd_remix SYSTEM PRIVATE "${SSF2T_TOML_INCLUDE_DIR}")
+target_link_libraries(ssf2t_hd_remix PRIVATE ${SSF2T_REXGLUE_LIBS} ${SSF2T_GUEST_IMAGES})
 ssf2t_check_guest_images(ssf2t_hd_remix)
-rexglue_configure_target(ssf2t_hd_remix GPU_PLUGINS xenos)
+rexglue_configure_target(ssf2t_hd_remix ${SSF2T_REXGLUE_STAGE_ARGS})
 target_link_libraries(ssf2t_hd_remix PRIVATE trg::launcher ${SSF2T_ONLINE_LIBS})
 if(WIN32)
     target_link_libraries(ssf2t_hd_remix PRIVATE shcore synchronization dxgi ws2_32)
-    foreach(_sdk_dll rexruntime rexruntimed rexruntimerd rexgpu-xenos rexgpu-xenosd rexgpu-xenosrd)
-        if(EXISTS "${SSF2T_SDK_DIR}/bin/${_sdk_dll}.dll")
-            set_property(TARGET ssf2t_hd_remix APPEND PROPERTY LINK_DEPENDS "${SSF2T_SDK_DIR}/bin/${_sdk_dll}.dll")
-        endif()
-    endforeach()
 else()
-    add_custom_command(TARGET ssf2t_hd_remix POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
-        VERBATIM
-    )
-    foreach(_sdk_lib rexruntime rexruntimed rexruntimerd rexgpu-xenos rexgpu-xenosd rexgpu-xenosrd)
-        if(EXISTS "${SSF2T_SDK_DIR}/lib/lib${_sdk_lib}.so")
-            set_property(TARGET ssf2t_hd_remix APPEND PROPERTY LINK_DEPENDS "${SSF2T_SDK_DIR}/lib/lib${_sdk_lib}.so")
-        endif()
-    endforeach()
+    # The AppImage's usr/lib holds a fallback C++ runtime that only AppRun may select.
+    set_target_properties(ssf2t_hd_remix PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 
-# Every build checks that tools/rexglue holds the runtime and GPU plugin built from this branch's patches, and that
-# the copies next to the program are those; tools/build.ps1 rebuilds them when they are not.
+# Every build checks that tools/rexglue holds the modules built from this branch's patches, and that the copies next to
+# the program are those; tools/build.ps1 rebuilds them when they are not.
 if(WIN32)
     find_program(SSF2T_WINDOWS_POWERSHELL NAMES powershell REQUIRED)
     set(SSF2T_REXGLUE_CHECK "${CMAKE_COMMAND}" -E env --unset=PSModulePath
@@ -379,8 +368,6 @@ endif()
 add_custom_target(ssf2t_rexglue_check COMMAND ${SSF2T_REXGLUE_CHECK} VERBATIM)
 add_dependencies(ssf2t_hd_remix ssf2t_rexglue_check)
 add_custom_target(ssf2t_rexglue_staging ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE:rex::gpu-xenos>"
-        "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
     COMMAND ${SSF2T_REXGLUE_CHECK} ${SSF2T_REXGLUE_STAGED} "$<TARGET_FILE_DIR:ssf2t_hd_remix>"
     VERBATIM
 )
@@ -412,13 +399,11 @@ if(UNIX AND NOT APPLE)
         SSF2T_PORT_VERSION="${PROJECT_VERSION}"
         SSF2T_TRG_VERSION="${SSF2T_TRG_VERSION}"
         SSF2T_BUILD_CONFIG="$<CONFIG>")
-    target_link_libraries(ssf2t_linux_production_check PRIVATE rex::runtime trg::launcher ${SSF2T_ONLINE_LIBS})
+    target_include_directories(ssf2t_linux_production_check SYSTEM PRIVATE "${SSF2T_TOML_INCLUDE_DIR}")
+    target_link_libraries(ssf2t_linux_production_check PRIVATE ${SSF2T_REXGLUE_LIBS} trg::launcher ${SSF2T_ONLINE_LIBS})
     target_link_options(ssf2t_linux_production_check PRIVATE -Wl,--unresolved-symbols=ignore-all)
-    set_target_properties(ssf2t_linux_production_check PROPERTIES INSTALL_RPATH "$ORIGIN" BUILD_WITH_INSTALL_RPATH ON)
-    add_custom_command(TARGET ssf2t_linux_production_check POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_linux_production_check>"
-        VERBATIM
-    )
+    rexglue_configure_target(ssf2t_linux_production_check ${SSF2T_REXGLUE_STAGE_ARGS})
+    set_target_properties(ssf2t_linux_production_check PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
 
 # The update helper runs from the temporary update workspace, away from the installation, so it keeps its runtime
@@ -447,19 +432,13 @@ target_compile_definitions(ssf2t_hd_remix PRIVATE
 # Headless regression tests of the patched runtime, not part of the default build (tools/test.ps1):
 #   cmake --build <dir> --target ssf2t_runtime_tests
 add_custom_target(ssf2t_runtime_tests)
-foreach(_test physical_heap_stress title_thread_shutdown_tests)
+foreach(_test physical_heap_stress title_thread_shutdown_tests runtime_modules_tests dispatch_shutdown_tests)
     set(_name ssf2t_${_test})
     add_executable(${_name} EXCLUDE_FROM_ALL tests/${_test}.cpp)
-    target_link_libraries(${_name} PRIVATE rex::runtime)
-    add_custom_command(TARGET ${_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:${_name}>"
-        VERBATIM
-    )
-    if(NOT WIN32)
-        set_target_properties(${_name} PROPERTIES BUILD_RPATH "$ORIGIN")
-    endif()
+    ssf2t_link_test_runtime(${_name})
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
+target_compile_definitions(ssf2t_runtime_modules_tests PRIVATE SSF2T_SDK_VERSION="${SSF2T_SDK_VERSION}")
 
 add_executable(ssf2t_window_placement_tests EXCLUDE_FROM_ALL tests/window_placement_tests.cpp)
 target_include_directories(ssf2t_window_placement_tests PRIVATE src)
@@ -806,23 +785,20 @@ target_include_directories(ssf2t_game_files_tests PRIVATE src)
 target_compile_definitions(ssf2t_game_files_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(ssf2t_runtime_tests ssf2t_game_files_tests)
 
-# Reads the game's achievements through a runtime without graphics; skips without game\extracted.
-add_executable(ssf2t_achievement_metadata_tests EXCLUDE_FROM_ALL tests/achievement_metadata_tests.cpp src/launcher_achievements.cpp)
+# Reads the game's achievements from default.xex; skips without game\extracted.
+add_executable(ssf2t_achievement_metadata_tests EXCLUDE_FROM_ALL tests/achievement_metadata_tests.cpp src/launcher_achievements.cpp src/ui_texture.cpp)
 target_include_directories(ssf2t_achievement_metadata_tests PRIVATE src)
 target_compile_definitions(ssf2t_achievement_metadata_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(ssf2t_achievement_metadata_tests PRIVATE rex::runtime)
-add_custom_command(TARGET ssf2t_achievement_metadata_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_achievement_metadata_tests>"
-    VERBATIM
-)
-if(NOT WIN32)
-    set_target_properties(ssf2t_achievement_metadata_tests PROPERTIES BUILD_RPATH "$ORIGIN")
-endif()
+ssf2t_link_test_runtime(ssf2t_achievement_metadata_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_achievement_metadata_tests)
 
+# The guest time base of the runtime itself.
+add_executable(ssf2t_guest_clock_tests EXCLUDE_FROM_ALL tests/guest_clock_tests.cpp)
+ssf2t_link_test_runtime(ssf2t_guest_clock_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_guest_clock_tests)
+
 # Runtime patch tests: the patched logic modeled in isolation, and the patch text checked for the changes it must make.
-find_package(Threads REQUIRED)
-foreach(_test guest_clock d3d12_transfer_short_circuit d3d12_sampler_memo shared_memory_fast_path
+foreach(_test d3d12_transfer_short_circuit d3d12_sampler_memo shared_memory_fast_path
         gpu_draw_state_memo d3d12_async_submission gpu_register_wake gpu_fence_wait)
     set(_name ssf2t_${_test}_tests)
     add_executable(${_name} EXCLUDE_FROM_ALL tests/${_test}_tests.cpp)
@@ -871,7 +847,7 @@ if(WIN32)
     add_dependencies(ssf2t_runtime_tests ssf2t_update_helper_tests)
 endif()
 
-# The runtime reads its cvars from <exe dir>/ssf2t_hd_remix.toml.
+# The shipped settings, read from <exe dir>/ssf2t_hd_remix.toml.
 add_custom_command(TARGET ssf2t_hd_remix POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/config/ssf2t_hd_remix.toml"
@@ -942,17 +918,11 @@ else()
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_crash_report_tests)
 
-add_executable(ssf2t_active_log_tests EXCLUDE_FROM_ALL tests/active_log_tests.cpp src/active_log.cpp src/log_filter.cpp)
+add_executable(ssf2t_active_log_tests EXCLUDE_FROM_ALL tests/active_log_tests.cpp src/active_log.cpp src/log_filter.cpp
+    src/port_settings.cpp)
 target_include_directories(ssf2t_active_log_tests PRIVATE src)
 target_include_directories(ssf2t_active_log_tests SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
-target_link_libraries(ssf2t_active_log_tests PRIVATE rex::runtime)
-add_custom_command(TARGET ssf2t_active_log_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_active_log_tests>"
-    VERBATIM
-)
-if(NOT WIN32)
-    set_target_properties(ssf2t_active_log_tests PROPERTIES BUILD_RPATH "$ORIGIN")
-endif()
+ssf2t_link_test_runtime(ssf2t_active_log_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_active_log_tests)
 
 # Detailed logging, the Minimal log filter and the session log handoff.
@@ -961,7 +931,10 @@ add_executable(ssf2t_log_filter_tests EXCLUDE_FROM_ALL
     src/active_log.cpp
     src/crash_report.cpp
     src/log_filter.cpp
+    src/log_path.cpp
+    src/port_settings.cpp
     src/session_log.cpp
+    src/setting_access.cpp
 )
 target_include_directories(ssf2t_log_filter_tests PRIVATE src)
 target_include_directories(ssf2t_log_filter_tests SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
@@ -969,18 +942,11 @@ target_compile_definitions(ssf2t_log_filter_tests PRIVATE
     SSF2T_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src"
     SSF2T_PORT_VERSION="${PROJECT_VERSION}"
     SSF2T_BUILD_CONFIG="RelWithDebInfo")
-target_link_libraries(ssf2t_log_filter_tests PRIVATE rex::runtime)
+ssf2t_link_test_runtime(ssf2t_log_filter_tests)
 if(WIN32)
     target_link_libraries(ssf2t_log_filter_tests PRIVATE shell32)
 else()
     target_link_libraries(ssf2t_log_filter_tests PRIVATE ${CMAKE_DL_LIBS})
-endif()
-add_custom_command(TARGET ssf2t_log_filter_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_log_filter_tests>"
-    VERBATIM
-)
-if(NOT WIN32)
-    set_target_properties(ssf2t_log_filter_tests PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_log_filter_tests)
 
@@ -1043,12 +1009,8 @@ if(UNIX AND NOT APPLE)
     target_compile_definitions(ssf2t_linux_appimage_tests PRIVATE
         SSF2T_PORT_VERSION="${PROJECT_VERSION}"
         SSF2T_BUILD_CONFIG="RelWithDebInfo")
-    target_link_libraries(ssf2t_linux_appimage_tests PRIVATE rex::runtime trg::launcher Threads::Threads ${CMAKE_DL_LIBS})
-    add_custom_command(TARGET ssf2t_linux_appimage_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_linux_appimage_tests>"
-        VERBATIM
-    )
-    set_target_properties(ssf2t_linux_appimage_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    target_link_libraries(ssf2t_linux_appimage_tests PRIVATE trg::launcher Threads::Threads ${CMAKE_DL_LIBS})
+    ssf2t_link_test_runtime(ssf2t_linux_appimage_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_linux_appimage_tests)
 endif()
 
@@ -1057,12 +1019,7 @@ if(UNIX AND NOT APPLE)
     add_executable(ssf2t_clipboard_sdl_tests EXCLUDE_FROM_ALL tests/clipboard_sdl_tests.cpp src/clipboard_sdl.cpp)
     target_include_directories(ssf2t_clipboard_sdl_tests PRIVATE src)
     target_include_directories(ssf2t_clipboard_sdl_tests SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
-    target_link_libraries(ssf2t_clipboard_sdl_tests PRIVATE rex::runtime)
-    add_custom_command(TARGET ssf2t_clipboard_sdl_tests POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:rex::runtime>" "$<TARGET_FILE_DIR:ssf2t_clipboard_sdl_tests>"
-        VERBATIM
-    )
-    set_target_properties(ssf2t_clipboard_sdl_tests PROPERTIES BUILD_RPATH "$ORIGIN")
+    ssf2t_link_test_runtime(ssf2t_clipboard_sdl_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_clipboard_sdl_tests)
 endif()
 

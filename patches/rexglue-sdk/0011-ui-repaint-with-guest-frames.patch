@@ -1,0 +1,123 @@
+diff --git a/src/gpu/xenos/host/present_policy.h b/src/gpu/xenos/host/present_policy.h
+index 582998937..8956e8ccb 100644
+--- a/src/gpu/xenos/host/present_policy.h
++++ b/src/gpu/xenos/host/present_policy.h
+@@ -11,6 +11,7 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
+ #include <charconv>
+ #include <chrono>
+ #include <condition_variable>
+@@ -24,6 +25,12 @@ namespace rex::gpu {
+ /** Overlay only paints, which draw no new guest frame, run at most this often. */
+ inline constexpr std::chrono::nanoseconds kOverlayPaintInterval{16'666'667};
+ 
++/**
++ * While the guest refreshes its output, an overlay only paint waits this long after the last guest
++ * frame for the next one, which paints the overlay too, instead of presenting the same frame again.
++ */
++inline constexpr std::chrono::nanoseconds kOverlayGuestOutputWait{50'000'000};
++
+ /** The sync interval and tearing choice of one DXGI Present. */
+ struct PresentSync {
+   u32 sync_interval;
+@@ -235,7 +242,7 @@ constexpr std::chrono::nanoseconds GetOverlayPaintDelay(
+ 
+ /**
+  * Holds back overlay only paints so they keep an interval apart, and lets a new guest frame cut the
+- * wait short.
++ * wait short. While guest frames keep arriving it waits for the next one instead.
+  */
+ class OverlayPaintPacer {
+  public:
+@@ -248,6 +255,8 @@ class OverlayPaintPacer {
+     {
+       std::lock_guard<std::mutex> lock(mutex_);
+       guest_output_pending_ = true;
++      has_guest_output_ = true;
++      last_guest_output_ = std::chrono::steady_clock::now();
+     }
+     condition_.notify_all();
+   }
+@@ -258,14 +267,21 @@ class OverlayPaintPacer {
+    *
+    * @param last_paint The time the previous paint started.
+    * @param force True to skip the wait.
++   * @param display_paced True when the present or a vblank tick already limits the paint rate, so only
++   * a recent guest frame holds the paint back.
+    * @return True when a guest frame was ready.
+    */
+-  bool Wait(std::chrono::steady_clock::time_point last_paint, bool force) {
++  bool Wait(std::chrono::steady_clock::time_point last_paint, bool force,
++            bool display_paced = false) {
+     std::unique_lock<std::mutex> lock(mutex_);
+     if (!force && !guest_output_pending_) {
+-      const auto elapsed = std::chrono::steady_clock::now() - last_paint;
+-      if (elapsed < interval_) {
+-        condition_.wait_for(lock, interval_ - elapsed, [this] { return guest_output_pending_; });
++      const auto now = std::chrono::steady_clock::now();
++      auto deadline = display_paced ? now : last_paint + interval_;
++      if (has_guest_output_ && now - last_guest_output_ < kOverlayGuestOutputWait) {
++        deadline = std::max(deadline, last_guest_output_ + kOverlayGuestOutputWait);
++      }
++      if (now < deadline) {
++        condition_.wait_until(lock, deadline, [this] { return guest_output_pending_; });
+       }
+     }
+     const bool pending = guest_output_pending_;
+@@ -278,6 +294,8 @@ class OverlayPaintPacer {
+   std::mutex mutex_;
+   std::condition_variable condition_;
+   bool guest_output_pending_ = false;
++  bool has_guest_output_ = false;
++  std::chrono::steady_clock::time_point last_guest_output_;
+ };
+ 
+ }  // namespace rex::gpu
+diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
+index bbe01cfcf..172b41785 100644
+--- a/src/gpu/xenos/host/presenter.cpp
++++ b/src/gpu/xenos/host/presenter.cpp
+@@ -174,7 +174,13 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+     if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable) {
+       SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
+ 
+-      overlay_paint_pacer_.Wait(last_ui_thread_paint_start_, force_paint);
++#if REX_PLATFORM_WIN32
++      const bool display_paced =
++          surface_paint_connection_has_implicit_vsync_ || IsUITickNeededFromUIThread();
++#else
++      const bool display_paced = surface_paint_connection_has_implicit_vsync_;
++#endif  // REX_PLATFORM_WIN32
++      overlay_paint_pacer_.Wait(last_ui_thread_paint_start_, force_paint, display_paced);
+       last_ui_thread_paint_start_ = std::chrono::steady_clock::now();
+ 
+       WaitForUITickFromUIThread();
+diff --git a/tests/unit/gpu/present_policy_test.cpp b/tests/unit/gpu/present_policy_test.cpp
+index 63ea88a29..e6a39eefc 100644
+--- a/tests/unit/gpu/present_policy_test.cpp
++++ b/tests/unit/gpu/present_policy_test.cpp
+@@ -205,3 +205,21 @@ REX_TEST_CASE("The pacer waits out the interval when no guest frame arrives", "[
+   CHECK_FALSE(pacer.Wait(start, false));
+   CHECK(std::chrono::steady_clock::now() - start >= 40ms);
+ }
++
++REX_TEST_CASE("The pacer waits for the next guest frame while the guest refreshes",
++              "[gpu][present]") {
++  OverlayPaintPacer pacer(10ms);
++  pacer.SignalGuestOutput();
++  CHECK(pacer.Wait(std::chrono::steady_clock::now(), true));
++  const auto start = std::chrono::steady_clock::now();
++  CHECK_FALSE(pacer.Wait(start - 1s, false));
++  CHECK(std::chrono::steady_clock::now() - start >= 30ms);
++}
++
++REX_TEST_CASE("The pacer skips the interval when the display paces the paint",
++              "[gpu][present]") {
++  OverlayPaintPacer pacer(100ms);
++  const auto start = std::chrono::steady_clock::now();
++  CHECK_FALSE(pacer.Wait(start, false, true));
++  CHECK(std::chrono::steady_clock::now() - start < 50ms);
++}

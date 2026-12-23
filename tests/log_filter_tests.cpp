@@ -8,18 +8,21 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <string_view>
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <spdlog/sinks/rotating_file_sink.h>
+#include <rex/logging/logger.h>
+#include <rex/settings_registry.h>
 
 #include "active_log.h"
 #include "crash_report.h"
 #include "log_filter.h"
+#include "log_path.h"
+#include "port_settings.h"
 #include "session_log.h"
+#include "setting_access.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -28,6 +31,15 @@
 #include <windows.h>
 #include <shellapi.h>
 #endif
+
+namespace ssf2t {
+
+std::string Utf8(const std::filesystem::path& path) {
+  const std::u8string text = path.u8string();
+  return std::string(text.begin(), text.end());
+}
+
+}  // namespace ssf2t
 
 namespace {
 
@@ -72,18 +84,20 @@ void WriteText(const std::filesystem::path& file, const std::string& text) {
   out << text;
 }
 
+void FlushLog() { REX_LOGGER().Flush(); }
+
 void SetDetailedLogging(bool enabled) {
-  rex::cvar::SetFlagByName("detailed_logging", enabled ? "true" : "false");
+  CHECK(ssf2t::Settings().detailed_logging.Set(rex::SettingLayer::kRuntime, enabled).has_value());
   ssf2t::ApplyDetailedLogging();
 }
 
 void TestClassification() {
   std::printf("Minimal mode keeps failures and first-line diagnostics\n");
-  using spdlog::level::debug;
-  using spdlog::level::err;
-  using spdlog::level::info;
-  using spdlog::level::trace;
-  using spdlog::level::warn;
+  constexpr rex::log::Level debug = rex::log::Level::kDebug;
+  constexpr rex::log::Level err = rex::log::Level::kError;
+  constexpr rex::log::Level info = rex::log::Level::kInfo;
+  constexpr rex::log::Level trace = rex::log::Level::kTrace;
+  constexpr rex::log::Level warn = rex::log::Level::kWarn;
 
   CHECK(!ssf2t::ShouldLogInMinimalMode(info, "core", "Launcher shown"));
   CHECK(!ssf2t::ShouldLogInMinimalMode(info, "core", "Scheduling: high priority"));
@@ -95,10 +109,10 @@ void TestClassification() {
 
   CHECK(ssf2t::ShouldLogInMinimalMode(warn, "core", "Window opened on another display"));
   CHECK(ssf2t::ShouldLogInMinimalMode(err, "gpu", "Failed to create a Direct3D 12 device"));
-  CHECK(ssf2t::ShouldLogInMinimalMode(spdlog::level::critical, "core", "fatal"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(rex::log::Level::kCritical, "core", "fatal"));
 
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Super Street Fighter II Turbo HD Remix port 0.6.1"));
-  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.10.0"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.15.0"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "User data: portable path selected"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Player settings: settings.toml"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Game files: valid (default.xex, size 12955648, CRC32 3DF903B9)"));
@@ -131,37 +145,63 @@ void TestSettingValue(const std::filesystem::path& dir) {
   std::printf("setting default, persistence and malformed fallback\n");
   const std::filesystem::path file = dir / "settings.toml";
 
-  rex::cvar::ResetToDefault("detailed_logging");
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "true");
+  CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
+  CHECK(ssf2t::SettingText("detailed_logging") == "true");
   CHECK(ssf2t::DetailedLoggingEnabled());
 
   WriteText(file, "detailed_logging = false\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "false");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::SettingText("detailed_logging") == "false");
   CHECK(!ssf2t::DetailedLoggingEnabled());
 
   WriteText(file, "detailed_logging = true\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "true");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::SettingText("detailed_logging") == "true");
   CHECK(ssf2t::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("detailed_logging");
+  CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
   WriteText(file, "# no detailed_logging here\nwindow_width = 1280\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "true");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::SettingText("detailed_logging") == "true");
   CHECK(ssf2t::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("detailed_logging");
+  CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
   WriteText(file, "detailed_logging = \"garbage\"\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "true");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::SettingText("detailed_logging") == "true");
   CHECK(ssf2t::DetailedLoggingEnabled());
 
-  rex::cvar::ResetToDefault("detailed_logging");
+  CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
   WriteText(file, "detailed_logging = 1\n");
-  rex::cvar::LoadConfig(file);
-  CHECK(rex::cvar::GetFlagByName("detailed_logging") == "true");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::SettingText("detailed_logging") == "true");
   CHECK(ssf2t::DetailedLoggingEnabled());
+}
+
+// Before the game launches the runtime is not active yet, and the port must still win over the player's file.
+void TestRuntimeWriteBeatsThePlayersFile(const std::filesystem::path& dir) {
+  std::printf("runtime writes beat the player's file before launch\n");
+  const std::filesystem::path file = dir / "layers.toml";
+  WriteText(file, "detailed_logging = true\n");
+  ssf2t::LoadSettingsFile(file, rex::SettingLayer::kFile);
+  CHECK(ssf2t::Settings().detailed_logging.Set(rex::SettingLayer::kRuntime, false).has_value());
+  CHECK(!ssf2t::DetailedLoggingEnabled());
+  CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
+
+  const std::regex write(R"((Settings\(\)|settings)\.\w+\.Set\(([^,)]*))");
+  int writes = 0;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(SSF2T_SRC_DIR)) {
+    if (!entry.is_regular_file()) continue;
+    const std::string text = ReadText(entry.path());
+    for (std::sregex_iterator it(text.begin(), text.end(), write), end; it != end; ++it) {
+      ++writes;
+      const std::string layer = (*it)[2].str();
+      const bool named = layer.starts_with("rex::SettingLayer::") || layer == "layer" || layer == "kLayer";
+      if (!named) std::printf("no setting layer: %s: %s\n", entry.path().filename().string().c_str(), it->str().c_str());
+      CHECK(named);
+    }
+  }
+  CHECK(writes > 10);
 }
 
 void TestCrashReportIndependent() {
@@ -188,47 +228,23 @@ void TestCrashReportIndependent() {
   CHECK(Has(std::string(detailed, detailed_length), "Thread ID: 7"));
 }
 
-spdlog::sink_ptr RegistryFileSink() {
-  for (const rex::LogCategoryEntry& entry : rex::GetAllCategories()) {
-    if (!entry.logger) {
-      continue;
-    }
-    for (const spdlog::sink_ptr& sink : entry.logger->sinks()) {
-      const spdlog::sink_ptr unwrapped = ssf2t::UnwrapLogSink(sink);
-      if (dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(unwrapped.get()) != nullptr) {
-        return unwrapped;
-      }
-    }
-  }
-  return {};
-}
-
 // One logging session: content filtering, then the session-log outcome when Detailed logging is
 // on (retained) and off (the exact active log is discarded, a decoy is left alone).
 void TestSessionLifecycle(const std::filesystem::path& dir) {
   std::printf("Detailed retains the session log, Minimal discards only the active log\n");
-  rex::LogConfig config;
-  config.app_name = "ssf2t_session_test";
-  config.log_dir = dir.string();
-  config.default_level = spdlog::level::info;
-  rex::InitLogging(config);
-  REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
-  rex::FlushLogging();
+  SetDetailedLogging(true);
+  CHECK(ssf2t::AttachSessionLog(ssf2t::NextLogFile(dir, "ssf2t_session_test")));
+  REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
+  FlushLog();
 
   const std::filesystem::path active = ssf2t::ActiveLogFile();
   CHECK(!active.empty());
   CHECK(std::filesystem::exists(active));
 
-  spdlog::sink_ptr file = RegistryFileSink();
-  auto* rotating = dynamic_cast<spdlog::sinks::rotating_file_sink_mt*>(file.get());
-  CHECK(rotating != nullptr);
-  const size_t max_size = rotating ? rotating->get_max_size() : 0;
-  const size_t max_files = rotating ? rotating->get_max_files() : 0;
-
   SetDetailedLogging(true);
   CHECK(!ssf2t::MinimalLogFilterInstalled());
   REXLOG_INFO("launcher detailed segment");
-  rex::FlushLogging();
+  FlushLog();
   CHECK(ssf2t::ActiveLogFile() == active);
 
   SetDetailedLogging(false);
@@ -237,9 +253,9 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   REXLOG_INFO("Windows crash reporting enabled for current log.");
   REXLOG_INFO("ordinary detailed chatter two");
 
-  // Play starts the game without replacing the session's log or its file sink.
+  // Play starts the game without replacing the session's log.
+  CHECK(!ssf2t::AttachSessionLog(dir / "ssf2t_hd_remix_901.log"));
   CHECK(ssf2t::ActiveLogFile() == active);
-  CHECK(RegistryFileSink() == file);
   REXLOG_INFO("game minimal segment");
   REXLOG_WARN("a warning survives");
   REXLOG_ERROR("an error survives");
@@ -250,13 +266,11 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   CHECK(!ssf2t::MinimalLogFilterInstalled());
   REXLOG_INFO("game detailed segment");
   REXLOG_INFO("ordinary detailed chatter one");
-  REXLOG_INFO("Execution complete");
   REXLOG_INFO("Execution complete elsewhere");
   REXLOG_INFO("Execution complete: clean exit, uptime 00:00:01");
-  rex::FlushLogging();
+  FlushLog();
 
   CHECK(ssf2t::ActiveLogFile() == active);
-  CHECK(RegistryFileSink() == file);
   const std::string log = ReadText(active);
   CHECK(Has(log, "launcher detailed segment"));
   CHECK(!Has(log, "launcher minimal segment"));
@@ -272,7 +286,6 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   CHECK(Has(log, "Windows crash reporting enabled for current log."));
   CHECK(Has(log, "Graphics card: Test GPU"));
   CHECK(Has(log, "Internal render resolution:"));
-  CHECK(rotating && rotating->get_max_size() == max_size && rotating->get_max_files() == max_files);
 
   // Detailed on at exit: the same unified log is kept.
   SetDetailedLogging(true);
@@ -282,7 +295,6 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   // Detailed off at exit: a clean finalization removes exactly the active log, never the decoy.
   const std::filesystem::path decoy = dir / "ssf2t_hd_remix_900.log";
   WriteText(decoy, "decoy\n");
-  file.reset();
   SetDetailedLogging(false);
   ssf2t::FinalizeSessionLog();
   CHECK(!std::filesystem::exists(active));
@@ -305,10 +317,11 @@ void TestHardExitDiscard(const std::filesystem::path& dir) {
   WriteText(unrelated, "unrelated\n");
   SetDetailedLogging(false);
 
-  rex::cvar::SetFlagByName("log_file", closed.string());
+  CHECK(ssf2t::AttachSessionLog(closed));
   ssf2t::DiscardSessionLogBeforeHardExit();
-  rex::cvar::SetFlagByName("log_file", crashed.string());
+  CHECK(ssf2t::AttachSessionLog(crashed));
   ssf2t::DiscardSessionLogBeforeHardExit();
+  CHECK(ssf2t::CloseLogFile());
   CHECK(std::filesystem::exists(crashed));
   CHECK(!std::filesystem::exists(crashed.string() + ".discard"));
   CHECK(!std::filesystem::exists(closed));
@@ -320,7 +333,7 @@ void TestHardExitDiscard(const std::filesystem::path& dir) {
   WriteText(next.string() + ".discard", "");
   WriteText(unrelated.string() + ".discard", "");
 
-  rex::cvar::SetFlagByName("log_file", next.string());
+  CHECK(ssf2t::AttachSessionLog(next));
   ssf2t::RemoveDiscardedSessionLogs();
   CHECK(!std::filesystem::exists(marked));
   CHECK(!std::filesystem::exists(marked.string() + ".discard"));
@@ -329,14 +342,15 @@ void TestHardExitDiscard(const std::filesystem::path& dir) {
   CHECK(std::filesystem::exists(previous));
   CHECK(std::filesystem::exists(unrelated));
   CHECK(!std::filesystem::exists(next.string() + ".discard"));
+  CHECK(ssf2t::CloseLogFile());
 
   SetDetailedLogging(true);
   WriteText(closed, "normal session\n");
-  rex::cvar::SetFlagByName("log_file", closed.string());
+  CHECK(ssf2t::AttachSessionLog(closed));
   ssf2t::DiscardSessionLogBeforeHardExit();
   CHECK(std::filesystem::exists(closed));
   CHECK(!std::filesystem::exists(closed.string() + ".discard"));
-  rex::cvar::SetFlagByName("log_file", "");
+  CHECK(ssf2t::CloseLogFile());
 }
 
 void TestMissingAndRepeatedFinalization() {
@@ -354,11 +368,6 @@ std::wstring SelfPath() {
   wchar_t path[MAX_PATH] = L"";
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   return path;
-}
-
-std::string Utf8(const std::filesystem::path& path) {
-  const std::u8string text = path.u8string();
-  return std::string(text.begin(), text.end());
 }
 
 DWORD RunChild(const std::wstring& arguments) {
@@ -479,28 +488,24 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     if (!inherited) {
       return 3;
     }
-    rex::LogConfig config;
-    const std::string inherited_path = inherited->string();
-    config.log_file = inherited_path.c_str();
-    config.default_level = spdlog::level::info;
-    rex::InitLogging(config);
+    if (!ssf2t::AttachSessionLog(*inherited)) {
+      return 4;
+    }
     ssf2t::InstallSessionLogCleanup();
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     return 0;
   }
 
-  rex::LogConfig config;
-  config.app_name = "ssf2t_hd_remix";
-  config.log_dir = dir.string();
-  config.default_level = spdlog::level::info;
-  rex::InitLogging(config);
+  if (!ssf2t::AttachSessionLog(ssf2t::NextLogFile(dir, "ssf2t_hd_remix"))) {
+    return 4;
+  }
   ssf2t::InstallSessionLogCleanup();
 
   const bool transition = mode.starts_with(L"transition-");
   if (!transition) {
     SetDetailedLogging(false);
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
     REXLOG_WARN("pre-crash warning");
     REXLOG_INFO("Graphics card: Test GPU (adapter 0)");
   }
@@ -530,13 +535,13 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     }
     ssf2t::DiscardSessionLogBeforeHardExit();
     REXLOG_WARN("straggler warning after window close");
-    rex::FlushLogging();
+    FlushLog();
     std::_Exit(0);
   }
   if (mode == L"straggler") {
     ssf2t::PrepareHardExit();
     REXLOG_WARN("straggler warning after hard exit preparation");
-    rex::FlushLogging();
+    FlushLog();
     std::_Exit(0);
   }
   if (mode == L"delete-fail") {
@@ -561,7 +566,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   if (mode == L"transition-off-on") {
     SetDetailedLogging(false);
     REXLOG_INFO("launcher minimal segment");
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     return 0;
@@ -577,7 +582,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   }
   if (mode == L"transition-off-on-off") {
     SetDetailedLogging(false);
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.10.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     SetDetailedLogging(false);
@@ -595,8 +600,8 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     std::error_code ec;
     const std::filesystem::path active = ssf2t::ActiveLogFile();
     const std::filesystem::path absolute = std::filesystem::absolute(active, ec);
-    ssf2t::InstallCrashReporting(Utf8(ec ? active : absolute).c_str());
-    rex::FlushLogging();
+    ssf2t::InstallCrashReporting(ssf2t::Utf8(ec ? active : absolute).c_str());
+    FlushLog();
     RaiseException(0xC0000374u, 0, 0, nullptr);
   }
   return 0;
@@ -735,15 +740,14 @@ void TestChildProcesses(const std::filesystem::path& root) {
 void TestWiring() {
   std::printf("setting, About page and lifecycle wiring\n");
   const std::string filter = ReadSource("log_filter.cpp");
-  CHECK(Has(filter, "REXCVAR_DEFINE_BOOL(detailed_logging, true"));
+  CHECK(Has(ReadSource("port_settings.h"), "REX_SETTING(bool, detailed_logging, true"));
+  CHECK(Has(ReadSource("setting_names.h"), "{\"detailed_logging\", \"ssf2t.detailed_logging\"}"));
+  CHECK(Has(filter, "kMaxLogBytes = 100ull * 1024 * 1024"));
   CHECK(Has(filter, "Windows crash reporting enabled for current log."));
   CHECK(Has(filter, "Super Street Fighter II Turbo HD Remix port "));
 
   const std::string settings = ReadSource("settings.cpp");
   CHECK(Has(settings, "      \"detailed_logging\",\n") || Has(settings, "      \"detailed_logging\",\r\n"));
-
-  const std::string header = ReadSource("settings.h");
-  CHECK(Has(header, "REXCVAR_DECLARE(bool, detailed_logging);"));
 
   const std::string launcher = ReadSource("launcher.cpp");
   CHECK(Has(launcher, "ui.Heading(\"Diagnostics\")"));
@@ -756,7 +760,7 @@ void TestWiring() {
   CHECK(Has(session, "ActiveLogFile()"));
   CHECK(Has(session, "DetailedLoggingEnabled()"));
   CHECK(Has(session, "CRASH REPORT"));
-  CHECK(Has(session, "ShutdownLogging()"));
+  CHECK(Has(session, "CloseLogFile()"));
   CHECK(Has(session, "SSF2T_SESSION_LOG"));
   CHECK(Has(session, "BeginSessionLogHandoff"));
   CHECK(Has(session, "TakeInheritedSessionLog"));
@@ -769,6 +773,8 @@ void TestWiring() {
   CHECK(Has(diagnostics, "Launcher Graphics:"));
   CHECK(Has(diagnostics, "Runtime GPU: selected="));
   CHECK(Has(diagnostics, "Execution complete: clean exit, uptime "));
+  // The log ends with one line about the exit: the bare one the old SDK wrote must not come back.
+  CHECK(!Has(ReadSource("ssf2t_hd_remix_app.h"), "Execution complete"));
 
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Has(app, "ApplyDetailedLogging();"));
@@ -777,16 +783,17 @@ void TestWiring() {
   CHECK(Has(app, "DiscardSessionLogBeforeHardExit();"));
   CHECK(Has(app, "RemoveDiscardedSessionLogs();"));
   CHECK(Has(app, "TakeInheritedSessionLog({"));
-  CHECK(Has(app, "void LaunchModule() override"));
+  CHECK(Has(app, "OnTitleLaunch(rex::kernel::TitleRuntime& title) override"));
   CHECK(Has(app, "LogStartupDiagnostics("));
   CHECK(Has(app, "FormatCleanExit("));
   CHECK(Has(app, "Restarted in a new window; hard-exiting this process."));
   CHECK(Has(launcher, "Launcher closed"));
   CHECK(Has(filter, "Execution complete: clean exit"));
-  CHECK(Has(app, "SetFlagFromCommandLine(\"log_file\""));
+  CHECK(Has(app, "args_.Get(\"log_file\")"));
+  CHECK(Has(app, "AttachSessionLog(file)"));
   CHECK(Has(app, "LoadPlayerSettings("));
-  CHECK(!Has(app, "rex::InitLogging("));
-  CHECK(!Has(app, "ShutdownLogging("));
+  CHECK(Has(app, "REX_LOGGER().file.SetText(rex::SettingLayer::kRuntime, \"false\")"));
+  CHECK(!Has(app, "CloseLogFile("));
   CHECK(!Has(app, "crash-"));
   CHECK(!Has(app, ".dmp"));
   CHECK(!Has(app, "MiniDump"));
@@ -794,14 +801,18 @@ void TestWiring() {
   const std::string platform = ReadSource("platform.cpp");
   CHECK(Has(platform, "BeginSessionLogHandoff();"));
   CHECK(Has(platform, "CancelSessionLogHandoff();"));
-  CHECK(!Has(ReadSource("launcher_achievements.cpp"), "InitLogging("));
-  CHECK(Has(launcher, "rex::cvar::SetFlagByName(\"detailed_logging\""));
+  CHECK(!Has(ReadSource("launcher_achievements.cpp"), "AttachSessionLog("));
+  CHECK(Has(launcher, "Settings().detailed_logging.Set("));
   CHECK(Has(launcher, "ApplyDetailedLogging();"));
 }
 
 }  // namespace
 
 int main() {
+  if (!rex::GetSettingsRegistry().Register(ssf2t::Settings())) {
+    std::printf("the port settings could not be registered\n");
+    return 1;
+  }
 #if defined(_WIN32)
   int wide_argc = 0;
   LPWSTR* wide_argv = CommandLineToArgvW(GetCommandLineW(), &wide_argc);
@@ -824,6 +835,7 @@ int main() {
 
   TestClassification();
   TestSettingValue(dir);
+  TestRuntimeWriteBeatsThePlayersFile(dir);
   TestCrashReportIndependent();
   TestSessionLifecycle(dir);
   TestHardExitDiscard(dir);
