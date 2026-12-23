@@ -11,6 +11,7 @@ add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 add_compile_options("$<$<CONFIG:Release>:-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}=.>")
 
 include(cmake/ssf2t_rexglue.cmake)
+include(cmake/ssf2t_sdk_component.cmake)
 include(cmake/ssf2t_guest_images.cmake)
 
 # TRG Launcher: third_party/trg-launcher, or a local checkout named by SSF2T_TRG_LAUNCHER_DIR.
@@ -276,6 +277,7 @@ set(SSF2T_SOURCES
     src/setting_access.cpp
     src/settings.cpp
     src/skip_intro_hook.cpp
+    src/sound_voices_hook.cpp
     src/stfs.cpp
     src/system_info.cpp
     src/ui_texture.cpp
@@ -793,7 +795,36 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_online_access_tests PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
     ssf2t_enable_thinlto(ssf2t_online_access_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
+
+    # Issue #22: the game's own sound code on both recompiled images, heard on a device in memory.
+    add_executable(ssf2t_sound_voices_tests EXCLUDE_FROM_ALL tests/sound_voices_tests.cpp src/guest_image.cpp
+        src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_sound_voices_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_sound_voices_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_sound_voices_tests)
+    target_link_libraries(ssf2t_sound_voices_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_sound_voices_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_sound_voices_tests)
 endif()
+
+add_executable(ssf2t_audio_output_tests EXCLUDE_FROM_ALL tests/audio_output_tests.cpp)
+target_include_directories(ssf2t_audio_output_tests PRIVATE tests)
+ssf2t_link_test_runtime(ssf2t_audio_output_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_audio_output_tests)
+
+# Issue #22: the runtime sources patches 0077 to 0079 change, compiled alone, and each again without its patch.
+ssf2t_add_sdk_component_test(xma_context 0077
+    FILES src/kernel/xma/context.cpp src/kernel/xma/context.h src/kernel/xma/packet.h
+    STUBS kernel/xma/decoder.h libavcodec/avcodec.h libavutil/error.h rex/kernel/heap.h)
+ssf2t_add_sdk_component_test(audio_worker 0078
+    FILES src/kernel/apu.cpp src/kernel/apu.h
+    STUBS kernel/thread_wait.h kernel/title_state.h kernel/xma/decoder.h rex/apu/audio_system.h
+        rex/kernel/function_dispatcher.h rex/kernel/heap.h rex/kernel/object/kernel_thread.h
+        rex/kernel/object/object.h rex/kernel/object/object_table.h rex/kernel/thread_registry.h
+        rex/kernel/title_runtime.h)
+ssf2t_add_sdk_component_test(audio_driver 0079
+    FILES src/apu/sdl3/sdl3_audio_driver.cpp src/apu/sdl3/sdl3_audio_driver.h)
 
 add_executable(ssf2t_guest_ui_tests EXCLUDE_FROM_ALL tests/guest_ui_tests.cpp)
 target_include_directories(ssf2t_guest_ui_tests PRIVATE src)

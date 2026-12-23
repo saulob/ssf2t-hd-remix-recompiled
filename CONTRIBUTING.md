@@ -18,6 +18,7 @@ A fix for a GitHub issue or a launcher bug report includes at least one automate
 .\tools\build.ps1                          # once, to configure the build and stage the runtime
 .\tools\test.ps1                           # the whole gate, Windows and Linux (WSL)
 .\tools\test.ps1 -Filter issues-19-26      # online access and purchase screen
+.\tools\test.ps1 -Filter issue-22          # sound volume, channels and stability
 .\tools\test.ps1 -List                     # step ids and names
 ```
 

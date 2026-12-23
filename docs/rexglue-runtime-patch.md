@@ -68,12 +68,12 @@ tools/test-rexglue-stack.sh                  # the rules above, on a fixture SDK
 ## Patches
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` and `NNNN-name.linux.patch` on one. They are applied
-in number order with `git apply`, and the numbers have no gaps. There are 76: 74 apply on Windows and 54 on Linux.
+in number order with `git apply`, and the numbers have no gaps. There are 79: 77 apply on Windows and 57 on Linux.
 
 **0.10** is the number of the patch in this project's previous series, for ReXGlue 0.10.0; `new` patches have no counterpart
 there. The patches for 0.15 were taken from the series of the
 [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled), which carries the same changes on this release,
-except 0074 to 0076, which were written for this port. Setting a boolean setting to `false` restores the stock behaviour.
+except 0074 to 0079, which were written for this port. Setting a boolean setting to `false` restores the stock behaviour.
 
 | Patch | Name | Platform | 0.10 | Change |
 | --- | --- | --- | --- | --- |
@@ -153,6 +153,9 @@ except 0074 to 0076, which were written for this port. Setting a boolean setting
 | 0074 | local-player-slots-and-guest-signin | both | 0053 | `hid.input_keyboard_own_user`: the keyboard keeps user 0 and controllers start at user 1. Users 1 to 3 sign in as offline guests while a controller feeds them. |
 | 0075 | ui-title-draws-achievement-toast | both | new | Removes the SDK's English unlock notification; the port draws its own localized one. |
 | 0076 | guest-clock-ratio-change-ordering | both | 0040 | The guest clock never goes back when its ratio changes during a read on another thread. |
+| 0077 | xma-disabled-context-is-not-decoded | both | new | The XMA decoder checks again, under the lock of a context, that the title has not just disabled or released it, and a released context is no longer enabled. |
+| 0078 | audio-worker-does-not-sleep-after-a-timeout | both | new | After a pause of the device the audio worker answers the first played frame at once, not up to 500 ms later. |
+| 0079 | sdl3-audio-reads-the-channels-of-the-output | both | new | A stereo output behind PulseAudio or PipeWire is opened with 2 channels, so it gets the same stereo fold and level as on Windows. A 5.1 output keeps its 6 channels on every backend. |
 
 ### Patches of the 0.10 series that were not carried over
 

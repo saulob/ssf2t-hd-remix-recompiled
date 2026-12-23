@@ -53,6 +53,10 @@ while [ $# -gt 0 ]; do
         FILTERS+=(online_access game_license player_match online_service online_connection online_integration
           online_menu online_setting online_game_socket guest_ui log_filter localization global_feature_parity
           platform_parity game_files)
+      elif [ "$2" = issue-22 ]; then
+        FILTERS+=(sound_voices audio_output audio_driver audio_worker xma_context evil_ryu_audio violent_ken_audio
+          runtime_modules lifecycle
+          title_thread_shutdown rexglue_runtime rexglue_stack guest_parity global_feature_parity)
       else
         FILTERS+=("$2")
       fi
@@ -313,9 +317,11 @@ if [ -z "$BUILD_DIR" ]; then
   ensure_sdk "$ROOT" "$WORK"
   echo "== Configure"
   bash "$WORK/tools/build-patched-rexruntime.sh" --clean-staged "$WORK/out/build/parity" --config Release || fail "cannot clean $WORK/out/build/parity"
+  SDK_SOURCE="$(rexglue_sdk_source "$WORK" "$WORK/patches/rexglue-sdk/baseline.env")" || fail "no folder for the ReXGlue source"
   FRESH=()
   ! cache_names_other_sdk "$WORK/out/build/parity" "$SDK" || FRESH=(--fresh)
-  (cd "$WORK" && cmake ${FRESH[@]+"${FRESH[@]}"} -S . -B "$WORK/out/build/parity" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20     -DCMAKE_CXX_COMPILER=clang++-20 -DSSF2T_TITLE_UPDATE_IMAGE=ON >/dev/null) || fail "cmake could not configure $WORK"
+  (cd "$WORK" && cmake ${FRESH[@]+"${FRESH[@]}"} -S . -B "$WORK/out/build/parity" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-20     -DCMAKE_CXX_COMPILER=clang++-20 -DSSF2T_TITLE_UPDATE_IMAGE=ON \
+    "-DSSF2T_SDK_SOURCE_DIR=$SDK_SOURCE" >/dev/null) || fail "cmake could not configure $WORK"
   echo "@@WORK $WORK"
   echo "@@BUILD $WORK/out/build/parity"
   [ "$PREPARE" = 1 ] && exit 0
@@ -434,12 +440,25 @@ SUITES=(
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
   "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
   "runtime modules (load, missing driver, memory)|ssf2t_runtime_modules_tests|$A_CORE"
+  "issue 22: stereo output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests stereo|$A_CORE"
+  "issue 22: 5.1 output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests surround|$A_CORE"
+  "issue 22: the SDL3 driver plays without a sound card|ssf2t_audio_output_tests sdl3|$A_CORE;$A_HOOK"
+  "issue 22: wrong sides, levels, repeats and gaps are caught|ssf2t_audio_output_tests mutations|$A_CORE"
+  "issue 22: channels of every SDL backend and output (scripted)|ssf2t_audio_driver_tests scripted|$A_CORE;$A_HOOK;$A_PLAT"
+  "issue 22: channels on the real ALSA backend, stereo and 5.1 null outputs|ssf2t_audio_driver_tests alsa|$A_CORE;$A_PLAT"
+  "issue 22: channels on a real PulseAudio server with null outputs|ssf2t_audio_driver_tests pulse|$A_CORE;$A_PLAT"
+  "issue 22 counterproof: channels without patch 0079 (scripted)|ssf2t_audio_driver_without_0079_tests scripted|$A_CORE;$A_HOOK"
+  "issue 22 counterproof: PulseAudio stereo without patch 0079|ssf2t_audio_driver_without_0079_tests pulse|$A_CORE;$A_PLAT"
+  "issue 22: XMA context, every order of title and decoder|ssf2t_xma_context_tests|$A_CORE;$A_HOOK"
+  "issue 22 counterproof: XMA context without patch 0077|ssf2t_xma_context_without_0077_tests|$A_CORE;$A_HOOK"
+  "issue 22: audio worker wakeups, recovery and stop without a device|ssf2t_audio_worker_tests|$A_CORE;$A_HOOK"
+  "issue 22 counterproof: audio worker without patch 0078|ssf2t_audio_worker_without_0078_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch log_path log_filter
- active_log diagnostics guest_clock dispatch_shutdown runtime_modules '
+ active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {
@@ -693,6 +712,15 @@ for image in base013 tu023; do
     step "online_access_$image${defect:+_$defect}" "issues 19 and 26: ${case#*|} ($image)" \
       "$build_area;$A_PM;$A_NET;$A_RELAY;$A_SET" 600 1 "~build_suites" ssf2t_online_access_tests \
       with_lobby ssf2t_online_access_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|the game's sounds, heard (levels, sides, first plays, selection, music, stability)" \
+    "original|the game's own first-play defect is caught" "volume-before-voice|a volume set before the voice exists is caught" \
+    "selection-fades|selection sounds that lose volume round after round are caught" \
+    "stage-frees-fighter|a stage that frees a loaded fighter's sounds is caught"; do
+    defect="${case%%|*}"
+    [ "$image/$defect" != tu023/stage-frees-fighter ] || continue
+    step "sound_voices_$image${defect:+_$defect}" "issue 22: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_sound_voices_tests suite_run ssf2t_sound_voices_tests "$image" ${defect:+"--defect=$defect"}
   done
 done
 step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls

@@ -1,0 +1,30 @@
+A context the title disabled or released while the decoder waited for its lock is no longer decoded.
+
+XMAContext::Work checked that the context is allocated and enabled before it took the lock. XMADisableContext and
+XMAReleaseContext hold that lock, so a decode could start after they had returned and write the output buffer, the read
+offsets and the valid flags of a context the title was already setting up for another sound. The check is repeated under
+the lock. Releasing a context also clears its enabled flag, which otherwise stayed set for the next title sound that got
+the same context. Shared.
+diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp
+index bc641a1..afd59c8 100644
+--- a/src/kernel/xma/context.cpp
++++ b/src/kernel/xma/context.cpp
+@@ -89,6 +89,10 @@ bool XMAContext::Work() {
+   }
+ 
+   std::lock_guard<std::mutex> lock(lock_);
++  // The title may have disabled or released the context while this thread waited for the lock.
++  if (!IsAllocated() || !IsEnabled()) {
++    return false;
++  }
+   SetEnabled(false);
+ 
+   auto context_ptr = GetAddressSpace()->TranslateVirtual(GetGuestPtr());
+@@ -202,6 +206,7 @@ void XMAContext::Release() {
+   REX_ASSERT(IsAllocated());
+ 
+   SetAllocated(false);
++  SetEnabled(false);
+   ResetDecoderState();
+   auto context_ptr = GetAddressSpace()->TranslateVirtual(GetGuestPtr());
+   std::memset(context_ptr, 0, sizeof(XMA_CONTEXT_DATA));

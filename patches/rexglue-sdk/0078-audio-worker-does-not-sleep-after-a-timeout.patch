@@ -1,0 +1,35 @@
+The audio worker answers the first played frame after a pause of the device at once, not up to 500 ms later.
+
+APU::WorkerMain waits up to 500 ms for a frame credit. When that wait ended without one, because the device had stopped
+pulling or an APC ran, the worker slept another 500 ms without looking at the credits. The title queues 8 frames, 43 ms
+of sound, so a device that resumed during that sleep played silence until its end. The wait already blocks, so the sleep
+is removed; the loop condition checks worker_running_ as before. Shared.
+diff --git a/src/kernel/apu.cpp b/src/kernel/apu.cpp
+index 370d87f..9046bfa 100644
+--- a/src/kernel/apu.cpp
++++ b/src/kernel/apu.cpp
+@@ -95,7 +95,6 @@ void APU::WorkerMain() {
+       continue;
+     }
+ 
+-    bool pumped = false;
+     if (result.first == platform::WaitResult::kSuccess) {
+       const auto index = result.second;
+       u32 client_callback;
+@@ -112,16 +111,6 @@ void APU::WorkerMain() {
+             KernelThread::GetCallingThread()->GetThreadState(), client_callback, args,
+             std::size(args));
+       }
+-      pumped = true;
+-    }
+-
+-    if (!worker_running_) {
+-      break;
+-    }
+-
+-    if (!pumped) {
+-      REX_PROFILE_SCOPE_TEXT("apu", "Sleep");
+-      platform::SleepFor(std::chrono::milliseconds(500));
+     }
+   }
+   worker_running_ = false;

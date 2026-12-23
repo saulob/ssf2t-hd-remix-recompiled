@@ -81,6 +81,9 @@ $FilterAliases = @{
     'issues-19-26' = @('online_access', 'game_license', 'player_match', 'online_service', 'online_connection',
         'online_integration', 'online_menu', 'online_setting', 'online_game_socket', 'guest_ui', 'log_filter',
         'localization', 'global_feature_parity', 'platform_parity', 'game_files')
+    # GitHub issue #22: sound volume, channels and stability, and the suites that share their hooks and runtime.
+    'issue-22' = @('sound_voices', 'audio_output', 'audio_driver', 'audio_worker', 'xma_context', 'evil_ryu_audio',
+        'violent_ken_audio', 'runtime_modules', 'lifecycle', 'title_thread_shutdown', 'rexglue_runtime', 'rexglue_stack', 'guest_parity', 'global_feature_parity')
 }
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
@@ -223,14 +226,25 @@ $Suites = @(
     @('physical heap stress', 'physical_heap_stress!', 'Core runtime'),
     @('title thread shutdown', 'title_thread_shutdown', 'Core runtime'),
     @('dispatch thread shutdown (repeated in child processes)', 'dispatch_shutdown', 'Core runtime'),
-    @('runtime modules (load, missing driver, memory)', 'runtime_modules', 'Core runtime')
+    @('runtime modules (load, missing driver, memory)', 'runtime_modules', 'Core runtime'),
+    @('issue 22: stereo output (channels, volume, continuity, device loss)', 'audio_output stereo', 'Core runtime'),
+    @('issue 22: 5.1 output (channels, volume, continuity, device loss)', 'audio_output surround', 'Core runtime'),
+    @('issue 22: the SDL3 driver plays without a sound card', 'audio_output sdl3', 'Core runtime', 'Hooks and patches'),
+    @('issue 22: wrong sides, levels, repeats and gaps are caught', 'audio_output mutations', 'Core runtime'),
+    @('issue 22: channels of every SDL backend and output (scripted)', 'audio_driver scripted', 'Core runtime', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
+    @('issue 22 counterproof: channels without patch 0079 (scripted)', 'audio_driver_without_0079 scripted', 'Core runtime', 'Hooks and patches'),
+    @('issue 22: XMA context, every order of title and decoder', 'xma_context', 'Core runtime', 'Hooks and patches'),
+    @('issue 22 counterproof: XMA context without patch 0077', 'xma_context_without_0077', 'Core runtime', 'Hooks and patches'),
+    @('issue 22: audio worker wakeups, recovery and stop without a device', 'audio_worker', 'Core runtime', 'Hooks and patches'),
+    @('issue 22 counterproof: audio worker without patch 0078', 'audio_worker_without_0078', 'Core runtime', 'Hooks and patches')
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
     'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
-    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules'
+    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
+    'audio_driver', 'audio_worker'
 )
 
 $Plan = [Collections.Generic.List[object]]::new()
@@ -486,6 +500,18 @@ foreach ($image in 'base013', 'tu023') {
                 if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
                 & $SuiteReady $step
             })
+    }
+    foreach ($case in @(
+            @('', "issue 22: the game's sounds, heard (levels, sides, first plays, selection, music, stability)"),
+            @('original', "issue 22: the game's own first-play defect is caught"),
+            @('volume-before-voice', 'issue 22: a volume set before the voice exists is caught'),
+            @('selection-fades', 'issue 22: selection sounds that lose volume round after round are caught'),
+            @('stage-frees-fighter', 'issue 22: a stage that frees a loaded fighter''s sounds is caught'))) {
+        $defect, $title = $case
+        if ($defect -eq 'stage-frees-fighter' -and $image -ne 'base013') { continue }
+        Add-Step (New-SuiteStep -Id "windows/sound_voices_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_sound_voices_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
     }
 }
 

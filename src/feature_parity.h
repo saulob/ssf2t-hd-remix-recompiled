@@ -187,6 +187,13 @@ inline constexpr Feature kFeatures[] = {
      "SkipIntro::kCapcomLogo,SkipIntro::kBackboneLogo,SkipIntro::kTextureRefCount,SkipIntro::kTextureRelease",
      "SkipIntro::kXmlDocumentParse,SkipIntro::kBootLogoStep", "ssf2t_skip_intro", "", "", "", "",
      "src/skip_intro.h,src/skip_intro_hook.cpp", "", "", "", "", "tests/skip_intro_tests.cpp", "Skip intro"},
+    {"Sound effect volume",
+     "SoundVoices::kSetSlotVolume,SoundVoices::kLoadStageSounds,SoundVoices::kCreateSlotVoice,"
+     "SoundVoices::kLoadSoundGroup,SoundVoices::kEffectSlots,SoundVoices::kLoadedFighters,SoundVoices::kFightActive",
+     "SoundVoices::kSetSlotVolume,SoundVoices::kLoadStageSounds", "", "", "", "", "",
+     "src/sound_voices.h,src/sound_voices_hook.cpp", "", "", "", "",
+     "tests/sound_voices_tests.cpp,tests/audio_output_tests.cpp,tests/audio_driver_tests.cpp,"
+     "tests/audio_worker_tests.cpp,tests/xma_context_tests.cpp"},
     {"CPU opponent in Local Match",
      "VersusCpu::kUpdateLocalLobby,VersusCpu::kInitLocalLobby,VersusCpu::kIsSlotOccupied,"
      "VersusCpu::kIsSlotOccupiedResults,VersusCpu::kGetPlayerName,VersusCpu::kTextPlayerName,"
