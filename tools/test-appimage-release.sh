@@ -64,6 +64,7 @@ expect "the release build checks the runtime at the front of the finished AppIma
 grep -q 'APPIMAGE_EXTRACT_AND_RUN\|extract-and-run\|extract_and_run' "$PATCH_DIR/0001-extract-and-run-when-fuse-fails.patch"
 expect "the runtime patch keeps the extract-and-run fallback" $?
 
+UB_DL_CACHE=
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -75,6 +76,33 @@ expect "a download that already matches its pinned SHA-256 is accepted" $?
 ( download "file://$work/missing" "$work/tool" "$(printf 'x%.0s' {1..64})" ) >/dev/null 2>&1
 [ $? -ne 0 ]
 expect "appimagetool with the wrong SHA-256 is refused" $?
+
+echo content > "$work/tool"
+sha="$(sha256sum "$work/tool" | cut -d' ' -f1)"
+mkdir "$work/cache"
+cp "$work/tool" "$work/cache/$sha"
+( UB_DL_CACHE="$work/cache"; download "file://$work/missing" "$work/cached" "$sha" ) >/dev/null 2>&1 &&
+  cmp -s "$work/tool" "$work/cached"
+expect "a pinned download is taken from the shared cache" $?
+
+echo damaged > "$work/cache/$sha"
+( UB_DL_CACHE="$work/cache"; download "file://$work/missing" "$work/damaged" "$sha" ) >/dev/null 2>&1
+[ $? -ne 0 ]
+expect "a damaged shared cache entry is refused" $?
+
+eval "$(sed -n '/^seed_runtime() {/,/^}/p;/^keep_runtime() {/,/^}/p' "$ROOT/tools/build-appimage-runtime.sh")"
+store="$work/store/$sha"
+( UB_RUNTIME_STORE="$work/store" RUNTIME_SHA256="$sha"
+  keep_runtime "$work/tool" && seed_runtime "$work/seeded" && cmp -s "$work/tool" "$work/seeded" )
+expect "a verified runtime is kept in the shared store and seeded from it" $?
+
+echo damaged > "$store/runtime-x86_64"
+( UB_RUNTIME_STORE="$work/store" RUNTIME_SHA256="$sha"; seed_runtime "$work/refused" )
+[ $? -ne 0 ] && [ ! -e "$work/refused" ]
+expect "a damaged runtime in the shared store is not seeded" $?
+
+( UB_RUNTIME_STORE="$work/store" RUNTIME_SHA256="$sha"; keep_runtime "$work/tool" ) && cmp -s "$work/tool" "$store/runtime-x86_64"
+expect "a verified runtime replaces a damaged one in the shared store" $?
 
 bash "$ROOT/tools/build-appimage-runtime.sh" --check /bin/true >/dev/null 2>&1
 [ $? -ne 0 ]

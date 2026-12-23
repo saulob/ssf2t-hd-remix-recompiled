@@ -16,3 +16,11 @@ packaging/linux/* text eol=lf
 patches/appimage-runtime/* text eol=lf
 # The TRG Launcher patches are applied to a build-tree copy; keep them byte-stable across checkouts.
 patches/trg-launcher/* text eol=lf
+
+# The parity suites match several lines of these sources at once, on Windows and on the Linux copy of a Windows checkout.
+src/bug_report_page.cpp text eol=lf
+src/localization/pt_br_game_text.cpp text eol=lf
+src/localization/pt_br_ui_text.cpp text eol=lf
+src/netplay_hook.cpp text eol=lf
+src/player_match_hook.cpp text eol=lf
+src/port_folder.cpp text eol=lf

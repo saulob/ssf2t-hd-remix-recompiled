@@ -150,7 +150,18 @@ The recompiled C++ is generated from your own game files, so the repository does
 2. Extract your game package into `game\extracted` with `tools\extract_stfs.ps1`, so that `game\extracted\default.xex` exists. Optionally extract the Title Update package the same way (`default.xexp`) to build the updated version too.
 3. `.\tools\codegen.ps1` downloads the pinned ReXGlue SDK 0.10.0 and generates the C++ of `generated\base` from `default.xex` (0.0.1.3) and, when `default.xexp` is present, of `generated\tu` from `default.xex` with `default.xexp` (0.0.2.3). Their symbols are prefixed `base013_` and `tu023_` so both link into one program. Without `default.xexp` the build holds the base game alone, which is a complete build. An image that is already current is skipped. `python -I tools\xex_image.py` writes the updated image to `game\analysis\default.image.bin` for the function scanner and the image tests.
 4. `.\tools\build.ps1` builds `build\ssf2t_hd_remix.exe`; it runs `codegen.ps1` first, so a build never needs `default.xexp`. It also checks that ReXGlue's runtime and Xenos GPU plugin in `tools\rexglue` were built from this project's patches (`patches\rexglue-sdk`) and rebuilds them from the v0.10.0 source when they were not.
-5. `.\tools\test.ps1` runs the headless tests for Windows and, inside WSL (Ubuntu 20.04), for Linux; it is the only command needed for parity.
+5. `.\tools\test.ps1` runs the headless tests for Windows and, inside WSL (Ubuntu 20.04: the `UbuntuBuild` distribution, or the one `SSF2T_WSL_DISTRO` names), for Linux; it is the only command needed for parity.
+
+   The terminal shows progress and failures. Each run keeps its full logs in a new `build\logs\validation\run_NNN` folder: `summary.txt`, `summary.json`, `validation.log` and one log per step in `suites\`; `build\logs\validation\latest` holds a copy of the newest run's three files. The estimated time left comes from the durations of earlier runs (`timings.json`) and says so when it rests on little history. The exit code is 0 when everything passed, 1 when something failed or could not run, and 2 for a partial run with nothing failed.
+
+   ```powershell
+   .\tools\test.ps1 -List                        # step ids and names
+   .\tools\test.ps1 -Filter netplay              # steps matching an id or name, with what they need
+   .\tools\test.ps1 -Platform Windows -Verbose   # one platform, with the output on screen
+   .\tools\test.ps1 -Jobs 8 -Timeout 1200        # steps at once (default 4), seconds per step
+   ```
+
+   `-SkipLinux`, `-SkipRuntime`, `-Config` and `-BuildDir` work as before.
 6. `.\tools\package-release.ps1` (PowerShell 7, and MSYS2 CLANG64 for the update helper) makes the release ZIP in `dist\`. It refuses to package a runtime that does not match the patches and publishes nothing. See [docs/release.md](docs/release.md).
 
 ## Sponsoring

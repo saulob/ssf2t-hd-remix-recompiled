@@ -96,8 +96,10 @@ Releases are built on Ubuntu 20.04 (glibc 2.31); the script stops on a newer mac
 glibc above 2.31. `tools/setup-linux-build-env.sh` prepares a clean Ubuntu 20.04 machine as root (clang 20, the GCC 13
 runtime, CMake 3.31.8, libdecor and PipeWire headers).
 
-The script copies the sources to `~/ssf2t-linux-build` (`SSF2T_WORK` changes it), downloads the pinned ReXGlue SDK and
-appimagetool with SHA-256 checks, builds the patched ReXGlue runtime and Vulkan GPU plugin when the patches changed
+The script copies the sources to `/var/lib/ubuntu-build/work/ssf2t/release` in `UbuntuBuild` (`~/ssf2t-linux-build` where
+`ub-run` does not exist; `SSF2T_WORK` overrides both), downloads the pinned ReXGlue SDK and
+appimagetool with SHA-256 checks (kept in the shared download cache `UB_DL_CACHE` when set), builds the patched ReXGlue
+runtime and Vulkan GPU plugin when the patches changed
 (`tools/build-patched-rexruntime.sh`, fingerprinted like the Windows runtime; stock or stale libraries are refused),
 builds the `linux-amd64-release` preset, checks that the AppDir holds exactly the allow-listed files and no game files,
 saves, logs, local paths (ASCII and UTF-16), checks RPATH, unresolved libraries and glibc symbols, builds
@@ -106,11 +108,26 @@ the AppImage, extracts it again and runs the same checks on the result. It write
 without its debug sections; they go to `dist/SSF2THDRemix-v<version>-x86_64-symbols/ssf2t_hd_remix.debug`, outside the
 AppImage.
 
+### Shared build environment (UbuntuBuild)
+
+The maintainer builds in a WSL distribution named `UbuntuBuild`, shared with other projects and provisioned outside this
+repository. It is optional elsewhere: `tools/test.ps1` uses it unless `SSF2T_WSL_DISTRO` names another Ubuntu 20.04
+distribution, and the scripts work without it.
+
+Where its runner `ub-run` exists, `tools/package-linux.sh`, `tools/test.sh` and `tools/build.sh` run themselves through
+it (configurations `release`, `test` and the `build.sh` preset), with a private temporary folder, a shared download
+cache and at most 4 workers. Do not install packages there (`ub-doctor` checks it, and
+`tools/setup-linux-build-env.sh` does nothing in it unless `UB_FORCE_SETUP=1`), and do not run two `tools/build.sh`
+presets at once: they share `tools/rexglue`.
+
 The AppImage runtime is built from the pinned upstream AppImage/type2-runtime commit with the patch in
 `patches/appimage-runtime` (`tools/build-appimage-runtime.sh`), so that an AppImage whose FUSE mount fails falls back to
 extract-and-run instead of stopping.
 
-The reviewed runtime has the SHA-256 in `patches/appimage-runtime/baseline.env`; the build refuses any other result.
+The reviewed runtime has the SHA-256 in `patches/appimage-runtime/baseline.env`; the build refuses any other result. The
+pinned Alpine packages are no longer served, so that runtime cannot be rebuilt: when `UB_RUNTIME_STORE` is set,
+`tools/build-appimage-runtime.sh` first takes `<RUNTIME_SHA256>/runtime-x86_64` (and `runtime.manifest`) from that store, still
+checks it against the pinned SHA-256 and the version string, and keeps a verified runtime there with the same layout.
 `tools/build-appimage-runtime.sh --check-image FILE` proves that an AppImage starts with exactly that runtime (appimagetool
 only fills the runtime's 16-byte `.digest_md5` section), and `tools/test-appimage-release.sh` checks the pins: runtime
 commit, runtime patch, appimagetool 1.9.1 and its SHA-256, and `--runtime-file` on every appimagetool call. The shipped

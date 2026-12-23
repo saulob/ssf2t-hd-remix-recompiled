@@ -1,30 +1,44 @@
 #!/usr/bin/env bash
-# The headless parity gate on Linux. tools/test.ps1 runs it inside WSL (Ubuntu 20.04, glibc 2.31) and folds its results
+# The headless parity gate on Linux. tools/test.ps1 runs it inside WSL (UbuntuBuild: Ubuntu 20.04, glibc 2.31) and folds its results
 # into the one Windows+Linux parity summary; it also works on its own on a Linux machine. Nothing opens a window, plays
 # audio or starts the game: it compiles the real production sources, builds and runs the C++ suites, runs the Worker
 # and a local lobby (also behind TLS), stages and scans a fixture AppDir, runs a fixture AppImage in extract-and-run
 # mode, and inspects the built binaries. A check that cannot run fails; nothing is reported NOT RUN.
 #
 #   tools/test.sh                         --prepare, then --build-dir on the folder it prepared
-#   tools/test.sh --prepare               sync this checkout into ~/ssf2t-linux-build (SSF2T_WORK), install the patched
+#   tools/test.sh --prepare               sync this checkout into ~/ssf2t-linux-build (SSF2T_WORK, else UB_WORK), install the patched
 #                                         runtime, configure out/build/parity there, and print @@BUILD <folder>
 #   tools/test.sh --build-dir DIR         build the test targets in a configured folder (the sources are the ones its
 #                                         CMakeCache names) and run everything
 #   tools/test.sh --emit-vectors FILE     also write the wire vectors this Linux build produces
 #   tools/test.sh --peer-vectors FILE     also check them, and the Worker, against vectors another platform printed
 #   tools/test.sh --check-environment     only check that this machine can run the gate (Ubuntu 20.04, glibc 2.31, tools)
+#   tools/test.sh --list                  print the step ids and names, run nothing
+#   tools/test.sh --filter PATTERN        only the steps whose id or name matches (repeatable; * and ? are wildcards),
+#                                         with what they need; --only ID,ID takes exact ids
+#   tools/test.sh --jobs N                steps run at once (default 1, at most UB_JOBS under ub-run)
+#   tools/test.sh --timeout SECONDS       limit of every test step
+#   tools/test.sh --log-dir DIR           keep each step's stdout and stderr in DIR/<id>.out and .err, not on the terminal
 #
 # The real game images in game/analysis are read in place (never copied). The patched ReXGlue runtime is built on the
 # first run (git and network needed once), as are Node.js and the AppImage runtime when the machine has none.
 set -uo pipefail
+[[ -z ${UB_RUN_ID:-} && " $* " != *" --check-environment "* && " $* " != *" --list "* && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project ssf2t --config test -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${SSF2T_WORK:-$HOME/ssf2t-linux-build}"
+WORK="${SSF2T_WORK:-${UB_WORK:-$HOME/ssf2t-linux-build}}"
 BUILD_DIR=""
 EMIT_VECTORS=""
 PEER_VECTORS=""
 CHECK_ENVIRONMENT=0
 PREPARE=0
+LIST=0
+ONLY=""
+FILTERS=()
+JOBS=1
+TIMEOUT=""
+LOG_DIR=""
+ORIGINAL=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
     --check-environment) CHECK_ENVIRONMENT=1 ;;
@@ -32,24 +46,33 @@ while [ $# -gt 0 ]; do
     --build-dir) [ $# -ge 2 ] || { echo "--build-dir needs a folder" >&2; exit 2; }; BUILD_DIR="$(realpath "$2")"; shift ;;
     --emit-vectors) [ $# -ge 2 ] || { echo "--emit-vectors needs a file" >&2; exit 2; }; EMIT_VECTORS="$(realpath -m "$2")"; shift ;;
     --peer-vectors) [ $# -ge 2 ] || { echo "--peer-vectors needs a file" >&2; exit 2; }; PEER_VECTORS="$(realpath "$2")"; shift ;;
+    --list) LIST=1 ;;
+    --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
+    --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }; FILTERS+=("$2"); shift ;;
+    --jobs) [[ ${2:-} =~ ^[1-9][0-9]?$ ]] || { echo "--jobs needs a number" >&2; exit 2; }; JOBS="$2"; shift ;;
+    --timeout) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || { echo "--timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift ;;
+    --log-dir) [ $# -ge 2 ] || { echo "--log-dir needs a folder" >&2; exit 2; }; LOG_DIR="$(realpath -m "$2")"; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
+[ -z "${UB_JOBS:-}" ] || [ "$JOBS" -le "$UB_JOBS" ] || JOBS="$UB_JOBS"
+
 [ "$(uname -s)" = Linux ] || { echo "ERROR: runs on Linux only (tools/test.ps1 is the Windows script)" >&2; exit 1; }
 
-LOBBY_PID=""
-TLS_LOBBY_PID=""
-TLS_PID=""
+declare -A PIDS=()
 TMP="$(mktemp -d)"
+kill_step() {  # pid signal
+  kill "-$2" -- "-$1" 2>/dev/null || kill "-$2" "$1" 2>/dev/null
+}
 cleanup() {
-  [ -n "$LOBBY_PID" ] && kill "$LOBBY_PID" 2>/dev/null
-  [ -n "$TLS_LOBBY_PID" ] && kill "$TLS_LOBBY_PID" 2>/dev/null
-  [ -n "$TLS_PID" ] && kill "$TLS_PID" 2>/dev/null
+  local pid
+  for pid in "${PIDS[@]}"; do kill_step "$pid" KILL; done
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+trap 'exit 143' INT TERM HUP
 
 RESULTS=()  # "status|what|area;area;..."
 fail() { echo "ERROR: $*" >&2; exit 1; }
@@ -105,7 +128,7 @@ AREAS=("$A_ENV" "$A_BDIR" "$A_PROD" "$A_B13" "$A_TU" "$A_PAIR" "$A_HOOK" "$A_GFP
 TARGETS=("linux/base013|$A_T_B13" "linux/tu023|$A_T_TU")
 
 A_CROSS="Windows/Linux wire compatibility"
-[ -z "$BUILD_DIR" ] || for area in "${AREAS[@]}"; do echo "@@AREA $area"; done
+[ -z "$BUILD_DIR" ] || [ "$LIST" = 1 ] || for area in "${AREAS[@]}"; do echo "@@AREA $area"; done
 
 record() {  # status what areas
   RESULTS+=("$1|$2|$3")
@@ -114,33 +137,114 @@ record() {  # status what areas
   return 0
 }
 
-check() {  # what areas command...
-  local what="$1" areas="$2" code
-  shift 2
-  echo "== $what"
-  "$@"
-  code=$?
-  if [ "$code" = 77 ]; then record FAIL "$what (its fixture is missing)" "$areas"
-  elif [ "$code" != 0 ]; then record FAIL "$what" "$areas"
-  else record PASS "$what" "$areas"
-  fi
+# A step that names its own results writes them here; they reach record() when it ends.
+step_record() { echo "$1|$2|$3" >>"$REC"; }
+
+# ---- Steps -------------------------------------------------------------------------------------------------------
+
+STEP_IDS=()
+declare -A S_WHAT=() S_AREAS=() S_LIMIT=() S_ALONE=() S_NEEDS=() S_EXE=() S_CMD=() STATUS=() T0=()
+
+step() {  # id what areas limit alone needs exes command...   (needs: "x" must pass, "~x" only has to end first)
+  local id="$1"
+  STEP_IDS+=("$id")
+  S_WHAT[$id]="$2"
+  S_AREAS[$id]="$3"
+  S_LIMIT[$id]="$4"
+  S_ALONE[$id]="$5"
+  S_NEEDS[$id]="$6"
+  S_EXE[$id]="$7"
+  shift 7
+  S_CMD[$id]="$(printf '%q ' "$@")"
 }
 
-# The global feature parity suite prints one "TARGET <platform>/<build> PASS|FAIL <features>" line per target.
-check_global() {  # what areas command...
-  local what="$1" areas="$2" code out entry target area
-  shift 2
-  echo "== $what"
-  out="$(mktemp)"
-  "$@" | tee "$out"
-  code=${PIPESTATUS[0]}
-  if [ "$code" != 0 ]; then record FAIL "$what" "$areas"; else record PASS "$what" "$areas"; fi
-  for entry in "${TARGETS[@]}"; do
-    target="${entry%%|*}"
-    area="${entry#*|}"
-    if grep -q "^TARGET $target PASS " "$out"; then record PASS "$what ($area)" "$area"; else record FAIL "$what ($area)" "$area"; fi
+in_lobby() { cd "$SRC/server/ssf2t-lobby" && "$NODE" "$@"; }
+suite_run() { local exe="$1"; shift; "$BUILD/$exe" "$@"; }
+runtime_check() { bash "$SRC/tools/build-patched-rexruntime.sh" --check "$SDK"; }
+codegen_selftest() { python3 -I "$SRC/tools/find-missing-functions.py" --self-test; }
+guest_code() { bash "$SRC/tools/check-guest-code.sh" "$SRC"; }
+scripts_parse() {
+  local script
+  for script in "$SRC"/tools/*.sh; do bash -n "$script" || return 1; done
+  sh -n "$SRC/packaging/linux/AppRun"
+}
+appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
+
+production_check() {
+  local count
+  if ! cmake --build "$BUILD" --target ssf2t_linux_production_check || [ ! -x "$BUILD/ssf2t_linux_production_check" ]; then
+    step_record FAIL "production sources do not compile on Linux" "$A_PROD"
+    return 1
+  fi
+  count="$(ninja -C "$BUILD" -t commands ssf2t_linux_production_check | grep -c 'CMakeFiles/ssf2t_linux_production_check[.]dir/.*[.]o ')"
+  step_record PASS "production sources compile and link on Linux ($count source files, no game images)" "$A_PROD"
+}
+
+build_suites() { cmake --build "$BUILD" --target "${BUILD_TARGETS[@]}" -- -k 0; }
+
+wait_for_port() {  # port
+  for _ in $(seq 100); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
+    sleep 0.1
   done
-  rm -f "$out"
+  return 1
+}
+
+start_lobby() {  # port log
+  "$NODE" "$SRC/server/ssf2t-lobby/local/server.js" --host 127.0.0.1 --port "$1" --db :memory: >"$2" 2>&1 &
+  SERVERS+=("$!")
+  trap 'kill "${SERVERS[@]}" 2>/dev/null' EXIT
+  wait_for_port "$1" || { echo "the local lobby did not start:"; cat "$2"; return 1; }
+}
+
+lobby_integration() {
+  local port
+  RANDOM=$BASHPID
+  SERVERS=()
+  port=$((18000 + RANDOM % 2000))
+  start_lobby "$port" "$TMP/lobby.log" || return 1
+  SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$port/" "$BUILD/ssf2t_online_integration_tests"
+}
+
+tls_front() {  # name; sets TLS_PORT and TLS_CERT
+  local lobby_port
+  RANDOM=$BASHPID
+  SERVERS=()
+  TLS_CERT="$TMP/$1.cert.pem"
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$TMP/$1.key.pem" -out "$TLS_CERT" -days 2 -subj "/CN=localhost" \
+    -addext "subjectAltName=DNS:localhost" >/dev/null 2>&1
+  [ -s "$TLS_CERT" ] || { echo "the test certificate could not be created"; return 1; }
+  TLS_PORT=$((20000 + RANDOM % 2000))
+  lobby_port=$((22000 + RANDOM % 2000))
+  start_lobby "$lobby_port" "$TMP/$1.lobby.log" || return 1
+  "$NODE" "$SRC/tests/tls_front.mjs" "$TMP/$1.key.pem" "$TLS_CERT" "$lobby_port" "$TLS_PORT" >"$TMP/$1.tls.log" 2>&1 &
+  SERVERS+=("$!")
+  wait_for_port "$TLS_PORT" || { echo "the TLS front did not start:"; cat "$TMP/$1.tls.log"; return 1; }
+}
+
+websocket_tls() {
+  tls_front websocket || return 1
+  SSF2T_TLS_TEST_URL="wss://localhost:$TLS_PORT/" SSF2T_TLS_TEST_CA="$TLS_CERT" "$BUILD/ssf2t_online_websocket_tls_tests"
+}
+
+integration_tls() {
+  tls_front integration || return 1
+  SSL_CERT_FILE="$TLS_CERT" SSL_CERT_DIR=/nonexistent SSF2T_LOBBY_TEST_URL="wss://localhost:$TLS_PORT/" \
+    "$BUILD/ssf2t_online_integration_tests"
+}
+
+wire_vectors() {
+  "$BUILD/ssf2t_wire_parity_tests" --print >"$VECTORS" || return
+  [ -z "$EMIT_VECTORS" ] || cp "$VECTORS" "$EMIT_VECTORS"
+}
+wire_worker() { SSF2T_WIRE_VECTORS="$VECTORS" in_lobby --test test/wire.test.js; }
+wire_peer() {
+  [ -n "$PEER_VECTORS" ] || { echo "no Windows vectors were provided (--peer-vectors)"; return 1; }
+  "$BUILD/ssf2t_wire_parity_tests" --peer "$PEER_VECTORS"
+}
+wire_worker_peer() {
+  [ -n "$PEER_VECTORS" ] || { echo "no Windows vectors were provided (--peer-vectors)"; return 1; }
+  SSF2T_WIRE_VECTORS="$PEER_VECTORS" in_lobby --test test/wire.test.js
 }
 
 # ---- Environment -------------------------------------------------------------------------------------------------
@@ -157,6 +261,7 @@ environment_problems() {
   echo "$problems"
 }
 
+if [ "$LIST" = 0 ]; then  # --list runs nothing
 PROBLEMS="$(environment_problems)"
 if [ "$CHECK_ENVIRONMENT" = 1 ]; then
   [ -z "$PROBLEMS" ] && exit 0
@@ -189,67 +294,9 @@ if [ -z "$BUILD_DIR" ]; then
   echo "@@BUILD $WORK/out/build/parity"
   [ "$PREPARE" = 1 ] && exit 0
   rm -rf "$TMP"
-  exec bash "$WORK/tools/test.sh" --build-dir "$WORK/out/build/parity" ${EMIT_VECTORS:+--emit-vectors "$EMIT_VECTORS"}     ${PEER_VECTORS:+--peer-vectors "$PEER_VECTORS"}
+  exec bash "$WORK/tools/test.sh" --build-dir "$WORK/out/build/parity" "${ORIGINAL[@]}"
 fi
-
-BUILD="$BUILD_DIR"
-[ -f "$BUILD/build.ninja" ] || fail "$BUILD is not a configured build folder"
-SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD/CMakeCache.txt")"
-[ -f "$SRC/CMakeLists.txt" ] || fail "$BUILD names the source folder '$SRC', which has no CMakeLists.txt"
-WORK="$SRC"
-SDK="$SRC/tools/rexglue/linux-amd64"
-echo "@@ENV build_dir=$BUILD"
-echo "@@ENV source_dir=$SRC"
-record PASS "tools/test.sh --build-dir used the configured build folder $BUILD (sources $SRC)" "$A_BDIR"
-check "patched ReXGlue runtime in the build folder's SDK" "$A_BDIR;$A_ENV" bash "$SRC/tools/build-patched-rexruntime.sh" --check "$SDK"
-ensure_node "$WORK"
-echo "@@ENV node=$($NODE --version 2>/dev/null)"
-
-echo "== Production sources (every file the program is built from)"
-PROD_OK=0
-cmake --build "$BUILD" --target ssf2t_linux_production_check >"$TMP/production.log" 2>&1
-PROD_CODE=$?
-tail -3 "$TMP/production.log"
-[ "$PROD_CODE" = 0 ] && [ -x "$BUILD/ssf2t_linux_production_check" ] && PROD_OK=1
-[ "$PROD_OK" = 1 ] || grep -E 'error|FAILED' "$TMP/production.log" | head -20
-PROD_COUNT="$(ninja -C "$BUILD" -t commands ssf2t_linux_production_check | grep -c 'CMakeFiles/ssf2t_linux_production_check[.]dir/.*[.]o ')"
-if [ "$PROD_OK" = 1 ]; then record PASS "production sources compile and link on Linux ($PROD_COUNT source files, no game images)" "$A_PROD"
-else record FAIL "production sources do not compile on Linux" "$A_PROD"; fi
-
-echo "== Build the C++ suites"
-cmake --build "$BUILD" --target ssf2t_runtime_tests -- -k 0 >"$TMP/suites.log" 2>&1
-SUITES_CODE=$?
-tail -3 "$TMP/suites.log"
-if [ "$SUITES_CODE" = 0 ]; then record PASS "build the C++ suites" "$A_CORE"
-else
-  grep -E 'error|FAILED' "$TMP/suites.log" | head -20
-  record FAIL "build the C++ suites" "$A_CORE"
 fi
-
-# ---- Scripts and the Worker --------------------------------------------------------------------------------------
-
-check "policy self-test (GLIBC, RUNPATH, dependencies)" "$A_GLIBC;$A_RPATH;$A_DEPS;$A_PKG" policy_self_test
-check "codegen scanner self-test" "$A_CORE" python3 -I "$SRC/tools/find-missing-functions.py" --self-test
-check "generated guest code matches config/guest" "$A_B13;$A_TU" bash "$SRC/tools/check-guest-code.sh" "$SRC"
-check "packaging scripts parse (package-linux.sh, test.sh, AppRun)" "$A_PKG" \
-  bash -c "bash -n '$SRC/tools/package-linux.sh' && bash -n '$SRC/tools/test.sh' && bash -n '$SRC/tools/linux-policy.sh' && sh -n '$SRC/packaging/linux/AppRun'"
-check "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG"   bash "$SRC/tools/test-appimage-release.sh" "$SRC"
-check "online service (Worker, Node $($NODE --version))" "$A_WORKER;$A_NET;$A_RELAY;$A_PM;$A_MULTI" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test 'test/*.test.js'"
-check "fight telemetry (Worker, Node)" "$A_FIGHT;$A_WORKER;$A_NET;$A_MULTI" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test test/fights.test.js test/wire.test.js"
-check "recent matches (Worker, Node)" "$A_RECENT;$A_WORKER" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test test/recent.test.js"
-check "abuse protection (Worker, Node)" "$A_ABUSE;$A_WORKER" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test test/abuse.test.js"
-check "character and matchup analytics (Worker, Node)" "$A_CHARS;$A_MATCHUPS;$A_WORKER" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test test/analytics.test.js"
-check "dashboard (page and admin API, Node)" "$A_DASH;$A_WORKER" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' --test test/dashboard.test.js test/admin.test.js"
-check "fight telemetry mutations (Worker and dashboard)" "$A_FIGHT;$A_WORKER;$A_DASH;$A_RECENT" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && '$NODE' test/mutations.mjs node"
-
-# ---- C++ suites --------------------------------------------------------------------------------------------------
 
 # what | executable and arguments | areas
 SUITES=(
@@ -300,6 +347,18 @@ SUITES=(
   "ultra endings (Evil Ryu and Violent Ken: package, text, routing, patches, guest switch)|ssf2t_ultra_ending_tests|$A_B13;$A_TU;$A_HOOK"
   "character packages (table, consumers, required sets, fixture validation)|ssf2t_character_packages_tests|$A_PKG;$A_B13;$A_TU"
   "violent ken audio (package, Ken event map, side routing, announcer)|ssf2t_violent_ken_audio_tests|$A_B13;$A_TU"
+  "akuma setting|ssf2t_akuma_setting_tests|$A_SET;$A_B13;$A_TU"
+  "fighter identity|ssf2t_fighter_identity_tests|$A_B13;$A_TU"
+  "ultra navigation|ssf2t_ultra_navigation_tests|$A_B13;$A_TU"
+  "ultra portraits|ssf2t_ultra_portraits_tests|$A_B13;$A_TU"
+  "ultra select presentation|ssf2t_ultra_select_presentation_tests|$A_B13;$A_TU"
+  "evil ryu actions|ssf2t_evil_ryu_actions_tests|$A_B13;$A_TU"
+  "evil ryu assets|ssf2t_evil_ryu_assets_tests|$A_B13;$A_TU"
+  "evil ryu audio|ssf2t_evil_ryu_audio_tests|$A_B13;$A_TU"
+  "evil ryu fingerprint|ssf2t_evil_ryu_fingerprint_tests|$A_B13;$A_TU"
+  "evil ryu HUD|ssf2t_evil_ryu_hud_tests|$A_B13;$A_TU"
+  "evil ryu palette|ssf2t_evil_ryu_palette_tests|$A_B13;$A_TU"
+  "evil ryu results|ssf2t_evil_ryu_results_tests|$A_B13;$A_TU"
   "online rendezvous (STUN, UDP punch, relay selection)|ssf2t_online_rendezvous_tests|$A_RELAY;$A_NET"
   "online connection test|ssf2t_online_connection_tests|$A_NET;$A_RELAY"
   "friend code field|ssf2t_friend_field_tests|$A_NET"
@@ -342,80 +401,12 @@ SUITES=(
   "physical heap stress|ssf2t_physical_heap_stress|$A_CORE"
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
 )
-
-for suite in "${SUITES[@]}"; do
-  IFS='|' read -r what command areas <<<"$suite"
-  read -r -a argv <<<"$command"
-  if [ ! -x "$BUILD/${argv[0]}" ]; then
-    record FAIL "$what (${argv[0]} was not built)" "$areas"
-  elif [ "${argv[0]}" = ssf2t_global_feature_parity_tests ]; then
-    check_global "$what" "$areas" "$BUILD/${argv[0]}" "${argv[@]:1}"
-  else
-    check "$what" "$areas" "$BUILD/${argv[0]}" "${argv[@]:1}"
-  fi
-done
-
-# ---- Local lobby: plain, then behind TLS --------------------------------------------------------------------------
-
-wait_for_port() {  # port
-  for _ in $(seq 100); do
-    (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0
-    sleep 0.1
-  done
-  return 1
-}
-
-INTEGRATION="online integration (C++ client against the local lobby)"
-INTEGRATION_AREAS="$A_NET;$A_RELAY;$A_PM;$A_MULTI;$A_WORKER"
-PORT=$((18000 + RANDOM % 2000))
-"$NODE" "$SRC/server/ssf2t-lobby/local/server.js" --host 127.0.0.1 --port "$PORT" --db :memory: >"$TMP/lobby.log" 2>&1 &
-LOBBY_PID=$!
-if wait_for_port "$PORT" && [ -x "$BUILD/ssf2t_online_integration_tests" ]; then
-  echo "== $INTEGRATION"
-  SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$PORT/" "$BUILD/ssf2t_online_integration_tests"
-  [ $? = 0 ] && record PASS "$INTEGRATION" "$INTEGRATION_AREAS" || record FAIL "$INTEGRATION" "$INTEGRATION_AREAS"
-else
-  record FAIL "$INTEGRATION (the local lobby did not start: $(tr '\n' ' ' <"$TMP/lobby.log"))" "$INTEGRATION_AREAS"
-fi
-
-TLS_AREAS="$A_WS;$A_NET"
-openssl req -x509 -newkey rsa:2048 -nodes -keyout "$TMP/key.pem" -out "$TMP/cert.pem" -days 2 -subj "/CN=localhost" \
-  -addext "subjectAltName=DNS:localhost" >/dev/null 2>&1
-TLS_PORT=$((20000 + RANDOM % 2000))
-TLS_LOBBY_PORT=$((22000 + RANDOM % 2000))
-"$NODE" "$SRC/server/ssf2t-lobby/local/server.js" --host 127.0.0.1 --port "$TLS_LOBBY_PORT" --db :memory: >"$TMP/tls-lobby.log" 2>&1 &
-TLS_LOBBY_PID=$!
-wait_for_port "$TLS_LOBBY_PORT"
-"$NODE" "$SRC/tests/tls_front.mjs" "$TMP/key.pem" "$TMP/cert.pem" "$TLS_LOBBY_PORT" "$TLS_PORT" >"$TMP/tls.log" 2>&1 &
-TLS_PID=$!
-if [ -s "$TMP/cert.pem" ] && wait_for_port "$TLS_PORT"; then
-  check "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" \
-    "$TLS_AREAS" env SSF2T_TLS_TEST_URL="wss://localhost:$TLS_PORT/" SSF2T_TLS_TEST_CA="$TMP/cert.pem" \
-    "$BUILD/ssf2t_online_websocket_tls_tests"
-  TLS_INTEGRATION="online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)"
-  echo "== $TLS_INTEGRATION"
-  SSL_CERT_FILE="$TMP/cert.pem" SSL_CERT_DIR=/nonexistent SSF2T_LOBBY_TEST_URL="wss://localhost:$TLS_PORT/" \
-    "$BUILD/ssf2t_online_integration_tests"
-  [ $? = 0 ] && record PASS "$TLS_INTEGRATION" "$TLS_AREAS;$A_RELAY;$A_PM" || record FAIL "$TLS_INTEGRATION" "$TLS_AREAS;$A_RELAY;$A_PM"
-else
-  record FAIL "WebSocket over TLS (the TLS front or its certificate could not be created: $(tr '\n' ' ' <"$TMP/tls.log"))" "$TLS_AREAS"
-fi
-
-# ---- Wire vectors against the other platform and the Worker --------------------------------------------------------
-
-VECTORS="$TMP/linux-vectors.txt"
-"$BUILD/ssf2t_wire_parity_tests" --print >"$VECTORS"
-[ -n "$EMIT_VECTORS" ] && cp "$VECTORS" "$EMIT_VECTORS"
-check "Worker reads the vectors this Linux build produced" "$A_WIRE;$A_WORKER;$A_RELAY" \
-  bash -c "cd '$SRC/server/ssf2t-lobby' && SSF2T_WIRE_VECTORS='$VECTORS' '$NODE' --test test/wire.test.js"
-if [ -n "$PEER_VECTORS" ]; then
-  check "Linux reads and reproduces the vectors the Windows build produced" "$A_WIRE;$A_NET;$A_RELAY;$A_CROSS" \
-    "$BUILD/ssf2t_wire_parity_tests" --peer "$PEER_VECTORS"
-  check "Worker reads the vectors the Windows build produced" "$A_WIRE;$A_WORKER;$A_RELAY;$A_CROSS" \
-    bash -c "cd '$SRC/server/ssf2t-lobby' && SSF2T_WIRE_VECTORS='$PEER_VECTORS' '$NODE' --test test/wire.test.js"
-fi
-
-# ---- Binaries: GLIBC, RUNPATH, dependencies --------------------------------------------------------------------------
+# Timing, real sockets, devices, global state or a shared file: these never run beside another step.
+ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
+ physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
+ graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch log_path log_filter
+ active_log diagnostics guest_clock '
+ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {
   local file label failures=0 highest="" glibc local_hits path
@@ -436,7 +427,7 @@ inspect_binaries() {
     glibc="$(readelf -V -W "$file" 2>/dev/null | elf_glibc_text)"
     [ -n "$glibc" ] && highest="$(printf '%s\n%s\n' "$highest" "$glibc" | sort -V | tail -1)"
   done
-  echo "@@ENV highest_glibc=GLIBC_$highest"
+  echo "@ENV|highest_glibc=GLIBC_$highest|" >>"$REC"
   echo "  highest GLIBC symbol version required by any Linux binary built or shipped here: GLIBC_$highest (baseline GLIBC_$MAX_GLIBC)"
   echo "== Local paths in the production link"
   for path in "$ROOT" "$WORK" "$HOME" 'S:\' "/mnt/s/"; do
@@ -447,21 +438,24 @@ inspect_binaries() {
   done
   return $failures
 }
-
-echo "== Binary inspection"
-BIN_LOG="$TMP/binaries.log"
-inspect_binaries 2>&1 | tee "$BIN_LOG"
-BIN_FAILURES=${PIPESTATUS[0]}
-glibc_fail="$(grep -c 'requires GLIBC' "$BIN_LOG")"
-if [ "$glibc_fail" = 0 ] && [ "$PROD_OK" = 1 ]; then record PASS "no Linux binary needs a glibc newer than $MAX_GLIBC ($(grep -o 'GLIBC_[0-9.]*  *(baseline' "$BIN_LOG" | head -1 | sed 's/ (baseline//'))" "$A_GLIBC"
-else record FAIL "a Linux binary needs a glibc newer than $MAX_GLIBC, or none could be inspected" "$A_GLIBC"; fi
-if ! grep -q 'PARITY FAIL: Linux RPATH/RUNPATH' "$BIN_LOG" && [ "$PROD_OK" = 1 ]; then
-  record PASS "RPATH/RUNPATH of the production link and the shipped runtime libraries is \$ORIGIN only" "$A_RPATH"
-else record FAIL "RPATH/RUNPATH leaks a path or could not be inspected" "$A_RPATH"; fi
-if ! grep -q 'PARITY FAIL: Linux binary\|contains the local path' "$BIN_LOG" && [ "$PROD_OK" = 1 ]; then
-  record PASS "dynamic dependencies of the production link and the shipped runtime libraries are as intended (no libssl, no RenderDoc, no layers, no local paths)" "$A_DEPS"
-else record FAIL "unexpected dynamic dependencies or local paths in a Linux binary" "$A_DEPS"; fi
-[ "$BIN_FAILURES" = 0 ] || echo "  ($BIN_FAILURES binary check(s) failed)"
+binaries_check() {
+  local log="$TMP/binaries.log"
+  inspect_binaries 2>&1 | tee "$log"
+  local failures=${PIPESTATUS[0]}
+  if [ "$(grep -c 'requires GLIBC' "$log")" = 0 ] && [ "$PROD_OK" = 1 ]; then step_record PASS "no Linux binary needs a glibc newer than $MAX_GLIBC ($(grep -o 'GLIBC_[0-9.]*  *(baseline' "$log" | head -1 | sed 's/ (baseline//'))" "$A_GLIBC"
+  else step_record FAIL "a Linux binary needs a glibc newer than $MAX_GLIBC, or none could be inspected" "$A_GLIBC"; fi
+  if ! grep -q 'PARITY FAIL: Linux RPATH/RUNPATH' "$log" && [ "$PROD_OK" = 1 ]; then
+    step_record PASS "RPATH/RUNPATH of the production link and the shipped runtime libraries is \$ORIGIN only" "$A_RPATH"
+  else step_record FAIL "RPATH/RUNPATH leaks a path or could not be inspected" "$A_RPATH"; fi
+  if ! grep -q 'PARITY FAIL: Linux binary\|contains the local path' "$log" && [ "$PROD_OK" = 1 ]; then
+    step_record PASS "dynamic dependencies of the production link and the shipped runtime libraries are as intended (no libssl, no RenderDoc, no layers, no local paths)" "$A_DEPS"
+  else step_record FAIL "unexpected dynamic dependencies or local paths in a Linux binary" "$A_DEPS"; fi
+  if [ "$failures" != 0 ]; then
+    echo "  ($failures binary check(s) failed)"
+    grep -q "^FAIL|" "$REC" || step_record FAIL "binary inspection found $failures problem(s)" "$A_DEPS"
+  fi
+  [ "$failures" = 0 ] && [ "$PROD_OK" = 1 ]
+}
 
 # ---- Packaging: a fixture AppDir staged and scanned by the release policy, then run as an AppImage ---------------------
 
@@ -510,21 +504,8 @@ STUB
   for package in $CHARACTER_PACKAGES; do printf 'placeholder' >"$bin/assets/characters/$package"; done
   stage_appdir "$appdir" "$bin" "$fix/symbols" "$SRC"
 }
-
-echo "== Staging a fixture AppDir"
-if package_fixture; then
-  record PASS "fixture AppDir staged by the packaging script's own staging function" "$A_PKG"
-else
-  record FAIL "the fixture AppDir could not be staged" "$A_PKG"
-fi
-
 APPDIR_FIXTURE="$TMP/package/AppDir"
-echo "== Release policy on the fixture AppDir"
-if [ -d "$APPDIR_FIXTURE" ] && ( scan_appdir "$APPDIR_FIXTURE" "fixture AppDir" "$ROOT" "$WORK" "$HOME" ); then
-  record PASS "release policy accepts the staged fixture AppDir (layout, licenses, README, desktop file, icons, AppRun, RUNPATH, glibc, no local paths)" "$A_PKG;$A_GLIBC;$A_RPATH"
-else
-  record FAIL "release policy rejects the staged fixture AppDir" "$A_PKG"
-fi
+appdir_policy() { policy_init "$SRC"; scan_appdir "$APPDIR_FIXTURE" "fixture AppDir" "$ROOT" "$WORK" "$HOME"; }
 
 forbidden_case() {  # description reason-the-scan-must-give setup-command (run inside a copy of the AppDir)
   local copy="$TMP/forbidden" report
@@ -540,6 +521,7 @@ forbidden_case() {  # description reason-the-scan-must-give setup-command (run i
 
 # Each case adds one forbidden thing to a copy of the clean AppDir; the scan must name that rule, not only notice an unlisted file.
 forbidden_policy() {
+  policy_init "$SRC"
   local failed=0 name="forbidden name" type="forbidden file type" layer="RenderDoc, Tracy or Vulkan layer file"
   forbidden_case "default.xex" "$name" "touch usr/bin/default.xex" || failed=1
   forbidden_case "a title update default.xexp" "$name" "touch usr/bin/default.xexp" || failed=1
@@ -578,14 +560,9 @@ forbidden_case "DEBUG_SAULO diagnostics" "DEBUG_SAULO in file" "echo DEBUG_SAULO
   forbidden_case "a desktop file naming another window class" "StartupWMClass" "sed -i 's/^StartupWMClass=.*/StartupWMClass=other/' $APP_ID.desktop" || failed=1
   return $failed
 }
-
-if [ -d "$APPDIR_FIXTURE" ]; then
-  check "release policy rejects every forbidden kind of content, absolute RUNPATH and local path" "$A_PKG;$A_RPATH" forbidden_policy
-fi
-
-echo "== Fixture AppImage (pinned appimagetool and patched runtime; the stub program only prints its environment)"
 appimage_fixture() {
   local out="$TMP/appimage" image failed=0 output status
+  policy_init "$SRC"
   rm -rf "$out"
   mkdir -p "$out"
   ensure_appimage_tools "$SRC" "$WORK" || return 1
@@ -607,7 +584,7 @@ appimage_fixture() {
   echo "$output" | sed 's/^/   /'
   [ "$status" = 0 ] || { echo "PARITY FAIL: extract-and-run exited $status"; failed=1; }
   case "$output" in *"appimage=$image "*) ;; *) echo "PARITY FAIL: extract-and-run does not expose the original AppImage path"; failed=1 ;; esac
-  case "$output" in *"appdir=/tmp/appimage_extracted_"*) ;; *) echo "PARITY FAIL: extract-and-run did not run from an extracted folder"; failed=1 ;; esac
+  case "$output" in *"appdir=${TMPDIR:-/tmp}/appimage_extracted_"*) ;; *) echo "PARITY FAIL: extract-and-run did not run from an extracted folder"; failed=1 ;; esac
   [ -f "$out/user_data/stub.txt" ] || { echo "PARITY FAIL: user data was not written beside the AppImage"; failed=1; }
   extracted="$(echo "$output" | sed -n 's/.* appdir=\([^ ]*\) .*/\1/p' | head -1)"
   [ -n "$extracted" ] && [ ! -e "$extracted" ] || { echo "PARITY FAIL: the extracted folder ${extracted:-?} was left behind"; failed=1; }
@@ -624,15 +601,267 @@ appimage_fixture() {
   echo "$output" | sed 's/^/   /'
   [ "$status" = 0 ] || { echo "PARITY FAIL: the AppImage did not start without FUSE (exit $status)"; failed=1; }
   case "$output" in *"argc=2"*) ;; *) echo "PARITY FAIL: the program did not run without FUSE"; failed=1 ;; esac
-  case "$output" in *"appdir=/tmp/appimage_extracted_"*) ;; *) echo "PARITY FAIL: without FUSE the program did not run from an extracted folder"; failed=1 ;; esac
+  case "$output" in *"appdir=${TMPDIR:-/tmp}/appimage_extracted_"*) ;; *) echo "PARITY FAIL: without FUSE the program did not run from an extracted folder"; failed=1 ;; esac
   [ -f "$out/user_data/stub.txt" ] || { echo "PARITY FAIL: user data was not written beside the AppImage without FUSE"; failed=1; }
   rm -rf "$out/user_data"
   return $failed
 }
-if [ -d "$APPDIR_FIXTURE" ]; then
-  check "fixture AppImage: pinned runtime, extract-and-run, original AppImage path, external user_data, FUSE fallback" \
-    "$A_PKG;$A_DATA" appimage_fixture
+# ---- The plan ------------------------------------------------------------------------------------------------------------
+
+NODE_AREAS="$A_WORKER;$A_NET;$A_RELAY;$A_PM;$A_MULTI"
+step runtime_check "patched ReXGlue runtime in the build folder's SDK" "$A_BDIR;$A_ENV" 900 0 "" "" runtime_check
+step production "production sources compile and link on Linux" "$A_PROD" 3600 1 "" "" production_check
+step build_suites "build the C++ suites" "$A_CORE" 3600 1 "" "" build_suites
+step policy_self_test "policy self-test (GLIBC, RUNPATH, dependencies)" "$A_GLIBC;$A_RPATH;$A_DEPS;$A_PKG" 900 0 "" "" policy_self_test
+step codegen_selftest "codegen scanner self-test" "$A_CORE" 900 0 "" "" codegen_selftest
+step guest_code "generated guest code matches config/guest" "$A_B13;$A_TU" 900 0 "" "" guest_code
+step scripts_parse "Linux scripts parse (tools/*.sh, AppRun)" "$A_PKG" 900 0 "" "" scripts_parse
+step appimage_pins "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG" 900 0 "" "" appimage_pins
+step node_service "online service (Worker, Node)" "$NODE_AREAS" 900 0 "" "" in_lobby --test 'test/*.test.js'
+step node_fights "fight telemetry (Worker, Node)" "$A_FIGHT;$A_WORKER;$A_NET;$A_MULTI" 900 0 "" "" in_lobby --test test/fights.test.js test/wire.test.js
+step node_recent "recent matches (Worker, Node)" "$A_RECENT;$A_WORKER" 900 0 "" "" in_lobby --test test/recent.test.js
+step node_abuse "abuse protection (Worker, Node)" "$A_ABUSE;$A_WORKER" 900 0 "" "" in_lobby --test test/abuse.test.js
+step node_analytics "character and matchup analytics (Worker, Node)" "$A_CHARS;$A_MATCHUPS;$A_WORKER" 900 0 "" "" in_lobby --test test/analytics.test.js
+step node_dashboard "dashboard (page and admin API, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby --test test/dashboard.test.js test/admin.test.js
+step mutations_node "fight telemetry mutations (Worker and dashboard)" "$A_FIGHT;$A_WORKER;$A_DASH;$A_RECENT" 1800 1 "" "" in_lobby test/mutations.mjs node
+
+ALL_SUITE_IDS=()
+for suite in "${SUITES[@]}"; do
+  IFS='|' read -r what command areas <<<"$suite"
+  read -r -a argv <<<"$command"
+  bare="${argv[0]#ssf2t_}"
+  bare="${bare%_tests}"
+  id="$bare${argv[1]:+_${argv[1]}}"
+  alone=0
+  [[ "$ALONE_SUITES" != *" $bare "* ]] || alone=1
+  ALL_SUITE_IDS+=("$id")
+  step "$id" "$what" "$areas" 600 "$alone" "~build_suites" "${argv[0]}" suite_run "${argv[@]}"
+done
+
+INTEGRATION_AREAS="$A_NET;$A_RELAY;$A_PM;$A_MULTI;$A_WORKER"
+TLS_AREAS="$A_WS;$A_NET"
+step online_integration "online integration (C++ client against the local lobby)" "$INTEGRATION_AREAS" 600 1 "~build_suites" ssf2t_online_integration_tests lobby_integration
+step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls
+step online_integration_tls "online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)" "$TLS_AREAS;$A_RELAY;$A_PM" 600 1 "~build_suites" ssf2t_online_integration_tests integration_tls
+step wire_vectors "wire vectors this Linux build produces" "$A_WIRE" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_vectors
+step wire_worker "Worker reads the vectors this Linux build produced" "$A_WIRE;$A_WORKER;$A_RELAY" 900 0 "wire_vectors" "" wire_worker
+if [ "$LIST" = 1 ] || [ -n "$PEER_VECTORS" ]; then
+  step wire_peer "Linux reads and reproduces the vectors the Windows build produced" "$A_WIRE;$A_NET;$A_RELAY;$A_CROSS" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_peer
+  step wire_worker_peer "Worker reads the vectors the Windows build produced" "$A_WIRE;$A_WORKER;$A_RELAY;$A_CROSS" 900 0 "" "" wire_worker_peer
 fi
+step binaries "Linux binaries: GLIBC versions, RUNPATH, dependencies, local paths" "$A_GLIBC;$A_RPATH;$A_DEPS" 900 0 "~production,~build_suites" "" binaries_check
+step package_fixture "fixture AppDir staged by the packaging script's own staging function" "$A_PKG" 900 0 "" "" package_fixture
+step appdir_policy "release policy accepts the staged fixture AppDir (layout, licenses, README, desktop file, icons, AppRun, RUNPATH, glibc, no local paths)" "$A_PKG;$A_GLIBC;$A_RPATH" 900 0 "package_fixture" "" appdir_policy
+step forbidden_policy "release policy rejects every forbidden kind of content, absolute RUNPATH and local path" "$A_PKG;$A_RPATH" 900 0 "package_fixture" "" forbidden_policy
+step appimage_fixture "fixture AppImage: pinned runtime, extract-and-run, original AppImage path, external user_data, FUSE fallback" "$A_PKG;$A_DATA" 1800 1 "package_fixture" "" appimage_fixture
+
+# ---- Selection -------------------------------------------------------------------------------------------------------
+
+matches() {  # id
+  local pattern wildcard
+  for pattern in "${FILTERS[@]}"; do
+    wildcard=0
+    [[ "$pattern" != *[*?]* ]] || wildcard=1
+    shopt -s nocasematch
+    if [ "$wildcard" = 1 ]; then
+      [[ "$1" == $pattern || "${S_WHAT[$1]}" == $pattern ]] && { shopt -u nocasematch; return 0; }
+    else
+      [[ "$1" == *"$pattern"* || "${S_WHAT[$1]}" == *"$pattern"* ]] && { shopt -u nocasematch; return 0; }
+    fi
+    shopt -u nocasematch
+  done
+  return 1
+}
+
+declare -A WANTED=()
+want() {  # id and what it needs
+  local need
+  [ -z "${WANTED[$1]:-}" ] || return 0
+  WANTED[$1]=1
+  for need in ${S_NEEDS[$1]//,/ }; do
+    [ -z "${S_CMD[${need#\~}]:-}" ] || want "${need#\~}"
+  done
+}
+PARTIAL=0
+if [ -n "$ONLY" ]; then
+  for id in ${ONLY//,/ }; do
+    [ -n "${S_CMD[$id]:-}" ] || { echo "Unknown step id: $id" >&2; exit 2; }
+    want "$id"
+  done
+elif [ "${#FILTERS[@]}" -gt 0 ]; then
+  for id in "${STEP_IDS[@]}"; do if matches "$id"; then want "$id"; fi; done
+  [ "${#WANTED[@]}" -gt 0 ] || { echo "No step matches the filter (--list shows the ids and names)" >&2; exit 2; }
+else
+  for id in "${STEP_IDS[@]}"; do WANTED[$id]=1; done
+fi
+SELECTED=()
+for id in "${STEP_IDS[@]}"; do
+  if [ -n "${WANTED[$id]:-}" ]; then SELECTED+=("$id"); else PARTIAL=1; fi
+done
+
+if [ "$LIST" = 1 ]; then
+  for id in "${SELECTED[@]}"; do echo "@@STEP $id|${S_NEEDS[$id]//\~/}|${S_AREAS[$id]}|${S_WHAT[$id]}"; done
+  exit 0
+fi
+
+BUILD_TARGETS=(ssf2t_runtime_tests)
+partial_targets=()
+skipped_suites=0
+for id in "${ALL_SUITE_IDS[@]}"; do [ -n "${WANTED[$id]:-}" ] || skipped_suites=1; done
+if [ "$skipped_suites" = 1 ]; then
+  for id in "${SELECTED[@]}"; do partial_targets+=(${S_EXE[$id]}); done
+  [ "${#partial_targets[@]}" = 0 ] || mapfile -t BUILD_TARGETS < <(printf '%s\n' "${partial_targets[@]}" | sort -u)
+fi
+
+# ---- Run ---------------------------------------------------------------------------------------------------------------
+
+BUILD="$BUILD_DIR"
+[ -f "$BUILD/build.ninja" ] || fail "$BUILD is not a configured build folder"
+SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD/CMakeCache.txt")"
+[ -f "$SRC/CMakeLists.txt" ] || fail "$BUILD names the source folder '$SRC', which has no CMakeLists.txt"
+WORK="$SRC"
+SDK="$SRC/tools/rexglue/linux-amd64"
+echo "@@ENV build_dir=$BUILD"
+echo "@@ENV source_dir=$SRC"
+record PASS "tools/test.sh --build-dir used the configured build folder $BUILD (sources $SRC)" "$A_BDIR"
+ensure_node "$WORK"
+echo "@@ENV node=$($NODE --version 2>/dev/null)"
+VECTORS="$TMP/linux-vectors.txt"
+PROD_OK=0
+[ -z "$LOG_DIR" ] || mkdir -p "$LOG_DIR"
+DONE=0
+
+step_output() {  # id stream
+  if [ -n "$LOG_DIR" ]; then echo "$LOG_DIR/$1.$2"; else echo "$TMP/$1.$2"; fi
+}
+
+finish() {  # id status code seconds detail
+  local id="$1" status="$2" code="$3" seconds="$4" detail="$5" out err kind what areas entry target area own=0
+  out="$(step_output "$id" out)"
+  err="$(step_output "$id" err)"
+  STATUS[$id]="$status"
+  DONE=$((DONE + 1))
+  [ "$id" != production ] || [ "$status" != PASS ] || PROD_OK=1
+  if [ -z "$LOG_DIR" ]; then
+    echo "== ${S_WHAT[$id]}"
+    cat "$out" "$err" 2>/dev/null | sed 's/^@@/ @@/'
+    echo "-- $status (${seconds} s) [$DONE/${#SELECTED[@]}]"
+  fi
+  if [ -s "$TMP/$id.rec" ]; then
+    while IFS='|' read -r kind what areas; do
+      if [ "$kind" = @ENV ]; then echo "@@ENV $what"; else record "$kind" "$what" "$areas"; own=1; fi
+    done <"$TMP/$id.rec"
+  fi
+  if [ "$own" = 0 ] || [[ $status != PASS && $status != FAIL ]]; then
+    case "$status" in
+      PASS) record PASS "${S_WHAT[$id]}" "${S_AREAS[$id]}" ;;
+      'NOT RUN') record FAIL "${S_WHAT[$id]} (its fixture is missing)" "${S_AREAS[$id]}" ;;
+      FAIL) record FAIL "${S_WHAT[$id]}${detail:+ ($detail)}" "${S_AREAS[$id]}" ;;
+      *) record FAIL "${S_WHAT[$id]} ($status${detail:+: $detail})" "${S_AREAS[$id]}" ;;
+    esac
+  fi
+  if [[ $id == global_feature_parity_* ]]; then
+    for entry in "${TARGETS[@]}"; do
+      target="${entry%%|*}"
+      area="${entry#*|}"
+      if grep -q "^TARGET $target PASS " "$out" 2>/dev/null; then record PASS "${S_WHAT[$id]} ($area)" "$area"
+      else record FAIL "${S_WHAT[$id]} ($area)" "$area"; fi
+    done
+  fi
+  echo "@@END $id|$status|$code|$seconds|$detail"
+}
+
+command_line() {  # id
+  local command="${S_CMD[$1]% }"
+  case "$command" in
+    'suite_run '*) echo "> $BUILD/${command#suite_run }" ;;
+    'in_lobby '*) echo "> (cd $SRC/server/ssf2t-lobby && $NODE ${command#in_lobby })" ;;
+    *) echo "> $command (function of tools/test.sh)" ;;
+  esac
+}
+
+start() {  # id
+  local id="$1" out err
+  out="$(step_output "$id" out)"
+  err="$(step_output "$id" err)"
+  echo "@@BEGIN $id"
+  T0[$id]=$SECONDS
+  command_line "$id" >"$out"
+  set -m
+  ( set +m; REC="$TMP/$id.rec"; eval "${S_CMD[$id]}" ) >>"$out" 2>"$err" </dev/null &
+  PIDS[$id]=$!
+  set +m
+}
+
+# A suite runs after a failed build only when ninja says its program is up to date: never a stale one.
+exe_ready() {  # id; sets REFUSED and DETAIL
+  local exe
+  for exe in ${S_EXE[$1]}; do
+    if [ ! -x "$BUILD/$exe" ]; then REFUSED=FAIL; DETAIL="$exe was not built"; return 1; fi
+    if [ "${STATUS[build_suites]:-PASS}" != PASS ] && ! ninja -C "$BUILD" -n "$exe" 2>/dev/null | grep -q 'no work to do'; then
+      REFUSED=BLOCKED; DETAIL="build_suites failed and $exe is not up to date"; return 1
+    fi
+  done
+}
+
+run_steps() {
+  local queue=("${SELECTED[@]}") index id need name waiting broken alone_running other limit elapsed code status
+  while [ "${#queue[@]}" -gt 0 ] || [ "${#PIDS[@]}" -gt 0 ]; do
+    index=0
+    while [ "$index" -lt "${#queue[@]}" ]; do
+      id="${queue[$index]}"
+      waiting=0 broken=""
+      for need in ${S_NEEDS[$id]//,/ }; do
+        name="${need#\~}"
+        [ -n "${WANTED[$name]:-}" ] || continue
+        if [ -z "${STATUS[$name]:-}" ]; then waiting=1
+        elif [ "$need" = "$name" ] && [ "${STATUS[$name]}" != PASS ]; then broken="$name"; fi
+      done
+      if [ -n "$broken" ]; then
+        queue=("${queue[@]:0:$index}" "${queue[@]:$((index + 1))}")
+        finish "$id" BLOCKED "" 0 "blocked by $broken (${STATUS[$broken]})"
+        continue
+      fi
+      if [ "$waiting" = 1 ]; then index=$((index + 1)); continue; fi
+      if [ "${#PIDS[@]}" -gt 0 ]; then
+        alone_running=0
+        for other in "${!PIDS[@]}"; do [ "${S_ALONE[$other]}" != 1 ] || alone_running=1; done
+        if [ "${S_ALONE[$id]}" = 1 ] || [ "$alone_running" = 1 ] || [ "${#PIDS[@]}" -ge "$JOBS" ]; then break; fi
+      fi
+      queue=("${queue[@]:0:$index}" "${queue[@]:$((index + 1))}")
+      if exe_ready "$id"; then start "$id"; else finish "$id" "$REFUSED" "" 0 "$DETAIL"; fi
+    done
+    if [ "${#PIDS[@]}" = 0 ]; then
+      for id in "${queue[@]}"; do finish "$id" BLOCKED "" 0 "the steps it needs never ran"; done
+      return
+    fi
+    sleep 0.2
+    for id in "${!PIDS[@]}"; do
+      elapsed=$((SECONDS - T0[$id]))
+      limit="${S_LIMIT[$id]}"
+      [ -z "$TIMEOUT" ] || [ "$id" = production ] || [ "$id" = build_suites ] || limit="$TIMEOUT"
+      if ! kill -0 "${PIDS[$id]}" 2>/dev/null; then
+        wait "${PIDS[$id]}"
+        code=$?
+        unset "PIDS[$id]"
+        if [ "$code" = 0 ]; then status=PASS
+        elif [ "$code" = 77 ]; then status='NOT RUN'
+        elif [ "$code" -ge 128 ]; then status=CRASH
+        else status=FAIL; fi
+        finish "$id" "$status" "$code" "$elapsed" ""
+      elif [ "$elapsed" -ge "$limit" ]; then
+        kill_step "${PIDS[$id]}" TERM
+        sleep 1
+        kill_step "${PIDS[$id]}" KILL
+        wait "${PIDS[$id]}" 2>/dev/null
+        unset "PIDS[$id]"
+        finish "$id" TIMEOUT "" "$elapsed" "no result within $limit s"
+      fi
+    done
+  done
+}
+
+run_steps
 
 # ---- Summary -----------------------------------------------------------------------------------------------------------
 
@@ -641,7 +870,9 @@ for result in "${RESULTS[@]}"; do
   IFS='|' read -r status _ _ <<<"$result"
   [ "$status" = PASS ] || FAILED=$((FAILED + 1))
 done
-if [ "$FAILED" = 0 ]; then record PASS "every Linux check passed" "$A_GATE"; else record FAIL "$FAILED Linux check(s) failed" "$A_GATE"; fi
+if [ "$FAILED" != 0 ]; then record FAIL "$FAILED Linux check(s) failed" "$A_GATE"
+elif [ "$PARTIAL" = 1 ]; then record PASS "every selected Linux check passed" "$A_GATE"
+else record PASS "every Linux check passed" "$A_GATE"; fi
 
 echo
 echo "Linux parity ($(. /etc/os-release && echo "$PRETTY_NAME"), glibc $(getconf GNU_LIBC_VERSION | cut -d' ' -f2)):"
@@ -654,8 +885,9 @@ for area in "${AREAS[@]}"; do
     [ "$status" = PASS ] && pass=$((pass + 1)) || fail=$((fail + 1))
   done
   if [ "$fail" -gt 0 ]; then text="FAIL ($fail of $((pass + fail)) checks)"
-  elif [ "$pass" = 0 ]; then text="FAIL (no check ran)"
-  else text="PASS ($pass checks)"
+  elif [ "$pass" != 0 ]; then text="PASS ($pass checks)"
+  elif [ "$PARTIAL" = 1 ]; then continue
+  else text="FAIL (no check ran)"
   fi
   printf '  %-34s%s\n' "$area" "$text"
 done
@@ -665,4 +897,4 @@ for result in "${RESULTS[@]}"; do
   [ "$status" = PASS ] || echo "  PARITY FAIL: $what"
 done
 [ "$FAILED" = 0 ] || exit 1
-echo "All Linux parity checks passed."
+if [ "$PARTIAL" = 1 ]; then echo "The selected Linux checks passed (partial run)."; else echo "All Linux parity checks passed."; fi

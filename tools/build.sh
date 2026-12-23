@@ -8,6 +8,7 @@
 #
 # Needs the extracted linux-amd64 SDK in tools/rexglue and generated/base and generated/tu (tools/codegen.ps1 on Windows).
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project ssf2t --config "${1:-release}" -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="$ROOT/tools/rexglue/linux-amd64"

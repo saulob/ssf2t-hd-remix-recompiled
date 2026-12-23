@@ -22,10 +22,11 @@
 # reads only config/guest, and no game file is needed or packaged. assets/characters must hold the packages
 # src/character/character_packages.h names.
 set -euo pipefail
+[[ -z ${UB_RUN_ID:-} && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project ssf2t --config release -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # On the Linux filesystem: much faster than a Windows drive under /mnt, and case-sensitive.
-WORK="${SSF2T_WORK:-$HOME/ssf2t-linux-build}"
+WORK="${SSF2T_WORK:-${UB_WORK:-$HOME/ssf2t-linux-build}}"
 PRESET=linux-amd64-release
 
 BASELINE="$ROOT/patches/rexglue-sdk/baseline.env"

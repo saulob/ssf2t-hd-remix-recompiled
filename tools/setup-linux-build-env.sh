@@ -5,6 +5,10 @@
 # libdecor and PipeWire are not packaged for 20.04. SDL loads both at run time but needs their headers to build the
 # backends, so they are built here from pinned sources and installed into /usr/local.
 set -euo pipefail
+if [[ ${WSL_DISTRO_NAME:-} == UbuntuBuild && ${UB_FORCE_SETUP:-0} != 1 ]]; then
+  echo "UbuntuBuild is provisioned once for all projects: nothing to install here (check it with ub-doctor; UB_FORCE_SETUP=1 overrides)."
+  exit 0
+fi
 
 CMAKE_VERSION=3.31.8
 CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
@@ -57,12 +61,12 @@ apt-get install -y --no-install-recommends \
 
 echo "== CMake $CMAKE_VERSION and Meson $MESON_VERSION"
 CMAKE_TAR="cmake-$CMAKE_VERSION-linux-x86_64.tar.gz"
-curl -fsSL -o "/tmp/$CMAKE_TAR" "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/$CMAKE_TAR"
-echo "$CMAKE_SHA256  /tmp/$CMAKE_TAR" | sha256sum -c --status - || fail "$CMAKE_TAR does not match its pinned SHA-256"
+curl -fsSL -o "${TMPDIR:-/tmp}/$CMAKE_TAR" "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/$CMAKE_TAR"
+echo "$CMAKE_SHA256  ${TMPDIR:-/tmp}/$CMAKE_TAR" | sha256sum -c --status - || fail "$CMAKE_TAR does not match its pinned SHA-256"
 mkdir -p /opt/cmake
-tar -xzf "/tmp/$CMAKE_TAR" -C /opt/cmake --strip-components=1
+tar -xzf "${TMPDIR:-/tmp}/$CMAKE_TAR" -C /opt/cmake --strip-components=1
 ln -sf /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack /usr/local/bin/
-rm -f "/tmp/$CMAKE_TAR"
+rm -f "${TMPDIR:-/tmp}/$CMAKE_TAR"
 pip3 install --no-cache-dir "meson==$MESON_VERSION"
 
 build_from_git() {  # name url tag commit meson-options...

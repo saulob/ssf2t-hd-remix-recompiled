@@ -67,10 +67,17 @@ ensure_node() {
     tar="$work/tools/node/node-v$NODE_VERSION-linux-x64.tar.xz"
     if [ ! -f "$tar" ] || ! echo "$NODE_SHA256  $tar" | sha256sum -c --status -; then
       rm -f "$tar"
-      curl -fsSL -o "$tar" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" ||
-        fail "Node.js $NODE_VERSION could not be downloaded (the local lobby needs Node 22 or newer with node:sqlite)"
+      if [[ -n ${UB_DL_CACHE:-} && -f ${UB_DL_CACHE:-}/$NODE_SHA256 ]] && echo "$NODE_SHA256  $UB_DL_CACHE/$NODE_SHA256" | sha256sum -c --status -; then
+        cp -p "$UB_DL_CACHE/$NODE_SHA256" "$tar"
+      else
+        curl -fsSL -o "$tar" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" ||
+          fail "Node.js $NODE_VERSION could not be downloaded (the local lobby needs Node 22 or newer with node:sqlite)"
+      fi
     fi
     echo "$NODE_SHA256  $tar" | sha256sum -c --status - || fail "$tar does not match its pinned SHA-256"
+    if [[ -n ${UB_DL_CACHE:-} && ! -f ${UB_DL_CACHE:-}/$NODE_SHA256 ]]; then
+      { mkdir -p "$UB_DL_CACHE" && cp -p "$tar" "$UB_DL_CACHE/$NODE_SHA256.part.$$" && mv -f "$UB_DL_CACHE/$NODE_SHA256.part.$$" "$UB_DL_CACHE/$NODE_SHA256"; } || true
+    fi
     tar -xJf "$tar" -C "$dir" --strip-components=1 || fail "cannot extract $tar"
   fi
   has_sqlite_node "$dir/bin/node" || fail "$dir/bin/node has no node:sqlite"
@@ -80,9 +87,13 @@ ensure_node() {
 download() {  # url file sha256
   if [ ! -f "$2" ] || ! echo "$3  $2" | sha256sum -c --status -; then
     rm -f "$2"
-    if command -v wget >/dev/null; then wget -q -O "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
+    if [[ -n ${UB_DL_CACHE:-} && -f ${UB_DL_CACHE:-}/$3 ]] && echo "$3  $UB_DL_CACHE/$3" | sha256sum -c --status -; then cp -p "$UB_DL_CACHE/$3" "$2"
+    elif command -v wget >/dev/null; then wget -q -O "$2" "$1"; else curl -fsSL -o "$2" "$1"; fi
   fi
   echo "$3  $2" | sha256sum -c --status - || fail "$2 does not match its pinned SHA-256"
+  if [[ -n ${UB_DL_CACHE:-} && ! -f ${UB_DL_CACHE:-}/$3 ]]; then
+    { mkdir -p "$UB_DL_CACHE" && cp -p "$2" "$UB_DL_CACHE/$3.part.$$" && mv -f "$UB_DL_CACHE/$3.part.$$" "$UB_DL_CACHE/$3"; } || true
+  fi
 }
 
 ensure_appimage_tools() {

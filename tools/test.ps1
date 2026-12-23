@@ -5,42 +5,85 @@
   summary. This is the only command needed for deterministic parity.
 
 .DESCRIPTION
-  The Windows suites run here. The Linux suites run inside WSL by tools/test.sh (Ubuntu 20.04, glibc 2.31): this script
+  The Windows suites run here. The Linux suites run inside WSL by tools/test.sh (UbuntuBuild: Ubuntu 20.04, glibc 2.31): this script
   finds the distro, hands it this checkout (the real game images are read in place), and folds its results into the
   summary. That stage compiles the real production sources, builds and runs the C++ suites, the Worker and a local
   lobby (also behind TLS), stages and scans a fixture AppDir, runs a fixture AppImage in extract-and-run mode, and
   inspects the glibc versions, RUNPATH and dependencies of the Linux binaries. The wire vectors each platform
   produces are checked by the other platform and by the Worker.
 
-  Every check runs even after one fails; the script exits 1 when any failed. A check that cannot run fails: nothing
-  required for parity is reported NOT RUN, and a missing WSL environment is "PARITY FAIL: Linux validation environment
-  is unavailable". Only the explicit -SkipRuntime and -SkipLinux switches leave checks out; such a run is partial and
-  exits 2 when nothing failed.
+  The terminal shows progress and failures; every step's command, output, exit code and duration are kept in a new
+  folder build\logs\validation\run_NNN (validation.log, summary.txt, summary.json, suites\<step>.log); latest\ holds the newest.
+
+  Every check runs even after one fails. Step results are PASS, FAIL, CRASH, TIMEOUT, BLOCKED, NOT RUN or SKIPPED.
+  Exit 0: everything passed. Exit 1: something required failed, crashed, timed out, was blocked or could not run, or
+  the run was interrupted. Exit 2: nothing failed, but steps were left out on purpose (-Filter, -Platform, -SkipRuntime,
+  -SkipLinux), so the run is partial and is not the parity gate.
 
   The C++ suites are built into the configured build folder against the patched runtime in tools\rexglue, so run
   tools\build.ps1 once first. The online integration suite talks to a local lobby on 127.0.0.1 that this script starts
   and stops. The updater suites run the real install transaction and trg-updater.exe against a marker program (the
   release CLANG64 helper is built here when it is missing or stale); nothing starts the game or the launcher.
 
+.PARAMETER Filter
+  Run only the steps whose id or name matches: substrings, or wildcards when the pattern has * or ?. What a selected
+  step needs (the build, the Linux work tree) runs too.
+
+.PARAMETER List
+  Show the step ids and names, then exit. Nothing is run and no log folder is made.
+
+.PARAMETER Jobs
+  How many steps run at once (default: up to 4). Steps that share files, timing or the machine always run alone. When
+  given, it also limits the compile jobs of the Windows build (ub-run already limits the Linux one to 4).
+
+.PARAMETER Timeout
+  Seconds any one test step may take, instead of the defaults (600 for a suite, 900 for Node and script checks).
+
 .EXAMPLE
   .\tools\test.ps1
+  .\tools\test.ps1 -List
+  .\tools\test.ps1 -Filter netplay
+  .\tools\test.ps1 -Platform Windows -Filter 'localization*' -Verbose
   .\tools\test.ps1 -SkipLinux       # Windows checks only (partial)
-  .\tools\test.ps1 -SkipRuntime     # script, Node and source checks only (partial)
-  $env:SSF2T_WSL_DISTRO = 'Ubuntu-20.04'; .\tools\test.ps1    # choose the WSL distro
+  .\tools\test.ps1 -SkipRuntime     # no Windows C++ build or suites (partial)
+  $env:SSF2T_WSL_DISTRO = 'OtherBuild'; .\tools\test.ps1    # another WSL distro; the default is UbuntuBuild
 #>
+#requires -Version 7.0
+[CmdletBinding()]
 param(
     [ValidateSet('RelWithDebInfo', 'Release')]
     [string]$Config = 'RelWithDebInfo',
     [string]$BuildDir,  # relative to the repository root; default: build
     [switch]$SkipRuntime,
-    [switch]$SkipLinux
+    [switch]$SkipLinux,
+    [ValidateSet('All', 'Windows', 'Linux')]
+    [string]$Platform = 'All',
+    [string[]]$Filter,
+    [switch]$List,
+    [ValidateRange(1, 16)]
+    [int]$Jobs,
+    [ValidateRange(1, 86400)]
+    [int]$Timeout
 )
 $ErrorActionPreference = 'Stop'
+$ShowVerbose = $VerbosePreference -eq 'Continue'
+$VerbosePreference = 'SilentlyContinue'
 
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+. (Join-Path $PSScriptRoot '_validation.ps1')
+$CommandLine = (@('.\tools\test.ps1') + @($PSBoundParameters.GetEnumerator() | ForEach-Object {
+            if ($_.Value -is [Management.Automation.SwitchParameter]) { "-$($_.Key)" } else { "-$($_.Key) $($_.Value -join ',')" } })) -join ' '
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
-$NotRun = 77
+$Filter = @($Filter | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })
+$JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
+$JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
+$IncludeWindows = $Platform -ne 'Linux'
+$IncludeLinux = $Platform -ne 'Windows' -and -not $SkipLinux
+$Lobby = Join-Path $Root 'server\ssf2t-lobby'
+$Pwsh = (Get-Process -Id $PID).Path
+$Python = "$((Get-Command python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)"
+$Node = "$((Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)"
 
 # The summary areas, in order. A check counts for every area it names.
 $Areas = @(
@@ -49,7 +92,7 @@ $Areas = @(
     'Launcher controls', 'Local multiplayer', 'Overlays / hotkeys', 'Settings', 'Display / Graphics', 'Achievements',
     'Saves / user data', 'Updates', 'Packaging structure', 'Core runtime', 'Global feature parity',
     'Windows/Base013 feature set', 'Windows/TU023 feature set', 'Localization pt-BR', 'Online parity', 'Fight telemetry', 'Worker',
-    'Dashboard', 'Recent matches', 'Abuse protection', 'Character analytics', 'Matchup analytics'
+    'Dashboard', 'Recent matches', 'Abuse protection', 'Character analytics', 'Matchup analytics', 'Validation runner'
 )
 $AreaLabels = @{
     'Base013' = 'Windows Base013 structural parity'
@@ -60,124 +103,7 @@ $TargetAreas = [ordered]@{
     'windows/base013' = 'Windows/Base013 feature set'
     'windows/tu023' = 'Windows/TU023 feature set'
 }
-$CrossAreas = @('Windows/Linux wire compatibility')
-$Results = [Collections.Generic.List[object]]::new()
-$LinuxAreas = [Collections.Generic.List[string]]::new()
-$Partial = [bool]($SkipRuntime -or $SkipLinux)
-
-function Add-Result([string]$What, [string[]]$In, [string]$Status, [string]$Why = '', [string]$Platform = 'Windows') {
-    foreach ($area in $In) {
-        $known = if ($Platform -eq 'Windows') { $Areas -contains $area -or $CrossAreas -contains $area } else { $LinuxAreas -contains $area -or $CrossAreas -contains $area }
-        if (-not $known) { throw "test.ps1: unknown area '$area' for $What" }
-    }
-    if ($Status -eq 'NOT RUN' -and -not $Partial) { $Status = 'FAIL' }
-    $Results.Add([pscustomobject]@{ What = $What; Areas = $In; Status = $Status; Why = $Why; Platform = $Platform })
-    if ($Platform -ne 'Windows') { return }
-    switch ($Status) {
-        'FAIL' { Write-Host "PARITY FAIL: $What ($($In -join ', '))$(if ($Why) { ": $Why" })" -ForegroundColor Red }
-        'NOT RUN' { Write-Host "   NOT RUN: $What$(if ($Why) { " ($Why)" })" -ForegroundColor Yellow }
-    }
-}
-
-# Runs one check; exit 0 is PASS, 77 (a missing local fixture) and anything else FAIL.
-function Invoke-Check([string]$What, [string[]]$In, [scriptblock]$Command) {
-    Write-Host "== $What"
-    $global:LASTEXITCODE = 0
-    $script:LastOutput = @()
-    try {
-        & $Command | Tee-Object -Variable captured
-        $code = $LASTEXITCODE
-        $script:LastOutput = @($captured)
-    } catch {
-        Write-Host "  $_" -ForegroundColor Red
-        $code = 1
-    }
-    $script:LastCode = $code
-    if ($code -eq $NotRun) { Add-Result $What $In 'NOT RUN' 'its local fixture is missing' }
-    elseif ($code) { Add-Result $What $In 'FAIL' "exit $code" }
-    else { Add-Result $What $In 'PASS' }
-}
-
-# The global feature parity suite prints one "TARGET <platform>/<build> PASS|FAIL <features>" line per target.
-function Add-TargetResults([string]$What, [int]$Code, [string[]]$Output, [string]$Why = '') {
-    foreach ($target in $TargetAreas.Keys) {
-        $area = $TargetAreas[$target]
-        $line = @($Output | Where-Object { "$_" -match "^TARGET $target (PASS|FAIL) " }) | Select-Object -First 1
-        if ($Code -eq $NotRun -or $Why) { Add-Result "$What ($area)" @($area) 'NOT RUN' $Why }
-        elseif ($line -and "$line" -match " PASS ") { Add-Result "$What ($area)" @($area) 'PASS' }
-        else { Add-Result "$What ($area)" @($area) 'FAIL' 'a feature is missing on this target' }
-    }
-}
-
-function Skip-Check([string]$What, [string[]]$In, [string]$Why) {
-    Write-Host "== $What"
-    Add-Result $What $In 'NOT RUN' $Why
-}
-
-# ---- Scripts, the online service and the scanner: no build needed ----------------------------------------------
-
-$python = Get-Command python -ErrorAction SilentlyContinue
-$scanner = Join-Path $PSScriptRoot 'find-missing-functions.py'
-if ($python) {
-    Invoke-Check 'codegen scanner self-test' @('Core runtime') { & $python.Source -I $scanner --self-test }
-    if ((Test-Path (Join-Path $Root 'game\analysis\default.image.bin')) -and (Test-Path (Join-Path $Root 'out\codegen\tu\raw\sources.cmake'))) {
-        Invoke-Check 'codegen scanner verify (TU023 image)' @('TU023', 'Hooks and patches') { & $python.Source -I $scanner --verify }
-    } else {
-        Skip-Check 'codegen scanner verify (TU023 image)' @('TU023') 'needs out\codegen\tu\raw and game\analysis\default.image.bin'
-    }
-} else {
-    Skip-Check 'codegen scanner self-test' @('Core runtime') 'python not found'
-    Skip-Check 'codegen scanner verify (TU023 image)' @('TU023') 'python not found'
-}
-Invoke-Check 'guest symbol prefix (base013_/tu023_)' @('Base013', 'TU023', 'Hooks and patches') { & (Join-Path $PSScriptRoot 'test-guest-code.ps1') }
-Invoke-Check 'release folder check cases' @('Packaging structure', 'Windows platform paths') { & (Join-Path $PSScriptRoot 'test-release-check.ps1') }
-Invoke-Check 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') { & (Join-Path $PSScriptRoot 'test-character-packages.ps1') }
-Invoke-Check 'online instance script' @('Online protocol') { & (Join-Path $PSScriptRoot 'test-online-instance.ps1') }
-
-$node = Get-Command node -ErrorAction SilentlyContinue
-if ($node) {
-    Invoke-Check 'online service (Worker, Node)' @('Online protocol', 'Direct / Relay', 'Player Match', 'Multiple fights / matches', 'Online parity', 'Worker') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test 'test/*.test.js' } finally { Pop-Location }
-    }
-    Invoke-Check 'fight telemetry (Worker, Node)' @('Fight telemetry', 'Worker', 'Online parity', 'Multiple fights / matches') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test test/fights.test.js test/wire.test.js } finally { Pop-Location }
-    }
-    Invoke-Check 'recent matches (Worker, Node)' @('Recent matches', 'Worker') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test test/recent.test.js } finally { Pop-Location }
-    }
-    Invoke-Check 'abuse protection (Worker, Node)' @('Abuse protection', 'Worker') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test test/abuse.test.js } finally { Pop-Location }
-    }
-    Invoke-Check 'character and matchup analytics (Worker, Node)' @('Character analytics', 'Matchup analytics', 'Worker') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test test/analytics.test.js } finally { Pop-Location }
-    }
-    Invoke-Check 'dashboard (page and admin API, Node)' @('Dashboard', 'Worker') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source --test test/dashboard.test.js test/admin.test.js } finally { Pop-Location }
-    }
-    Invoke-Check 'fight telemetry mutations (Worker and dashboard)' @('Fight telemetry', 'Worker', 'Dashboard', 'Recent matches') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source test/mutations.mjs node } finally { Pop-Location }
-    }
-    Invoke-Check 'fight telemetry mutations (client, C++ compiler)' @('Fight telemetry', 'Base013', 'TU023') {
-        Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-        try { & $node.Source test/mutations.mjs cpp } finally { Pop-Location }
-    }
-} else {
-    Skip-Check 'online service (Worker, Node)' @('Online protocol', 'Direct / Relay') 'node not found'
-    foreach ($what in 'fight telemetry (Worker, Node)', 'recent matches (Worker, Node)', 'dashboard (page and admin API, Node)',
-        'abuse protection (Worker, Node)', 'character and matchup analytics (Worker, Node)',
-        'fight telemetry mutations (Worker and dashboard)', 'fight telemetry mutations (client, C++ compiler)') {
-        Skip-Check $what @('Fight telemetry', 'Worker') 'node not found'
-    }
-}
-
-# ---- C++ suites ------------------------------------------------------------------------------------------------
+$CrossArea = 'Windows/Linux wire compatibility'
 
 $Suites = @(
     # Game images and hooks
@@ -228,6 +154,18 @@ $Suites = @(
     @('character packages (table, consumers, required sets, fixture validation)', 'character_packages', 'Packaging structure', 'Base013', 'TU023'),
     @('roster cells (Akuma and Ultra cells inside the native roster pass: lifetime, fade order, geometry, plan)', 'roster_cells', 'Base013', 'TU023', 'Hooks and patches'),
     @('violent ken audio (package, Ken event map, side routing, announcer)', 'violent_ken_audio', 'Base013', 'TU023'),
+    @('akuma setting', 'akuma_setting', 'Settings', 'Base013', 'TU023'),
+    @('fighter identity', 'fighter_identity', 'Base013', 'TU023'),
+    @('ultra navigation', 'ultra_navigation', 'Base013', 'TU023'),
+    @('ultra portraits', 'ultra_portraits', 'Base013', 'TU023'),
+    @('ultra select presentation', 'ultra_select_presentation', 'Base013', 'TU023'),
+    @('evil ryu actions', 'evil_ryu_actions', 'Base013', 'TU023'),
+    @('evil ryu assets', 'evil_ryu_assets', 'Base013', 'TU023'),
+    @('evil ryu audio', 'evil_ryu_audio', 'Base013', 'TU023'),
+    @('evil ryu fingerprint', 'evil_ryu_fingerprint', 'Base013', 'TU023'),
+    @('evil ryu HUD', 'evil_ryu_hud', 'Base013', 'TU023'),
+    @('evil ryu palette', 'evil_ryu_palette', 'Base013', 'TU023'),
+    @('evil ryu results', 'evil_ryu_results', 'Base013', 'TU023'),
     @('online rendezvous', 'online_rendezvous', 'Direct / Relay'),
     @('online connection test', 'online_connection', 'Online protocol', 'Direct / Relay'),
     @('friend code field', 'friend_field', 'Online protocol'),
@@ -272,31 +210,107 @@ $Suites = @(
     @('physical heap stress', 'physical_heap_stress!', 'Core runtime'),
     @('title thread shutdown', 'title_thread_shutdown', 'Core runtime')
 )
+# Timing, real sockets, devices, global state or a shared file: these never run beside another step.
+$AloneSuites = @(
+    'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
+    'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
+    'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
+    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock'
+)
 
-function Get-SuiteExe([string]$Spec) {
-    $name, $mode = $Spec -split ' ', 2
-    $exe = if ($name.EndsWith('!')) { "ssf2t_$($name.TrimEnd('!')).exe" } else { "ssf2t_${name}_tests.exe" }
-    return @((Join-Path $BuildDir $exe), $mode)
+$Plan = [Collections.Generic.List[object]]::new()
+
+function Add-Step($Step) {
+    foreach ($area in $Step.Areas) {
+        if ($Step.Platform -eq 'Windows' -and $Areas -notcontains $area -and $area -ne $CrossArea) { throw "test.ps1: unknown area '$area' for $($Step.Id)" }
+    }
+    if ($Timeout -and $Step.Stage -notin 'Windows build', 'Linux prepare', 'Linux gate process') { $Step.Timeout = $Timeout }
+    $Plan.Add($Step)
 }
 
-$buildProblem = $null
-if ($SkipRuntime) {
-    $buildProblem = '-SkipRuntime'
-} else {
-    $SdkRoot = Join-Path $Root 'tools\rexglue\win-amd64'
-    $problems = @(Test-PatchedRuntime $SdkRoot)
-    if ($problems.Count) {
-        $problems | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
-        $buildProblem = 'tools\rexglue does not hold the patched runtime; run tools\build.ps1 first'
-    } elseif (-not (Test-Path (Join-Path $BuildDir 'build.ninja'))) {
-        $buildProblem = "$BuildDir is not configured; run tools\build.ps1 first"
-    } elseif (-not (Select-String -Path (Join-Path $BuildDir 'CMakeCache.txt') -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet)) {
-        $buildProblem = "$BuildDir is not a $Config build (use -Config or -BuildDir)"
+# ---- Scripts, the online service and the scanner: no build needed ----------------------------------------------
+
+$HasFile = { param($step) if (-not $step.File) { @{ Status = 'NOT RUN'; Detail = "$($step.Data.Tool) not found" } } }
+$Scanner = Join-Path $PSScriptRoot 'find-missing-functions.py'
+
+function Add-ScriptStep([string]$Id, [string]$Name, [string[]]$In, [string]$Script, [switch]$Alone) {
+    Add-Step (New-ValidationStep -Id $Id -Name $Name -Stage 'Scripts and Worker' -Areas $In -File $Pwsh -Directory $Root -Timeout 900 -Alone:$Alone `
+            -Arguments @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot $Script)) -Data @{ Requires = @() })
+}
+
+Add-ScriptStep 'windows/validation_runner' 'validation runner (run folders, statuses, filters, parallel steps, timeouts)' @('Validation runner') 'test-validation.ps1' -Alone
+Add-Step (New-ValidationStep -Id 'windows/codegen_selftest' -Name 'codegen scanner self-test' -Stage 'Scripts and Worker' -Areas 'Core runtime' `
+        -File $Python -Arguments @('-I', $Scanner, '--self-test') -Directory $Root -Timeout 900 -Precheck $HasFile -Data @{ Tool = 'python'; Requires = @() })
+Add-Step (New-ValidationStep -Id 'windows/codegen_verify' -Name 'codegen scanner verify (TU023 image)' -Stage 'Scripts and Worker' `
+        -Areas 'TU023', 'Hooks and patches' -File $Python -Arguments @('-I', $Scanner, '--verify') -Directory $Root -Timeout 900 -Data @{ Requires = @() } -Precheck {
+        param($step)
+        if (-not $step.File) { return @{ Status = 'NOT RUN'; Detail = 'python not found' } }
+        if (-not (Test-Path (Join-Path $Root 'game\analysis\default.image.bin')) -or -not (Test-Path (Join-Path $Root 'out\codegen\tu\raw\sources.cmake'))) {
+            return @{ Status = 'NOT RUN'; Detail = 'needs out\codegen\tu\raw and game\analysis\default.image.bin' }
+        }
+    })
+Add-ScriptStep 'windows/guest_code' 'guest symbol prefix (base013_/tu023_)' @('Base013', 'TU023', 'Hooks and patches') 'test-guest-code.ps1'
+Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
+Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
+Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
+
+function Add-NodeStep([string]$Id, [string]$Name, [string[]]$In, [string[]]$NodeArgs) {
+    Add-Step (New-ValidationStep -Id $Id -Name $Name -Stage 'Scripts and Worker' -Areas $In -File $Node -Arguments $NodeArgs -Directory $Lobby `
+            -Timeout 900 -Precheck $HasFile -Data @{ Tool = 'node'; Requires = @() })
+}
+
+Add-NodeStep 'windows/node_service' 'online service (Worker, Node)' @('Online protocol', 'Direct / Relay', 'Player Match', 'Multiple fights / matches', 'Online parity', 'Worker') @('--test', 'test/*.test.js')
+Add-NodeStep 'windows/node_fights' 'fight telemetry (Worker, Node)' @('Fight telemetry', 'Worker', 'Online parity', 'Multiple fights / matches') @('--test', 'test/fights.test.js', 'test/wire.test.js')
+Add-NodeStep 'windows/node_recent' 'recent matches (Worker, Node)' @('Recent matches', 'Worker') @('--test', 'test/recent.test.js')
+Add-NodeStep 'windows/node_abuse' 'abuse protection (Worker, Node)' @('Abuse protection', 'Worker') @('--test', 'test/abuse.test.js')
+Add-NodeStep 'windows/node_analytics' 'character and matchup analytics (Worker, Node)' @('Character analytics', 'Matchup analytics', 'Worker') @('--test', 'test/analytics.test.js')
+Add-NodeStep 'windows/node_dashboard' 'dashboard (page and admin API, Node)' @('Dashboard', 'Worker') @('--test', 'test/dashboard.test.js', 'test/admin.test.js')
+
+# mutations.mjs edits sources in place and restores them itself; a killed run cannot, so the runner does.
+$SnapshotMutated = {
+    param($step)
+    $step.Data.Sources = @{}
+    foreach ($match in Select-String -LiteralPath (Join-Path $Lobby 'test\mutations.mjs') -Pattern "file:\s*'([^']+)'" -AllMatches) {
+        foreach ($group in $match.Matches) {
+            $path = Join-Path $Root $group.Groups[1].Value
+            if (Test-Path -LiteralPath $path) { $step.Data.Sources[$path] = [IO.File]::ReadAllBytes($path) }
+        }
     }
 }
+$RestoreMutated = {
+    param($step, $status)
+    if ($status -notin 'TIMEOUT', 'CRASH', 'NOT RUN' -or -not $step.Data.Sources) { return }
+    foreach ($path in $step.Data.Sources.Keys) {
+        $now = [IO.File]::ReadAllBytes($path)
+        if ([Linq.Enumerable]::SequenceEqual([byte[]]$now, [byte[]]$step.Data.Sources[$path])) { continue }
+        $kept = Join-Path $script:Run.Directory "mutated-$(Split-Path $path -Leaf)"
+        [IO.File]::WriteAllBytes($kept, $now)
+        [IO.File]::WriteAllBytes($path, $step.Data.Sources[$path])
+        Write-Host "Restored $path after the interrupted mutation run (mutated copy: $kept)" -ForegroundColor Yellow
+    }
+}
+foreach ($mutation in @(
+        @('windows/mutations_node', 'fight telemetry mutations (Worker and dashboard)', 'node', @('Fight telemetry', 'Worker', 'Dashboard', 'Recent matches')),
+        @('windows/mutations_cpp', 'fight telemetry mutations (client, C++ compiler)', 'cpp', @('Fight telemetry', 'Base013', 'TU023')))) {
+    Add-Step (New-ValidationStep -Id $mutation[0] -Name $mutation[1] -Stage 'Scripts and Worker' -Areas $mutation[3] -File $Node -Alone `
+            -Arguments @('test/mutations.mjs', $mutation[2]) -Directory $Lobby -Timeout 1800 -Precheck $HasFile -OnStart $SnapshotMutated `
+            -OnStop $RestoreMutated -Data @{ Tool = 'node'; Requires = @() })
+}
 
-if (-not $buildProblem) {
-    $SavedEnv = [Environment]::GetEnvironmentVariables()
+# ---- Windows build and C++ suites ------------------------------------------------------------------------------
+
+$SdkRoot = Join-Path $Root 'tools\rexglue\win-amd64'
+$BuildData = @{ Requires = @(); Compiled = $false; BadRuntime = $false; Ninja = ''; Targets = @('ssf2t_runtime_tests') }
+
+$PrepareBuild = {
+    param($step)
+    $problems = @(Test-PatchedRuntime $SdkRoot)
+    if ($problems.Count) { return @{ Status = 'FAIL'; Detail = "tools\rexglue does not hold the patched runtime; run tools\build.ps1 first ($($problems -join '; '))" } }
+    if (-not (Test-Path (Join-Path $BuildDir 'build.ninja'))) { return @{ Status = 'FAIL'; Detail = "$BuildDir is not configured; run tools\build.ps1 first" } }
+    if (-not (Select-String -Path (Join-Path $BuildDir 'CMakeCache.txt') -SimpleMatch "CMAKE_BUILD_TYPE:STRING=$Config" -Quiet)) {
+        return @{ Status = 'FAIL'; Detail = "$BuildDir is not a $Config build (use -Config or -BuildDir)" }
+    }
+    $savedEnv = [Environment]::GetEnvironmentVariables()
     try {
         $vsRoot = Get-VisualStudioRoot
         $vsDevCmd = Join-Path $vsRoot 'Common7\Tools\VsDevCmd.bat'
@@ -304,105 +318,145 @@ if (-not $buildProblem) {
         $cmakeBin = Join-Path $vsRoot 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
         $ninjaBin = Join-Path $vsRoot 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
         foreach ($tool in @($vsDevCmd, (Join-Path $llvmBin 'clang++.exe'), (Join-Path $cmakeBin 'cmake.exe'), (Join-Path $ninjaBin 'ninja.exe'))) {
-            if (-not (Test-Path $tool)) { throw "Required tool not found: $tool" }
+            if (-not (Test-Path $tool)) { return @{ Status = 'FAIL'; Detail = "Required tool not found: $tool" } }
         }
         $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -and $_ -notmatch '\\msys64\\' }) -join ';'
         $env:PATH = "$env:PATH;$(Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer')"
         foreach ($line in (cmd.exe /c "`"$vsDevCmd`" -arch=x64 -host_arch=x64 -no_logo >nul && set")) {
             if ($line -match '^([^=]+)=(.*)$') { Set-Item -Path "Env:$($Matches[1])" -Value $Matches[2] }
         }
-        if (-not $env:VCToolsVersion) { throw 'VsDevCmd.bat did not set up the x64 environment' }
+        if (-not $env:VCToolsVersion) { return @{ Status = 'FAIL'; Detail = 'VsDevCmd.bat did not set up the x64 environment' } }
         $env:PATH = "$llvmBin;$cmakeBin;$ninjaBin;$env:PATH"
-        Write-Host '== build the C++ suites'
-        & (Join-Path $cmakeBin 'cmake.exe') --build $BuildDir --target ssf2t_runtime_tests
-        if ($LASTEXITCODE) { $buildProblem = "building ssf2t_runtime_tests failed ($LASTEXITCODE)" }
-    } catch {
-        $buildProblem = "$_"
+        $step.Environment = [Environment]::GetEnvironmentVariables()
+        $script:Run.Header.Add("Compiler: $((& (Join-Path $llvmBin 'clang++.exe') --version | Select-Object -First 1)), MSVC $env:VCToolsVersion")
     } finally {
         foreach ($name in @([Environment]::GetEnvironmentVariables().Keys)) {
-            if (-not $SavedEnv.Contains($name)) { Remove-Item "Env:$name" }
+            if (-not $savedEnv.Contains($name)) { Remove-Item "Env:$name" }
         }
-        foreach ($name in $SavedEnv.Keys) { Set-Item "Env:$name" $SavedEnv[$name] }
+        foreach ($name in $savedEnv.Keys) { Set-Item "Env:$name" $savedEnv[$name] }
     }
-    if (-not $buildProblem) {
-        $suffix = @{ RelWithDebInfo = 'rd'; Release = '' }[$Config]
-        $dll = Join-Path $BuildDir "rexruntime$suffix.dll"
-        if ((Get-FileSha256 $dll) -ne (Get-FileSha256 (Join-Path $SdkRoot "bin\rexruntime$suffix.dll"))) { $buildProblem = "$dll is not the patched runtime" }
+    $step.File = Join-Path $cmakeBin 'cmake.exe'
+    $step.Arguments = @('--build', $BuildDir, '--target') + $step.Data.Targets
+    if ($JobsGiven) { $step.Arguments += @('--parallel', "$JobCount") }
+    $step.Data.Ninja = Join-Path $ninjaBin 'ninja.exe'
+    $step.Data.Compiled = $true
+}
+$CheckRuntime = {
+    param($step, $status)
+    if ($status -ne 'PASS') { return }
+    $suffix = @{ RelWithDebInfo = 'rd'; Release = '' }[$Config]
+    $dll = Join-Path $BuildDir "rexruntime$suffix.dll"
+    if ((Get-FileSha256 $dll) -ne (Get-FileSha256 (Join-Path $SdkRoot "bin\rexruntime$suffix.dll"))) {
+        $step.Data.BadRuntime = $true
+        return @{ Status = 'FAIL'; Detail = "$dll is not the patched runtime" }
     }
 }
 
-if ($buildProblem) {
-    if ($buildProblem -ne '-SkipRuntime') { Add-Result 'build the C++ suites' @('Core runtime') 'FAIL' $buildProblem }
-    foreach ($suite in $Suites) {
-        Skip-Check $suite[0] $suite[2..($suite.Count - 1)] $buildProblem
-        if ($suite[1] -like 'global_feature_parity *') { Add-TargetResults $suite[0] $NotRun @() $buildProblem }
+# After a failed build a suite still runs only when ninja says its program is up to date: never a stale one.
+function Get-BuildBlock([string]$Target) {
+    $build = $script:Run.Steps['windows/build']
+    if ($build.Status -eq 'PASS') { return }
+    if ($build.Data.Compiled -and -not $build.Data.BadRuntime) {
+        $dryRun = @(& $build.Data.Ninja -C $BuildDir -n "$Target.exe" 2>&1) -join "`n"
+        if (-not $LASTEXITCODE -and $dryRun -match 'no work to do') { return }
     }
-} else {
-    foreach ($suite in $Suites) {
-        $exe, $mode = Get-SuiteExe $suite[1]
-        Invoke-Check $suite[0] $suite[2..($suite.Count - 1)] { if ($mode) { & $exe $mode } else { & $exe } }.GetNewClosure()
-        if ($suite[1] -like 'global_feature_parity *') { Add-TargetResults $suite[0] $script:LastCode $script:LastOutput }
-    }
-    $clipboard = Join-Path $BuildDir 'ssf2t_clipboard_tests.exe'
-    Invoke-Check 'clipboard (Win32)' @('Windows platform paths', 'Online protocol') { & $clipboard }.GetNewClosure()
-    $helper = Join-Path $BuildDir 'ssf2t_update_helper_tests.exe'
-    Invoke-Check 'updater helper' @('Updates', 'Windows platform paths', 'Saves / user data') { & $helper }.GetNewClosure()
-    $releaseUpdaterDir = Join-Path $BuildDir 'trg-updater-clang64'
-    $releaseUpdater = Join-Path $releaseUpdaterDir 'trg-updater.exe'
-    $updaterSources = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src\updater') -File | Where-Object Extension -in '.cpp', '.h') +
-        @(Get-Item -LiteralPath (Join-Path $Root 'CMakeLists.txt'), (Join-Path $PSScriptRoot 'build-updater.ps1'))
-    $newestSource = ($updaterSources | Measure-Object LastWriteTimeUtc -Maximum).Maximum
-    $releaseUpdaterStale = -not (Test-Path -LiteralPath $releaseUpdater) -or (Get-Item -LiteralPath $releaseUpdater).LastWriteTimeUtc -lt $newestSource
-    Invoke-Check 'release update helper build (MSYS2 CLANG64, rebuilt when missing or stale)' @('Updates', 'Packaging structure') {
-        if ($releaseUpdaterStale) {
-            & (Join-Path $PSScriptRoot 'build-updater.ps1') -OutDir $releaseUpdaterDir
-        } else {
-            Write-Host 'current'
-            $global:LASTEXITCODE = 0
-        }
-    }.GetNewClosure()
-    if (Test-Path -LiteralPath $releaseUpdater) {
-        Invoke-Check 'updater helper (release CLANG64 build)' @('Updates', 'Packaging structure') { & $helper $releaseUpdater }.GetNewClosure()
-    } else {
-        Skip-Check 'updater helper (release CLANG64 build)' @('Updates') 'the CLANG64 helper was not built'
-    }
-
-    $integration = Join-Path $BuildDir 'ssf2t_online_integration_tests.exe'
-    $what = 'online integration (C++ client against the local lobby)'
-    $in = @('Online protocol', 'Direct / Relay', 'Player Match', 'Multiple fights / matches')
-    if ($node) {
-        Write-Host "== $what"
-        $port = 18000 + (Get-Random -Maximum 2000)
-        $out = Join-Path ([IO.Path]::GetTempPath()) "ssf2t-lobby-$port.log"
-        $server = Start-Process -FilePath $node.Source -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError "$out.err" `
-            -ArgumentList @((Join-Path $Root 'server\ssf2t-lobby\local\server.js'), '--host', '127.0.0.1', '--port', "$port", '--db', ':memory:')
-        try {
-            $listening = $false
-            for ($i = 0; $i -lt 100 -and -not $listening -and -not $server.HasExited; $i++) {
-                try { ([Net.Sockets.TcpClient]::new('127.0.0.1', $port)).Close(); $listening = $true } catch { Start-Sleep -Milliseconds 100 }
-            }
-            if (-not $listening) {
-                Add-Result $what $in 'FAIL' 'the local lobby did not start'
-            } else {
-                $env:SSF2T_LOBBY_TEST_URL = "ws://127.0.0.1:$port/"
-                & $integration
-                $code = $LASTEXITCODE
-                if ($code) { Add-Result $what $in 'FAIL' "exit $code" } else { Add-Result $what $in 'PASS' }
-            }
-        } finally {
-            Remove-Item Env:SSF2T_LOBBY_TEST_URL -ErrorAction SilentlyContinue
-            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-            Remove-Item -LiteralPath $out, "$out.err" -ErrorAction SilentlyContinue
-        }
-    } else {
-        Skip-Check $what $in 'node not found'
-    }
+    return @{ Status = 'BLOCKED'; Detail = "windows/build is $($build.Status): $($build.Detail)" }
 }
+
+$SuiteReady = {
+    param($step)
+    $block = Get-BuildBlock $step.Data.Target
+    if ($block) { return $block }
+    if (-not (Test-Path -LiteralPath $step.File)) { return @{ Status = 'FAIL'; Detail = "$($step.File) was not built" } }
+}
+
+function New-SuiteStep([string]$Id, [string]$Name, [string[]]$In, [string]$Target, [string[]]$SuiteArgs = @(), [string]$Stage = 'Windows suites',
+    [switch]$Alone, [scriptblock]$Precheck = $SuiteReady, [scriptblock]$OnStart, [scriptblock]$OnStop, [scriptblock]$OnLine) {
+    New-ValidationStep -Id $Id -Name $Name -Stage $Stage -Areas $In -File (Join-Path $BuildDir "$Target.exe") -Arguments $SuiteArgs `
+        -Directory $Root -Alone:$Alone -Precheck $Precheck -OnStart $OnStart -OnStop $OnStop -OnLine $OnLine `
+        -Data @{ Target = $Target; Requires = @('windows/build'); Targets = @{} }
+}
+
+# The global feature parity suite prints one "TARGET <platform>/<build> PASS|FAIL <features>" line per target.
+$CollectTargets = { param($line, $step) if ($line -match '^TARGET (\S+) (PASS|FAIL) ') { $step.Data.Targets[$Matches[1]] = $Matches[2] } }
+$RequireTargets = {
+    param($step, $status)
+    if ($status -ne 'PASS') { return }
+    $missing = @($TargetAreas.Keys | Where-Object { $step.Data.Targets[$_] -ne 'PASS' })
+    if ($missing.Count) { return @{ Status = 'FAIL'; Detail = "a feature is missing on $($missing -join ', ')" } }
+}
+
+Add-Step (New-ValidationStep -Id 'windows/build' -Name 'build the C++ suites' -Stage 'Windows build' -Areas 'Core runtime' -File 'cmake' `
+        -Directory $Root -Alone -Timeout 3600 -Precheck $PrepareBuild -OnStop $CheckRuntime -Data $BuildData)
+
+foreach ($suite in $Suites) {
+    $name, $mode = $suite[1] -split ' ', 2
+    $bare = $name.TrimEnd('!')
+    $target = if ($name.EndsWith('!')) { "ssf2t_$bare" } else { "ssf2t_${bare}_tests" }
+    $hooks = if ($bare -eq 'global_feature_parity') { @{ OnLine = $CollectTargets; OnStop = $RequireTargets } } else { @{} }
+    Add-Step (New-SuiteStep -Id "windows/$bare$(if ($mode) { "_$mode" })" -Name $suite[0] -In $suite[2..($suite.Count - 1)] -Target $target `
+            -SuiteArgs @($mode | Where-Object { $_ }) -Alone:($AloneSuites -contains $bare) @hooks)
+}
+
+# ---- Clipboard, updater and the local lobby --------------------------------------------------------------------
+
+$UpdaterStage = 'Windows updater and online'
+Add-Step (New-SuiteStep -Id 'windows/clipboard' -Name 'clipboard (Win32)' -In 'Windows platform paths', 'Online protocol' `
+        -Target 'ssf2t_clipboard_tests' -Stage $UpdaterStage -Alone)
+Add-Step (New-SuiteStep -Id 'windows/update_helper' -Name 'updater helper' -In 'Updates', 'Windows platform paths', 'Saves / user data' `
+        -Target 'ssf2t_update_helper_tests' -Stage $UpdaterStage -Alone)
+
+$ReleaseUpdaterDir = Join-Path $BuildDir 'trg-updater-clang64'
+$ReleaseUpdater = Join-Path $ReleaseUpdaterDir 'trg-updater.exe'
+Add-Step (New-ValidationStep -Id 'windows/release_updater_build' -Name 'release update helper build (MSYS2 CLANG64, rebuilt when missing or stale)' `
+        -Stage $UpdaterStage -Areas 'Updates', 'Packaging structure' -File $Pwsh -Alone -Timeout 1800 -Directory $Root -Data @{ Requires = @() } `
+        -Arguments @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'build-updater.ps1'), '-OutDir', $ReleaseUpdaterDir) -Precheck {
+        param($step)
+        if (-not (Test-Path -LiteralPath $ReleaseUpdater)) { return }
+        $sources = @(Get-ChildItem -LiteralPath (Join-Path $Root 'src\updater') -File | Where-Object Extension -in '.cpp', '.h') +
+            @(Get-Item -LiteralPath (Join-Path $Root 'CMakeLists.txt'), (Join-Path $PSScriptRoot 'build-updater.ps1'))
+        if ((Get-Item -LiteralPath $ReleaseUpdater).LastWriteTimeUtc -ge ($sources | Measure-Object LastWriteTimeUtc -Maximum).Maximum) {
+            return @{ Status = 'PASS'; Detail = 'the release helper is current' }
+        }
+    })
+$releaseHelper = New-SuiteStep -Id 'windows/update_helper_release' -Name 'updater helper (release CLANG64 build)' -In 'Updates', 'Packaging structure' `
+    -Target 'ssf2t_update_helper_tests' -SuiteArgs @($ReleaseUpdater) -Stage $UpdaterStage -Alone
+$releaseHelper.Needs = @('windows/release_updater_build')
+$releaseHelper.Data.Requires = @('windows/build', 'windows/release_updater_build')
+Add-Step $releaseHelper
+
+$StartLobby = {
+    param($step)
+    $port = 18000 + (Get-Random -Maximum 2000)
+    $log = [IO.Path]::ChangeExtension($step.Log, '.lobby.log')
+    $server = Start-Process -FilePath $Node -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" `
+        -ArgumentList @("`"$(Join-Path $Lobby 'local\server.js')`"", '--host', '127.0.0.1', '--port', "$port", '--db', ':memory:')
+    $step.Data.Server = $server
+    $listening = $false
+    for ($i = 0; $i -lt 100 -and -not $listening -and -not $server.HasExited; $i++) {
+        try { ([Net.Sockets.TcpClient]::new('127.0.0.1', $port)).Close(); $listening = $true } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $listening) { throw "the local lobby did not start (see $log.err)" }
+    return @{ SSF2T_LOBBY_TEST_URL = "ws://127.0.0.1:$port/" }
+}
+$StopLobby = {
+    param($step)
+    if ($step.Data.Server -and -not $step.Data.Server.HasExited) { Stop-Process -Id $step.Data.Server.Id -Force -ErrorAction SilentlyContinue }
+}
+Add-Step (New-SuiteStep -Id 'windows/online_integration' -Name 'online integration (C++ client against the local lobby)' `
+        -In 'Online protocol', 'Direct / Relay', 'Player Match', 'Multiple fights / matches' -Target 'ssf2t_online_integration_tests' `
+        -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+        param($step)
+        if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+        & $SuiteReady $step
+    })
 
 # ---- Linux, inside WSL -----------------------------------------------------------------------------------------
 
 $LinuxInfo = [ordered]@{}
-$LinuxDistro = $null
+$LinuxAreas = [Collections.Generic.List[string]]::new()
+$LinuxResults = [Collections.Generic.List[object]]::new()
+$LinuxWork = @{ Build = ''; Work = ''; Distro = ''; Root = ''; Error = '' }
 
 function Get-WslDistros {
     $env:WSL_UTF8 = '1'
@@ -416,233 +470,310 @@ function ConvertTo-WslPath([string]$Distro, [string]$Path) {
     return "$converted".Trim()
 }
 
-# The first installed distro (SSF2T_WSL_DISTRO, or all of them in name order) that tools/test.sh accepts: Ubuntu 20.04,
-# glibc 2.31 and the build tools.
-function Find-LinuxDistro {
+# SSF2T_WSL_DISTRO, else the shared UbuntuBuild. No other distribution is tried.
+function Find-LinuxDistro([bool]$CheckEnvironment) {
     if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
-        return @{ Error = 'wsl.exe was not found; install WSL (wsl --install) and an Ubuntu 20.04 distro with tools/setup-linux-build-env.sh' }
+        return @{ Error = 'wsl.exe was not found; install WSL (wsl --install) and an Ubuntu 20.04 distro prepared with tools/setup-linux-build-env.sh' }
     }
-    $installed = Get-WslDistros
-    if (-not $installed.Count) {
-        return @{ Error = 'WSL has no distribution; install Ubuntu 20.04 (wsl --install -d Ubuntu-20.04) and run tools/setup-linux-build-env.sh in it' }
+    $name = if ($env:SSF2T_WSL_DISTRO) { $env:SSF2T_WSL_DISTRO } else { 'UbuntuBuild' }
+    if ((Get-WslDistros) -notcontains $name) {
+        return @{ Error = "the WSL distribution $name is not installed; set SSF2T_WSL_DISTRO to an Ubuntu 20.04 distro prepared with tools/setup-linux-build-env.sh" }
     }
-    $candidates = if ($env:SSF2T_WSL_DISTRO) { @($env:SSF2T_WSL_DISTRO) } else { $installed }
-    $rejected = [Collections.Generic.List[string]]::new()
-    foreach ($name in $candidates) {
-        if ($installed -notcontains $name) { $rejected.Add("${name}: not installed"); continue }
-        try { $wslRoot = ConvertTo-WslPath $name $Root } catch { $rejected.Add("${name}: $_"); continue }
-        $output = @(& wsl.exe -d $name --exec bash "$wslRoot/tools/test.sh" --check-environment 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-        if ($LASTEXITCODE -eq 0) { return @{ Name = $name; Root = $wslRoot } }
-        $rejected.Add("${name}: $($output -join ' ')")
-    }
-    return @{ Error = "no WSL distribution can run the Linux gate (set SSF2T_WSL_DISTRO to choose one). Checked: $($rejected -join ' | ')" }
+    try { $wslRoot = ConvertTo-WslPath $name $Root } catch { return @{ Error = "${name}: $_" } }
+    if (-not $CheckEnvironment) { return @{ Name = $name; Root = $wslRoot; Error = '' } }
+    $output = @(& wsl.exe -d $name --exec bash "$wslRoot/tools/test.sh" --check-environment 2>&1 | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -eq 0) { return @{ Name = $name; Root = $wslRoot; Error = '' } }
+    return @{ Error = "the WSL distribution $name cannot run the Linux gate (set SSF2T_WSL_DISTRO to choose another). $($output -join ' ')" }
+}
+
+function Get-LinuxPlan([string]$Distro, [string]$WslRoot) {
+    $output = @(& wsl.exe -d $Distro --exec bash "$WslRoot/tools/test.sh" --list 2>&1 | ForEach-Object { "$_".Trim() })
+    $steps = @($output | Where-Object { $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$' } | ForEach-Object {
+            $null = $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$'
+            @{ Id = $Matches[1]; Needs = @($Matches[2] -split ',' | Where-Object { $_ }); Areas = @($Matches[3] -split ';' | Where-Object { $_ }); Name = $Matches[4] } })
+    if ($LASTEXITCODE -or -not $steps.Count) { throw "tools/test.sh --list failed in ${Distro}: $($output -join ' ')" }
+    return $steps
 }
 
 function Write-LfFile([string]$Path, [string[]]$Lines) {
     [IO.File]::WriteAllText($Path, (($Lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 }
 
-# Runs one tools/test.sh invocation in WSL, shows its output and folds its @@ lines into the results.
-function Invoke-LinuxScript([string]$Distro, [string[]]$ScriptArgs) {
-    $state = @{ Seen = 0; Build = ''; Work = '' }
-    $savedEncoding = [Console]::OutputEncoding
-    [Console]::OutputEncoding = [Text.Encoding]::UTF8
-    try {
-        & wsl.exe -d $Distro --exec bash @ScriptArgs 2>&1 | ForEach-Object {
-            $line = "$_"
-            if ($line -match '^@@AREA (.+)$') {
-                if (-not $LinuxAreas.Contains($Matches[1])) { $LinuxAreas.Add($Matches[1]) }
-            } elseif ($line -match '^@@RESULT (PASS|FAIL)\|(.*)\|([^|]*)$') {
-                $state.Seen++
-                Add-Result $Matches[2] @($Matches[3] -split ';' | Where-Object { $_ }) $Matches[1] '' 'Linux'
-            } elseif ($line -match '^@@BUILD (.+)$') {
-                $state.Build = $Matches[1].Trim()
-            } elseif ($line -match '^@@WORK (.+)$') {
-                $state.Work = $Matches[1].Trim()
-            } elseif ($line -match '^@@ENV ([^=]+)=(.*)$') {
-                $LinuxInfo[$Matches[1]] = $Matches[2]
-            } else {
-                Write-Host $line
-            }
-        }
-        $state.Code = $LASTEXITCODE
-    } finally {
-        [Console]::OutputEncoding = $savedEncoding
+function Get-LinuxSteps { @($script:Run.Steps.Values | Where-Object External) }
+
+# Folds one line of tools/test.sh into the run; the raw output of each step arrives as files in the run folder.
+$ReadLinuxLine = {
+    param($line)
+    if ($line -match '^@@AREA (.+)$') {
+        if (-not $LinuxAreas.Contains($Matches[1])) { $LinuxAreas.Add($Matches[1]) }
+    } elseif ($line -match '^@@RESULT (PASS|FAIL)\|(.*)\|([^|]*)$') {
+        $LinuxResults.Add([pscustomobject]@{ What = $Matches[2]; Areas = @($Matches[3] -split ';' | Where-Object { $_ }); Status = $Matches[1]; Platform = 'Linux' })
+    } elseif ($line -match '^@@(BEGIN|END) ') {
+        Read-ValidationRemoteLine $script:Run $line 'linux/' (Join-Path $script:Run.Directory 'linux') 'Linux suites'
+    } elseif ($line -match '^@@BUILD (.+)$') {
+        $LinuxWork.Build = $Matches[1].Trim()
+    } elseif ($line -match '^@@WORK (.+)$') {
+        $LinuxWork.Work = $Matches[1].Trim()
+    } elseif ($line -match '^@@ENV ([^=]+)=(.*)$') {
+        $LinuxInfo[$Matches[1]] = $Matches[2]
     }
-    return $state
 }
 
-function Invoke-LinuxGate {
-    $found = Find-LinuxDistro
+$CheckPrepared = {
+    param($step, $status)
+    if ($status -eq 'PASS' -and (-not $LinuxWork.Build -or -not $LinuxWork.Work)) {
+        return @{ Status = 'FAIL'; Detail = "tools/test.sh --prepare did not report a build folder in WSL '$($LinuxWork.Distro)'" }
+    }
+}
+
+function Invoke-LinuxGate($Step) {
+    $distro = $LinuxWork.Distro
+    $captures = Join-Path $script:Run.Directory 'linux'
+    New-Item -ItemType Directory -Force -Path $captures | Out-Null
+    $pending = @(Get-LinuxSteps | Where-Object { -not $_.Status } | ForEach-Object { $_.Data.LinuxId })
+    $arguments = @('-d', $distro, '--exec', 'bash', "$($LinuxWork.Work)/tools/test.sh", '--build-dir', $LinuxWork.Build,
+        '--only', ($pending -join ','), '--jobs', "$JobCount", '--log-dir', (ConvertTo-WslPath $distro $captures),
+        '--emit-vectors', (ConvertTo-WslPath $distro (Join-Path $script:Run.Directory 'linux-vectors.txt')))
+    if ($script:Timeout) { $arguments += @('--timeout', "$($script:Timeout)") }
+    $wireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
+    $build = $script:Run.Steps['windows/build']
+    if ($build -and $build.Status -ne 'SKIPPED' -and -not (Get-BuildBlock 'ssf2t_wire_parity_tests') -and (Test-Path -LiteralPath $wireExe)) {
+        $vectors = Join-Path $script:Run.Directory 'windows-vectors.txt'
+        Write-LfFile $vectors @(& $wireExe --print)
+        $arguments += @('--peer-vectors', (ConvertTo-WslPath $distro $vectors))
+    }
+    $Step.Arguments = $arguments
+}
+
+$CloseLinuxGate = {
+    param($step, $status)
+    $reported = @(Get-LinuxSteps | Where-Object Reported).Count
+    Close-ValidationRemote $script:Run 'linux/' (Join-Path $script:Run.Directory 'linux') $status
+    if ($status -in 'TIMEOUT', 'CRASH', 'NOT RUN') { return }
+    if (-not $reported) { return @{ Status = 'FAIL'; Detail = 'tools/test.sh reported no step result' } }
+    if ($LinuxInfo['build_dir'] -ne $LinuxWork.Build) { return @{ Status = 'FAIL'; Detail = "tools/test.sh --build-dir did not report using $($LinuxWork.Build)" } }
+    if ($status -eq 'FAIL' -and @(Get-LinuxSteps | Where-Object { $_.Status -and $_.Status -notin 'PASS', 'SKIPPED' }).Count) {
+        return @{ Status = 'PASS'; Detail = 'ran to the end; the failed steps are listed on their own' }
+    }
+}
+
+if ($IncludeLinux) {
+    $found = Find-LinuxDistro (-not $List)
+    $linuxPlan = @()
+    if (-not $found.Error) {
+        try { $linuxPlan = @(Get-LinuxPlan $found.Name $found.Root) } catch { $found = @{ Error = "$_" } }
+    }
     if ($found.Error) {
-        foreach ($area in 'Linux environment', 'Linux test.sh gate') { $LinuxAreas.Add($area) }
-        Write-Host "PARITY FAIL: Linux validation environment is unavailable: $($found.Error)" -ForegroundColor Red
-        Add-Result "Linux validation environment is unavailable: $($found.Error)" @('Linux environment', 'Linux test.sh gate') 'FAIL' '' 'Linux'
-        return
-    }
-    $script:LinuxDistro = $found.Name
-    $shScript = "$($found.Root)/tools/test.sh"
-
-    Write-Host "== Linux work tree in WSL distro '$($found.Name)' (tools/test.sh --prepare)"
-    $prepared = Invoke-LinuxScript $found.Name @($shScript, '--prepare')
-    if ($prepared.Code -or -not $prepared.Build -or -not $prepared.Work) {
-        foreach ($area in 'Linux environment', 'Linux test.sh gate') { if (-not $LinuxAreas.Contains($area)) { $LinuxAreas.Add($area) } }
-        Add-Result "the Linux work tree could not be prepared in WSL '$($found.Name)' (exit $($prepared.Code))" @('Linux environment', 'Linux test.sh gate') 'FAIL' '' 'Linux'
-        return
-    }
-
-    $stamp = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-    $windowsVectors = Join-Path ([IO.Path]::GetTempPath()) "ssf2t-wire-windows-$stamp.txt"
-    $script:LinuxVectors = Join-Path ([IO.Path]::GetTempPath()) "ssf2t-wire-linux-$stamp.txt"
-    $wireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
-    $gateArgs = @("$($prepared.Work)/tools/test.sh", '--build-dir', $prepared.Build, '--emit-vectors', (ConvertTo-WslPath $found.Name $script:LinuxVectors))
-    if (Test-Path -LiteralPath $wireExe) {
-        Write-LfFile $windowsVectors @(& $wireExe --print)
-        $gateArgs += @('--peer-vectors', (ConvertTo-WslPath $found.Name $windowsVectors))
-    }
-    Write-Host "== Linux gate in WSL (tools/test.sh --build-dir $($prepared.Build))"
-    try {
-        $gate = Invoke-LinuxScript $found.Name $gateArgs
-    } finally {
-        Remove-Item -LiteralPath $windowsVectors -ErrorAction SilentlyContinue
-    }
-    if (-not $gate.Seen) {
-        Add-Result "tools/test.sh --build-dir in WSL '$($found.Name)' produced no results (exit $($gate.Code))" @('Linux test.sh gate') 'FAIL' '' 'Linux'
-    } elseif ($gate.Code -and -not (@($Results | Where-Object { $_.Platform -eq 'Linux' -and $_.Status -eq 'FAIL' }).Count)) {
-        Add-Result "tools/test.sh --build-dir in WSL '$($found.Name)' exited $($gate.Code)" @('Linux test.sh gate') 'FAIL' '' 'Linux'
-    }
-    if ($LinuxInfo['build_dir'] -ne $prepared.Build) {
-        Add-Result "tools/test.sh --build-dir did not report using $($prepared.Build)" @('Linux test.sh --build-dir') 'FAIL' '' 'Linux'
-    }
-}
-
-if ($SkipLinux) {
-    Write-Host '== Linux gate'
-    Write-Host '   NOT RUN: -SkipLinux was given; this run is partial' -ForegroundColor Yellow
-} else {
-    Invoke-LinuxGate
-    $wireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
-    $crossArea = @('Windows/Linux wire compatibility')
-    if ($LinuxVectors -and (Test-Path -LiteralPath $LinuxVectors)) {
-        if (Test-Path -LiteralPath $wireExe) {
-            Invoke-Check 'Windows reads and reproduces the vectors the Linux build produced' $crossArea { & $wireExe --peer $LinuxVectors }
-            Invoke-Check 'Windows and Linux produce byte-identical vectors' $crossArea {
-                $windows = @(& $wireExe --print) -join "`n"
-                $linux = ((Get-Content -LiteralPath $LinuxVectors) -join "`n")
-                if ($windows -ne $linux) { Write-Host 'The vectors differ between Windows and Linux'; $global:LASTEXITCODE = 1 } else { Write-Host 'identical'; $global:LASTEXITCODE = 0 }
-            }
-        } else {
-            Add-Result 'Windows reads the vectors the Linux build produced' $crossArea 'FAIL' 'ssf2t_wire_parity_tests.exe was not built'
-        }
-        if ($node) {
-            Invoke-Check 'Worker reads the vectors the Linux build produced (Node on Windows)' ($crossArea + 'Direct / Relay') {
-                $env:SSF2T_WIRE_VECTORS = $LinuxVectors
-                Push-Location (Join-Path $Root 'server\ssf2t-lobby')
-                try { & $node.Source --test 'test/wire.test.js' } finally { Pop-Location; Remove-Item Env:SSF2T_WIRE_VECTORS -ErrorAction SilentlyContinue }
-            }
-        }
+        $LinuxWork.Error = $found.Error
+        Add-Step (New-ValidationStep -Id 'linux/environment' -Name 'Linux validation environment' -Stage 'Linux prepare' -Platform 'Linux' `
+                -Areas 'Linux environment', 'Linux test.sh gate' -Data @{ Requires = @() } -Run {
+                param($step)
+                $step.Verdict = @{ Status = 'FAIL'; Detail = "Linux validation environment is unavailable: $($LinuxWork.Error)" }
+            })
     } else {
-        Add-Result 'the Linux build produced no wire vectors for Windows to read' $crossArea 'FAIL'
-    }
-    if ($LinuxVectors) { Remove-Item -LiteralPath $LinuxVectors -ErrorAction SilentlyContinue }
-}
-
-# ---- Required Windows checks: a registered check that never reported cannot hide behind the totals -------------
-
-$RequiredWindows = @(
-    'codegen scanner self-test', 'codegen scanner verify (TU023 image)', 'guest symbol prefix (base013_/tu023_)',
-    'release folder check cases', 'online instance script', 'online service (Worker, Node)', 'fight telemetry (Worker, Node)',
-    'recent matches (Worker, Node)', 'dashboard (page and admin API, Node)', 'abuse protection (Worker, Node)',
-    'character and matchup analytics (Worker, Node)', 'fight telemetry mutations (Worker and dashboard)',
-    'fight telemetry mutations (client, C++ compiler)'
-) + @($Suites | ForEach-Object { $_[0] }) + @(
-    $Suites | Where-Object { $_[1] -like 'global_feature_parity *' } | ForEach-Object { $name = $_[0]; $TargetAreas.Values | ForEach-Object { "$name ($_)" } }
-)
-if (-not $buildProblem) {
-    $RequiredWindows += @(
-        'clipboard (Win32)', 'updater helper', 'release update helper build (MSYS2 CLANG64, rebuilt when missing or stale)',
-        'updater helper (release CLANG64 build)', 'online integration (C++ client against the local lobby)'
-    )
-}
-$executedWindows = @($Results | Where-Object Platform -eq 'Windows' | ForEach-Object { $_.What })
-foreach ($required in $RequiredWindows) {
-    if ($executedWindows -notcontains $required) {
-        Add-Result "required suite '$required' did not execute" @('Core runtime') 'FAIL'
+        $LinuxWork.Distro = $found.Name
+        $LinuxWork.Root = $found.Root
+        $shell = "$($found.Root)/tools/test.sh"
+        Add-Step (New-ValidationStep -Id 'linux/prepare' -Name "Linux work tree in WSL '$($found.Name)' (tools/test.sh --prepare)" -Stage 'Linux prepare' `
+                -Platform 'Linux' -Areas 'Linux environment', 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Alone -Timeout 3600 `
+                -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--prepare') -OnLine $ReadLinuxLine `
+                -OnStop $CheckPrepared -Data @{ Requires = @() })
+        Add-Step (New-ValidationStep -Id 'linux/gate' -Name 'Linux gate process (tools/test.sh --build-dir)' -Stage 'Linux gate process' -Platform 'Linux' `
+                -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Needs 'linux/prepare' -Alone -Timeout 10800 `
+                -OnStart { param($step) Invoke-LinuxGate $step } -OnLine $ReadLinuxLine -OnStop $CloseLinuxGate -Data @{ Requires = @('linux/prepare') })
+        foreach ($entry in $linuxPlan) {
+            $requires = @('linux/gate') + @($entry.Needs | ForEach-Object { "linux/$_" })
+            if ($entry.Id -in 'wire_peer', 'wire_worker_peer') { $requires += 'windows/build' }
+            Add-Step (New-ValidationStep -Id "linux/$($entry.Id)" -Name $entry.Name -Stage 'Linux suites' -Platform 'Linux' -Areas $entry.Areas -External `
+                    -Data @{ Requires = $requires; LinuxId = $entry.Id })
+        }
     }
 }
 
-# ---- Summary ---------------------------------------------------------------------------------------------------
+# ---- Each platform reads what the other produced ---------------------------------------------------------------
 
-function Write-AreaLine([string]$Label, [object[]]$Mine, [string]$Suffix = '', [string]$Pass = 'PASS') {
+if ($IncludeLinux -and $IncludeWindows) {
+    $CrossStage = 'Windows/Linux wire'
+    $WireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
+    $LinuxVectorsReady = {
+        param($step)
+        if (-not (Test-Path -LiteralPath (Join-Path $script:Run.Directory 'linux-vectors.txt'))) {
+            return @{ Status = 'FAIL'; Detail = 'the Linux build produced no wire vectors for Windows to read' }
+        }
+        if ($step.Data.Target) { & $SuiteReady $step }
+    }
+    $reads = New-SuiteStep -Id 'cross/wire_windows_reads_linux' -Name 'Windows reads and reproduces the vectors the Linux build produced' -In $CrossArea `
+        -Target 'ssf2t_wire_parity_tests' -Stage $CrossStage -Precheck $LinuxVectorsReady `
+        -OnStart { param($step) $step.Arguments = @('--peer', (Join-Path $script:Run.Directory 'linux-vectors.txt')) }
+    $reads.Needs = @('linux/wire_vectors')
+    $reads.Data.Requires = @('windows/build', 'linux/wire_vectors')
+    Add-Step $reads
+    Add-Step (New-ValidationStep -Id 'cross/wire_identical' -Name 'Windows and Linux produce byte-identical vectors' -Stage $CrossStage -Areas $CrossArea `
+            -Needs 'linux/wire_vectors' -Precheck $LinuxVectorsReady -Data @{ Target = ''; Requires = @('windows/build', 'linux/wire_vectors') } -Run {
+            param($step)
+            $block = Get-BuildBlock 'ssf2t_wire_parity_tests'
+            if ($block) { $step.Verdict = $block; return }
+            $windows = @(& $WireExe --print) -join "`n"
+            $linux = @(Get-Content -LiteralPath (Join-Path $script:Run.Directory 'linux-vectors.txt')) -join "`n"
+            if ($windows -eq $linux) { 'identical' } else { $step.Verdict = @{ Status = 'FAIL'; Detail = 'the vectors differ between Windows and Linux' } }
+        })
+    Add-Step (New-ValidationStep -Id 'cross/wire_worker_reads_linux' -Name 'Worker reads the vectors the Linux build produced (Node on Windows)' `
+            -Stage $CrossStage -Areas $CrossArea, 'Direct / Relay' -File $Node -Arguments @('--test', 'test/wire.test.js') -Directory $Lobby -Timeout 900 `
+            -Needs 'linux/wire_vectors' -Data @{ Tool = 'node'; Target = ''; Requires = @('linux/wire_vectors') } `
+            -OnStart { param($step) @{ SSF2T_WIRE_VECTORS = (Join-Path $script:Run.Directory 'linux-vectors.txt') } } -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            & $LinuxVectorsReady $step
+        })
+}
+
+# ---- Selection -------------------------------------------------------------------------------------------------
+
+function Get-LeftOutReason($Step) {
+    if ($Step.Platform -eq 'Windows' -and -not $IncludeWindows) { return "-Platform $Platform" }
+    if ($Step.Id -like 'linux/*' -and $Step.Data.LinuxId -in 'wire_peer', 'wire_worker_peer' -and ($SkipRuntime -or -not $IncludeWindows)) {
+        return 'needs the Windows build of the same run'
+    }
+    if ($SkipRuntime -and $Step.Platform -eq 'Windows' -and $Step.Data.Requires -contains 'windows/build') { return '-SkipRuntime' }
+    if ($SkipRuntime -and $Step.Id -in 'windows/build', 'windows/release_updater_build') { return '-SkipRuntime' }
+}
+
+$ById = @{}
+foreach ($step in $Plan) { $ById[$step.Id] = $step }
+$selected = [Collections.Generic.HashSet[string]]::new()
+$wanted = [Collections.Generic.Queue[object]]::new()
+foreach ($step in $Plan) {
+    if ($step.Id -eq 'linux/gate') { continue }
+    if (-not (Get-LeftOutReason $step) -and ($step.Id -eq 'linux/environment' -or (Test-ValidationFilter $Filter $step.Id $step.Name))) { $wanted.Enqueue($step) }
+}
+$matched = @($wanted | Where-Object { $_.Id -ne 'linux/environment' }).Count
+if (-not $matched -and ($Filter.Count -or -not $wanted.Count)) {
+    Write-Host "No step matches $CommandLine (use -List to see the step ids and names)." -ForegroundColor Red
+    if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
+    exit 1
+}
+while ($wanted.Count) {
+    $step = $wanted.Dequeue()
+    if (-not $selected.Add($step.Id)) { continue }
+    foreach ($id in $step.Data.Requires) { if ($ById[$id] -and -not (Get-LeftOutReason $ById[$id])) { $wanted.Enqueue($ById[$id]) } }
+}
+
+if ($List) {
+    $stage = ''
+    foreach ($step in $Plan | Where-Object { $selected.Contains($_.Id) }) {
+        if ($step.Stage -ne $stage) { $stage = $step.Stage; Write-Host "== $stage" }
+        Write-Host ('  {0,-52} {1}' -f $step.Id, $step.Name)
+    }
+    if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
+    Write-Host "$($selected.Count) steps"
+    exit 0
+}
+
+# A partial run compiles only what it runs; the whole selection builds the one aggregate target.
+$suiteSteps = @($Plan | Where-Object { $_.Platform -eq 'Windows' -and $_.Data.Target })
+if (@($suiteSteps | Where-Object { -not $selected.Contains($_.Id) }).Count) {
+    $buildTargets = @($suiteSteps | Where-Object { $selected.Contains($_.Id) } | ForEach-Object { $_.Data.Target })
+    if (@($selected | Where-Object { $_ -in 'cross/wire_identical', 'linux/wire_peer', 'linux/wire_worker_peer' }).Count) { $buildTargets += 'ssf2t_wire_parity_tests' }
+    if ($buildTargets.Count) { $BuildData.Targets = @($buildTargets | Sort-Object -Unique) }
+}
+
+# ---- Parity summary --------------------------------------------------------------------------------------------
+
+function Get-ParityResults {
+    foreach ($step in $script:Run.Steps.Values) {
+        $state = if ($step.Status -eq 'PASS') { 'PASS' } elseif ($step.Status -eq 'SKIPPED') { 'NOT RUN' } else { 'FAIL' }
+        if (-not $step.External) { [pscustomobject]@{ What = $step.Name; Areas = $step.Areas; Status = $state; Platform = $step.Platform } }
+        elseif (-not $step.Reported -and $state -eq 'FAIL') { [pscustomobject]@{ What = $step.Name; Areas = $step.Areas; Status = $state; Platform = 'Linux' } }
+        if ($step.Platform -eq 'Windows' -and $step.Id -like 'windows/global_feature_parity*') {
+            foreach ($target in $TargetAreas.Keys) {
+                $targetState = if ($step.Status -eq 'SKIPPED') { 'NOT RUN' } elseif ($step.Data.Targets[$target] -eq 'PASS') { 'PASS' } else { 'FAIL' }
+                [pscustomobject]@{ What = "$($step.Name) ($target)"; Areas = @($TargetAreas[$target]); Status = $targetState; Platform = 'Windows' }
+            }
+        }
+    }
+    $LinuxResults
+}
+
+function Get-AreaLine([string]$Label, [object[]]$Mine, [bool]$Compact, [string]$Suffix = '', [string]$Pass = 'PASS') {
     $failed = @($Mine | Where-Object Status -eq 'FAIL').Count
     $passed = @($Mine | Where-Object Status -eq 'PASS').Count
     $skipped = @($Mine | Where-Object Status -eq 'NOT RUN').Count
-    if ($failed) { $text = "FAIL ($failed of $($Mine.Count) checks)"; $color = 'Red' }
-    elseif (-not $passed) { $text = 'NOT RUN'; $color = 'Yellow' }
-    elseif ($skipped) { $text = "PASS ($passed checks, $skipped not run)"; $color = 'Yellow' }
-    else { $text = "$Pass ($passed checks)$Suffix"; $color = 'Green' }
-    Write-Host ('  {0,-46}{1}' -f $Label, $text) -ForegroundColor $color
+    if ($Compact -and -not $failed) { return }
+    $text = if ($failed) { "FAIL ($failed of $($Mine.Count) checks)" }
+    elseif (-not $passed) { 'NOT RUN' }
+    elseif ($skipped) { "PASS ($passed checks, $skipped not run)" }
+    else { "$Pass ($passed checks)$Suffix" }
+    '  {0,-46}{1}' -f $Label, $text
 }
 
-function Get-AreaResults([string]$Area, [string]$Platform) {
-    return @($Results | Where-Object { $_.Platform -eq $Platform -and $_.Areas -contains $Area })
-}
-
-$distroSuffix = if ($LinuxInfo['distro']) { ' (WSL)' } else { '' }
-
-Write-Host ''
-Write-Host 'Parity:'
-Write-Host ''
-Write-Host 'Windows, executed on Windows'
-foreach ($area in $Areas) {
-    $label = if ($AreaLabels.ContainsKey($area)) { $AreaLabels[$area] } else { $area }
-    Write-AreaLine $label (Get-AreaResults $area 'Windows')
-}
-Write-Host ''
-if ($LinuxAreas.Count) {
-    $environment = @($LinuxInfo.Keys | Where-Object { $_ -in 'glibc', 'compiler', 'cmake', 'ninja', 'node', 'highest_glibc' } | ForEach-Object { "$_=$($LinuxInfo[$_])" })
-    Write-Host "Linux, executed in WSL ($($LinuxInfo['distro'] ?? $LinuxDistro))"
-    if ($environment.Count) { Write-Host "  $($environment -join '; ')" -ForegroundColor DarkGray }
-    $linuxOrder = @($LinuxAreas | Where-Object { $_ -ne 'Linux test.sh gate' }) + @('Linux test.sh gate')
-    foreach ($area in $linuxOrder) {
-        $word = if ($area -in 'Linux clipboard runtime', 'Linux test.sh --build-dir') { 'EXECUTED PASS' } else { 'PASS' }
-        Write-AreaLine $area (Get-AreaResults $area 'Linux') $distroSuffix $word
+$ParityFooter = {
+    param($compact)
+    $results = @(Get-ParityResults)
+    $windows = @($Areas | ForEach-Object {
+            $area = $_
+            Get-AreaLine $(if ($AreaLabels.ContainsKey($area)) { $AreaLabels[$area] } else { $area }) @($results | Where-Object { $_.Platform -eq 'Windows' -and $_.Areas -contains $area }) $compact })
+    $linuxOrder = @($LinuxAreas | Where-Object { $_ -ne 'Linux test.sh gate' }) + @('Linux environment', 'Linux test.sh gate' | Where-Object { $_ -eq 'Linux test.sh gate' -or -not $LinuxAreas.Contains($_) })
+    $linux = @($linuxOrder | ForEach-Object {
+            $area = $_
+            $mine = @($results | Where-Object { $_.Platform -eq 'Linux' -and $_.Areas -contains $area })
+            if ($mine.Count) { Get-AreaLine $area $mine $compact ' (WSL)' $(if ($area -in 'Linux clipboard runtime', 'Linux test.sh --build-dir') { 'EXECUTED PASS' } else { 'PASS' }) } })
+    $both = @(
+        Get-AreaLine $CrossArea @($results | Where-Object { $_.Areas -contains $CrossArea }) $compact
+        Get-AreaLine 'Global feature parity (both platforms)' @($results | Where-Object { $_.Areas -contains 'Global feature parity' -or $_.Areas -contains 'Linux global feature parity' }) $compact)
+    ''
+    "Parity$(if ($compact) { ' areas with failures' }):"
+    if ($compact -and -not ($windows.Count + $linux.Count + $both.Count)) { '  none' }
+    if ($windows.Count) { 'Windows, executed on Windows'; $windows }
+    if ($linux.Count) {
+        $where = $LinuxInfo['distro'] ?? $LinuxWork.Distro
+        "Linux, executed in WSL$(if ($where) { " ($where)" })"
+        $environment = @($LinuxInfo.Keys | Where-Object { $_ -in 'glibc', 'compiler', 'cmake', 'ninja', 'node', 'highest_glibc' } | ForEach-Object { "$_=$($LinuxInfo[$_])" })
+        if ($environment.Count -and -not $compact) { "  $($environment -join '; ')" }
+        $linux
     }
-} else {
-    Write-Host 'Linux, executed in WSL'
-    Write-AreaLine 'Linux gate' @([pscustomobject]@{ Status = 'NOT RUN' })
+    if ($both.Count) { 'Windows and Linux together'; $both }
+    if (-not $compact) {
+        ''
+        'MANUAL RUNTIME VALIDATION (not covered by this script; needs the real game, a window, audio, a pad or two machines):'
+        '  - rendering, presentation and aspect ratios on screen (D3D12 and Vulkan)'
+        '  - physical controllers and keyboard feel in the launcher and in game'
+        '  - audio output and the desktop/window-manager integration of the Linux AppImage'
+        '  - online play between real peers across NATs (direct UDP and relay)'
+    }
 }
-Write-Host ''
-Write-Host 'Windows and Linux together'
-foreach ($area in $CrossAreas) {
-    Write-AreaLine $area @($Results | Where-Object { $_.Areas -contains $area })
-}
-$globalWindows = Get-AreaResults 'Global feature parity' 'Windows'
-$globalLinux = Get-AreaResults 'Linux global feature parity' 'Linux'
-Write-AreaLine 'Global feature parity (both platforms)' @($globalWindows + $globalLinux)
-Write-Host ''
-Write-Host 'MANUAL RUNTIME VALIDATION (not covered by this script; needs the real game, a window, audio, a pad or two machines):'
-foreach ($line in @(
-        'rendering, presentation and aspect ratios on screen (D3D12 and Vulkan)',
-        'physical controllers and keyboard feel in the launcher and in game',
-        'audio output and the desktop/window-manager integration of the Linux AppImage',
-        'online play between real peers across NATs (direct UDP and relay)'
-    )) { Write-Host "  - $line" }
 
-$failures = @($Results | Where-Object Status -eq 'FAIL')
-$notRun = @($Results | Where-Object Status -eq 'NOT RUN')
-$windowsCount = @($Results | Where-Object Platform -eq 'Windows').Count
-$linuxCount = @($Results | Where-Object Platform -eq 'Linux').Count
-Write-Host ''
-Write-Host ("{0} checks ({1} on Windows, {2} in WSL): {3} passed, {4} failed, {5} not run" -f $Results.Count, $windowsCount, $linuxCount,
-    @($Results | Where-Object Status -eq 'PASS').Count, $failures.Count, $notRun.Count)
-Write-Host ("Required parity suites NOT RUN: {0}" -f $notRun.Count)
-if ($failures.Count) {
-    foreach ($f in $failures) { Write-Host "  PARITY FAIL: $($f.What)" -ForegroundColor Red }
-    exit 1
+# ---- Run -------------------------------------------------------------------------------------------------------
+
+$Run = New-Validation (Join-Path $Root 'build\logs\validation') 'SSF2T parity gate' $CommandLine $JobCount $ShowVerbose
+$Run.Footer = $ParityFooter
+$Run.Scope = $Config
+$finished = $false
+try {
+    $commit = "$(& git -C $Root rev-parse --short HEAD 2>$null)"
+    $Run.Commit = $commit
+    $changes = @(& git -C $Root status --porcelain 2>$null).Count
+    $Run.Header.Add("Windows:  $([Environment]::OSVersion.VersionString), PowerShell $($PSVersionTable.PSVersion), $([Environment]::ProcessorCount) logical processors, $JobCount job(s)")
+    $Run.Header.Add("Project:  commit $commit ($changes uncommitted path(s)), $Config, build folder $BuildDir")
+    if ($Node) { $Run.Header.Add("Node:     $(& $Node --version) ($Node)") }
+    foreach ($line in $Run.Header) { $Run.Log.WriteLine($line) }
+    foreach ($step in $Plan) { Add-ValidationStep $Run $step }
+    foreach ($step in $Plan) {
+        if ($selected.Contains($step.Id)) { continue }
+        $reason = Get-LeftOutReason $step
+        Complete-ValidationStep $Run $step 'SKIPPED' "left out by $(if ($reason) { $reason } else { '-Filter' })"
+    }
+    if (-not $IncludeLinux) {
+        $gate = New-ValidationStep -Id 'linux/gate' -Name 'Linux gate' -Stage 'Linux gate process' -Platform 'Linux' -Data @{ Requires = @() }
+        Add-ValidationStep $Run $gate
+        Complete-ValidationStep $Run $gate 'SKIPPED' "left out by $(if ($SkipLinux) { '-SkipLinux' } else { "-Platform $Platform" })"
+    }
+    Invoke-ValidationSteps $Run $Plan.ToArray()
+    $finished = $true
+} catch {
+    $Run.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)"
+    $Run.Log.WriteLine("Runner error: $($Run.Error)")
+    $finished = $true
+} finally {
+    $code = Complete-Validation $Run -Interrupted:(-not $finished)
 }
-if ($Partial) {
-    Write-Host 'PARTIAL RUN (-SkipRuntime or -SkipLinux): nothing failed, but this is not the parity gate.' -ForegroundColor Yellow
-    exit 2
-}
-Write-Host 'All headless parity checks passed (Windows and Linux).'
+exit $code
