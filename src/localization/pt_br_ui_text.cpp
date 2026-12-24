@@ -35,7 +35,33 @@ Select the Super Street Fighter II Turbo HD Remix Xbox Live Arcade package	Selec
 Select the Super Street Fighter II Turbo HD Remix Title Update #1 package	Selecione o pacote do Title Update #1 de Super Street Fighter II Turbo HD Remix
 Xbox 360 package	Pacote do Xbox 360
 All files	Todos os arquivos
-Could not open the file picker. Install xdg-desktop-portal, zenity, or kdialog.	Não foi possível abrir o seletor de arquivos. Instale xdg-desktop-portal, zenity ou kdialog.
+Select a file	Selecionar arquivo
+Select a folder	Selecionar pasta
+Open##picker	Abrir##picker
+Select this folder	Selecionar esta pasta
+Go up	Subir uma pasta
+Type or paste a path	Digite ou cole um caminho
+Show hidden files	Mostrar arquivos ocultos
+Enter / A: open     Backspace / Y: go up     B: back     Esc: cancel	Enter / A: abrir     Backspace / Y: subir     B: voltar     Esc: cancelar
+Waiting for the system's file dialog	Aguardando a janela de arquivos do sistema
+Choose the file in the window your system opened. If you cannot see or use it, continue with the launcher's own file picker.	Escolha o arquivo na janela que o sistema abriu. Se não conseguir vê-la ou usá-la, continue com o seletor de arquivos do launcher.
+Use the launcher's file picker	Usar o seletor de arquivos do launcher
+Reading folder...	Lendo a pasta...
+Folder is empty	A pasta está vazia
+Access denied	Acesso negado
+This file or folder does not exist.	Este arquivo ou pasta não existe.
+This file or folder could not be read.	Não foi possível ler este arquivo ou pasta.
+Select a folder, not a file.	Selecione uma pasta, não um arquivo.
+This file is not an Xbox 360 package.	Este arquivo não é um pacote do Xbox 360.
+There are no Xbox 360 packages here.	Não há pacotes do Xbox 360 aqui.
+There are no folders here.	Não há pastas aqui.
+The device is not responding. It may have been disconnected.	O dispositivo não está respondendo. Ele pode ter sido desconectado.
+Some files could not be displayed. The device may have been disconnected or the folder may no longer be accessible. Use Refresh to try again.	Não foi possível exibir todos os arquivos. O dispositivo pode ter sido desconectado ou a pasta pode estar inacessível. Use Atualizar para tentar novamente.
+Downloads	Downloads
+Desktop	Área de trabalho
+Documents	Documentos
+Home folder	Pasta pessoal
+Launcher folder	Pasta do launcher
 Reading package...	Lendo o pacote...
 Install failed: 	Falha na instalação: 
 . 	. 

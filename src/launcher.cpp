@@ -36,6 +36,7 @@
 #include "character/ultra_fighters.h"
 #include "dpi.h"
 #include "fight_area.h"
+#include "file_picker.h"
 #include "game_files.h"
 #include "graphics_adapters.h"
 #include "imgui_gamepad.h"
@@ -61,6 +62,7 @@
 #include "platform.h"
 #include "presentation_setting.h"
 #include "settings.h"
+#include "stfs.h"
 #include "system_info.h"
 #include "ui_texture.h"
 #include "update_config.h"
@@ -446,6 +448,18 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
   }
 
+  FilePicker::Setup PickerSetup() {
+    FilePicker::Setup setup;
+    setup.native = trg::dialog::OpenNative;
+    setup.native_on_ui_thread = trg::dialog::kNativeNeedsUiThread;
+    setup.compatible = stfs::IsPackageFile;
+    setup.places = SystemPlaces();
+    setup.places.program = PortFolder();
+    setup.clipboard = [this] { return ReadClipboardText(WindowHandle(), [](const std::string&) {}); };
+    setup.log = [](const std::string& line) { REXLOG_INFO("{}", line); };
+    return setup;
+  }
+
   void* WindowHandle() const { return cb_.window_handle ? cb_.window_handle() : nullptr; }
 
   bool WindowFullscreen() const { return cb_.window_fullscreen && cb_.window_fullscreen(); }
@@ -589,6 +603,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const auto online = std::find_if(c.pages.begin(), c.pages.end(),
                                      [](const trg::Page& p) { return p.name == PageInfo(LauncherPage::kOnline).name; });
     const int online_page = int(online - c.pages.begin());
+    c.overlay = [this](trg::Ui& ui) { picker_.Draw(ui); };
     c.can_play = [this, online_page] {
       const bool pressed = play_attempt_.PressedThisCall(ImGui::GetFrameCount());
       if (install_.running()) {
@@ -692,11 +707,12 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const char* title = kind == InstallKind::kGame
                              ? "Select the Super Street Fighter II Turbo HD Remix Xbox Live Arcade package"
                              : "Select the Super Street Fighter II Turbo HD Remix Title Update #1 package";
-    const std::string picked = trg::BrowseForFile(title, {{"Xbox 360 package", "*"}});
-    if (picked.empty()) {
-      if (trg::FileDialogUnavailable()) {
-        launcher_->SetStatus("Could not open the file picker. Install xdg-desktop-portal, zenity, or kdialog.", 8.0);
-      }
+    picker_.Open(PickKind::kFile, title, [this, kind](const std::filesystem::path& package) { Install(kind, package); });
+  }
+
+  void Install(InstallKind kind, const std::filesystem::path& package) {
+    PollInstall();
+    if (install_.running()) {
       return;
     }
     install_failure_.clear();
@@ -705,7 +721,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     outcome_ = std::make_shared<InstallOutcome>();
     const bool started = install_.Start(
         "Reading package...",
-        [outcome = outcome_, package = PathFromUtf8(picked), game_dir = paths_.game_dir, kind](trg::Task& task) {
+        [outcome = outcome_, package, game_dir = paths_.game_dir, kind](trg::Task& task) {
           InstallHooks hooks;
           hooks.phase = [&task](const char* text) {
             task.SetLabel(text);
@@ -722,7 +738,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
           return outcome->result.ok() ? std::string() : std::string(DescribeInstall(outcome->result.status).title);
         });
     if (started) {
-      REXLOG_INFO("Installing game files from {}", PathFromUtf8(picked).filename().string());
+      REXLOG_INFO("Installing game files from {}", DisplayName(package.filename()));
     }
   }
 
@@ -1219,6 +1235,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
   std::string install_failure_text_;
   std::shared_ptr<InstallOutcome> outcome_;
   trg::Task install_;
+  FilePicker picker_{PickerSetup()};
   std::unique_ptr<LauncherAchievements> achievements_;
   std::unique_ptr<trg::update::UpdateController> updater_;
   bool skip_finish_save_ = false;

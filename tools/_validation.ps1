@@ -7,6 +7,7 @@ $script:ValidationStatuses = @('PASS') + $script:ValidationBad + 'SKIPPED'
 $script:ValidationUtf8 = [Text.UTF8Encoding]::new($false)
 $script:ValidationStrictUtf8 = [Text.UTF8Encoding]::new($false, $true)
 . (Join-Path $PSScriptRoot '_validation_report.ps1')
+. (Join-Path $PSScriptRoot '_issues.ps1')
 
 # A console Ctrl+C that reaches PowerShell stops the pipeline, so the script's "exit" never runs and "-File" reports 0.
 # This handler runs before the host's and only counts; the third press is left to the host.
@@ -117,7 +118,7 @@ function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$J
         Started = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'); Header = [Collections.Generic.List[string]]::new()
         Steps = [ordered]@{}; Running = [Collections.Generic.List[object]]::new(); Stage = ''; Drawn = @(); DrawnText = ''; LastDraw = 0.0; PipeGrace = 10
         Closed = $false; Closing = $false; Encoding = $encoding; Footer = $null; Error = ''; Commit = ''; Latest = $latest
-        Scope = ''; HistoryPath = $historyPath; History = Read-ValidationHistory $historyPath; Samples = @{}
+        Scope = ''; Issues = @(); HistoryPath = $historyPath; History = Read-ValidationHistory $historyPath; Samples = @{}
         ShowFailures = $ShowFailures; FailFast = $FailFast; StopReason = ''; Interrupted = $false; Symbolizer = $null; ConsoleSize = $null; LastSummary = -10.0
         Log = [IO.StreamWriter]::new([IO.FileStream]::new((Join-Path $directory 'validation.log'), 'Append', 'Write', 'ReadWrite'), $script:ValidationUtf8)
     }

@@ -56,7 +56,7 @@ apt-get install -y --no-install-recommends \
   ninja-build rsync unzip python3 python3-pip binutils make pkg-config xz-utils patch file gettext-base openssl patchelf \
   libgtk-3-dev libx11-dev libx11-xcb-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
   libxrender-dev libxss-dev libvulkan-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev \
-  libasound2-dev libpulse-dev libgl1-mesa-dev libudev-dev libdbus-1-dev \
+  libasound2-dev libpulse-dev libgl1-mesa-dev libudev-dev libdbus-1-dev dbus \
   libx11-6 libx11-xcb1 libxcb1 libwayland-client0
 
 echo "== CMake $CMAKE_VERSION and Meson $MESON_VERSION"

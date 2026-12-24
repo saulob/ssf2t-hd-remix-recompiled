@@ -1,0 +1,116 @@
+{
+  "issues": [
+    {
+      "number": 2,
+      "title": "Linux file picker",
+      "evidence": "suites annotated issue 2",
+      "tests": ["file_dialog", "file_browser", "file_picker"],
+      "counterproofs": ["file_dialog_*_mutant", "file_browser_*_mutant", "file_picker_*_mutant"]
+    },
+    {
+      "number": 3,
+      "title": "Fill 16:9 fight area",
+      "evidence": "the maintainer's reply on the issue names the Fill 16:9 option that fight_area tests",
+      "tests": ["fight_area"],
+      "counterproofs": []
+    },
+    {
+      "number": 9,
+      "title": "Launcher crash when left idle",
+      "evidence": "launcher_gamepad and platform_parity name issue 9",
+      "tests": ["launcher_gamepad", "platform_parity"],
+      "counterproofs": []
+    },
+    {
+      "number": 13,
+      "title": "Akuma bug fixes",
+      "evidence": "the maintainer's reply on the issue names the Akuma bug fixes option that akuma_bug_fixes tests",
+      "tests": ["akuma_bug_fixes"],
+      "counterproofs": []
+    },
+    {
+      "number": 16,
+      "title": "High CPU usage",
+      "evidence": "the reporter confirmed the GPU fence wait fix that gpu_fence_wait tests",
+      "tests": ["gpu_fence_wait"],
+      "counterproofs": []
+    },
+    {
+      "number": 17,
+      "title": "CPU difficulty",
+      "evidence": "commit f265bc7; suites annotated issue 17",
+      "tests": ["versus_cpu", "versus_cpu_ai_base013", "versus_cpu_ai_tu023"],
+      "counterproofs": ["versus_cpu_ai_base013_*", "versus_cpu_ai_tu023_*"],
+      "optional": "-Filter issue-17-matrix (every fighter, level and kind of player)"
+    },
+    {
+      "number": 19,
+      "title": "Purchase screen",
+      "evidence": "commit fdd56d9; suites annotated issues 19 and 26",
+      "tests": ["game_license", "game_files", "player_match", "online_access_base013", "online_access_tu023"],
+      "counterproofs": [
+        "game_license_fix_removed_mutant", "game_license_trial_unlocked_mutant", "game_license_record_ignored_mutant",
+        "game_files_trial_package_mutant", "player_match_online_off_mutant",
+        "online_access_base013_*", "online_access_tu023_*"
+      ]
+    },
+    {
+      "number": 22,
+      "title": "Audio mixing",
+      "evidence": "commit e7b264b; suites annotated issue 22",
+      "tests": [
+        "sound_voices_base013", "sound_voices_tu023", "audio_output_stereo", "audio_output_surround", "audio_output_sdl3",
+        "audio_driver_scripted", "xma_context", "audio_worker"
+      ],
+      "linuxTests": ["audio_driver_alsa", "audio_driver_pulse"],
+      "counterproofs": [
+        "sound_voices_base013_*", "sound_voices_tu023_*", "audio_output_mutations", "audio_driver_without_0079_scripted",
+        "xma_context_without_0077", "audio_worker_without_0078"
+      ],
+      "linuxCounterproofs": ["audio_driver_without_0079_pulse"]
+    },
+    {
+      "number": 23,
+      "title": "Character selection",
+      "evidence": "commit fc26ec3; suites annotated issue 23 and the grid cases it added",
+      "tests": [
+        "select_grid", "select_screen_base013", "select_screen_tu023", "ultra_navigation", "roster_cells",
+        "akuma_setting", "local_join_select"
+      ],
+      "counterproofs": ["select_grid_*_mutant", "select_screen_base013_*", "select_screen_tu023_*"]
+    },
+    {
+      "number": 26,
+      "title": "Online access",
+      "sameTestsAs": 19
+    }
+  ],
+  "filters": {
+    "issues-19-26": [
+      "online_access", "game_license", "player_match", "online_service", "online_connection", "online_integration",
+      "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",
+      "global_feature_parity", "platform_parity", "game_files"
+    ],
+    "issue-22": [
+      "sound_voices", "audio_output", "audio_driver", "audio_worker", "xma_context", "evil_ryu_audio", "violent_ken_audio",
+      "runtime_modules", "lifecycle", "title_thread_shutdown", "rexglue_runtime", "rexglue_stack", "guest_parity",
+      "global_feature_parity"
+    ],
+    "issue-23": [
+      "select_grid", "select_screen", "akuma_setting", "ultra_navigation", "ultra_portraits", "ultra_select_presentation",
+      "roster_cells", "secret_select", "local_join_select", "violent_ken", "fighter_identity", "versus_cpu",
+      "character_packages", "fight_area", "guest_parity", "global_feature_parity", "launcher_lifecycle", "lifecycle",
+      "relaunch", "log_filter", "launcher_quit"
+    ],
+    "issue-17": [
+      "versus_cpu", "versus_cpu_ai", "local_join_select", "secret_select", "akuma_setting", "akuma_bug_fixes",
+      "violent_ken", "fighter_identity", "character_packages", "guest_parity", "global_feature_parity", "platform_parity"
+    ],
+    "issue-2": [
+      "file_dialog", "file_browser", "file_picker", "game_files", "localization", "launcher_visual", "launcher_gamepad",
+      "launcher_quit", "log_filter", "linux_appimage", "platform_parity", "global_feature_parity"
+    ],
+    "issue-17-matrix": ["versus_cpu_matrix"],
+    "launcher-lifecycle": ["launcher_lifecycle", "lifecycle", "relaunch", "log_filter", "launcher_quit"]
+  }
+}

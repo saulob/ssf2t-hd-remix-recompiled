@@ -157,6 +157,14 @@ std::u16string Package::ReadEnglishName() {
   return name;
 }
 
+bool IsPackageFile(const std::filesystem::path& path) {
+  std::error_code ec;
+  if (std::filesystem::file_size(path, ec) < kHeaderBytes || ec) return false;
+  uint8_t magic[4] = {};
+  std::ifstream in(path, std::ios::binary);
+  return in.read(reinterpret_cast<char*>(magic), sizeof magic) && HasPackageMagic(magic);
+}
+
 Result Package::Open(const std::filesystem::path& path) {
   in_.close();
   in_.clear();

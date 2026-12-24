@@ -229,6 +229,8 @@ set(SSF2T_SOURCES
     src/diagnostics.cpp
     src/fight_area_hook.cpp
     src/frame_counter.cpp
+    src/file_browser.cpp
+    src/file_picker.cpp
     src/game_files.cpp
     src/gpu_fence_wait.cpp
     src/graphics_adapters.cpp
@@ -1094,9 +1096,113 @@ target_include_directories(ssf2t_user_data_tests PRIVATE src)
 target_compile_definitions(ssf2t_user_data_tests PRIVATE SSF2T_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_dependencies(ssf2t_runtime_tests ssf2t_user_data_tests)
 
-add_executable(ssf2t_file_dialog_tests EXCLUDE_FROM_ALL tests/file_dialog_tests.cpp "${_trg_patched_dir}/src/file_dialog.cpp")
-target_include_directories(ssf2t_file_dialog_tests PRIVATE "${_trg_patched_dir}/include")
-add_dependencies(ssf2t_runtime_tests ssf2t_file_dialog_tests)
+# Issue #2: the file picker, from the system's dialogs to the built-in browser and the installer. `defect_dir` holds the
+# changed copy of one of its sources.
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(SSF2T_TEST_DBUS QUIET IMPORTED_TARGET dbus-1)
+    endif()
+endif()
+
+function(ssf2t_add_picker_suite name suite defect_dir)
+    set(_src "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    set(_dialog "${_trg_patched_dir}/src/file_dialog.cpp" "${_trg_patched_dir}/src/file_dialog_linux.cpp")
+    set(_text "${_src}/localization/game_text.cpp" "${_src}/localization/pt_br_game_text.cpp"
+        "${_src}/localization/pt_br_ui_text.cpp" "${_src}/localization/ui_text.cpp")
+    if(suite STREQUAL "file_dialog")
+        set(_sources ${_dialog})
+    elseif(suite STREQUAL "file_browser")
+        set(_sources ${_dialog} "${_src}/file_browser.cpp" "${_src}/path_text.cpp" "${_src}/stfs.cpp")
+    else()
+        set(_sources "${_src}/file_picker.cpp" "${_src}/file_browser.cpp" "${_src}/path_text.cpp" "${_src}/stfs.cpp"
+            "${_src}/game_files.cpp" ${_text})
+    endif()
+    set(_chosen)
+    foreach(_source IN LISTS _sources)
+        get_filename_component(_file "${_source}" NAME)
+        if(defect_dir AND EXISTS "${defect_dir}/${_file}")
+            set(_source "${defect_dir}/${_file}")
+        endif()
+        list(APPEND _chosen "${_source}")
+    endforeach()
+    add_executable(${name} EXCLUDE_FROM_ALL "tests/${suite}_tests.cpp" ${_chosen})
+    target_include_directories(${name} PRIVATE src tests "${_trg_patched_dir}/include")
+    target_link_libraries(${name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    if(suite STREQUAL "file_picker")
+        target_link_libraries(${name} PRIVATE trg::launcher)
+    elseif(suite STREQUAL "file_dialog" AND TARGET PkgConfig::SSF2T_TEST_DBUS)
+        target_link_libraries(${name} PRIVATE PkgConfig::SSF2T_TEST_DBUS)
+        target_compile_definitions(${name} PRIVATE SSF2T_TEST_PORTAL)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+
+foreach(_suite file_dialog file_browser file_picker)
+    ssf2t_add_picker_suite(ssf2t_${_suite}_tests ${_suite} "")
+endforeach()
+
+# The suite again with one defect: only `scenario` runs, and exactly the checks named after it must fail.
+function(ssf2t_picker_mutant mutant suite source old new scenario)
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/picker_${mutant}")
+    set(_from "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
+    if(source MATCHES "^file_dialog")
+        set(_from "${_trg_patched_dir}/src/${source}")
+    endif()
+    file(READ "${_from}" _text)
+    string(FIND "${_text}" "${old}" _at)
+    if(_at EQUAL -1)
+        message(FATAL_ERROR "mutant ${mutant}: ${source} no longer contains: ${old}")
+    endif()
+    string(REPLACE "${old}" "${new}" _text "${_text}")
+    file(CONFIGURE OUTPUT "${_dir}/${source}" CONTENT "${_text}" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_from}")
+    set(_name ssf2t_${suite}_${mutant}_mutant_tests)
+    ssf2t_add_picker_suite(${_name} ${suite} "${_dir}")
+    string(JOIN "|" _expected ${ARGN})
+    target_compile_definitions(${_name} PRIVATE "SSF2T_SCENARIO=\"${scenario}\"" "SSF2T_EXPECTED_CHECKS=\"${_expected}\"")
+endfunction()
+
+ssf2t_picker_mutant(cancel_as_failure file_dialog file_dialog.cpp
+    "if (result.outcome == Outcome::kSelected || result.outcome == Outcome::kCancelled) {"
+    "if (result.outcome == Outcome::kSelected) {" chain
+    "portal cancel does not open another picker" "zenity cancel does not open kdialog")
+ssf2t_picker_mutant(failure_as_cancel file_dialog file_dialog.cpp
+    "if (exit.elapsed_ms < quick_exit_ms) return {Outcome::kFailed" "if (exit.elapsed_ms < quick_exit_ms) return {Outcome::kCancelled"
+    replies "a dialog that ends at once was not cancelled")
+ssf2t_picker_mutant(backend_ignored file_dialog file_dialog.cpp "for (const Backend& backend : backends) {"
+    "for (const Backend& backend : std::vector<Backend>()) {" chain
+    "portal success stops the chain" "portal cancel does not open another picker" "portal unavailable falls back to zenity"
+    "zenity cancel does not open kdialog" "zenity unavailable falls back to kdialog" "a failure falls back"
+    "an invalid reply falls back" "no working backend is reported" "a cancelled chain opens nothing")
+ssf2t_picker_mutant(path_corrupted file_browser file_browser.cpp "GoTo(folder_ / row(*selected_).name)"
+    "GoTo(folder_ / SortKey(row(*selected_).label))" choosing
+    "a Unicode name is listed" "the chosen path is exact, with spaces and accents")
+ssf2t_picker_mutant(wrong_filter file_browser file_browser.cpp "(!entry.compatible && !show_all_)"
+    "(entry.compatible && !show_all_)" listing
+    "folders come first, then packages, in alphabetical order" "hidden files are listed on request"
+    "changing a filter keeps the selection")
+ssf2t_picker_mutant(incompatible_accepted file_browser file_browser.cpp "} else if (!reading.compatible) {"
+    "} else if (false) {" choosing "an incompatible file is refused")
+ssf2t_picker_mutant(writes_in_mount file_browser file_browser.cpp "  reading.path = path;"
+    "  reading.path = path;\n  if (const char* mount = std::getenv(\"APPDIR\"); mount && path.native().starts_with(fs::path(mount).native())) std::ofstream(path / \"probe\");"
+    mount "browsing writes nothing, so a read-only mount is safe")
+ssf2t_picker_mutant(silent_partial file_browser file_browser.cpp "reading.partial = bool(ec);" "reading.partial = false;"
+    "partial listing" "a listing cut short says so" "a device lost during the reading is reported"
+    "a folder removed while it is read is not shown as complete")
+ssf2t_picker_mutant(no_fallback file_picker file_picker.cpp "else UseBuiltIn();" "else Cancel();"
+    "issue 2" "issue 2: with no system dialog the launcher opens its own picker"
+    "closing the picker returns to the button that opened it")
+ssf2t_picker_mutant(never_delivered file_picker file_picker.cpp "path && picked) picked(*path);" "path && picked) {}"
+    "issue 2" "issue 2: the chosen package reaches the installer")
+ssf2t_picker_mutant(focus_lost file_picker file_picker.cpp "if (nav_was_visible_)" "if (false)"
+    "issue 2" "closing the picker returns to the button that opened it")
+ssf2t_picker_mutant(controller_dead file_picker file_picker.cpp " || Pressed(ImGuiKey_GamepadFaceDown)" ""
+    "issue 2" "the controller opens the selected folder" "the controller confirms the selected package"
+    "issue 2: the chosen package reaches the installer")
+ssf2t_picker_mutant(opened_twice file_picker file_picker.cpp "if (active()) return false;" "if (false) return false;"
+    waiting "a second request while the picker is open is ignored" "leaving the system dialog closes it"
+    "closing the launcher closes the system dialog")
 
 add_executable(ssf2t_log_path_tests EXCLUDE_FROM_ALL tests/log_path_tests.cpp src/log_path.cpp)
 target_include_directories(ssf2t_log_path_tests PRIVATE src)

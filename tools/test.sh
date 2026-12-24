@@ -43,6 +43,17 @@ JOBS=1
 TIMEOUT=""
 LOG_DIR=""
 ORIGINAL=("$@")
+# A name of tools/issues.json stands for its patterns; anything else is a pattern itself.
+add_filter() {
+  local expanded
+  expanded="$(python3 -I -c 'import json, sys
+for name in json.load(open(sys.argv[1], encoding="utf-8"))["filters"].get(sys.argv[2], [sys.argv[2]]): print(name)' \
+    "$(dirname "${BASH_SOURCE[0]}")/issues.json" "$1")" || { echo "tools/issues.json could not be read" >&2; exit 2; }
+  [[ $1 != issue-17-matrix ]] || CPU_MATRIX=1
+  local -a names
+  mapfile -t names <<<"$expanded"
+  FILTERS+=("${names[@]}")
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     --check-environment) CHECK_ENVIRONMENT=1 ;;
@@ -55,30 +66,7 @@ while [ $# -gt 0 ]; do
     --check-ids) CHECK_IDS=1 ;;
     --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
     --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
-      if [ "$2" = issues-19-26 ]; then
-        FILTERS+=(online_access game_license player_match online_service online_connection online_integration
-          online_menu online_setting online_game_socket guest_ui log_filter localization global_feature_parity
-          platform_parity game_files)
-      elif [ "$2" = issue-22 ]; then
-        FILTERS+=(sound_voices audio_output audio_driver audio_worker xma_context evil_ryu_audio violent_ken_audio
-          runtime_modules lifecycle
-          title_thread_shutdown rexglue_runtime rexglue_stack guest_parity global_feature_parity)
-      elif [ "$2" = issue-23 ]; then
-        FILTERS+=(select_grid select_screen akuma_setting ultra_navigation ultra_portraits ultra_select_presentation
-          roster_cells secret_select local_join_select violent_ken fighter_identity versus_cpu
-          character_packages fight_area guest_parity global_feature_parity
-          launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
-      elif [ "$2" = issue-17 ]; then
-        FILTERS+=(versus_cpu versus_cpu_ai local_join_select secret_select akuma_setting akuma_bug_fixes violent_ken
-          fighter_identity character_packages guest_parity global_feature_parity platform_parity)
-      elif [ "$2" = issue-17-matrix ]; then
-        CPU_MATRIX=1
-        FILTERS+=(versus_cpu_matrix)
-      elif [ "$2" = launcher-lifecycle ]; then
-        FILTERS+=(launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
-      else
-        FILTERS+=("$2")
-      fi
+      add_filter "$2"
       shift ;;
     --jobs) [[ ${2:-} =~ ^[1-9][0-9]?$ ]] || { echo "--jobs needs a number" >&2; exit 2; }; JOBS="$2"; shift ;;
     --timeout) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || { echo "--timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift ;;
@@ -464,7 +452,22 @@ SUITES=(
   "updater (release JSON, ZIP, staging, rollback, AppImage target)|ssf2t_update_tests|$A_UPD;$A_DATA"
   "log path|ssf2t_log_path_tests|$A_DATA"
   "guest clock|ssf2t_guest_clock_tests|$A_CORE"
-  "file dialog|ssf2t_file_dialog_tests|$A_CORE"
+  "issue 2: system file dialogs (real portal bus, zenity and kdialog stand-ins; order, cancel, failures)|ssf2t_file_dialog_tests|$A_CORE;$A_CTRL;$A_PLAT"
+  "issue 2: built-in file browser over real folders (filters, places, Unicode, links)|ssf2t_file_browser_tests|$A_CTRL;$A_PLAT"
+  "issue 2: file picker in the launcher (fallback, installer, controller, keyboard, mouse, scales, pt-BR)|ssf2t_file_picker_tests|$A_CTRL;$A_DISP;$A_LOC"
+  "issue 2 counterproof: a cancel that opens another picker is caught|ssf2t_file_dialog_cancel_as_failure_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a failure taken for a cancel is caught|ssf2t_file_dialog_failure_as_cancel_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a working backend that is skipped is caught|ssf2t_file_dialog_backend_ignored_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a Unicode path that is changed is caught|ssf2t_file_browser_path_corrupted_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a filter that hides the packages is caught|ssf2t_file_browser_wrong_filter_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: an incompatible file that is accepted is caught|ssf2t_file_browser_incompatible_accepted_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a write while browsing (the AppImage mount) is caught|ssf2t_file_browser_writes_in_mount_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: an incomplete listing shown as complete is caught|ssf2t_file_browser_silent_partial_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a launcher without its own picker is caught|ssf2t_file_picker_no_fallback_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a selection that never reaches the installer is caught|ssf2t_file_picker_never_delivered_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a focus that is lost on closing is caught|ssf2t_file_picker_focus_lost_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a controller that cannot confirm is caught|ssf2t_file_picker_controller_dead_mutant_tests|$A_CTRL"
+  "issue 2 counterproof: a picker opened twice is caught|ssf2t_file_picker_opened_twice_mutant_tests|$A_CTRL"
   "diagnostics|ssf2t_diagnostics_tests|$A_CORE"
   "crash report (SIGSEGV, SIGABRT, hard exit and normal exit in child processes)|ssf2t_crash_report_tests|$A_CRASH"
   "active log|ssf2t_active_log_tests|$A_CORE"
@@ -496,7 +499,7 @@ SUITES=(
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
- active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker '
+ active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {

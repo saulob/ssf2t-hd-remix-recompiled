@@ -17,7 +17,7 @@ crash the log ends with a CRASH REPORT section, as on Windows.
 - 64-bit x86 Linux with glibc 2.31 or newer, such as Ubuntu 20.04 or later (`ldd --version` shows it)
 - A Vulkan driver (Mesa RADV on most AMD and Intel PCs)
 - An X11 or Wayland desktop
-- `zenity` or `kdialog` for the launcher's file picker, and `xdg-open` for its folder buttons
+- `xdg-open` for the launcher's folder buttons (optional)
 - For online play, the system's OpenSSL (`libssl.so.3` or `libssl.so.1.1`, installed on every common distribution); it
   is loaded when the game connects, so its certificate store is the system's own
 - Your own Super Street Fighter II Turbo HD Remix Xbox Live Arcade package (game version 0.0.1.3) and, optionally, its Title Update #1
@@ -39,6 +39,26 @@ is older than GCC 13.
 6. Wait for **Ready to play**, then press **PLAY**. It is enabled as soon as the game package is installed (game version 0.0.1.3), or plays 0.0.2.3 when the Title Update is installed too.
 
 Steam Deck is not a tested target for v0.4.0. Adding the AppImage as a non-Steam game should work, but nobody has tried it.
+
+### Choosing the package files
+
+No file dialog program has to be installed. The launcher tries these in order and moves on when one is missing or fails:
+
+1. The desktop's own dialog, through xdg-desktop-portal
+2. `zenity`, then `kdialog`, when they are installed
+3. The launcher's own file picker, inside the launcher window
+
+Closing a dialog without choosing a file cancels; no other dialog opens after it. While a desktop dialog is open, the
+launcher shows **Use the launcher's file picker**, for a dialog that never appears.
+
+The launcher's own picker works with keyboard, mouse and controller. It lists the home folder, mounted drives and other
+usual places that exist on the system, accepts a typed or pasted path, and can show hidden files. It lists only files
+that are Xbox 360 packages until **All files** is chosen. A folder that could be read only in part says so, and
+**Refresh** tries again.
+
+The log records which picker was used and why another one was skipped, on lines that start with `File picker:`.
+
+The fallback is covered by automated tests, but it has not been tried on Batocera or on other systems without a desktop.
 
 ### If the AppImage does not start
 

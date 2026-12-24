@@ -31,6 +31,9 @@ struct Result {
 // Returns false to cancel the extraction.
 using ProgressFn = std::function<bool(uint64_t done, uint64_t total)>;
 
+// Whether the file starts as a package the installer reads, without looking further into it.
+bool IsPackageFile(const std::filesystem::path& path);
+
 // Reads a read-only STFS package (LIVE, PIRS or CON) whose files are stored in consecutive blocks,
 // which is how Xbox Live Arcade packages are laid out.
 class Package {

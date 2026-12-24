@@ -1,0 +1,1196 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1a66e86..c85294e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -61,6 +61,7 @@ add_library(trg_launcher STATIC
+   src/settings.cpp
+   src/platform.cpp
+   src/file_dialog.cpp
++  src/file_dialog_linux.cpp
+   src/xbox360.cpp
+   src/download.cpp
+   src/shader_pack.cpp
+@@ -68,7 +69,7 @@ add_library(trg_launcher STATIC
+ add_library(trg::launcher ALIAS trg_launcher)
+ target_include_directories(trg_launcher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+ target_compile_features(trg_launcher PUBLIC cxx_std_17)
+-target_link_libraries(trg_launcher PUBLIC ${_trg_imgui})
++target_link_libraries(trg_launcher PUBLIC ${_trg_imgui} ${CMAKE_DL_LIBS})
+ if(WIN32)
+   target_link_libraries(trg_launcher PRIVATE shell32 ole32 winhttp dbghelp winmm)
+ endif()
+diff --git a/include/trg/file_dialog.h b/include/trg/file_dialog.h
+index a3b5dac..c88b26e 100644
+--- a/include/trg/file_dialog.h
++++ b/include/trg/file_dialog.h
+@@ -1,7 +1,8 @@
+-// Backend-independent pieces of the Linux file dialogs: portal option and
+-// reply handling, and the portal -> zenity -> kdialog fallback order.
++// The desktop's file dialogs as a chain of backends, each reporting how it ended.
+ #pragma once
+ 
++#include <atomic>
++#include <cstdint>
+ #include <functional>
+ #include <string>
+ #include <vector>
+@@ -10,23 +11,97 @@
+ 
+ namespace trg::dialog {
+ 
+-enum class Outcome { kSelected, kCancelled, kUnavailable };
++enum class Outcome {
++  kSelected,
++  kCancelled,     // by the player: never followed by another dialog
++  kUnavailable,   // not installed, or nothing to talk to
++  kStartFailed,
++  kFailed,        // it started, then broke
++  kInvalidReply,
++  kUnsupported,   // it cannot do what was asked
++};
++
++const char* OutcomeName(Outcome outcome);
+ 
+ struct Result {
+   Outcome outcome = Outcome::kUnavailable;
+-  std::string path;
++  std::string path;    // UTF-8 on Windows, the file system's own bytes elsewhere
++  std::string reason;  // for the log: never holds a path or a program's own output
++};
++
++struct Request {
++  std::string title;
++  std::vector<FileFilter> filters;
++  bool folder = false;
++};
++
++struct Backend {
++  std::string name;
++  std::function<Result()> run;
++};
++
++struct Attempt {
++  std::string backend;
++  Outcome outcome;
++  std::string reason;
++};
++
++struct Report {
++  Result result;
++  std::string backend;  // the one that gave the result; empty when none did
++  std::vector<Attempt> attempts;
+ };
+ 
++// Setting it closes the dialog that is open and ends the chain as cancelled.
++using CancelFlag = std::atomic<bool>;
++
++// Tries each backend in order until the player selects or cancels.
++Report RunBackends(const std::vector<Backend>& backends, const CancelFlag* cancel = nullptr);
++
++// "portal: unavailable (no session bus); zenity: failed (no display)"
++std::string DescribeAttempts(const Report& report);
++
++// Windows ties its dialog to the thread that owns the window.
++#if defined(_WIN32)
++inline constexpr bool kNativeNeedsUiThread = true;
++#else
++inline constexpr bool kNativeNeedsUiThread = false;
++#endif
++
++// Blocks until the dialog closes.
++Report OpenNative(const Request& request, const CancelFlag* cancel = nullptr);
++
+ // "file:///a%20b" -> "/a b". Empty for other schemes, remote hosts or bad escapes.
+ std::string PathFromFileUri(const std::string& uri);
+ 
+-// GVariant text for the portal's OpenFile/options dictionary.
+-std::string PortalOptions(const std::string& handle_token, const std::vector<FileFilter>& filters, bool folder);
++// `code` is the portal's Response: 0 done, 1 cancelled, anything else ended without an answer.
++Result ReadPortalAnswer(uint32_t code, const std::string& uri);
++
++// How zenity or kdialog ended. Both exit with 1 on cancel and also when they cannot open the display.
++struct DialogExit {
++  int code = 0;
++  int signal = 0;  // not 0 when a signal ended it
++  std::string output;
++  std::string errors;
++  int elapsed_ms = 0;
++};
++Result ReadDialogExit(const DialogExit& exit, int quick_exit_ms);
++
++// CommDlgExtendedError() is 0 when the player cancelled.
++Result ReadWindowsDialog(bool accepted, const std::string& path, uint32_t extended_error);
++
++#if !defined(_WIN32) && !defined(__APPLE__)
++struct LinuxSetup {
++  std::vector<std::string> program_dirs = {"/usr/local/bin", "/usr/bin", "/bin"};  // searched after PATH
++  int quick_exit_ms = 300;  // nobody cancels a dialog this soon after it starts
++  int portal_timeout_ms = 5000;
++};
+ 
+-// Reads the Request.Response line printed by `gdbus monitor`.
+-Result ParsePortalResponse(const std::string& line);
++// The portal, then zenity, then kdialog.
++std::vector<Backend> LinuxBackends(const Request& request, const CancelFlag* cancel, const LinuxSetup& setup = {});
+ 
+-// Tries each backend in order until one is available.
+-Result RunBackends(const std::vector<std::function<Result()>>& backends);
++// `environment` without what points inside the AppImage, so that a system program loads the system's libraries.
++std::vector<std::string> SystemEnvironment(const std::vector<std::string>& environment, const std::string& app_dir);
++#endif
+ 
+ }  // namespace trg::dialog
+diff --git a/include/trg/launcher.h b/include/trg/launcher.h
+index 7066397..50aefd8 100644
+--- a/include/trg/launcher.h
++++ b/include/trg/launcher.h
+@@ -204,6 +204,9 @@ struct LauncherConfig {
+   // After kPlay, Launcher::restart_needed() says whether any of them changed.
+   std::vector<std::string> restart_keys;
+ 
++  // Drawn last, with the launcher's theme and fonts: the host's own pop-ups.
++  std::function<void(Ui&)> overlay;
++
+   std::string hints = "Enter  Play        Esc  Quit        Ctrl+S  Save";
+   std::string note = "Settings are saved when you press Play.";
+   bool save_on_play = true;
+diff --git a/include/trg/platform.h b/include/trg/platform.h
+index 9c2b2f3..0897e11 100644
+--- a/include/trg/platform.h
++++ b/include/trg/platform.h
+@@ -29,10 +29,11 @@ struct FileFilter {
+ // The desktop's "open file" dialog: Windows' own, the XDG desktop portal then
+ // zenity then kdialog on Linux, AppleScript on macOS. Empty when cancelled or
+ // unavailable. An "All files" filter is always added at the end.
++// trg/file_dialog.h says which one ran and how it ended.
+ std::string BrowseForFile(const std::string& title, const std::vector<FileFilter>& filters = {});
+ std::string BrowseForFolder(const std::string& title);
+ 
+-// True when the last BrowseForFile/BrowseForFolder found no dialog to open, as
++// True when the last BrowseForFile/BrowseForFolder found no working dialog, as
+ // opposed to the player cancelling it.
+ bool FileDialogUnavailable();
+ 
+diff --git a/src/file_dialog.cpp b/src/file_dialog.cpp
+index 048aa26..badac7d 100644
+--- a/src/file_dialog.cpp
++++ b/src/file_dialog.cpp
+@@ -1,6 +1,6 @@
+ #include "trg/file_dialog.h"
+ 
+-#include <cstdlib>
++#include <cstdio>
+ 
+ namespace trg::dialog {
+ namespace {
+@@ -12,38 +12,52 @@ int HexValue(char c) {
+   return -1;
+ }
+ 
+-std::string VariantString(const std::string& s) {
+-  std::string q = "'";
+-  for (char c : s) {
+-    if (c == '\'' || c == '\\') q += '\\';
+-    q += c;
++bool Contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
++
++}  // namespace
++
++const char* OutcomeName(Outcome outcome) {
++  switch (outcome) {
++    case Outcome::kSelected: return "selected";
++    case Outcome::kCancelled: return "cancelled";
++    case Outcome::kUnavailable: return "unavailable";
++    case Outcome::kStartFailed: return "could not start";
++    case Outcome::kFailed: return "failed";
++    case Outcome::kInvalidReply: return "invalid reply";
++    case Outcome::kUnsupported: return "unsupported";
+   }
+-  return q + "'";
++  return "unknown";
+ }
+ 
+-std::vector<std::string> SplitPatterns(const std::string& patterns) {
+-  std::vector<std::string> out;
+-  std::string cur;
+-  for (char c : patterns) {
+-    if (c == ';' || c == ' ') {
+-      if (!cur.empty()) out.push_back(cur);
+-      cur.clear();
+-    } else {
+-      cur += c;
++Report RunBackends(const std::vector<Backend>& backends, const CancelFlag* cancel) {
++  Report report;
++  for (const Backend& backend : backends) {
++    if (cancel && *cancel) {
++      report.result = {Outcome::kCancelled, {}, "closed by the launcher"};
++      return report;
++    }
++    Result result = backend.run();
++    if (result.outcome == Outcome::kSelected && result.path.empty()) result = {Outcome::kInvalidReply, {}, "no path"};
++    report.attempts.push_back({backend.name, result.outcome, result.reason});
++    if (result.outcome == Outcome::kSelected || result.outcome == Outcome::kCancelled) {
++      report.result = result;
++      report.backend = backend.name;
++      return report;
+     }
+   }
+-  if (!cur.empty()) out.push_back(cur);
+-  return out;
++  return report;
+ }
+ 
+-std::string FilterVariant(const std::string& name, const std::vector<std::string>& patterns) {
+-  std::string v = "(" + VariantString(name) + ", [";
+-  for (size_t i = 0; i < patterns.size(); ++i) v += (i ? ", (0, " : "(0, ") + VariantString(patterns[i]) + ")";
+-  return v + "])";
++std::string DescribeAttempts(const Report& report) {
++  std::string text;
++  for (const Attempt& attempt : report.attempts) {
++    if (!text.empty()) text += "; ";
++    text += attempt.backend + ": " + OutcomeName(attempt.outcome);
++    if (!attempt.reason.empty()) text += " (" + attempt.reason + ")";
++  }
++  return text.empty() ? "no native dialog" : text;
+ }
+ 
+-}  // namespace
+-
+ std::string PathFromFileUri(const std::string& uri) {
+   static const std::string kScheme = "file://";
+   if (uri.compare(0, kScheme.size(), kScheme) != 0) return {};
+@@ -65,44 +79,43 @@ std::string PathFromFileUri(const std::string& uri) {
+   return path;
+ }
+ 
+-std::string PortalOptions(const std::string& handle_token, const std::vector<FileFilter>& filters, bool folder) {
+-  std::string opts = "{'handle_token': <" + VariantString(handle_token) + ">, 'modal': <true>";
+-  if (folder) {
+-    opts += ", 'directory': <true>";
+-  } else {
+-    opts += ", 'filters': <[";
+-    for (const FileFilter& f : filters) {
+-      const auto patterns = SplitPatterns(f.patterns);
+-      if (!patterns.empty()) opts += FilterVariant(f.name, patterns) + ", ";
+-    }
+-    opts += FilterVariant("All files", {"*"}) + "]>";
+-  }
+-  return opts + "}";
++Result ReadPortalAnswer(uint32_t code, const std::string& uri) {
++  if (code == 1) return {Outcome::kCancelled, {}, {}};
++  if (code != 0) return {Outcome::kFailed, {}, "the portal ended the request"};
++  const std::string path = PathFromFileUri(uri);
++  if (path.empty()) return {Outcome::kInvalidReply, {}, "not a local file"};
++  return {Outcome::kSelected, path, {}};
+ }
+ 
+-Result ParsePortalResponse(const std::string& line) {
+-  static const std::string kMarker = "(uint32 ";
+-  const size_t at = line.find(kMarker);
+-  if (at == std::string::npos) return {};
+-  const size_t code_at = at + kMarker.size();
+-  const int code = std::atoi(line.c_str() + code_at);
+-  if (code == 1) return {Outcome::kCancelled, {}};
+-  if (code != 0) return {};
+-
+-  const size_t key = line.find("'uris'", code_at);
+-  const size_t open = key == std::string::npos ? key : line.find('\'', key + 6);
+-  const size_t close = open == std::string::npos ? open : line.find('\'', open + 1);
+-  if (close == std::string::npos) return {};
+-  const std::string path = PathFromFileUri(line.substr(open + 1, close - open - 1));
+-  return path.empty() ? Result{} : Result{Outcome::kSelected, path};
++Result ReadDialogExit(const DialogExit& exit, int quick_exit_ms) {
++  if (exit.signal != 0) return {Outcome::kFailed, {}, "ended by signal " + std::to_string(exit.signal)};
++  if (exit.code == 0) {
++    std::string path = exit.output;
++    if (!path.empty() && path.back() == '\n') path.pop_back();
++    if (path.compare(0, 7, "file://") == 0) path = PathFromFileUri(path);
++    if (path.empty() || path[0] != '/') return {Outcome::kInvalidReply, {}, "no absolute path"};
++    return {Outcome::kSelected, path, {}};
++  }
++  if (exit.code == 127 || Contains(exit.errors, "error while loading shared libraries")) {
++    return {Outcome::kStartFailed, {}, "a library is missing"};
++  }
++  if (Contains(exit.errors, "open display") || Contains(exit.errors, "connect to display")) {
++    return {Outcome::kFailed, {}, "no display"};
++  }
++  if (exit.code != 1) return {Outcome::kFailed, {}, "exit code " + std::to_string(exit.code)};
++  if (exit.elapsed_ms < quick_exit_ms) return {Outcome::kFailed, {}, "closed as soon as it started"};
++  return {Outcome::kCancelled, {}, {}};
+ }
+ 
+-Result RunBackends(const std::vector<std::function<Result()>>& backends) {
+-  for (const auto& run : backends) {
+-    const Result r = run();
+-    if (r.outcome != Outcome::kUnavailable) return r;
++Result ReadWindowsDialog(bool accepted, const std::string& path, uint32_t extended_error) {
++  if (accepted) {
++    if (path.empty()) return {Outcome::kInvalidReply, {}, "no path"};
++    return {Outcome::kSelected, path, {}};
+   }
+-  return {};
++  if (extended_error == 0) return {Outcome::kCancelled, {}, {}};
++  char reason[48];
++  std::snprintf(reason, sizeof reason, "common dialog error 0x%04X", unsigned(extended_error));
++  return {Outcome::kFailed, {}, reason};
+ }
+ 
+ }  // namespace trg::dialog
+diff --git a/src/file_dialog_linux.cpp b/src/file_dialog_linux.cpp
+new file mode 100644
+index 0000000..2ece92e
+--- /dev/null
++++ b/src/file_dialog_linux.cpp
+@@ -0,0 +1,601 @@
++#include "trg/file_dialog.h"
++
++#if !defined(_WIN32) && !defined(__APPLE__)
++
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <csignal>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <optional>
++#include <type_traits>
++
++#include <dlfcn.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <spawn.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++extern char** environ;
++
++namespace trg::dialog {
++namespace {
++
++namespace fs = std::filesystem;
++using Clock = std::chrono::steady_clock;
++
++constexpr size_t kMaxOutput = 64 * 1024;
++constexpr int kPollMs = 50;
++constexpr int kTerminateMs = 500;
++
++bool Cancelled(const CancelFlag* cancel) { return cancel && *cancel; }
++
++Result ClosedByLauncher() { return {Outcome::kCancelled, {}, "closed by the launcher"}; }
++
++int ElapsedMs(Clock::time_point since) {
++  return int(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - since).count());
++}
++
++std::string Variable(const char* name) {
++  const char* value = std::getenv(name);
++  return value ? value : "";
++}
++
++std::vector<std::string> SplitList(const std::string& list, const char* separators) {
++  std::vector<std::string> parts;
++  for (size_t at = 0; at <= list.size();) {
++    const size_t end = std::min(list.find_first_of(separators, at), list.size());
++    if (end > at) parts.push_back(list.substr(at, end - at));
++    at = end + 1;
++  }
++  return parts;
++}
++
++std::string AppDir() {
++  std::string dir = Variable("APPDIR");
++  while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
++  if (!dir.empty()) return dir;
++  std::error_code ec;
++  const fs::path root = fs::read_symlink("/proc/self/exe", ec).parent_path().parent_path().parent_path();
++  return !ec && root.has_relative_path() && fs::exists(root / "AppRun", ec) ? root.string() : std::string();
++}
++
++bool Inside(const std::string& path, const std::string& dir) {
++  return !dir.empty() && path.compare(0, dir.size(), dir) == 0 && (path.size() == dir.size() || path[dir.size()] == '/');
++}
++
++// -------------------------------------------------------------- programs --
++
++Result FindProgram(const char* name, const std::vector<std::string>& extra_dirs, const std::string& app_dir) {
++  std::vector<std::string> dirs = SplitList(Variable("PATH"), ":");
++  dirs.insert(dirs.end(), extra_dirs.begin(), extra_dirs.end());
++  bool present = false;
++  for (const std::string& dir : dirs) {
++    if (dir[0] != '/' || Inside(dir, app_dir)) continue;
++    const std::string path = dir + "/" + name;
++    struct stat info;
++    if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) continue;
++    if (access(path.c_str(), X_OK) == 0) return {Outcome::kSelected, path, {}};
++    present = true;
++  }
++  if (present) return {Outcome::kStartFailed, {}, "not executable"};
++  return {Outcome::kUnavailable, {}, "not installed"};
++}
++
++struct Pipe {
++  int read = -1, write = -1;
++  bool Open() {
++    int fds[2];
++    if (pipe2(fds, O_CLOEXEC) != 0) return false;
++    read = fds[0];
++    write = fds[1];
++    fcntl(read, F_SETFL, O_NONBLOCK);
++    return true;
++  }
++  void CloseWrite() {
++    if (write >= 0) close(write);
++    write = -1;
++  }
++  ~Pipe() {
++    CloseWrite();
++    if (read >= 0) close(read);
++  }
++};
++
++// False at the end of the stream.
++bool Drain(int fd, std::string& into) {
++  char buffer[4096];
++  for (;;) {
++    const ssize_t n = read(fd, buffer, sizeof buffer);
++    if (n > 0) {
++      if (into.size() < kMaxOutput) into.append(buffer, size_t(n));
++    } else if (n < 0 && errno == EINTR) {
++      continue;
++    } else {
++      return n < 0 && errno == EAGAIN;
++    }
++  }
++}
++
++// The program leads its own process group, so whatever it started ends with it.
++void StopGroup(pid_t child, int* status) {
++  kill(-child, SIGTERM);
++  const Clock::time_point start = Clock::now();
++  siginfo_t info;
++  for (;;) {
++    info.si_pid = 0;
++    if (waitid(P_PID, id_t(child), &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == child) break;
++    if (ElapsedMs(start) >= kTerminateMs) break;
++    poll(nullptr, 0, 10);
++  }
++  kill(-child, SIGKILL);
++  while (waitpid(child, status, 0) < 0 && errno == EINTR) {
++  }
++}
++
++std::vector<char*> Pointers(std::vector<std::string>& strings) {
++  std::vector<char*> out;
++  for (std::string& s : strings) out.push_back(s.data());
++  out.push_back(nullptr);
++  return out;
++}
++
++Result RunProgram(const char* name, std::vector<std::string> args, const CancelFlag* cancel, const LinuxSetup& setup) {
++  const std::string app_dir = AppDir();
++  const Result program = FindProgram(name, setup.program_dirs, app_dir);
++  if (program.outcome != Outcome::kSelected) return program;
++
++  Pipe out, err;
++  if (!out.Open() || !err.Open()) return {Outcome::kStartFailed, {}, std::strerror(errno)};
++  args.insert(args.begin(), name);
++  std::vector<std::string> environment;
++  for (char** entry = environ; entry && *entry; ++entry) environment.push_back(*entry);
++  environment = SystemEnvironment(environment, app_dir);
++  const std::vector<char*> argv = Pointers(args), envp = Pointers(environment);
++
++  posix_spawn_file_actions_t files;
++  posix_spawn_file_actions_init(&files);
++  posix_spawn_file_actions_addopen(&files, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
++  posix_spawn_file_actions_adddup2(&files, out.write, STDOUT_FILENO);
++  posix_spawn_file_actions_adddup2(&files, err.write, STDERR_FILENO);
++  posix_spawnattr_t attributes;
++  posix_spawnattr_init(&attributes);
++  sigset_t none, all;
++  sigemptyset(&none);
++  sigfillset(&all);
++  posix_spawnattr_setsigmask(&attributes, &none);
++  posix_spawnattr_setsigdefault(&attributes, &all);
++  posix_spawnattr_setpgroup(&attributes, 0);
++  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
++  pid_t child = 0;
++  const Clock::time_point start = Clock::now();
++  const int error = posix_spawn(&child, program.path.c_str(), &files, &attributes, argv.data(), envp.data());
++  posix_spawnattr_destroy(&attributes);
++  posix_spawn_file_actions_destroy(&files);
++  if (error != 0) return {Outcome::kStartFailed, {}, std::strerror(error)};
++  out.CloseWrite();
++  err.CloseWrite();
++
++  DialogExit exit;
++  int status = 0;
++  bool out_open = true, err_open = true;
++  for (;;) {
++    if (Cancelled(cancel)) {
++      StopGroup(child, &status);
++      return ClosedByLauncher();
++    }
++    pollfd fds[2] = {{out_open ? out.read : -1, POLLIN, 0}, {err_open ? err.read : -1, POLLIN, 0}};
++    poll(fds, 2, kPollMs);
++    // Checked before reading, so that nothing written before the exit is missed.
++    const pid_t ended = waitpid(child, &status, WNOHANG);
++    if (out_open) out_open = Drain(out.read, exit.output);
++    if (err_open) err_open = Drain(err.read, exit.errors);
++    if (ended == child) break;
++    if (ended < 0 && errno != EINTR) return {Outcome::kFailed, {}, "its exit status was lost"};
++    if (!out_open && !err_open) poll(nullptr, 0, kPollMs);
++  }
++  exit.elapsed_ms = ElapsedMs(start);
++  if (WIFSIGNALED(status)) exit.signal = WTERMSIG(status);
++  else exit.code = WEXITSTATUS(status);
++  return ReadDialogExit(exit, setup.quick_exit_ms);
++}
++
++// ---------------------------------------------------------------- portal --
++// libdbus is loaded when needed and declared here, so that neither building nor starting depends on it.
++
++struct DBusConnection;
++struct DBusMessage;
++using dbus_bool_t = uint32_t;
++
++struct DBusError {
++  const char* name;
++  const char* message;
++  unsigned int bits;
++  void* padding;
++};
++
++// Larger than libdbus' own, which only it reads.
++struct DBusMessageIter {
++  void* opaque[16];
++};
++
++struct DbusLibrary {
++  dbus_bool_t (*dbus_threads_init_default)();
++  void (*dbus_error_init)(DBusError*);
++  void (*dbus_error_free)(DBusError*);
++  DBusConnection* (*dbus_connection_open_private)(const char*, DBusError*);
++  dbus_bool_t (*dbus_bus_register)(DBusConnection*, DBusError*);
++  void (*dbus_bus_add_match)(DBusConnection*, const char*, DBusError*);
++  void (*dbus_connection_set_exit_on_disconnect)(DBusConnection*, dbus_bool_t);
++  void (*dbus_connection_close)(DBusConnection*);
++  void (*dbus_connection_unref)(DBusConnection*);
++  dbus_bool_t (*dbus_connection_read_write)(DBusConnection*, int);
++  DBusMessage* (*dbus_connection_pop_message)(DBusConnection*);
++  DBusMessage* (*dbus_connection_send_with_reply_and_block)(DBusConnection*, DBusMessage*, int, DBusError*);
++  DBusMessage* (*dbus_message_new_method_call)(const char*, const char*, const char*, const char*);
++  void (*dbus_message_unref)(DBusMessage*);
++  dbus_bool_t (*dbus_message_is_signal)(DBusMessage*, const char*, const char*);
++  const char* (*dbus_message_get_path)(DBusMessage*);
++  dbus_bool_t (*dbus_message_iter_init)(DBusMessage*, DBusMessageIter*);
++  void (*dbus_message_iter_init_append)(DBusMessage*, DBusMessageIter*);
++  dbus_bool_t (*dbus_message_iter_append_basic)(DBusMessageIter*, int, const void*);
++  dbus_bool_t (*dbus_message_iter_open_container)(DBusMessageIter*, int, const char*, DBusMessageIter*);
++  dbus_bool_t (*dbus_message_iter_close_container)(DBusMessageIter*, DBusMessageIter*);
++  int (*dbus_message_iter_get_arg_type)(DBusMessageIter*);
++  void (*dbus_message_iter_get_basic)(DBusMessageIter*, void*);
++  void (*dbus_message_iter_recurse)(DBusMessageIter*, DBusMessageIter*);
++  dbus_bool_t (*dbus_message_iter_next)(DBusMessageIter*);
++};
++
++const DbusLibrary* LoadDbus() {
++  static const std::optional<DbusLibrary> library = []() -> std::optional<DbusLibrary> {
++    void* handle = dlopen("libdbus-1.so.3", RTLD_NOW | RTLD_LOCAL);
++    if (!handle) return std::nullopt;
++    DbusLibrary d{};
++    bool complete = true;
++    const auto load = [&](auto& function, const char* name) {
++      function = reinterpret_cast<std::decay_t<decltype(function)>>(dlsym(handle, name));
++      complete = complete && function;
++    };
++#define TRG_LOAD(name) load(d.name, #name)
++    TRG_LOAD(dbus_threads_init_default);
++    TRG_LOAD(dbus_error_init);
++    TRG_LOAD(dbus_error_free);
++    TRG_LOAD(dbus_connection_open_private);
++    TRG_LOAD(dbus_bus_register);
++    TRG_LOAD(dbus_bus_add_match);
++    TRG_LOAD(dbus_connection_set_exit_on_disconnect);
++    TRG_LOAD(dbus_connection_close);
++    TRG_LOAD(dbus_connection_unref);
++    TRG_LOAD(dbus_connection_read_write);
++    TRG_LOAD(dbus_connection_pop_message);
++    TRG_LOAD(dbus_connection_send_with_reply_and_block);
++    TRG_LOAD(dbus_message_new_method_call);
++    TRG_LOAD(dbus_message_unref);
++    TRG_LOAD(dbus_message_is_signal);
++    TRG_LOAD(dbus_message_get_path);
++    TRG_LOAD(dbus_message_iter_init);
++    TRG_LOAD(dbus_message_iter_init_append);
++    TRG_LOAD(dbus_message_iter_append_basic);
++    TRG_LOAD(dbus_message_iter_open_container);
++    TRG_LOAD(dbus_message_iter_close_container);
++    TRG_LOAD(dbus_message_iter_get_arg_type);
++    TRG_LOAD(dbus_message_iter_get_basic);
++    TRG_LOAD(dbus_message_iter_recurse);
++    TRG_LOAD(dbus_message_iter_next);
++#undef TRG_LOAD
++    if (!complete || !d.dbus_threads_init_default()) return std::nullopt;
++    return d;
++  }();
++  return library ? &*library : nullptr;
++}
++
++constexpr char kPortalName[] = "org.freedesktop.portal.Desktop";
++constexpr char kPortalPath[] = "/org/freedesktop/portal/desktop";
++constexpr char kFileChooser[] = "org.freedesktop.portal.FileChooser";
++constexpr char kPortalRequest[] = "org.freedesktop.portal.Request";
++constexpr uint32_t kFolderVersion = 3;
++
++// Writes method arguments.
++class Writer {
++ public:
++  Writer(const DbusLibrary& d, DBusMessage* message) : d_(d) { d_.dbus_message_iter_init_append(message, &top_); }
++
++  void Text(const std::string& value) {
++    const char* text = value.c_str();
++    d_.dbus_message_iter_append_basic(at_, 's', &text);
++  }
++  void Number(uint32_t value) { d_.dbus_message_iter_append_basic(at_, 'u', &value); }
++  void Bool(bool value) {
++    const dbus_bool_t flag = value;
++    d_.dbus_message_iter_append_basic(at_, 'b', &flag);
++  }
++  template <class Body>
++  void Container(int type, const char* signature, const Body& body) {
++    DBusMessageIter inner{};
++    DBusMessageIter* const outer = at_;
++    d_.dbus_message_iter_open_container(outer, type, signature, &inner);
++    at_ = &inner;
++    body();
++    at_ = outer;
++    d_.dbus_message_iter_close_container(outer, &inner);
++  }
++  template <class Body>
++  void Option(const char* key, const char* signature, const Body& body) {
++    Container('e', nullptr, [&] {
++      Text(key);
++      Container('v', signature, body);
++    });
++  }
++  void Filter(const std::string& name, const std::vector<std::string>& patterns) {
++    Container('r', nullptr, [&] {
++      Text(name);
++      Container('a', "(us)", [&] {
++        for (const std::string& pattern : patterns) {
++          Container('r', nullptr, [&] {
++            Number(0);
++            Text(pattern);
++          });
++        }
++      });
++    });
++  }
++
++ private:
++  const DbusLibrary& d_;
++  DBusMessageIter top_{};
++  DBusMessageIter* at_ = &top_;
++};
++
++// One connection makes the request and waits for its answer: the portal replies only to the connection that asked,
++// and closes the dialog when that connection ends.
++class PortalClient {
++ public:
++  explicit PortalClient(const DbusLibrary& d) : d_(d) { d_.dbus_error_init(&error_); }
++  ~PortalClient() {
++    d_.dbus_error_free(&error_);
++    if (!connection_) return;
++    d_.dbus_connection_close(connection_);
++    d_.dbus_connection_unref(connection_);
++  }
++  PortalClient(const PortalClient&) = delete;
++  PortalClient& operator=(const PortalClient&) = delete;
++
++  Result Run(const std::string& address, const Request& request, const CancelFlag* cancel, int timeout_ms) {
++    connection_ = d_.dbus_connection_open_private(address.c_str(), &error_);
++    if (!connection_) return {Outcome::kUnavailable, {}, "the session bus is unreachable"};
++    d_.dbus_connection_set_exit_on_disconnect(connection_, 0);
++    if (!d_.dbus_bus_register(connection_, &error_)) return {Outcome::kUnavailable, {}, "the session bus refused the launcher"};
++
++    uint32_t version = 0;
++    if (const Result probe = ReadVersion(timeout_ms, version); probe.outcome != Outcome::kSelected) return probe;
++    if (request.folder && version < kFolderVersion) return {Outcome::kUnsupported, {}, "the portal cannot select folders"};
++    if (Cancelled(cancel)) return ClosedByLauncher();
++
++    d_.dbus_bus_add_match(connection_, "type='signal',interface='org.freedesktop.portal.Request',member='Response'", nullptr);
++    d_.dbus_bus_add_match(connection_,
++                          "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',"
++                          "arg0='org.freedesktop.portal.Desktop'",
++                          nullptr);
++    std::string handle;
++    if (const Result opened = Open(request, timeout_ms, handle); opened.outcome != Outcome::kSelected) return opened;
++    return WaitForAnswer(handle, cancel);
++  }
++
++ private:
++  struct Message {
++    const DbusLibrary& d;
++    DBusMessage* get;
++    ~Message() {
++      if (get) d.dbus_message_unref(get);
++    }
++  };
++
++  Result CallFailure() {
++    const std::string name = error_.name ? error_.name : "";
++    d_.dbus_error_free(&error_);
++    if (name == "org.freedesktop.DBus.Error.ServiceUnknown" || name == "org.freedesktop.DBus.Error.NameHasNoOwner") {
++      return {Outcome::kUnavailable, {}, "no portal is installed"};
++    }
++    if (name.compare(0, 32, "org.freedesktop.DBus.Error.Spawn") == 0) return {Outcome::kStartFailed, {}, "the portal could not start"};
++    if (name == "org.freedesktop.DBus.Error.NoReply" || name == "org.freedesktop.DBus.Error.Timeout") {
++      return {Outcome::kFailed, {}, "the portal did not answer"};
++    }
++    if (name == "org.freedesktop.DBus.Error.Disconnected") return {Outcome::kFailed, {}, "the session bus closed"};
++    return {Outcome::kUnsupported, {}, "the portal has no file chooser"};
++  }
++
++  Result ReadVersion(int timeout_ms, uint32_t& version) {
++    const Message call{d_, d_.dbus_message_new_method_call(kPortalName, kPortalPath, "org.freedesktop.DBus.Properties", "Get")};
++    if (!call.get) return {Outcome::kStartFailed, {}, "out of memory"};
++    Writer writer(d_, call.get);
++    writer.Text(kFileChooser);
++    writer.Text("version");
++    const Message reply{d_, d_.dbus_connection_send_with_reply_and_block(connection_, call.get, timeout_ms, &error_)};
++    if (!reply.get) return CallFailure();
++    DBusMessageIter at{}, value{};
++    if (!d_.dbus_message_iter_init(reply.get, &at) || d_.dbus_message_iter_get_arg_type(&at) != 'v') {
++      return {Outcome::kInvalidReply, {}, "the portal gave no version"};
++    }
++    d_.dbus_message_iter_recurse(&at, &value);
++    if (d_.dbus_message_iter_get_arg_type(&value) == 'u') d_.dbus_message_iter_get_basic(&value, &version);
++    return {Outcome::kSelected, {}, {}};
++  }
++
++  Result Open(const Request& request, int timeout_ms, std::string& handle) {
++    const Message call{d_, d_.dbus_message_new_method_call(kPortalName, kPortalPath, kFileChooser, "OpenFile")};
++    if (!call.get) return {Outcome::kStartFailed, {}, "out of memory"};
++    Writer writer(d_, call.get);
++    writer.Text("");
++    writer.Text(request.title);
++    writer.Container('a', "{sv}", [&] {
++      writer.Option("modal", "b", [&] { writer.Bool(true); });
++      if (request.folder) {
++        writer.Option("directory", "b", [&] { writer.Bool(true); });
++        return;
++      }
++      writer.Option("filters", "a(sa(us))", [&] {
++        writer.Container('a', "(sa(us))", [&] {
++          for (const FileFilter& filter : request.filters) {
++            if (const auto patterns = SplitList(filter.patterns, "; "); !patterns.empty()) writer.Filter(filter.name, patterns);
++          }
++          writer.Filter("All files", {"*"});
++        });
++      });
++    });
++    const Message reply{d_, d_.dbus_connection_send_with_reply_and_block(connection_, call.get, timeout_ms, &error_)};
++    if (!reply.get) return CallFailure();
++    DBusMessageIter at{};
++    if (!d_.dbus_message_iter_init(reply.get, &at) || d_.dbus_message_iter_get_arg_type(&at) != 'o') {
++      return {Outcome::kInvalidReply, {}, "the portal gave no request"};
++    }
++    const char* path = nullptr;
++    d_.dbus_message_iter_get_basic(&at, &path);
++    handle = path;
++    return {Outcome::kSelected, {}, {}};
++  }
++
++  Result WaitForAnswer(const std::string& handle, const CancelFlag* cancel) {
++    for (;;) {
++      for (;;) {
++        const Message message{d_, d_.dbus_connection_pop_message(connection_)};
++        if (!message.get) break;
++        if (d_.dbus_message_is_signal(message.get, kPortalRequest, "Response")) {
++          const char* path = d_.dbus_message_get_path(message.get);
++          if (path && handle == path) return ReadAnswer(message.get);
++        } else if (d_.dbus_message_is_signal(message.get, "org.freedesktop.DBus", "NameOwnerChanged") && PortalLeft(message.get)) {
++          return {Outcome::kFailed, {}, "the portal stopped"};
++        }
++      }
++      if (Cancelled(cancel)) return ClosedByLauncher();
++      if (!d_.dbus_connection_read_write(connection_, kPollMs)) return {Outcome::kFailed, {}, "the session bus closed"};
++    }
++  }
++
++  // Arguments: name, old owner, new owner.
++  bool PortalLeft(DBusMessage* message) {
++    DBusMessageIter at{};
++    const char* values[3] = {"", "", ""};
++    if (!d_.dbus_message_iter_init(message, &at)) return false;
++    for (const char*& value : values) {
++      if (d_.dbus_message_iter_get_arg_type(&at) != 's') return false;
++      d_.dbus_message_iter_get_basic(&at, &value);
++      d_.dbus_message_iter_next(&at);
++    }
++    return std::strcmp(values[0], kPortalName) == 0 && *values[2] == '\0';
++  }
++
++  Result ReadAnswer(DBusMessage* message) {
++    DBusMessageIter at{}, options{};
++    uint32_t code = 2;
++    if (!d_.dbus_message_iter_init(message, &at) || d_.dbus_message_iter_get_arg_type(&at) != 'u') {
++      return {Outcome::kInvalidReply, {}, "the answer has no code"};
++    }
++    d_.dbus_message_iter_get_basic(&at, &code);
++    std::string uri;
++    if (d_.dbus_message_iter_next(&at) && d_.dbus_message_iter_get_arg_type(&at) == 'a') {
++      d_.dbus_message_iter_recurse(&at, &options);
++      for (; d_.dbus_message_iter_get_arg_type(&options) == 'e'; d_.dbus_message_iter_next(&options)) {
++        DBusMessageIter entry{}, value{}, uris{};
++        d_.dbus_message_iter_recurse(&options, &entry);
++        const char* key = "";
++        if (d_.dbus_message_iter_get_arg_type(&entry) == 's') d_.dbus_message_iter_get_basic(&entry, &key);
++        if (std::strcmp(key, "uris") != 0 || !d_.dbus_message_iter_next(&entry)) continue;
++        if (d_.dbus_message_iter_get_arg_type(&entry) != 'v') continue;
++        d_.dbus_message_iter_recurse(&entry, &value);
++        if (d_.dbus_message_iter_get_arg_type(&value) != 'a') continue;
++        d_.dbus_message_iter_recurse(&value, &uris);
++        if (d_.dbus_message_iter_get_arg_type(&uris) != 's') continue;
++        const char* first = nullptr;
++        d_.dbus_message_iter_get_basic(&uris, &first);
++        uri = first;
++      }
++    }
++    return ReadPortalAnswer(code, uri);
++  }
++
++  const DbusLibrary& d_;
++  DBusError error_{};
++  DBusConnection* connection_ = nullptr;
++};
++
++// Empty when there is no bus: libdbus would then start one just to find it has no portal.
++std::string SessionBusAddress() {
++  if (std::string address = Variable("DBUS_SESSION_BUS_ADDRESS"); !address.empty()) return address;
++  const std::string runtime = Variable("XDG_RUNTIME_DIR");
++  struct stat info;
++  if (runtime.empty() || stat((runtime + "/bus").c_str(), &info) != 0 || !S_ISSOCK(info.st_mode)) return {};
++  return "unix:path=" + runtime + "/bus";
++}
++
++Result PortalDialog(const Request& request, const CancelFlag* cancel, const LinuxSetup& setup) {
++  const std::string address = SessionBusAddress();
++  if (address.empty()) return {Outcome::kUnavailable, {}, "no session bus"};
++  const DbusLibrary* library = LoadDbus();
++  if (!library) return {Outcome::kUnavailable, {}, "libdbus is not installed"};
++  return PortalClient(*library).Run(address, request, cancel, setup.portal_timeout_ms);
++}
++
++// -------------------------------------------------------------- commands --
++
++std::vector<std::string> ZenityArguments(const Request& request) {
++  std::vector<std::string> args = {"--file-selection", "--title=" + request.title};
++  if (request.folder) {
++    args.push_back("--directory");
++    return args;
++  }
++  for (const FileFilter& filter : request.filters) {
++    std::string patterns;
++    for (const std::string& pattern : SplitList(filter.patterns, "; ")) patterns += " " + pattern;
++    args.push_back("--file-filter=" + filter.name + " |" + patterns);
++  }
++  args.push_back("--file-filter=All files | *");
++  return args;
++}
++
++std::vector<std::string> KdialogArguments(const Request& request) {
++  if (request.folder) return {"--title", request.title, "--getexistingdirectory", "."};
++  std::string patterns;
++  for (const FileFilter& filter : request.filters) {
++    for (const std::string& pattern : SplitList(filter.patterns, "; ")) patterns += (patterns.empty() ? "" : " ") + pattern;
++  }
++  return {"--title", request.title, "--getopenfilename", ".", patterns.empty() ? "*" : patterns};
++}
++
++}  // namespace
++
++std::vector<std::string> SystemEnvironment(const std::vector<std::string>& environment, const std::string& app_dir) {
++  static const char* const kLists[] = {"LD_LIBRARY_PATH", "LD_PRELOAD",     "PATH",     "XDG_DATA_DIRS",
++                                       "GIO_MODULE_DIR",  "QT_PLUGIN_PATH", "GTK_PATH", "GSETTINGS_SCHEMA_DIR"};
++  std::vector<std::string> out;
++  for (const std::string& entry : environment) {
++    const size_t equals = entry.find('=');
++    const std::string name = entry.substr(0, equals);
++    bool changed = false;
++    std::string value;
++    for (const char* list : kLists) {
++      if (name != list || equals == std::string::npos) continue;
++      for (const std::string& part : SplitList(entry.substr(equals + 1), ":")) {
++        if (Inside(part, app_dir)) changed = true;
++        else value += (value.empty() ? "" : ":") + part;
++      }
++    }
++    if (!changed) out.push_back(entry);
++    else if (!value.empty()) out.push_back(name + "=" + value);
++  }
++  return out;
++}
++
++std::vector<Backend> LinuxBackends(const Request& request, const CancelFlag* cancel, const LinuxSetup& setup) {
++  return {{"portal", [=] { return PortalDialog(request, cancel, setup); }},
++          {"zenity", [=] { return RunProgram("zenity", ZenityArguments(request), cancel, setup); }},
++          {"kdialog", [=] { return RunProgram("kdialog", KdialogArguments(request), cancel, setup); }}};
++}
++
++}  // namespace trg::dialog
++
++#endif
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index 4ce6987..d5a6542 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -1116,6 +1116,7 @@ Result Launcher::Frame() {
+   DrawFooter(ImVec2(vp->Pos.x + margin, vp->Pos.y + h - footer), w - margin * 2, footer);
+   HandleHotkeys();
+   DrawPrompt();
++  if (config_.overlay) config_.overlay(ui_);
+   ImGui::End();
+   ImGui::PopFont();
+   ImGui::GetStyle() = saved_style;
+diff --git a/src/platform.cpp b/src/platform.cpp
+index 768fbca..d02cea0 100644
+--- a/src/platform.cpp
++++ b/src/platform.cpp
+@@ -51,72 +51,81 @@ std::string ShellQuote(const std::string& s) {
+   return q + "'";
+ }
+ 
+-// Runs a dialog command and returns its first line of output. `ran` is set
+-// when the program exists, even if the player cancelled.
+-std::string RunDialog(const std::string& cmd, bool& ran) {
+-  ran = false;
+-  FILE* p = popen(cmd.c_str(), "r");
+-  if (!p) return {};
++#if defined(__APPLE__)
++dialog::Result AppleDialog(const dialog::Request& request) {
++  const std::string script = std::string("POSIX path of (choose ") + (request.folder ? "folder" : "file") + " with prompt \"" + request.title + "\")";
++  FILE* p = popen(("osascript -e " + ShellQuote(script) + " 2>/dev/null").c_str(), "r");
++  if (!p) return {dialog::Outcome::kStartFailed, {}, "osascript"};
++  dialog::DialogExit exit;
+   char buf[4096] = "";
+-  const bool got = fgets(buf, sizeof buf, p) != nullptr;
+-  const int rc = pclose(p);
+-  std::string s = buf;
+-  while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+-  ran = rc == 0 || rc == 256;  // 1 = cancelled; 127 = not installed
+-  return got && rc == 0 ? s : std::string();
++  while (fgets(buf, sizeof buf, p)) exit.output += buf;
++  const int status = pclose(p);
++  if (WIFSIGNALED(status)) exit.signal = WTERMSIG(status);
++  else exit.code = WEXITSTATUS(status);
++  return dialog::ReadDialogExit(exit, 0);
++}
++#endif
++#endif
++
++#if defined(_WIN32)
++dialog::Result WindowsFileDialog(const dialog::Request& request) {
++  // comdlg32 is loaded on first use so games need not link it.
++  using GetOpenFileNameWFn = BOOL(WINAPI*)(LPOPENFILENAMEW);
++  using CommDlgExtendedErrorFn = DWORD(WINAPI*)();
++  static HMODULE dlg = LoadLibraryW(L"comdlg32.dll");
++  const auto open = dlg ? reinterpret_cast<GetOpenFileNameWFn>(GetProcAddress(dlg, "GetOpenFileNameW")) : nullptr;
++  const auto last_error = dlg ? reinterpret_cast<CommDlgExtendedErrorFn>(GetProcAddress(dlg, "CommDlgExtendedError")) : nullptr;
++  if (!open || !last_error) return {dialog::Outcome::kUnavailable, {}, "comdlg32 could not be loaded"};
++  std::wstring filter;
++  for (const FileFilter& f : request.filters) {
++    filter += Widen(f.name + " (" + f.patterns + ")");
++    filter.push_back(L'\0');
++    filter += Widen(f.patterns);
++    filter.push_back(L'\0');
++  }
++  filter += L"All files";
++  filter.push_back(L'\0');
++  filter += L"*.*";
++  filter.push_back(L'\0');
++  filter.push_back(L'\0');
++  const std::wstring wtitle = Widen(request.title);
++  wchar_t file[4096] = L"";
++  OPENFILENAMEW ofn{};
++  ofn.lStructSize = sizeof ofn;
++  ofn.hwndOwner = GetActiveWindow();
++  ofn.lpstrFilter = filter.c_str();
++  ofn.lpstrFile = file;
++  ofn.nMaxFile = DWORD(std::size(file));
++  ofn.lpstrTitle = wtitle.c_str();
++  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
++  const bool accepted = open(&ofn) != FALSE;
++  return dialog::ReadWindowsDialog(accepted, accepted ? Narrow(file) : std::string(), accepted ? 0 : last_error());
+ }
+ 
+-dialog::Result CommandDialog(const std::string& cmd) {
+-  bool ran = false;
+-  const std::string s = RunDialog(cmd, ran);
+-  if (!ran) return {};
+-  return {s.empty() ? dialog::Outcome::kCancelled : dialog::Outcome::kSelected, s};
++dialog::Result WindowsFolderDialog(const dialog::Request& request) {
++  const std::wstring wtitle = Widen(request.title);
++  BROWSEINFOW bi{};
++  bi.hwndOwner = GetActiveWindow();
++  bi.lpszTitle = wtitle.c_str();
++  bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
++  PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
++  if (!pidl) return {dialog::Outcome::kCancelled, {}, {}};
++  wchar_t path[MAX_PATH] = L"";
++  const bool ok = SHGetPathFromIDListW(pidl, path) != FALSE;
++  CoTaskMemFree(pidl);
++  return ok ? dialog::ReadWindowsDialog(true, Narrow(path), 0)
++            : dialog::Result{dialog::Outcome::kUnsupported, {}, "the folder has no usable path"};
+ }
+ #endif
+ 
+ std::atomic<bool> g_dialog_unavailable{false};
+ 
+-#if !defined(_WIN32) && !defined(__APPLE__)
+-// Exit 10: gdbus or stdbuf missing. Exit 11: the portal could not be reached.
+-const char kPortalScript[] =
+-    "command -v gdbus >/dev/null 2>&1 && command -v stdbuf >/dev/null 2>&1 || exit 10\n"
+-    "out=$(mktemp) || exit 11\n"
+-    "stdbuf -oL gdbus monitor --session --dest org.freedesktop.portal.Desktop >\"$out\" 2>/dev/null &\n"
+-    "mon=$!\n"
+-    "trap 'kill $mon 2>/dev/null; rm -f \"$out\"' EXIT\n"
+-    "n=0\n"
+-    "while [ ! -s \"$out\" ]; do\n"
+-    "  kill -0 $mon 2>/dev/null && [ $n -lt 50 ] || exit 11\n"
+-    "  n=$((n+1)); sleep 0.1\n"
+-    "done\n"
+-    "gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop"
+-    " --method org.freedesktop.portal.FileChooser.OpenFile '' \"$1\" \"$2\" >/dev/null 2>&1 || exit 11\n"
+-    "while kill -0 $mon 2>/dev/null; do\n"
+-    "  line=$(grep -m1 \"/$3: org.freedesktop.portal.Request.Response\" \"$out\") && { printf '%s\n' \"$line\"; exit 0; }\n"
+-    "  sleep 0.2\n"
+-    "done\n"
+-    "exit 11\n";
+-
+-dialog::Result PortalDialog(const std::string& title, const std::vector<FileFilter>& filters, bool folder) {
+-  static std::atomic<unsigned> counter{0};
+-  const std::string token = "trg" + std::to_string(getpid()) + "_" + std::to_string(counter++);
+-  const std::string cmd = "sh -c " + ShellQuote(kPortalScript) + " trg-portal " + ShellQuote(title) + " " +
+-                          ShellQuote(dialog::PortalOptions(token, filters, folder)) + " " + ShellQuote(token);
+-  FILE* p = popen(cmd.c_str(), "r");
+-  if (!p) return {};
+-  char buf[8192] = "";
+-  const bool got = fgets(buf, sizeof buf, p) != nullptr;
+-  const int status = pclose(p);
+-  if (!got || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return {};
+-  return dialog::ParsePortalResponse(buf);
++std::string Selected(const dialog::Report& report) {
++  const dialog::Outcome outcome = report.result.outcome;
++  g_dialog_unavailable = outcome != dialog::Outcome::kSelected && outcome != dialog::Outcome::kCancelled;
++  return report.result.path;
+ }
+ 
+-std::string Selected(const dialog::Result& r) {
+-  g_dialog_unavailable = r.outcome == dialog::Outcome::kUnavailable;
+-  return r.outcome == dialog::Outcome::kSelected ? r.path : std::string();
+-}
+-#endif
+-
+ }  // namespace
+ 
+ // -------------------------------------------------------------------- files --
+@@ -159,87 +168,23 @@ std::string AbsolutePath(const std::string& utf8_path) {
+ }
+ 
+ // ------------------------------------------------------------------ dialogs --
+-std::string BrowseForFile(const std::string& title, const std::vector<FileFilter>& filters) {
++dialog::Report dialog::OpenNative(const Request& request, const CancelFlag* cancel) {
+ #if defined(_WIN32)
+-  // comdlg32 is loaded on first use so games need not link it.
+-  using GetOpenFileNameWFn = BOOL(WINAPI*)(LPOPENFILENAMEW);
+-  static HMODULE dlg = LoadLibraryW(L"comdlg32.dll");
+-  const auto open = dlg ? reinterpret_cast<GetOpenFileNameWFn>(GetProcAddress(dlg, "GetOpenFileNameW")) : nullptr;
+-  if (!open) return {};
+-  std::wstring filter;
+-  for (const FileFilter& f : filters) {
+-    filter += Widen(f.name + " (" + f.patterns + ")");
+-    filter.push_back(L'\0');
+-    filter += Widen(f.patterns);
+-    filter.push_back(L'\0');
+-  }
+-  filter += L"All files";
+-  filter.push_back(L'\0');
+-  filter += L"*.*";
+-  filter.push_back(L'\0');
+-  filter.push_back(L'\0');
+-  const std::wstring wtitle = Widen(title);
+-  wchar_t file[4096] = L"";
+-  OPENFILENAMEW ofn{};
+-  ofn.lStructSize = sizeof ofn;
+-  ofn.hwndOwner = GetActiveWindow();
+-  ofn.lpstrFilter = filter.c_str();
+-  ofn.lpstrFile = file;
+-  ofn.nMaxFile = DWORD(std::size(file));
+-  ofn.lpstrTitle = wtitle.c_str();
+-  ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
+-  return open(&ofn) ? Narrow(file) : std::string();
++  return RunBackends({{"windows", [&] { return request.folder ? WindowsFolderDialog(request) : WindowsFileDialog(request); }}},
++                     cancel);
+ #elif defined(__APPLE__)
+-  bool ran = false;
+-  return RunDialog("osascript -e " + ShellQuote("POSIX path of (choose file with prompt \"" + title + "\")") +
+-                       " 2>/dev/null",
+-                   ran);
++  return RunBackends({{"osascript", [&] { return AppleDialog(request); }}}, cancel);
+ #else
+-  std::string zenity = "zenity --file-selection --title=" + ShellQuote(title);
+-  std::string kpatterns;
+-  for (const FileFilter& f : filters) {
+-    std::string pats = f.patterns;
+-    for (char& c : pats)
+-      if (c == ';') c = ' ';
+-    zenity += " --file-filter=" + ShellQuote(f.name + " | " + pats);
+-    kpatterns += (kpatterns.empty() ? "" : " ") + pats;
+-  }
+-  zenity += " --file-filter=" + ShellQuote("All files | *") + " 2>/dev/null";
+-  const std::string kdialog = "kdialog --title " + ShellQuote(title) + " --getopenfilename . " +
+-                              ShellQuote(kpatterns.empty() ? "*" : kpatterns) + " 2>/dev/null";
+-  return Selected(dialog::RunBackends({[&] { return PortalDialog(title, filters, false); },
+-                                       [&] { return CommandDialog(zenity); },
+-                                       [&] { return CommandDialog(kdialog); }}));
++  return RunBackends(LinuxBackends(request, cancel), cancel);
+ #endif
+ }
+ 
+-std::string BrowseForFolder(const std::string& title) {
+-#if defined(_WIN32)
+-  const std::wstring wtitle = Widen(title);
+-  BROWSEINFOW bi{};
+-  bi.hwndOwner = GetActiveWindow();
+-  bi.lpszTitle = wtitle.c_str();
+-  bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+-  PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+-  if (!pidl) return {};
+-  wchar_t path[MAX_PATH] = L"";
+-  const bool ok = SHGetPathFromIDListW(pidl, path) != FALSE;
+-  CoTaskMemFree(pidl);
+-  return ok ? Narrow(path) : std::string();
+-#elif defined(__APPLE__)
+-  bool ran = false;
+-  return RunDialog("osascript -e " + ShellQuote("POSIX path of (choose folder with prompt \"" + title + "\")") +
+-                       " 2>/dev/null",
+-                   ran);
+-#else
+-  const std::string zenity = "zenity --file-selection --directory --title=" + ShellQuote(title) + " 2>/dev/null";
+-  const std::string kdialog = "kdialog --title " + ShellQuote(title) + " --getexistingdirectory . 2>/dev/null";
+-  return Selected(dialog::RunBackends({[&] { return PortalDialog(title, {}, true); },
+-                                       [&] { return CommandDialog(zenity); },
+-                                       [&] { return CommandDialog(kdialog); }}));
+-#endif
++std::string BrowseForFile(const std::string& title, const std::vector<FileFilter>& filters) {
++  return Selected(dialog::OpenNative({title, filters, false}));
+ }
+ 
++std::string BrowseForFolder(const std::string& title) { return Selected(dialog::OpenNative({title, {}, true})); }
++
+ bool FileDialogUnavailable() { return g_dialog_unavailable; }
+ 
+ void OpenInFileManager(const std::string& utf8_path) {

@@ -11,17 +11,36 @@ A fix for a GitHub issue or a launcher bug report includes at least one automate
 - It is headless: no window, no audio, no game or launcher run.
 - It reports only what ran. A missing tool, service or game file is `NOT RUN`, which fails the gate, never a pass.
 - A scenario that can be automated is not handed to the user as a manual test. When part of one truly cannot be, automate the rest and state exactly what is not covered and why.
+- It is registered for its issue number in `tools/issues.json`, so `tools\test.ps1 -Issue NUMBER` runs it.
+- A fix is not validated by reading the code, or by generic suites that never exercise the defect.
+
+## Validating a fix
+
+```powershell
+.\tools\test.ps1 -Issue 2                  # after fixing issue #2: its tests and counterproofs, Windows and Linux
+```
+
+That run is the validation of the fix: it builds only what its tests need and passes only when every one of them passed. The whole gate (`tools\test.ps1` without arguments) is for general reviews, version preparation and releases, not for each fix.
+
+```powershell
+.\tools\test.ps1 -ListIssues                # registered issues and how many tests each has
+.\tools\test.ps1 -Issue 19,26               # several issues; shared builds and tests run once
+.\tools\test.ps1 -Issue 23 -Platform Windows # one platform
+.\tools\test.ps1 -Issue 17 -List            # what would run
+```
+
+A record in `tools/issues.json` names suite step ids without the platform prefix (`*` covers the variants): `tests`, `counterproofs`, `linuxTests` and `linuxCounterproofs` for what exists on Linux alone, `evidence` for why those tests belong to the issue, or `sameTestsAs` another number. Register only a proven association. `-Issue` exits 0 when everything passed, 1 when something failed, crashed, timed out or was blocked, and 2 when `-Filter`, `-SkipLinux` or `-SkipRuntime` left part of the scope out.
 
 ## Running the checks
+
+The Linux half needs the packages listed in `tools/setup-linux-build-env.sh`; the file picker suite uses `dbus` and `libdbus-1-dev` from that list.
 
 ```powershell
 .\tools\build.ps1                          # once, to configure the build and stage the runtime
 .\tools\test.ps1                           # the whole gate, Windows and Linux (WSL)
-.\tools\test.ps1 -Filter issues-19-26      # online access and purchase screen
-.\tools\test.ps1 -Filter issue-22          # sound volume, channels and stability
-.\tools\test.ps1 -Filter issue-23          # Character Select grid
-.\tools\test.ps1 -Filter issue-17          # level of CPU opponents in Local Match
-.\tools\test.ps1 -Filter issue-17-matrix   # the same for every fighter and level, not part of the gate
+.\tools\test.ps1 -Filter netplay            # steps matching an id or name, with what they need
+.\tools\test.ps1 -Filter issue-23          # the wider set of suites around a fix (also issue-2, issue-17, issue-22, issues-19-26)
+.\tools\test.ps1 -Filter issue-17-matrix   # every fighter and level, not part of the gate
 .\tools\test.ps1 -Filter launcher-lifecycle # Play starts the game and the launcher ends
 .\tools\test.ps1 -List                     # step ids and names
 .\tools\test.ps1 -Filter issue-23 -FailFast # stop at the first failure; -ShowFailures lists each one
@@ -29,4 +48,4 @@ A fix for a GitHub issue or a launcher bug report includes at least one automate
 
 The terminal ends with a short summary; `failures.txt` in the run folder has each group of failures with its evidence and logs. A group marked `similar symptoms` shares what was seen, not a proven cause.
 
-A new suite needs a target under `ssf2t_runtime_tests` in `CMakeLists.txt`, an entry in `tools/test.ps1` and in `tools/test.sh`, and a line for its feature in `src/feature_parity.h`.
+A new suite needs a target under `ssf2t_runtime_tests` in `CMakeLists.txt`, an entry in `tools/test.ps1` and in `tools/test.sh`, its issue number in `tools/issues.json` when it proves a fix, and a line for its feature in `src/feature_parity.h`.

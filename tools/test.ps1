@@ -28,6 +28,14 @@
   and stops. The updater suites run the real install transaction and trg-updater.exe against a marker program (the
   release CLANG64 helper is built here when it is missing or stale); nothing starts the game or the launcher.
 
+.PARAMETER Issue
+  Run only the tests that prove the fix of these issues (tools\issues.json), with what they need. Several numbers run the
+  shared tests and builds once. It is a complete validation of that scope: exit 0 when all of it passed. -Platform
+  narrows the scope; -Filter, -SkipRuntime and -SkipLinux leave part of it out, which makes the run incomplete (exit 2).
+
+.PARAMETER ListIssues
+  Show the registered issues and how many tests each has, then exit. Nothing is built or run.
+
 .PARAMETER Filter
   Run only the steps whose id or name matches: substrings, or wildcards when the pattern has * or ?. What a selected
   step needs (the build, the Linux work tree) runs too.
@@ -54,6 +62,9 @@
 .EXAMPLE
   .\tools\test.ps1
   .\tools\test.ps1 -List
+  .\tools\test.ps1 -Issue 2                # the check after fixing an issue
+  .\tools\test.ps1 -Issue 19,26 -Platform Windows
+  .\tools\test.ps1 -ListIssues
   .\tools\test.ps1 -Filter netplay
   .\tools\test.ps1 -Platform Windows -Filter 'localization*' -Verbose
   .\tools\test.ps1 -Filter issue-23 -FailFast -ShowFailures
@@ -72,6 +83,8 @@ param(
     [ValidateSet('All', 'Windows', 'Linux')]
     [string]$Platform = 'All',
     [string[]]$Filter,
+    [string[]]$Issue,
+    [switch]$ListIssues,
     [switch]$List,
     [ValidateRange(1, 16)]
     [int]$Jobs,
@@ -94,26 +107,20 @@ $CommandLine = (@('.\tools\test.ps1') + @($PSBoundParameters.GetEnumerator() | F
             if ($_.Value -is [Management.Automation.SwitchParameter]) { "-$($_.Key)" } else { "-$($_.Key) $($_.Value -join ',')" } })) -join ' '
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
 $Filter = @($Filter | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })
-# GitHub issues #19 and #26: every suite that covers a way into online play or the purchase screen.
-$FilterAliases = @{
-    'issues-19-26' = @('online_access', 'game_license', 'player_match', 'online_service', 'online_connection',
-        'online_integration', 'online_menu', 'online_setting', 'online_game_socket', 'guest_ui', 'log_filter',
-        'localization', 'global_feature_parity', 'platform_parity', 'game_files')
-    # GitHub issue #22: sound volume, channels and stability, and the suites that share their hooks and runtime.
-    'issue-22' = @('sound_voices', 'audio_output', 'audio_driver', 'audio_worker', 'xma_context', 'evil_ryu_audio',
-        'violent_ken_audio', 'runtime_modules', 'lifecycle', 'title_thread_shutdown', 'rexglue_runtime', 'rexglue_stack', 'guest_parity', 'global_feature_parity')
-    # GitHub issue #23: the Character Select grid, and the suites that share its hooks, cells and fighters.
-    'issue-23' = @('select_grid', 'select_screen', 'akuma_setting', 'ultra_navigation', 'ultra_portraits', 'ultra_select_presentation',
-        'roster_cells', 'secret_select', 'local_join_select', 'violent_ken', 'fighter_identity', 'versus_cpu',
-        'character_packages', 'fight_area', 'guest_parity', 'global_feature_parity',
-        'launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
-    # GitHub issue #17: the level of CPU opponents in Local Match, and the suites that share their hooks and fighters.
-    'issue-17' = @('versus_cpu', 'versus_cpu_ai', 'local_join_select', 'secret_select', 'akuma_setting', 'akuma_bug_fixes',
-        'violent_ken', 'fighter_identity', 'character_packages', 'guest_parity', 'global_feature_parity', 'platform_parity')
-    # Not in the gate: these steps only exist when this filter asks for them.
-    'issue-17-matrix' = @('versus_cpu_matrix')
-    # The launcher process ends when the game takes over.
-    'launcher-lifecycle' = @('launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
+$Registry = Read-IssueRegistry (Join-Path $PSScriptRoot 'issues.json')
+$FilterAliases = $Registry.Filters
+$IssueNumbers = @()
+$IssueError = ''
+if ($PSBoundParameters.ContainsKey('Issue')) {
+    try { $IssueNumbers = @(ConvertTo-IssueNumbers $Issue) } catch { $IssueError = "$_" }
+    $unknown = @($IssueNumbers | Where-Object { -not $Registry.Issues["$_"] })
+    if (-not $IssueError -and $unknown.Count) { $IssueError = "No test is registered for issue #$($unknown -join ', #')" }
+    if (-not $IssueError -and -not $IssueNumbers.Count) { $IssueError = '-Issue needs an issue number' }
+    if ($IssueError) {
+        Write-Host "$IssueError (use -ListIssues to see the registered issues)." -ForegroundColor Red
+        Stop-ValidationInterrupt
+        exit 1
+    }
 }
 $CpuMatrix = $Filter -contains 'issue-17-matrix'
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
@@ -263,7 +270,22 @@ $Suites = @(
     @('updater', 'update', 'Updates', 'Saves / user data'),
     @('log path', 'log_path', 'Saves / user data'),
     @('guest clock', 'guest_clock', 'Core runtime'),
-    @('file dialog', 'file_dialog', 'Core runtime'),
+    @('issue 2: system file dialogs (portal, zenity, kdialog, Windows; order, cancel, failures)', 'file_dialog', 'Core runtime', 'Launcher controls', 'Windows platform paths', 'Linux platform paths'),
+    @('issue 2: built-in file browser over real folders (filters, places, Unicode, links)', 'file_browser', 'Launcher controls', 'Windows platform paths'),
+    @('issue 2: file picker in the launcher (fallback, installer, controller, keyboard, mouse, scales, pt-BR)', 'file_picker', 'Launcher controls', 'Display / Graphics', 'Localization pt-BR'),
+    @('issue 2 counterproof: a cancel that opens another picker is caught', 'file_dialog_cancel_as_failure_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a failure taken for a cancel is caught', 'file_dialog_failure_as_cancel_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a working backend that is skipped is caught', 'file_dialog_backend_ignored_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a Unicode path that is changed is caught', 'file_browser_path_corrupted_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a filter that hides the packages is caught', 'file_browser_wrong_filter_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: an incompatible file that is accepted is caught', 'file_browser_incompatible_accepted_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a write while browsing (the AppImage mount) is caught', 'file_browser_writes_in_mount_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: an incomplete listing shown as complete is caught', 'file_browser_silent_partial_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a launcher without its own picker is caught', 'file_picker_no_fallback_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a selection that never reaches the installer is caught', 'file_picker_never_delivered_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a focus that is lost on closing is caught', 'file_picker_focus_lost_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a controller that cannot confirm is caught', 'file_picker_controller_dead_mutant', 'Launcher controls'),
+    @('issue 2 counterproof: a picker opened twice is caught', 'file_picker_opened_twice_mutant', 'Launcher controls'),
     @('diagnostics', 'diagnostics', 'Core runtime'),
     @('crash report', 'crash_report', 'Core runtime'),
     @('active log', 'active_log', 'Core runtime'),
@@ -294,7 +316,7 @@ $AloneSuites = @(
     'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
-    'audio_driver', 'audio_worker'
+    'audio_driver', 'audio_worker', 'file_dialog', 'file_picker'
 )
 
 $Plan = [Collections.Generic.List[object]]::new()
@@ -750,7 +772,7 @@ $CloseLinuxGate = {
 }
 
 if ($IncludeLinux) {
-    $found = Find-LinuxDistro (-not $List)
+    $found = Find-LinuxDistro (-not ($List -or $ListIssues))
     $linuxPlan = @()
     if (-not $found.Error) {
         try { $linuxPlan = @(Get-LinuxPlan $found.Name $found.Root) } catch { $found = @{ Error = "$_" } }
@@ -838,11 +860,53 @@ function Get-LeftOutReason($Step) {
 
 $ById = @{}
 foreach ($step in $Plan) { $ById[$step.Id] = $step }
+
+$StepIds = @{}
+if ($IncludeWindows) { $StepIds['Windows'] = @($Plan | Where-Object Id -like 'windows/*' | ForEach-Object { $_.Id -replace '^windows/', '' }) }
+if ($IncludeLinux -and -not $LinuxWork.Error) { $StepIds['Linux'] = @($linuxPlan | ForEach-Object { $_.Id }) }
+
+if ($ListIssues) {
+    $all = Resolve-Issues $Registry @($Registry.Issues.Keys | ForEach-Object { [int]$_ }) $StepIds
+    foreach ($entry in $all.Issues) {
+        $counts = @($StepIds.Keys | Sort-Object -Descending | ForEach-Object { $prefix = "$($_.ToLowerInvariant())/*"; "$_ $(@($entry.Tests -like $prefix).Count)" })
+        Write-Host ('#{0,-4} {1,-32} {2}' -f $entry.Number, $entry.Title, ($counts -join ', '))
+        $optional = $Registry.Issues["$($entry.Number)"].optional
+        if ($optional) { Write-Host "      optional: $optional" }
+    }
+    foreach ($line in $all.Missing) { Write-Host $line -ForegroundColor Red }
+    if ($LinuxWork.Error) { Write-Host "Linux tests cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
+    Stop-ValidationInterrupt
+    exit $(if ($all.Missing.Count) { 1 } else { 0 })
+}
+
+# The scope of -Issue: the tests of the issues and what they need, whether or not this run can execute all of it.
+$IssueList = @()
+$IssueScope = $null
+$IssueTests = $null
+if ($IssueNumbers.Count) {
+    $resolved = Resolve-Issues $Registry $IssueNumbers $StepIds
+    if ($resolved.Missing.Count) {
+        foreach ($line in $resolved.Missing) { Write-Host $line -ForegroundColor Red }
+        Stop-ValidationInterrupt
+        exit 1
+    }
+    $IssueList = $resolved.Issues
+    $IssueScope = [Collections.Generic.HashSet[string]]::new()
+    $IssueTests = [Collections.Generic.HashSet[string]]::new()
+    foreach ($entry in $IssueList) {
+        if ($LinuxWork.Error -and $ById['linux/environment']) { $entry.Tests = @($entry.Tests) + 'linux/environment' }
+        $entry.Steps = @(Get-IssueClosure $entry.Tests $ById)
+        if ($SkipLinux -and $Platform -ne 'Windows') { $entry.Steps = @($entry.Steps) + 'linux/gate' }
+        $IssueScope.UnionWith([string[]]@($entry.Steps))
+        $IssueTests.UnionWith([string[]]@($entry.Tests))
+    }
+}
+
 $selected = [Collections.Generic.HashSet[string]]::new()
 $wanted = [Collections.Generic.Queue[object]]::new()
 foreach ($step in $Plan) {
-    if ($step.Id -eq 'linux/gate') { continue }
-    if (-not (Get-LeftOutReason $step) -and ($step.Id -eq 'linux/environment' -or (Test-ValidationFilter $Filter $step.Id $step.Name))) { $wanted.Enqueue($step) }
+    if ($step.Id -eq 'linux/gate' -or (Get-LeftOutReason $step) -or ($IssueTests -and -not $IssueTests.Contains($step.Id))) { continue }
+    if ($step.Id -eq 'linux/environment' -or (Test-ValidationFilter $Filter $step.Id $step.Name)) { $wanted.Enqueue($step) }
 }
 $matched = @($wanted | Where-Object { $_.Id -ne 'linux/environment' }).Count
 if (-not $matched -and ($Filter.Count -or -not $wanted.Count)) {
@@ -864,6 +928,7 @@ if ($List) {
         Write-Host ('  {0,-52} {1}' -f $step.Id, $step.Name)
     }
     if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
+    foreach ($entry in $IssueList) { Write-Host "Issue #$($entry.Number) - $($entry.Title): $($entry.Tests.Count) tests" }
     Write-Host "$($selected.Count) steps"
     $listed = if ([Ssf2tValidationInterrupt]::Requested) { 1 } else { 0 }
     Stop-ValidationInterrupt
@@ -871,12 +936,8 @@ if ($List) {
 }
 
 # A partial run compiles only what it runs; the whole selection builds the one aggregate target.
-$suiteSteps = @($Plan | Where-Object { $_.Platform -eq 'Windows' -and $_.Data.Target })
-if (@($suiteSteps | Where-Object { -not $selected.Contains($_.Id) }).Count) {
-    $buildTargets = @($suiteSteps | Where-Object { $selected.Contains($_.Id) } | ForEach-Object { $_.Data.Target })
-    if (@($selected | Where-Object { $_ -in 'cross/wire_identical', 'linux/wire_peer', 'linux/wire_worker_peer' }).Count) { $buildTargets += 'ssf2t_wire_parity_tests' }
-    if ($buildTargets.Count) { $BuildData.Targets = @($buildTargets | Sort-Object -Unique) }
-}
+$buildTargets = @(Get-PartialBuildTargets $Plan $selected)
+if ($buildTargets.Count) { $BuildData.Targets = $buildTargets }
 
 # ---- Parity summary --------------------------------------------------------------------------------------------
 
@@ -991,7 +1052,8 @@ if ([Ssf2tValidationInterrupt]::Requested) {
 $Run = New-Validation (Join-Path $Root 'build\logs\validation') 'SSF2T HD Remix' $CommandLine $JobCount $ShowVerbose `
     $ShowFailures $FailFast
 $Run.Symbolizer = $ResolveSymbols
-$Run.Footer = $ParityFooter
+$Run.Footer = if (-not $IssueScope) { $ParityFooter }
+$Run.Issues = $IssueList
 $Run.Scope = $Config
 $finished = $false
 try {
@@ -1002,18 +1064,20 @@ try {
     $Run.Header.Add("Project:  commit $commit ($changes uncommitted path(s)), $Config, build folder $BuildDir")
     if ($Node) { $Run.Header.Add("Node:     $(& $Node --version) ($Node)") }
     foreach ($line in $Run.Header) { $Run.Log.WriteLine($line) }
-    foreach ($step in $Plan) { Add-ValidationStep $Run $step }
-    foreach ($step in $Plan) {
+    # Steps outside the issues of this run are not part of it; those inside it that are left out count against it.
+    $steps = @($Plan | Where-Object { -not $IssueScope -or $IssueScope.Contains($_.Id) })
+    foreach ($step in $steps) { Add-ValidationStep $Run $step }
+    foreach ($step in $steps) {
         if ($selected.Contains($step.Id)) { continue }
         $reason = Get-LeftOutReason $step
         Complete-ValidationStep $Run $step 'SKIPPED' "left out by $(if ($reason) { $reason } else { '-Filter' })"
     }
-    if (-not $IncludeLinux) {
+    if (-not $IncludeLinux -and (-not $IssueScope -or $IssueScope.Contains('linux/gate'))) {
         $gate = New-ValidationStep -Id 'linux/gate' -Name 'Linux gate' -Stage 'Linux gate process' -Platform 'Linux' -Data @{ Requires = @() }
         Add-ValidationStep $Run $gate
         Complete-ValidationStep $Run $gate 'SKIPPED' "left out by $(if ($SkipLinux) { '-SkipLinux' } else { "-Platform $Platform" })"
     }
-    Invoke-ValidationSteps $Run $Plan.ToArray()
+    Invoke-ValidationSteps $Run $steps
     $finished = $true
 } catch {
     $Run.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)"

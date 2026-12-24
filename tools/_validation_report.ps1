@@ -228,7 +228,9 @@ function Get-ValidationFinalLines($V, [string]$State, [int]$Width = 0) {
     $totals = Get-ValidationTotals $V
     $counts = $totals.ByStatus
     $bad = $State -in 'FAILED', 'INTERRUPTED'
-    $lines = @("$(($V.Title -split ' ')[0]) VALIDATION $State", '')
+    $kind = if ($V.Issues) { 'ISSUE VALIDATION' } else { 'VALIDATION' }
+    $lines = @("$(($V.Title -split ' ')[0]) $kind $State", '')
+    if ($V.Issues) { $lines += @(Get-IssueLines @(Get-IssueResults $V)) + '' }
     $lines += @($V.Steps.Values | ForEach-Object { $_.Platform } | Select-Object -Unique | ForEach-Object { "$($_): $(Get-ValidationPlatformState $V $_)" })
     $lines += '', "Completed: $($totals.Executed)/$($totals.Planned)", "Passed: $($counts['PASS'])"
     foreach ($entry in @(@('Failed', 'FAIL', $bad), @('Crashed', 'CRASH', $bad), @('Timed out', 'TIMEOUT', $false), @('Blocked', 'BLOCKED', $bad), @('Not run', 'NOT RUN', $false), @('Skipped', 'SKIPPED', $false))) {
@@ -280,6 +282,14 @@ function Get-ValidationReport($V, [string]$State) {
     $V.Header
     if ($V.Error) { "Runner error: $($V.Error)" }
     if ($V.StopReason) { "Stopped:  $($V.StopReason)" }
+    if ($V.Issues) {
+        ''
+        'ISSUES'
+        foreach ($issue in Get-IssueResults $V) {
+            "  #$($issue.number) $($issue.title): $($issue.result), $($issue.tests.Count) tests"
+            foreach ($id in $issue.failed) { "      $id$(if ($issue.sharedFailures[$id]) { " (also #$($issue.sharedFailures[$id] -join ', #'))" })" }
+        }
+    }
     $counts = (Get-ValidationTotals $V).ByStatus
     "Steps:    $($V.Steps.Count) ($(@($counts.Keys | ForEach-Object { "$($counts[$_]) $_" }) -join ', '))"
     $causes = @(Get-ValidationRootCauses $V)
@@ -406,7 +416,7 @@ function Write-ValidationSummary($V, [string]$State) {
     $json = [ordered]@{
         title = $V.Title; command = $V.Command; commit = $V.Commit; result = $State; started = $V.Started
         seconds = [Math]::Round($now, 1); directory = $V.Directory; log = (Join-Path $V.Directory 'validation.log')
-        error = $V.Error; stopped = $V.StopReason; totals = $totals; compileErrors = @(Get-ValidationCompileErrors $V)
+        error = $V.Error; stopped = $V.StopReason; issues = @(if ($V.Issues) { Get-IssueResults $V }); totals = $totals; compileErrors = @(Get-ValidationCompileErrors $V)
         groups = @($groups | ForEach-Object {
                 [ordered]@{ suite = $_.Family; status = $_.Status; count = $_.Count; diagnosis = $_.Text; confirmed = $_.Confirmed; blocked = $_.Blocked
                     signatures = @($_.Signatures | Where-Object { $_ }); steps = @($_.Steps | ForEach-Object { $_.Id }) } })

@@ -632,6 +632,122 @@ exit (Complete-Validation $run)
     Check "no Windows vectors: the peer steps are not sent ($($sent.Only))" ($sent.Only -eq 'wire_vectors')
     Check 'no Windows vectors: the peer steps are BLOCKED' ($sent.Peers.Count -eq 2 -and $sent.Peers[0].Detail -match 'windows/build is FAIL')
 
+    # ---- The issue registry: -Issue and -ListIssues ----
+    $registryPath = Join-Path $Work 'issues.json'
+    function Save-Registry([string]$Issues) { Set-Content -LiteralPath $registryPath -Value "{ `"issues`": [ $Issues ], `"filters`": {} }" }
+    function Test-Refused([scriptblock]$Call) { try { $null = & $Call; return $false } catch { return $true } }
+    Save-Registry '{"number":2,"title":"two","tests":["a"],"counterproofs":["a_*_mutant"]},
+        {"number":5,"title":"five","tests":["b","s"],"linuxTests":["only_linux"]},
+        {"number":7,"title":"same as five","sameTestsAs":5},
+        {"number":8,"title":"empty","tests":[],"counterproofs":[]},
+        {"number":9,"title":"gone","tests":["a","vanished"]}'
+    $registry = Read-IssueRegistry $registryPath
+    $ids = @{ Windows = @('a', 'a_x_mutant', 'a_y_mutant', 'b', 's', 'unrelated'); Linux = @('a', 'a_x_mutant', 'b', 's', 'only_linux', 'unrelated') }
+    Check 'issue numbers are read from lists and # forms, once each' (((ConvertTo-IssueNumbers @('19,26', '#2', '19')) -join ' ') -eq '19 26 2')
+    Check 'a text that is no issue number is refused' (Test-Refused { ConvertTo-IssueNumbers 'two' })
+    $one = Resolve-Issues $registry @(2) $ids
+    Check 'one issue takes its tests and counterproofs on both platforms' (($one.Issues[0].Tests | Sort-Object) -join ' ' -ceq
+        'linux/a linux/a_x_mutant windows/a windows/a_x_mutant windows/a_y_mutant')
+    Check 'a Windows run resolves Windows tests alone' (@((Resolve-Issues $registry @(5) @{ Windows = $ids.Windows }).Issues[0].Tests) -join ' ' -ceq 'windows/b windows/s')
+    Check 'a Linux run adds the tests only Linux has' (@((Resolve-Issues $registry @(5) @{ Linux = $ids.Linux }).Issues[0].Tests) -contains 'linux/only_linux')
+    $two = Resolve-Issues $registry @(5, 7) $ids
+    Check 'two issues can name the same tests' (-not $two.Missing.Count -and ($two.Issues[0].Tests -join ' ') -ceq ($two.Issues[1].Tests -join ' '))
+    Check 'an unknown issue is named' (((Resolve-Issues $registry @(99) $ids).Unknown -join ' ') -eq '99')
+    Check 'an issue without tests is an error' ((Resolve-Issues $registry @(8) $ids).Missing.Count -gt 0)
+    $gone = Resolve-Issues $registry @(9) $ids
+    Check 'a registered test that no runner has is an error on each platform' ($gone.Missing.Count -eq 2 -and $gone.Missing[0].Contains("'vanished'"))
+    Save-Registry '{"number":2,"title":"a","tests":["a"]},{"number":2,"title":"b","tests":["a"]}'
+    Check 'a number registered twice is refused' (Test-Refused { Read-IssueRegistry $registryPath })
+    Save-Registry '{"number":2,"title":"a","sameTestsAs":3}'
+    Check 'tests borrowed from no issue are refused' (Test-Refused { Read-IssueRegistry $registryPath })
+
+    $planned = @(foreach ($case in @(@('windows/build', ''), @('windows/a', 'ssf2t_a'), @('windows/b', 'ssf2t_b'), @('windows/s', 'ssf2t_a'), @('windows/unrelated', 'ssf2t_u'))) {
+            [pscustomobject]@{ Id = $case[0]; Platform = 'Windows'; Data = @{ Target = $case[1]; Requires = @($(if ($case[1]) { 'windows/build' })) } }
+        })
+    $byId = @{}
+    foreach ($step in $planned) { $byId[$step.Id] = $step }
+    $closure = @(Get-IssueClosure @('windows/a', 'windows/s', 'windows/a') $byId)
+    Check "what the tests need is taken once ($($closure -join ' '))" (($closure | Sort-Object) -join ' ' -ceq 'windows/a windows/build windows/s')
+    $chosen = [Collections.Generic.HashSet[string]]::new([string[]]$closure)
+    Check 'only the targets of the selected suites are built, each once' ((@(Get-PartialBuildTargets $planned $chosen) -join ' ') -ceq 'ssf2t_a')
+    $chosen.UnionWith([string[]]@($planned.Id))
+    Check 'the whole selection builds the aggregate target' (-not @(Get-PartialBuildTargets $planned $chosen).Count)
+
+    foreach ($case in @(@('PASS', 'PASS PASS'), @('FAIL', 'PASS FAIL'), @('FAIL', 'CRASH'), @('FAIL', 'TIMEOUT'), @('FAIL', 'PASS BLOCKED'),
+            @('FAIL', 'PASS NOT~RUN'), @('INCOMPLETE', 'PASS SKIPPED'), @('FAIL', 'SKIPPED FAIL'), @('INCOMPLETE', ''))) {
+        $statuses = @($case[1] -split ' ' | Where-Object { $_ } | ForEach-Object { $_ -replace '~', ' ' })
+        Check "an issue with steps '$($case[1])' is $($case[0])" ((Get-IssueState $statuses) -eq $case[0])
+    }
+
+    function New-Issue([int]$Number, [string]$Title, [string[]]$Steps) {
+        [pscustomobject]@{ Number = $Number; Title = $Title; Tests = @($Steps | Where-Object { $_ -ne 'windows/build' }); Steps = $Steps }
+    }
+    function Invoke-IssueRun([object[]]$Steps, [object[]]$Issues) {
+        $console = [Console]::Out
+        $captured = [IO.StringWriter]::new()
+        [Console]::SetOut($captured)
+        try {
+            $run = New-Validation (Join-Path $Work 'issues') 'SSF2T HD Remix' 'issue run'
+            $run.Issues = $Issues
+            foreach ($step in $Steps) { Add-ValidationStep $run $step }
+            foreach ($step in $Steps) { Complete-ValidationStep $run $step $step.Data.Status '' $null 1 }
+            $code = Complete-Validation $run
+        } finally { [Console]::SetOut($console) }
+        $json = Get-Content -LiteralPath (Join-Path $run.Directory 'summary.json') -Raw | ConvertFrom-Json
+        return @{ Run = $run; Code = $code; Output = $captured.ToString(); Lines = @(Get-OutputLines $captured.ToString()); Json = $json }
+    }
+    $single = Invoke-IssueRun @((New-ScriptedStep 'windows/build'), (New-ScriptedStep 'windows/a'), (New-ScriptedStep 'linux/a')) `
+        @(New-Issue 2 'Linux file picker' 'windows/build', 'windows/a', 'linux/a')
+    Check 'a passing issue run exits 0 and says so' ($single.Code -eq 0 -and $single.Lines[0] -ceq 'SSF2T ISSUE VALIDATION PASSED')
+    Check 'one issue is named on a line of its own, with each platform' (@('Issue: #2 - Linux file picker', 'Windows: PASSED', 'Linux: PASSED', 'Completed: 3/3' |
+                Where-Object { $single.Lines -cnotcontains $_ }).Count -eq 0)
+    Check 'a passing issue run has nothing skipped or partial' (-not ($single.Output -match 'Skipped|PARTIAL'))
+    Test-PathLines 'an issue run' $single.Output $single.Run.Directory @('Logs', 'Summary', 'JSON', 'Full log')
+    Check 'summary.json records the issue' ($single.Json.issues.Count -eq 1 -and $single.Json.issues[0].number -eq 2 -and $single.Json.issues[0].result -eq 'PASS')
+
+    foreach ($status in 'FAIL', 'CRASH', 'TIMEOUT', 'BLOCKED', 'NOT RUN') {
+        $broken = Invoke-IssueRun @((New-ScriptedStep 'windows/a'), (New-ScriptedStep 'windows/s' $status), (New-ScriptedStep 'windows/b')) `
+            @((New-Issue 2 'two' 'windows/a'), (New-Issue 5 'five' 'windows/s', 'windows/b'), (New-Issue 7 'seven' 'windows/s'))
+        Check "a $status test fails the run and every issue that needs it" ($broken.Code -eq 1 -and $broken.Lines -ccontains '#2   two    PASS' -and
+            $broken.Lines -ccontains '#5   five   FAIL' -and $broken.Lines -ccontains '#7   seven  FAIL')
+        Check "$status, summary.json: the shared step names the other issue" (@($broken.Json.issues[1].sharedFailures.'windows/s') -contains 7 -and
+            @($broken.Json.issues[2].sharedFailures.'windows/s') -contains 5 -and -not @($broken.Json.issues[0].failed).Count)
+    }
+    Check 'summary.txt lists the issues and what they share' ((Get-Summary $broken).Contains('windows/s (also #7)'))
+    $short = Invoke-IssueRun @((New-ScriptedStep 'windows/a'), (New-ScriptedStep 'windows/s' 'SKIPPED')) @(New-Issue 5 'five' 'windows/a', 'windows/s')
+    Check 'a required test left out makes the issue incomplete, exit 2' ($short.Code -eq 2 -and $short.Json.issues[0].result -eq 'INCOMPLETE')
+
+    # The planning of test.ps1 itself: -List and -ListIssues build and run nothing.
+    function Invoke-Gate([string[]]$Arguments) {
+        $text = @(& $Pwsh -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'test.ps1') @Arguments 2>&1 | ForEach-Object { "$_" })
+        $listedIds = @($text | ForEach-Object { if ($_ -match '^  ((windows|linux|cross)/\S+)') { $Matches[1] } })
+        return @{ Code = $LASTEXITCODE; Text = $text -join "`n"; Ids = $listedIds }
+    }
+    $real = Read-IssueRegistry (Join-Path $PSScriptRoot 'issues.json')
+    $listing = Invoke-Gate '-ListIssues', '-Platform', 'Windows'
+    Check "every registered test exists: $($listing.Text)" ($listing.Code -eq 0)
+    Check '-ListIssues shows every issue with its title and test count' (@($real.Issues.Values | Where-Object {
+                $listing.Text -notmatch "#$($_.number)\s+$([regex]::Escape($_.title))\s+Windows [1-9]" }).Count -eq 0)
+    $gate = Invoke-Gate '-List', '-Platform', 'Windows'
+    $picker = Invoke-Gate '-Issue', '2', '-List', '-Platform', 'Windows'
+    Check "-Issue 2 selects its suites and their build alone ($($picker.Ids.Count))" ($picker.Code -eq 0 -and $picker.Ids -contains 'windows/build' -and
+        @($picker.Ids | Where-Object { $_ -notmatch '^windows/(build$|file_)' }).Count -eq 0)
+    $first = Invoke-Gate '-Issue', '19', '-List', '-Platform', 'Windows'
+    $both = Invoke-Gate '-Issue', '19,26', '-List', '-Platform', 'Windows'
+    Check 'issues that share their tests run them once' ($both.Code -eq 0 -and ($both.Ids -join ' ') -ceq ($first.Ids -join ' ') -and
+        $both.Ids.Count -eq @($both.Ids | Sort-Object -Unique).Count)
+    $mixed = Invoke-Gate '-Issue', '2,23', '-List', '-Platform', 'Windows'
+    Check 'several issues share one build' (@($mixed.Ids | Where-Object { $_ -eq 'windows/build' }).Count -eq 1 -and $mixed.Ids.Count -gt $picker.Ids.Count)
+    Check 'the full gate holds every step of every issue' ($gate.Code -eq 0 -and @(@($picker.Ids) + $mixed.Ids + $both.Ids | Where-Object { $gate.Ids -notcontains $_ }).Count -eq 0)
+    $old = Invoke-Gate '-Filter', 'issue-2', '-List', '-Platform', 'Windows'
+    Check '-Filter issue-2 still selects its wider set' ($old.Code -eq 0 -and $old.Ids -contains 'windows/log_filter' -and $old.Ids -contains 'windows/platform_parity')
+    $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
+    Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
+    foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {
+        $refused = Invoke-Gate ($arguments + '-List' + '-Platform' + 'Windows')
+        Check "test.ps1 $($arguments -join ' ') ends with 1 and no step ($($refused.Code))" ($refused.Code -eq 1 -and -not $refused.Ids.Count)
+    }
+
     # ---- Ctrl+C: real console events, each run in a hidden console of its own ----
     $press = Join-Path $Work 'press.ps1'
     Set-Content -LiteralPath $press -Value @'
@@ -675,7 +791,17 @@ $ShowVerbose = $false; $ShowFailures = $true; $FailFast = $false; $ResolveSymbol
 $Node = $null; $IncludeLinux = $true; $SkipLinux = $false; $Platform = 'All'
 $Plan = [Collections.Generic.List[object]]::new()
 $ready = Join-Path $Dir 'ready'
-switch ($Case) {
+switch -Wildcard ($Case) {
+    'issue-*' {
+        $broken = @{ 'issue-failed' = 'exit 1'; 'issue-crashed' = '[Environment]::Exit(-1073741819)'; 'issue-failfast' = 'exit 1' }[$Case]
+        $Plan.Add((New-Child 'windows/build' $(if ($Case -eq 'issue-blocked') { 'exit 1' } else { "'fine'" })))
+        $Plan.Add((New-Child 'windows/a' $(if ($broken) { $broken } else { "'fine'" }) @{ Needs = 'windows/build' }))
+        $Plan.Add((New-Child 'windows/s' "'fine'" @{ Needs = 'windows/a' }))
+        $Plan.Add((New-Child 'windows/unrelated' 'exit 1'))
+        $IssueScope = [Collections.Generic.HashSet[string]]::new([string[]]@('windows/build', 'windows/a', 'windows/s'))
+        $IssueList = @([pscustomobject]@{ Number = 5; Title = 'five'; Tests = @('windows/a', 'windows/s'); Steps = @($IssueScope) })
+        $FailFast = $Case -eq 'issue-failfast'
+    }
     'build' {
         $Plan.Add((New-Child 'windows/early_bad' "'FAIL: early'; exit 1"))
         $Plan.Add((New-Child 'windows/ok' "'fine'"))
@@ -698,6 +824,10 @@ switch ($Case) {
     }
 }
 $selected = [Collections.Generic.HashSet[string]]::new([string[]]@($Plan | ForEach-Object Id | Where-Object { $_ -ne 'windows/left_out' }))
+if ($IssueScope) {
+    $selected = [Collections.Generic.HashSet[string]]::new([string[]]@($IssueScope))
+    if ($Case -eq 'issue-incomplete') { $null = $selected.Remove('windows/s') }
+}
 Start-ValidationInterrupt
 . ([scriptblock]::Create($text.Substring($text.IndexOf('# ---- Run ---'))))
 '@
@@ -732,6 +862,7 @@ Start-ValidationInterrupt
         Start-Case 'passed' 'passed' @() 0
         Start-Case 'failed' 'failed' @() 0
         Start-Case 'partial' 'partial' @() 0
+        foreach ($name in 'passed', 'failed', 'crashed', 'blocked', 'failfast', 'incomplete') { Start-Case "issue-$name" "issue-$name" @() 0 }
         Start-Case 'build' 'build' @('pids', 'mutated')
         Start-Case 'direct' 'build' @('pids', 'mutated') -Direct
         Start-Case 'terminal' 'build' @('pids', 'mutated') -Terminal
@@ -758,12 +889,18 @@ Start-ValidationInterrupt
         $run = Join-Path $case_.Dir 'build\logs\validation\run_001'
         $json = if (Test-Path -LiteralPath "$run\summary.json") { Get-Content -LiteralPath "$run\summary.json" -Raw | ConvertFrom-Json }
         $head = if (Test-Path -LiteralPath "$run\summary.txt") { Get-Content -LiteralPath "$run\summary.txt" -TotalCount 1 }
-        $state, $expected = switch ($name) { 'passed' { 'PASSED', 0 } 'failed' { 'FAILED', 1 } 'partial' { 'PARTIAL', 2 } default { 'INTERRUPTED', 1 } }
+        $state, $expected = switch -Wildcard ($name) { '*passed' { 'PASSED', 0; break } { $_ -in 'partial', 'issue-incomplete' } { 'PARTIAL', 2; break }
+            { $_ -eq 'failed' -or $_ -like 'issue-*' } { 'FAILED', 1; break } default { 'INTERRUPTED', 1 } }
+        $kind = if ($name -like 'issue-*') { 'ISSUE VALIDATION' } else { 'VALIDATION' }
         Write-Host "Ctrl+C case ${name}: exit $code, $($json.result)"
         Check "${name}: the parent sees exit code $expected (saw $code) $(if ($code -ne $expected) { $output })" ($code -eq $expected)
-        Check "${name}: terminal, summary.txt and summary.json say $state" ($output.Contains("SSF2T VALIDATION $state") -and $head -eq "SSF2T HD Remix - Validation $state" -and $json.result -eq $state)
+        Check "${name}: terminal, summary.txt and summary.json say $state" ($output.Contains("SSF2T $kind $state") -and $head -eq "SSF2T HD Remix - Validation $state" -and $json.result -eq $state)
         Check "${name}: every step has a status" ($json -and @($json.steps | Where-Object { -not $_.status }).Count -eq 0)
         Check "${name}: latest holds this run" ((Get-FileHash -LiteralPath "$run\summary.json").Hash -eq (Get-FileHash -LiteralPath (Join-Path $case_.Dir 'build\logs\validation\latest\summary.json')).Hash)
+        if ($name -like 'issue-*') {
+            Check "${name}: steps of no issue are not part of the run" (@($json.steps.id) -notcontains 'windows/unrelated' -and $json.steps.Count -eq 3)
+            if ($name -eq 'issue-failfast') { Check 'issue-failfast: what did not run is NOT RUN' (@($json.steps | Where-Object status -eq 'NOT RUN').Count -ge 1) }
+        }
         if ($state -ne 'INTERRUPTED') { continue }
         Check "${name}: the Ctrl+C was delivered" ($case_.Sender -and $case_.Sender.Process.WaitForExit(30000) -and $case_.Sender.Process.ExitCode -eq 0)
         Check "${name}: nothing says PASSED" (-not $output.Contains('VALIDATION PASSED'))
@@ -915,6 +1052,16 @@ chmod +x "$bin/node"
                 ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
         $unlisted = @($named | Where-Object { $_ -notin $listed })
         Check "test.ps1 names only Linux steps that exist: $($unlisted -join ', ')" ($named.Count -gt 0 -and -not $unlisted.Count)
+        foreach ($name in 'Linux', 'All') {
+            $scoped = Invoke-Gate '-Issue', '2', '-List', '-Platform', $name
+            Check "-Issue 2 -Platform $name lists its Linux steps" ($scoped.Code -eq 0 -and $scoped.Ids -contains 'linux/file_picker' -and
+                $scoped.Ids -notcontains 'linux/netplay_state' -and ($scoped.Ids -contains 'windows/file_picker') -eq ($name -eq 'All'))
+        }
+        $everywhere = Invoke-Gate '-ListIssues'
+        Check "every registered test exists on Windows and Linux: $($everywhere.Text)" ($everywhere.Code -eq 0)
+        $named = @(& wsl.exe -d $distro --exec bash $gateScript --list --filter issue-2 | ForEach-Object { if ("$_" -match '^@@STEP ([^|]+)\|') { $Matches[1] } })
+        Check "test.sh --filter reads the names of issues.json ($($named.Count))" ($named -contains 'log_filter' -and $named -notcontains 'netplay_state')
+
         $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only ($listed -join ',') 2>&1 | ForEach-Object { "$_" })
         Check "test.sh accepts every listed id without the Windows vectors: $($output -join ' ')" ($LASTEXITCODE -eq 0)
         $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only "$($listed[0]),not_a_step" 2>&1 | ForEach-Object { "$_" })

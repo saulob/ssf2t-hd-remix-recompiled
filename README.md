@@ -75,7 +75,7 @@ The launcher tells the two packages apart by their content type, checks the Titl
 
 ### Linux AppImage (experimental)
 
-Download **SSF2THDRemix-v0.4.0-x86_64.AppImage**, make it executable (`chmod +x`) and run it from a folder you can write to. The launcher works as on Windows; `game`, `logs` and `user_data` are created next to the AppImage file. It has not yet been validated on real Linux or Steam Deck hardware. Details, requirements and the FUSE fallback are in [docs/linux.md](docs/linux.md).
+Download **SSF2THDRemix-v0.4.0-x86_64.AppImage**, make it executable (`chmod +x`) and run it from a folder you can write to. The launcher works as on Windows, and picking the game package needs no extra program: when the desktop has no file dialog, the launcher opens its own file picker. `game`, `logs` and `user_data` are created next to the AppImage file. It has not yet been validated on real Linux or Steam Deck hardware. Details, requirements and the FUSE fallback are in [docs/linux.md](docs/linux.md).
 
 ### Windows SmartScreen
 
@@ -150,11 +150,12 @@ The recompiled C++ is generated from your own game files, so the repository does
 2. Extract your game package into `game\extracted` with `tools\extract_stfs.ps1`, so that `game\extracted\default.xex` exists. Optionally extract the Title Update package the same way (`default.xexp`) to build the updated version too.
 3. `.\tools\codegen.ps1` downloads the ReXGlue SDK release that `patches\rexglue-sdk\baseline.env` pins into `tools\rexglue\<version>` and generates the C++ of `generated\base` from `default.xex` (0.0.1.3) and, when `default.xexp` is present, of `generated\tu` from `default.xex` with `default.xexp` (0.0.2.3). Their symbols are prefixed `base013_` and `tu023_` so both link into one program. Without `default.xexp` the build holds the base game alone, which is a complete build. An image that is already current is skipped. `python -I tools\xex_image.py` writes the updated image to `game\analysis\default.image.bin` for the function scanner and the image tests.
 4. `.\tools\build.ps1` builds `build\ssf2t_hd_remix.exe`; it runs `codegen.ps1` first, so a build never needs `default.xexp`. It also checks that the ReXGlue modules in `tools\rexglue\<version>` were built from this project's patches (`patches\rexglue-sdk`) and rebuilds them from the pinned source when they were not; the first time that downloads the source and takes a while. See [docs/rexglue-runtime-patch.md](docs/rexglue-runtime-patch.md).
-5. `.\tools\test.ps1` runs the headless tests for Windows and, inside WSL (Ubuntu 20.04: the `UbuntuBuild` distribution, or the one `SSF2T_WSL_DISTRO` names), for Linux; it is the only command needed for parity.
+5. `.\tools\test.ps1` runs the headless tests for Windows and, inside WSL (Ubuntu 20.04: the `UbuntuBuild` distribution, or the one `SSF2T_WSL_DISTRO` names), for Linux; it is the only command needed for parity, run for reviews, version preparation and releases.
 
    The terminal shows one progress area and then a short summary, with the failures grouped by what they have in common. Each run keeps everything else in a new `build\logs\validation\run_NNN` folder: `summary.txt`, `summary.json`, `failures.txt` (each group with its evidence), `validation.log` and one log per step in `suites\`; `build\logs\validation\latest` holds a copy of the newest run's files. The estimated time left comes from the durations of earlier runs (`timings.json`) and says so when it rests on little history. The exit code is 0 when everything passed, 1 when something failed or could not run, and 2 for a partial run with nothing failed.
 
    ```powershell
+   .\tools\test.ps1 -Issue 2                     # only the tests of one fixed issue (-ListIssues shows them all)
    .\tools\test.ps1 -List                        # step ids and names
    .\tools\test.ps1 -Filter netplay              # steps matching an id or name, with what they need
    .\tools\test.ps1 -Platform Windows -Verbose   # one platform, with the output on screen
@@ -165,7 +166,7 @@ The recompiled C++ is generated from your own game files, so the repository does
 
    `-SkipLinux`, `-SkipRuntime`, `-Config` and `-BuildDir` work as before.
 
-   Every change that fixes an issue or a bug report adds a regression test to that gate; see [CONTRIBUTING.md](CONTRIBUTING.md).
+   Every change that fixes an issue or a bug report adds a regression test to that gate and registers it for `-Issue`; see [CONTRIBUTING.md](CONTRIBUTING.md).
 6. `.\tools\package-release.ps1` (PowerShell 7, and MSYS2 CLANG64 for the update helper) makes the release ZIP in `dist\`. It refuses to package a runtime that does not match the patches and publishes nothing. See [docs/release.md](docs/release.md).
 
 ## Sponsoring

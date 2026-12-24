@@ -3,7 +3,7 @@
 The launcher is the TRG Launcher (`third_party/trg-launcher`, v1.1.0, unmodified) built from a patched copy:
 `patches/trg-launcher/*.patch` are applied in order by CMake at configure time. `0001`–`0007` are the port's own
 changes (hyperlinks, download headers and allowed URLs, Linux file dialog, Ctrl+S in text inputs, the UI translator and
-the Sponsor link). `0008`–`0015` carry the launcher's layout and visual system.
+the Sponsor link). `0008`–`0016` carry the launcher's layout and visual system.
 
 ## Where the visual patches come from
 
@@ -21,6 +21,7 @@ differ. They add `trg/layout.h` (every metric in logical pixels) and `trg/page_n
 | `0013-achievement-card-type` | achievement cards use the type scale | this port |
 | `0014-sponsor-before-footer-note` | in a narrow window the footer note gives way to the Sponsor button | this port |
 | `0015-device-pixel-ratio` | `Launcher::SetPixelRatio`: icons, panel borders and separators land on whole device pixels | this port |
+| `0016-file-dialog-outcomes-and-overlay` | native file dialogs report why they did not answer, without a shell; `LauncherConfig::overlay` draws the port's file picker over the pages | this port |
 
 Not ported: the sidebar count badge (`Page::badge`), which this launcher does not use.
 

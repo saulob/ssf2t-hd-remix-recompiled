@@ -25,6 +25,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "User data:",
     "Player settings:",
     "Game files:",
+    "File picker:",
     "Game license:",
     "online_match refused",
     "Graphics card:",
