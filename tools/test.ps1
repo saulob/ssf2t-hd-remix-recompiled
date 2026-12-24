@@ -107,9 +107,15 @@ $FilterAliases = @{
         'roster_cells', 'secret_select', 'local_join_select', 'violent_ken', 'fighter_identity', 'versus_cpu',
         'character_packages', 'fight_area', 'guest_parity', 'global_feature_parity',
         'launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
+    # GitHub issue #17: the level of CPU opponents in Local Match, and the suites that share their hooks and fighters.
+    'issue-17' = @('versus_cpu', 'versus_cpu_ai', 'local_join_select', 'secret_select', 'akuma_setting', 'akuma_bug_fixes',
+        'violent_ken', 'fighter_identity', 'character_packages', 'guest_parity', 'global_feature_parity', 'platform_parity')
+    # Not in the gate: these steps only exist when this filter asks for them.
+    'issue-17-matrix' = @('versus_cpu_matrix')
     # The launcher process ends when the game takes over.
     'launcher-lifecycle' = @('launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
 }
+$CpuMatrix = $Filter -contains 'issue-17-matrix'
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
 $JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
@@ -581,6 +587,50 @@ foreach ($image in 'base013', 'tu023') {
                 -In $buildArea, 'Hooks and patches', 'Display / Graphics', 'Local multiplayer', 'Rollback' -Target 'ssf2t_select_screen_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
+    foreach ($case in @(
+            @('', 'issue 17: CPU opponents in Local Match, fought at every level on the recompiled game (levels, six kinds of player, damage, Evil Ryu and Violent Ken, rematch, Arcade, other modes)'),
+            @('ignored', 'issue 17: a CPU level that never reaches the AI is caught'),
+            @('overwritten', 'issue 17: a CPU level overwritten after the fight starts is caught'),
+            @('same-levels', 'issue 17: eight equal CPU levels are caught'),
+            @('first-is-last', 'issue 17: level 1 that plays like level 8 is caught'),
+            @('inverted', 'issue 17: levels that go down are caught'),
+            @('inactive', 'issue 17: a CPU that does not play is caught'),
+            @('nonstop', 'issue 17: a CPU that attacks without a pause is caught'),
+            @('human-gets-level', 'issue 17: a level given to a human is caught'),
+            @('arcade-leak', 'issue 17: a level that leaks into Arcade is caught'),
+            @('online-leak', 'issue 17: a level that leaks into the other modes is caught'),
+            @('lost-on-rematch', 'issue 17: a level lost in the rematch is caught'),
+            @('stale-level', 'issue 17: a level left over from an earlier match is caught'),
+            @('long-waits', 'issue 17: a CPU that stands idle for too long is caught'),
+            @('waits-twice', 'issue 17: a wait multiplier applied twice is caught'),
+            @('upper-remix', 'issue 17: levels 5 to 8 of Remix that change are caught'),
+            @('upper-classic', 'issue 17: levels 5 to 8 of Classic that change are caught'),
+            @('akuma-ignores', 'issue 17: a CPU Akuma that ignores the level is caught'),
+            @('lost-identity', 'issue 17: Evil Ryu and Violent Ken fighting as Ryu and Ken are caught'),
+            @('carrier-boxes', 'issue 17: Evil Ryu and Violent Ken with Ryu''s and Ken''s boxes are caught'),
+            @('damage-follows-level', 'issue 17: damage that changes with the AI level is caught'),
+            @('blow-damage', 'issue 17: a CPU blow that takes more is caught'),
+            @('blow-defence', 'issue 17: a CPU that loses less to a blow is caught'),
+            @('previous-first-level', 'issue 17: level 1 left at its previous difficulty is caught'),
+            @('every-wait-later', 'issue 17: a level 1 that waits longer for everything is caught'),
+            @('every-level-later', 'issue 17: the late reaction on levels above 1 is caught'),
+            @('delay-leak', 'issue 17: the late reaction outside Local Match is caught'),
+            @('left-difficulty', 'issue 17: the difficulty of a CPU match left for the next mode is caught'),
+            @('demonstration-leak', 'issue 17: a level that leaks into the demonstration is caught'),
+            @('no-effect-library', 'issue 17: a super finish without the game''s effect library is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/versus_cpu_ai_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Local multiplayer' -Target 'ssf2t_versus_cpu_ai_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    if ($CpuMatrix) {
+        foreach ($style in 'remix', 'classic') {
+            $step = New-SuiteStep -Id "windows/versus_cpu_matrix_${image}_$style" -Name "issue 17: every fighter, level and kind of player, $style ($image)" `
+                -In $buildArea, 'Local multiplayer' -Target 'ssf2t_versus_cpu_ai_tests' -SuiteArgs $image, "--matrix=$style"
+            $step.Timeout = 3600
+            Add-Step $step
+        }
+    }
 }
 
 # ---- Linux, inside WSL -----------------------------------------------------------------------------------------
@@ -619,7 +669,8 @@ function Find-LinuxDistro([bool]$CheckEnvironment) {
 }
 
 function Get-LinuxPlan([string]$Distro, [string]$WslRoot) {
-    $output = @(& wsl.exe -d $Distro --exec bash "$WslRoot/tools/test.sh" --list 2>&1 | ForEach-Object { "$_".Trim() })
+    $matrix = @(if ($CpuMatrix) { '--cpu-matrix' })
+    $output = @(& wsl.exe -d $Distro --exec bash "$WslRoot/tools/test.sh" --list @matrix 2>&1 | ForEach-Object { "$_".Trim() })
     $steps = @($output | Where-Object { $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$' } | ForEach-Object {
             $null = $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$'
             @{ Id = $Matches[1]; Needs = @($Matches[2] -split ',' | Where-Object { $_ }); Areas = @($Matches[3] -split ';' | Where-Object { $_ }); Name = $Matches[4] } })
@@ -939,7 +990,6 @@ if ([Ssf2tValidationInterrupt]::Requested) {
 
 $Run = New-Validation (Join-Path $Root 'build\logs\validation') 'SSF2T HD Remix' $CommandLine $JobCount $ShowVerbose `
     $ShowFailures $FailFast
-$Run.Base = $Root
 $Run.Symbolizer = $ResolveSymbols
 $Run.Footer = $ParityFooter
 $Run.Scope = $Config

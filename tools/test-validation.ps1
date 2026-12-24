@@ -84,15 +84,14 @@ function New-ScriptedStep([string]$Id, [string]$Status = 'PASS', [string[]]$Outp
         -External:($platform -eq 'Linux') -Data @{ Status = $Status; Output = $Output; Code = $Code; Detail = $Detail }
 }
 
-function Invoke-ScriptedRun([object[]]$Steps, [int[]]$Size, [switch]$ShowFailures) {
+function Invoke-ScriptedRun([object[]]$Steps, [int[]]$Size, [switch]$ShowFailures, [string]$In = (Join-Path $Work 'scripted')) {
     $console = [Console]::Out
     $captured = [IO.StringWriter]::new()
     [Console]::SetOut($captured)
     $saved = $env:SSF2T_PROGRESS
     $env:SSF2T_PROGRESS = if ($Size) { '1' } else { '0' }
     try {
-        $run = New-Validation (Join-Path $Work 'scripted') 'SSF2T HD Remix' 'scripted run' 4 $false $ShowFailures
-        $run.Base = $Work
+        $run = New-Validation $In 'SSF2T HD Remix' 'scripted run' 4 $false $ShowFailures
         $run.ConsoleSize = $Size
         foreach ($step in $Steps) { Add-ValidationStep $run $step }
         foreach ($step in $Steps) {
@@ -119,6 +118,24 @@ function New-CrashReport([string]$Module, [long]$Offset, [string]$Guest, [string
     $lines += 'registers:', ('    rip = 0x{0:x16}' -f ($base + $Offset)), 'backtrace:', ('    [ 0] 0x{0:x16} (rexbase.dll+0x{1:x8})' -f ($base + 77), 77)
     foreach ($frame in 0, 0x1000, 0x2000) { $lines += '    [ 1] 0x{0:x16} ({1}+0x{2:x8})' -f ($base + $Offset + $frame), $Module, ($Offset + $frame) }
     return @($lines + '==== end of crash report ====' | ForEach-Object { "$Prefix$_" })
+}
+
+$script:PathLine = '^(Logs|Summary|Failures|JSON|Full log|Failed suite log): (.+)$'
+
+function Remove-PathLines([string]$Text) { return (@($Text -split "`n" | Where-Object { $_.TrimEnd("`r") -notmatch $script:PathLine }) -join "`n") }
+
+# Every path line of an output is a whole, absolute, existing path of this run and nothing else.
+function Test-PathLines([string]$What, [string]$Output, [string]$Directory, [string[]]$Labels, [string]$SuiteLog = '') {
+    $found = [ordered]@{}
+    foreach ($line in Get-OutputLines $Output) { if ($line -match $script:PathLine) { $found[$Matches[1]] = $Matches[2] } }
+    Check "${What}: the path lines are $($Labels -join ', ') (got $($found.Keys -join ', '))" (($found.Keys -join '|') -ceq ($Labels -join '|'))
+    $names = @{ 'Summary' = 'summary.txt'; 'Failures' = 'failures.txt'; 'JSON' = 'summary.json'; 'Full log' = 'validation.log' }
+    foreach ($label in @($found.Keys)) {
+        $expected = if ($label -eq 'Logs') { $Directory } elseif ($label -eq 'Failed suite log') { $SuiteLog } else { Join-Path $Directory $names[$label] }
+        $kind = if ($label -eq 'Logs') { 'Container' } else { 'Leaf' }
+        Check "${What}: $label is the whole path of an existing file or folder: $($found[$label])" ($found[$label] -ceq $expected -and
+            [IO.Path]::IsPathFullyQualified($found[$label]) -and (Test-Path -LiteralPath $found[$label] -PathType $kind))
+    }
 }
 
 function Get-Summary($Result) { Get-Content -LiteralPath (Join-Path $Result.Run.Directory 'summary.txt') -Raw }
@@ -179,6 +196,7 @@ try {
     $report = Get-Content -LiteralPath (Join-Path $result.Run.Directory 'failures.txt') -Raw
     Check 'failures.txt has each failed step, its reason and its log' ($report.Contains($steps[1].Log) -and $report.Contains('FAIL: the synthetic assertion') -and
         $report.Contains($steps[3].Log) -and $report.Contains('synthetic exception'))
+    Test-PathLines 'several failures' $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
     Check 'the terminal does not repeat passing output' (-not $result.Output.Contains('out line'))
     $bad = Get-Content -LiteralPath $steps[1].Log -Raw
     foreach ($text in 'Command:', '-Command', 'Platform:  Windows', '[stderr] to stderr', 'Exit code: exit code 3 (0x00000003)', 'Duration:', 'Status:    FAIL') {
@@ -400,11 +418,13 @@ try {
         if ($Clean) { New-ScriptedStep 'windows/launcher_lifecycle' } else {
             New-ScriptedStep 'windows/launcher_lifecycle' 'FAIL' @('  FAIL restart: the game keeps running without the launcher') 1 'exit code 1 (0x00000001)' }
     }
+    $plain = @('Logs', 'Summary', 'JSON', 'Full log')
     $longest = 0
     foreach ($size in @(120, 30), @(80, 25), @(42, 14), @(30, 6)) {
         $gate = @(New-GateSteps)
         $result = Invoke-ScriptedRun $gate $size
-        $screen = Get-FakeScreen ("earlier 1`nearlier 2`n" + $result.Output) $size[0] $size[1]
+        $screen = Get-FakeScreen ("earlier 1`nearlier 2`n" + (Remove-PathLines $result.Output)) $size[0] $size[1]
+        Test-PathLines "run_033, $($size[0]) columns" $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
         $where = "$($size[0]) columns"
         Check "run_033, ${where}: 428 steps, 347 passed, 13 failed, 68 crashed" ($gate.Count -eq 428 -and
             @('Completed: 428/428', 'Passed: 347', 'Failed: 13', 'Crashed: 68' | Where-Object { $screen.Rows -cnotcontains $_ }).Count -eq 0)
@@ -431,11 +451,16 @@ try {
     Check "run_033, redirected: short plain text ($($lines.Count) lines)" ($lines.Count -le 35 -and -not $result.Output.Contains([char]27) -and -not $result.Output.Contains("`b"))
     Check 'run_033, redirected: no line twice' (@($lines | Where-Object { $_ -and $_ -notlike 'Stage: *' } | Group-Object | Where-Object Count -gt 1).Count -eq 0)
     Check 'run_033, redirected: nothing of a crash report or a counterproof' ($result.Output -cnotmatch 'crash report|registers|backtrace|exception:|scripted (windows|linux)|FAIL ')
-    $shown = Get-OutputLines (Invoke-ScriptedRun @(New-GateSteps) -ShowFailures).Output
+    $listed = Invoke-ScriptedRun @(New-GateSteps) -ShowFailures
+    $shown = Get-OutputLines $listed.Output
     Check '-ShowFailures lists each failed step once, after the summary' (@($shown -clike 'CRASH  *').Count -eq 68 -and @($shown -clike 'FAIL  *').Count -eq 13 -and
-        [Array]::IndexOf($shown, 'Failures:') -gt [Array]::IndexOf($shown, 'Full log: validation.log'))
+        [Array]::IndexOf($shown, 'Failures:') -gt [Array]::IndexOf($shown, "Full log: $(Join-Path $listed.Run.Directory 'validation.log')"))
+    $logs = @($shown -like '      *' | ForEach-Object { $_.Trim() })
+    Check '-ShowFailures gives each log as a whole path' ($logs.Count -eq 81 -and @($logs | Where-Object {
+                -not [IO.Path]::IsPathFullyQualified($_) -or -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0)
     $result = Invoke-ScriptedRun @(New-GateSteps -Clean) @(100, 30)
-    $clean = Get-FakeScreen $result.Output 100 30
+    Test-PathLines 'the gate that passes' $result.Output $result.Run.Directory $plain
+    $clean = Get-FakeScreen (Remove-PathLines $result.Output) 100 30
     Check "a gate that passes ends in $($clean.Rows.Count) lines" ($result.Code -eq 0 -and $clean.Rows.Count -le 12 -and $clean.Rows[0] -eq 'SSF2T VALIDATION PASSED' -and
         $clean.Rows -ccontains 'Windows: PASSED' -and $clean.Rows -ccontains 'Linux: PASSED')
     Write-Host "run_033 again: at most $longest lines stay on a terminal, $($lines.Count) when redirected; all passing: $($clean.Rows.Count)"
@@ -478,6 +503,60 @@ try {
     } finally { [Console]::SetOut($console) }
     $groups = @(Get-ValidationGroups $run)
     Check "function names join the platforms ($($groups[0].Text))" ($groups.Count -eq 1 -and $groups[0].Confirmed -and $groups[0].Text -eq 'invalid memory access in guest_sub_4096')
+
+    # ---- Full paths, ready to copy ----
+    $folders = [ordered]@{
+        'spaces and accents' = Join-Path $Work 'pasta com espaços\validação é ã ç'
+        'Unicode' = Join-Path $Work 'Ω 日本語 ✓ — Ünïcode'
+        'long' = Join-Path $Work "$('longa-' * 14)\$('caminho-' * 11)\$('muito-' * 14)"
+    }
+    $broken = @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
+    foreach ($case in $folders.Keys) {
+        foreach ($size in $null, @(50, 20), @(100, 30), @(260, 50)) {
+            $where = "$case folder, $(if ($size) { "$($size[0]) columns" } else { 'redirected' })"
+            $clean = Invoke-ScriptedRun @((New-ScriptedStep 'windows/one'), (New-ScriptedStep 'linux/one')) $size -In $folders[$case]
+            Test-PathLines "$where, passed" $clean.Output $clean.Run.Directory $plain
+            Check "$where, passed: no color inside a path" (@(Get-OutputLines $clean.Output | Where-Object { $_ -match $script:PathLine -and $_.Contains([char]27) }).Count -eq 0)
+            $single = New-ScriptedStep 'linux/title_thread_shutdown' 'FAIL' @('FAIL: never-waiting thread: forced before the timeout (exit code 5, expected 0)',
+                'FAIL: 1 of 6 shutdowns failed') 1 'exit code 1 (0x00000001)'
+            $one = Invoke-ScriptedRun @((New-ScriptedStep 'windows/one'), $single) $size -In $folders[$case]
+            Test-PathLines "$where, one failure" $one.Output $one.Run.Directory ($broken + 'Failed suite log') $single.Log
+        }
+    }
+    Check "the long folder is past 260 characters" ($folders['long'].Length -gt 260)
+    Check 'the summary names the failed scenario, not the last line' ((Get-OutputLines $one.Output) -ccontains
+        '- title_thread_shutdown: never-waiting thread: forced before the timeout (exit code 5, expected 0)')
+    Check 'summary.txt gives the same whole paths' (@(Get-ValidationArtifactLines $one.Run | Where-Object { (Get-OutputLines (Get-Summary $one)) -cnotcontains $_ }).Count -eq 0)
+    $partial = Invoke-ScriptedRun @((New-ScriptedStep 'windows/one'), (New-ScriptedStep 'windows/two' 'SKIPPED'))
+    Check 'a partial run says PARTIAL' ($partial.Code -eq 2)
+    Test-PathLines 'partial' $partial.Output $partial.Run.Directory $plain
+    $stopped = New-FakeStep 'stopped' 'Start-Sleep 60'
+    $interrupted = Invoke-FakeRun @($stopped) -Interrupt
+    Test-PathLines 'interrupted' $interrupted.Output $interrupted.Run.Directory $plain
+    $first = New-FakeStep 'first' 'exit 1'
+    $stop = Invoke-FakeRun @($first, (New-FakeStep 'second' "'never'")) -Jobs 1 -FailFast
+    Test-PathLines 'fail fast' $stop.Output $stop.Run.Directory ($broken + 'Failed suite log') $first.Log
+
+    # A process of its own whose output goes to a file, from a relative run folder.
+    $probe = Join-Path $Work 'redirect.ps1'
+    Set-Content -LiteralPath $probe -Encoding utf8 -Value @'
+param([string]$Tools, [string]$Dir)
+. (Join-Path $Tools '_validation.ps1')
+Set-Location -LiteralPath $Dir
+$run = New-Validation '.\relative logs' 'SSF2T HD Remix' 'redirected run'
+$step = New-ValidationStep -Id 'windows/one' -Name 'one' -Run { 'fine' }
+Add-ValidationStep $run $step
+Invoke-ValidationSteps $run @($step)
+exit (Complete-Validation $run)
+'@
+    $captured = Join-Path $Work 'redirected.txt'
+    $folder = $folders['spaces and accents']
+    & $Pwsh -NoProfile -NonInteractive -File $probe $PSScriptRoot $folder > $captured
+    $code = $LASTEXITCODE
+    $output = Get-Content -LiteralPath $captured -Raw -Encoding utf8
+    $directory = Join-Path $folder 'relative logs\run_001'
+    Check 'a redirected run has no terminal sequence' ($code -eq 0 -and -not $output.Contains([char]27))
+    Test-PathLines 'redirected to a file, relative run folder' $output $directory $plain
 
     # ---- Logs are text ----
     $capture = Join-Path $Work 'capture'
@@ -811,6 +890,19 @@ chmod +x "$bin/node"
             Check 'each Linux step has its own log with both streams' ($log.Contains('out of the step') -and $log.Contains('[stderr] err of the step'))
             Check 'the Linux failure reason is extracted' ($got['appimage_pins'].Failures -contains 'FAIL: synthetic linux assertion')
             Check 'output of a step cannot forge a protocol line' ($got['guest_code'].Status -eq 'PASS')
+            $said = @((Get-Content -LiteralPath $gate.Log -Raw) -split "`r?`n")
+            Check 'test.sh gives the full path of its logs, and no single log for several failures' ($said -ccontains "Logs: $linuxCaptures" -and
+                -not @($said -like 'Failed suite *').Count)
+            $spaced = "$linuxCaptures/uma falha só"
+            $encoding = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = $script:ValidationUtf8
+                $said = @(& wsl.exe -d $distro --exec env UB_RUN_ID=validation-selftest "PATH=$work/bin:/usr/local/bin:/usr/bin:/bin" bash "$linuxRoot/tools/test.sh" `
+                        --build-dir "$work/build" --only appimage_pins --log-dir $spaced 2>&1 | ForEach-Object { "$_" })
+            } finally { [Console]::OutputEncoding = $encoding }
+            Check 'test.sh names the one failed log with its full path, spaces and accents included' ($said -ccontains "Logs: $spaced" -and
+                $said -ccontains "Failed suite log: $spaced/appimage_pins.out" -and $said -ccontains "Failed suite errors: $spaced/appimage_pins.err" -and
+                (Test-Path -LiteralPath (Join-Path $captures 'uma falha só\appimage_pins.out')))
         } finally {
             & wsl.exe -d $distro --exec rm -rf $work
         }

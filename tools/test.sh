@@ -14,6 +14,7 @@
 #   tools/test.sh --peer-vectors FILE     also check them, and the Worker, against vectors another platform printed
 #   tools/test.sh --check-environment     only check that this machine can run the gate (Ubuntu 20.04, glibc 2.31, tools)
 #   tools/test.sh --list                  print the step ids and names, run nothing
+#   tools/test.sh --cpu-matrix            also offer the issue 17 matrix, which is not part of the gate
 #   tools/test.sh --check-ids --only ID,ID  only say whether every id is a step, run nothing
 #   tools/test.sh --filter PATTERN        only the steps whose id or name matches (repeatable; * and ? are wildcards),
 #                                         with what they need; --only ID,ID takes exact ids
@@ -37,6 +38,7 @@ LIST=0
 CHECK_IDS=0
 ONLY=""
 FILTERS=()
+CPU_MATRIX=0
 JOBS=1
 TIMEOUT=""
 LOG_DIR=""
@@ -49,6 +51,7 @@ while [ $# -gt 0 ]; do
     --emit-vectors) [ $# -ge 2 ] || { echo "--emit-vectors needs a file" >&2; exit 2; }; EMIT_VECTORS="$(realpath -m "$2")"; shift ;;
     --peer-vectors) [ $# -ge 2 ] || { echo "--peer-vectors needs a file" >&2; exit 2; }; PEER_VECTORS="$(realpath "$2")"; shift ;;
     --list) LIST=1 ;;
+    --cpu-matrix) CPU_MATRIX=1 ;;
     --check-ids) CHECK_IDS=1 ;;
     --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
     --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
@@ -65,6 +68,12 @@ while [ $# -gt 0 ]; do
           roster_cells secret_select local_join_select violent_ken fighter_identity versus_cpu
           character_packages fight_area guest_parity global_feature_parity
           launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
+      elif [ "$2" = issue-17 ]; then
+        FILTERS+=(versus_cpu versus_cpu_ai local_join_select secret_select akuma_setting akuma_bug_fixes violent_ken
+          fighter_identity character_packages guest_parity global_feature_parity platform_parity)
+      elif [ "$2" = issue-17-matrix ]; then
+        CPU_MATRIX=1
+        FILTERS+=(versus_cpu_matrix)
       elif [ "$2" = launcher-lifecycle ]; then
         FILTERS+=(launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
       else
@@ -772,6 +781,46 @@ for image in base013 tu023; do
     step "select_screen_$image${defect:+_$defect}" "issue 23: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
       "~build_suites" ssf2t_select_screen_tests suite_run ssf2t_select_screen_tests "$image" ${defect:+"--defect=$defect"}
   done
+  for case in "|CPU opponents in Local Match, fought at every level on the recompiled game (levels, six kinds of player, damage, Evil Ryu and Violent Ken, rematch, Arcade, other modes)" \
+    "ignored|a CPU level that never reaches the AI is caught" \
+    "overwritten|a CPU level overwritten after the fight starts is caught" \
+    "same-levels|eight equal CPU levels are caught" \
+    "first-is-last|level 1 that plays like level 8 is caught" \
+    "inverted|levels that go down are caught" \
+    "inactive|a CPU that does not play is caught" \
+    "nonstop|a CPU that attacks without a pause is caught" \
+    "human-gets-level|a level given to a human is caught" \
+    "arcade-leak|a level that leaks into Arcade is caught" \
+    "online-leak|a level that leaks into the other modes is caught" \
+    "lost-on-rematch|a level lost in the rematch is caught" \
+    "stale-level|a level left over from an earlier match is caught" \
+    "long-waits|a CPU that stands idle for too long is caught" \
+    "waits-twice|a wait multiplier applied twice is caught" \
+    "upper-remix|levels 5 to 8 of Remix that change are caught" \
+    "upper-classic|levels 5 to 8 of Classic that change are caught" \
+    "akuma-ignores|a CPU Akuma that ignores the level is caught" \
+    "lost-identity|Evil Ryu and Violent Ken fighting as Ryu and Ken are caught" \
+    "carrier-boxes|Evil Ryu and Violent Ken with Ryu's and Ken's boxes are caught" \
+    "damage-follows-level|damage that changes with the AI level is caught" \
+    "blow-damage|a CPU blow that takes more is caught" \
+    "blow-defence|a CPU that loses less to a blow is caught" \
+    "previous-first-level|level 1 left at its previous difficulty is caught" \
+    "every-wait-later|a level 1 that waits longer for everything is caught" \
+    "every-level-later|the late reaction on levels above 1 is caught" \
+    "delay-leak|the late reaction outside Local Match is caught" \
+    "left-difficulty|the difficulty of a CPU match left for the next mode is caught" \
+    "demonstration-leak|a level that leaks into the demonstration is caught" \
+    "no-effect-library|a super finish without the game's effect library is caught"; do
+    defect="${case%%|*}"
+    step "versus_cpu_ai_$image${defect:+_$defect}" "issue 17: ${case#*|} ($image)" "$build_area;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_versus_cpu_ai_tests suite_run ssf2t_versus_cpu_ai_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  if [ "$CPU_MATRIX" = 1 ] || [[ $ONLY == *versus_cpu_matrix* ]]; then
+    for style in remix classic; do
+      step "versus_cpu_matrix_${image}_$style" "issue 17: every fighter, level and kind of player, $style ($image)" "$build_area" 3600 0 \
+        "~build_suites" ssf2t_versus_cpu_ai_tests suite_run ssf2t_versus_cpu_ai_tests "$image" "--matrix=$style"
+    done
+  fi
 done
 step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls
 step online_integration_tls "online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)" "$TLS_AREAS;$A_RELAY;$A_PM" 600 1 "~build_suites" ssf2t_online_integration_tests integration_tls
@@ -1001,6 +1050,19 @@ run_steps() {
   done
 }
 
+# The full paths of what --log-dir kept. A single failed step adds its own two files.
+print_log_paths() {
+  local id broken=()
+  [ -n "$LOG_DIR" ] || return 0
+  echo "Logs: $LOG_DIR"
+  for id in "${!STATUS[@]}"; do
+    case "${STATUS[$id]}" in FAIL|CRASH|TIMEOUT) broken+=("$id") ;; esac
+  done
+  [ "${#broken[@]}" = 1 ] || return 0
+  echo "Failed suite log: $LOG_DIR/${broken[0]}.out"
+  echo "Failed suite errors: $LOG_DIR/${broken[0]}.err"
+}
+
 run_steps
 
 # ---- Summary -----------------------------------------------------------------------------------------------------------
@@ -1036,5 +1098,6 @@ for result in "${RESULTS[@]}"; do
   IFS='|' read -r status what _ <<<"$result"
   [ "$status" = PASS ] || echo "  PARITY FAIL: $what"
 done
+print_log_paths
 [ "$FAILED" = 0 ] || exit 1
 if [ "$PARTIAL" = 1 ]; then echo "The selected Linux checks passed (partial run)."; else echo "All Linux parity checks passed."; fi

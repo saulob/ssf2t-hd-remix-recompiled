@@ -185,9 +185,16 @@ struct VersusCpuHooks {
     original(ctx, base);
   }
 
+  // The demonstration keeps the game's own level.
+  static int LevelSide(const uint8_t* base) {
+    const int cpu = CpuSide(base);
+    if (cpu < 0) return -1;
+    return *GuestHost(base, LoadBE32(base, G::kGameState) + kGameAttractOffset) == 0 ? cpu : -1;
+  }
+
   // Before the load state, not at the guest's later copy of the side table: the fighter assets depend on the owner.
   static void LoadMatch(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
-    const int cpu = CpuSide(base);
+    const int cpu = LevelSide(base);
     uint32_t block = 0;
     if (cpu >= 0 && Fighters(base, block)) {
       const uint32_t fighter = block + netplay::kFighterOffsets[cpu];
@@ -202,6 +209,40 @@ struct VersusCpuHooks {
       REXLOG_INFO("Versus CPU: side {} difficulty {}", cpu + 1, level);
     }
     original(ctx, base);
+  }
+
+  static void ResolveAiLevel(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+    original(ctx, base);
+    if (LevelSide(base) < 0) return;
+    const uint32_t level = LoadBE32(base, G::kGameState) + kGameAiLevelOffset;
+    const uint16_t game = LoadBE16(GuestHost(base, level), 0);
+    GlobalVersusCpu().SetDamageLevel(game);
+    const bool classic = ClassicStyle(*GuestHost(base, G::kHdStyle));
+    GuestStoreBE16(base, level, ResolvedCpuAiLevel(classic, GlobalVersusCpu().level(), game));
+  }
+
+  static void ArmAiTimers(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+    original(ctx, base);
+    const int cpu = LevelSide(base);
+    uint32_t block = 0;
+    if (cpu < 0 || !Fighters(base, block)) return;
+    const uint32_t fighter = block + netplay::kFighterOffsets[cpu];
+    if (LoadBE32(base, G::kActiveFighter) != fighter) return;
+    uint8_t* reaction = GuestHost(base, fighter + kFighterReactionOffset);
+    const bool classic = ClassicStyle(*GuestHost(base, G::kHdStyle));
+    *reaction = CpuReaction(classic, GlobalVersusCpu().level(), *reaction);
+  }
+
+  // Damage and defence index their tables with the AI's level, and must not change with it.
+  static void ComputeDamage(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+    const int cpu = LevelSide(base);
+    uint32_t block = 0;
+    if (cpu < 0 || !Fighters(base, block)) return original(ctx, base);
+    uint8_t* level = GuestHost(base, block + netplay::kFighterOffsets[cpu] + kFighterAiLevelOffset);
+    const uint16_t ai_level = LoadBE16(level, 0);
+    StoreBE16(level, 0, GlobalVersusCpu().damage_level());
+    original(ctx, base);
+    StoreBE16(level, 0, ai_level);
   }
 };
 
@@ -221,6 +262,11 @@ REX_EXTERN(__imp__base013_sub_823C7618);
 REX_EXTERN(__imp__base013_sub_823E9B98);
 REX_EXTERN(__imp__base013_sub_82247E90);
 REX_EXTERN(__imp__base013_sub_82248188);
+REX_EXTERN(__imp__base013_sub_8238F8C0);
+REX_EXTERN(__imp__base013_sub_821C3668);
+REX_EXTERN(__imp__base013_sub_82387B60);
+REX_EXTERN(__imp__base013_sub_82387B38);
+REX_EXTERN(__imp__base013_sub_823822C0);
 REX_HOOK_RAW(base013_sub_823C9530) { ssf2t::character::Base::InitLobby(ctx, base, __imp__base013_sub_823C9530); }
 REX_HOOK_RAW(base013_sub_823CCDD8) { ssf2t::character::Base::UpdateLobby(ctx, base, __imp__base013_sub_823CCDD8); }
 REX_HOOK_RAW(base013_sub_823C7FC0) { ssf2t::character::Base::SlotOccupied(ctx, base, __imp__base013_sub_823C7FC0); }
@@ -232,6 +278,11 @@ REX_HOOK_RAW(base013_sub_823C7618) { ssf2t::character::Base::SetDifficulty(ctx, 
 REX_HOOK_RAW(base013_sub_823E9B98) { ssf2t::character::Base::EnterSelect(ctx, base, __imp__base013_sub_823E9B98); }
 REX_HOOK_RAW(base013_sub_82247E90) { ssf2t::character::Base::SelectInput(ctx, base, __imp__base013_sub_82247E90); }
 REX_HOOK_RAW(base013_sub_82248188) { ssf2t::character::Base::LoadMatch(ctx, base, __imp__base013_sub_82248188); }
+REX_HOOK_RAW(base013_sub_8238F8C0) { ssf2t::character::Base::ResolveAiLevel(ctx, base, __imp__base013_sub_8238F8C0); }
+REX_HOOK_RAW(base013_sub_821C3668) { ssf2t::character::Base::ComputeDamage(ctx, base, __imp__base013_sub_821C3668); }
+REX_HOOK_RAW(base013_sub_82387B60) { ssf2t::character::Base::ComputeDamage(ctx, base, __imp__base013_sub_82387B60); }
+REX_HOOK_RAW(base013_sub_82387B38) { ssf2t::character::Base::ComputeDamage(ctx, base, __imp__base013_sub_82387B38); }
+REX_HOOK_RAW(base013_sub_823822C0) { ssf2t::character::Base::ArmAiTimers(ctx, base, __imp__base013_sub_823822C0); }
 
 #if SSF2T_TITLE_UPDATE_IMAGE
 namespace ssf2t::character {
@@ -251,6 +302,11 @@ REX_EXTERN(__imp__tu023_sub_823C7C10);
 REX_EXTERN(__imp__tu023_sub_823EA2D0);
 REX_EXTERN(__imp__tu023_sub_82247ED8);
 REX_EXTERN(__imp__tu023_sub_822481D0);
+REX_EXTERN(__imp__tu023_sub_8238F8B0);
+REX_EXTERN(__imp__tu023_sub_821C3788);
+REX_EXTERN(__imp__tu023_sub_82387C30);
+REX_EXTERN(__imp__tu023_sub_82387C08);
+REX_EXTERN(__imp__tu023_sub_82382390);
 REX_HOOK_RAW(tu023_sub_823C9B28) { ssf2t::character::Update::InitLobby(ctx, base, __imp__tu023_sub_823C9B28); }
 REX_HOOK_RAW(tu023_sub_823CD3B8) { ssf2t::character::Update::UpdateLobby(ctx, base, __imp__tu023_sub_823CD3B8); }
 REX_HOOK_RAW(tu023_sub_823C85B8) { ssf2t::character::Update::SlotOccupied(ctx, base, __imp__tu023_sub_823C85B8); }
@@ -262,4 +318,9 @@ REX_HOOK_RAW(tu023_sub_823C7C10) { ssf2t::character::Update::SetDifficulty(ctx, 
 REX_HOOK_RAW(tu023_sub_823EA2D0) { ssf2t::character::Update::EnterSelect(ctx, base, __imp__tu023_sub_823EA2D0); }
 REX_HOOK_RAW(tu023_sub_82247ED8) { ssf2t::character::Update::SelectInput(ctx, base, __imp__tu023_sub_82247ED8); }
 REX_HOOK_RAW(tu023_sub_822481D0) { ssf2t::character::Update::LoadMatch(ctx, base, __imp__tu023_sub_822481D0); }
+REX_HOOK_RAW(tu023_sub_8238F8B0) { ssf2t::character::Update::ResolveAiLevel(ctx, base, __imp__tu023_sub_8238F8B0); }
+REX_HOOK_RAW(tu023_sub_821C3788) { ssf2t::character::Update::ComputeDamage(ctx, base, __imp__tu023_sub_821C3788); }
+REX_HOOK_RAW(tu023_sub_82387C30) { ssf2t::character::Update::ComputeDamage(ctx, base, __imp__tu023_sub_82387C30); }
+REX_HOOK_RAW(tu023_sub_82387C08) { ssf2t::character::Update::ComputeDamage(ctx, base, __imp__tu023_sub_82387C08); }
+REX_HOOK_RAW(tu023_sub_82382390) { ssf2t::character::Update::ArmAiTimers(ctx, base, __imp__tu023_sub_82382390); }
 #endif

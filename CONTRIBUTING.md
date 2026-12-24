@@ -20,6 +20,8 @@ A fix for a GitHub issue or a launcher bug report includes at least one automate
 .\tools\test.ps1 -Filter issues-19-26      # online access and purchase screen
 .\tools\test.ps1 -Filter issue-22          # sound volume, channels and stability
 .\tools\test.ps1 -Filter issue-23          # Character Select grid
+.\tools\test.ps1 -Filter issue-17          # level of CPU opponents in Local Match
+.\tools\test.ps1 -Filter issue-17-matrix   # the same for every fighter and level, not part of the gate
 .\tools\test.ps1 -Filter launcher-lifecycle # Play starts the game and the launcher ends
 .\tools\test.ps1 -List                     # step ids and names
 .\tools\test.ps1 -Filter issue-23 -FailFast # stop at the first failure; -ShowFailures lists each one

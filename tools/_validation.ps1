@@ -98,6 +98,7 @@ function New-ValidationStep {
 
 function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$Jobs = 1, [bool]$ShowVerbose = $false,
     [bool]$ShowFailures = $false, [bool]$FailFast = $false) {
+    $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
     $directory = New-ValidationRunDirectory $Root
     $latest = Join-Path $Root 'latest'
     New-Item -ItemType Directory -Force -Path $latest | Out-Null
@@ -117,7 +118,7 @@ function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$J
         Steps = [ordered]@{}; Running = [Collections.Generic.List[object]]::new(); Stage = ''; Drawn = @(); DrawnText = ''; LastDraw = 0.0; PipeGrace = 10
         Closed = $false; Closing = $false; Encoding = $encoding; Footer = $null; Error = ''; Commit = ''; Latest = $latest
         Scope = ''; HistoryPath = $historyPath; History = Read-ValidationHistory $historyPath; Samples = @{}
-        ShowFailures = $ShowFailures; FailFast = $FailFast; StopReason = ''; Interrupted = $false; Base = ''; Symbolizer = $null; ConsoleSize = $null; LastSummary = -10.0
+        ShowFailures = $ShowFailures; FailFast = $FailFast; StopReason = ''; Interrupted = $false; Symbolizer = $null; ConsoleSize = $null; LastSummary = -10.0
         Log = [IO.StreamWriter]::new([IO.FileStream]::new((Join-Path $directory 'validation.log'), 'Append', 'Write', 'ReadWrite'), $script:ValidationUtf8)
     }
     $v.Log.AutoFlush = $true

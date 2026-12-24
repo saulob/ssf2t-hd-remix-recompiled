@@ -1000,6 +1000,9 @@ void ApplyViolentMovement(uint8_t* base, uint32_t fighter, uint32_t work) {
   }
 }
 
+// Only a human runs the trackers, so a CPU fighter gets his boxes and walk speeds here, before each action's first frame.
+bool CpuControlled(const uint8_t* base, uint32_t fighter) { return U8(base, fighter + kRuleset) == 0; }
+
 // Evil Ryu's changed and added actions resolve to his own copy. The fighter's first selection comes from its init, so
 // this is where the identity takes effect.
 template <typename H>
@@ -1007,12 +1010,20 @@ void LookupAction(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   if (!UltraFightersEnabled()) return original(ctx, base);
   const uint32_t fighter = ActiveFighter<H>(base);
   if (ViolentKenSide<typename H::Netplay>(base, fighter) >= 0) {
+    if (CpuControlled(base, fighter)) {
+      UseViolentPack(base, fighter);
+      UseViolentWalk(base, fighter);
+    }
     if (!LookupViolentAction<H>(ctx, base, original, fighter)) original(ctx, base);
     ApplyViolentMovement(base, fighter, H::Netplay::kFightWork);
     return;
   }
   const int side = EvilSide<H>(base, fighter);
   if (side < 0) return original(ctx, base);
+  if (CpuControlled(base, fighter)) {
+    UseEvilPack(base, fighter);
+    UseEvilWalk(base, fighter);
+  }
   const EvilActionTable* table = TableFor<H>(base, fighter);
   if (!table) return original(ctx, base);
   const uint32_t work = H::Netplay::kFightWork;

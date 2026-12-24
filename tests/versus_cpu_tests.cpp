@@ -158,6 +158,30 @@ void TestDifficultyReachesTheRealRange() {
     if (level > 1) CHECK(CpuLadderStep(level) > CpuLadderStep(level - 1));
   }
   CHECK(CpuLadderStep(kCpuDifficultyLevels) == kCpuLadderSteps - 1);
+
+  for (const bool classic : {false, true}) {
+    CHECK(CpuAiLevel(classic, 1) == 0);
+    const int delay = classic ? 45 : 30;
+    CHECK(CpuReaction(classic, 1, 10) == 10 + delay && CpuReaction(classic, 1, 127) == 127);
+    for (int level = 2; level <= kCpuDifficultyLevels; ++level) CHECK(CpuReaction(classic, level, 10) == 10);
+    CHECK(CpuAiLevel(classic, kCpuDifficultyLevels) == (classic ? 31 : 15));
+    for (int level = 1; level <= kCpuDifficultyLevels; ++level) {
+      const uint16_t own = CpuAiLevel(classic, level);
+      if (level > 1) CHECK(own > CpuAiLevel(classic, level - 1));
+      CHECK(ResolvedCpuAiLevel(classic, level, kForcedAiLevel) == own);
+      for (uint16_t game = 0; game < kForcedAiLevel; ++game) {
+        CHECK(ResolvedCpuAiLevel(classic, level, game) == (level <= kFlattenedCpuLevels ? own : game));
+      }
+    }
+  }
+}
+
+void TestNoDamageLevelOutlivesItsOpponent() {
+  VersusCpuOpponent opponent;
+  opponent.Cycle(1);
+  opponent.SetDamageLevel(kForcedAiLevel);
+  opponent.Reset();
+  CHECK(opponent.damage_level() == 0);
 }
 
 void TestCycleCommandIsOutsideTheMenuRange() {
@@ -1042,6 +1066,7 @@ constexpr uint32_t kLwz = 32;
 constexpr uint32_t kLbz = 34;
 constexpr uint32_t kStb = 38;
 constexpr uint32_t kLhz = 40;
+constexpr uint32_t kSth = 44;
 constexpr uint32_t kBlr = 0x4E800020;
 
 // A D-form access with this primary opcode and displacement, in the function starting at `start`.
@@ -1133,7 +1158,7 @@ struct Base013Proof {
   static constexpr uint32_t kFightInit = 0x822392F0;
   static constexpr uint32_t kRestartMatch = 0x823C6FC0;
   static constexpr uint32_t kTrainingOwners = 0x823B9990;
-  static constexpr uint32_t kAiLevel = 0x8238F8C0;
+  static constexpr uint32_t kFighterAi = 0x82317BC0;
   static constexpr uint32_t kAkumaAssets = 0x823B5EA0;
   static constexpr uint32_t kBoundsTable = 0x820E2848;
   static constexpr uint32_t kColorState = 0x82244288;
@@ -1156,7 +1181,7 @@ struct TitleUpdate023Proof {
   static constexpr uint32_t kFightInit = 0x82239418;
   static constexpr uint32_t kRestartMatch = 0x823C75B8;
   static constexpr uint32_t kTrainingOwners = 0x823B98D0;
-  static constexpr uint32_t kAiLevel = 0x8238F8B0;
+  static constexpr uint32_t kFighterAi = 0x82317B00;
   static constexpr uint32_t kAkumaAssets = 0x823B5ED0;
   static constexpr uint32_t kBoundsTable = 0x820E29E8;
   static constexpr uint32_t kColorState = 0x822442F0;
@@ -1203,11 +1228,20 @@ void TestGuestPaths() {
   CHECK(Accesses(*image, P::kFightInit, kLbz, kP2Human));
   CHECK(Accesses(*image, P::kRestartMatch, kStb, kFighterHumanOffset));
 
-  // The Training CPU option is the same flag, and the AI reads the difficulty that hook writes.
+  // The Training CPU option is the same flag.
   CHECK(Accesses(*image, P::kTrainingOwners, kStb, kP2Human));
-  CHECK(Accesses(*image, P::kAiLevel, kLhz, kGameDifficultyOffset - 1));
-  CHECK(Accesses(*image, P::kAiLevel, kLhz, kGameLadderOffset));
-  CHECK(AccessesAddress(*image, P::kAiLevel, kLwz, T::kGameState));
+
+  // Every fight init resolves the level again, and a CPU fighter takes it from there.
+  CHECK(Accesses(*image, T::kResolveAiLevel, kLhz, kGameDifficultyOffset - 1));
+  CHECK(Accesses(*image, T::kResolveAiLevel, kLhz, kGameLadderOffset));
+  CHECK(AccessesAddress(*image, T::kResolveAiLevel, kLwz, T::kGameState));
+  CHECK(Accesses(*image, T::kResolveAiLevel, kLbz, kGameAttractOffset));
+  CHECK(Accesses(*image, T::kResolveAiLevel, kSth, kGameAiLevelOffset));
+  CHECK(Accesses(*image, P::kFighterAi, kLhz, kGameAiLevelOffset));
+  CHECK(Accesses(*image, P::kFighterAi, kSth, kFighterAiLevelOffset));
+  CHECK(AccessesAddress(*image, T::kResolveAiLevel, kLbz, T::kHdStyle));
+  CHECK(Accesses(*image, T::kHitDamage, kLhz, kFighterAiLevelOffset));
+  CHECK(Accesses(*image, T::kThrowDamage, kLhz, kFighterAiLevelOffset));
 
   // The select's own cursor reads the side's pad words, so a copy of them is all a shared pad needs, and a side is
   // finished through the mask or the final-state marker the sharing waits on.
@@ -1296,7 +1330,8 @@ void TestHookedOnEachBuild(const std::string& hook, const char* prefix) {
   for (const uint32_t address : {T::kUpdateLocalLobby, T::kInitLocalLobby, T::kIsSlotOccupied, T::kIsSlotOccupiedResults,
                                  T::kGetPlayerName, T::kTextPlayerName, T::kTextHudPlayerName, T::kSetGameDifficulty,
                                  T::kSelectInput, T::kEnterSelect,
-                                 T::kLoadMatch}) {
+                                 T::kLoadMatch,
+                                 T::kResolveAiLevel, T::kHitDamage, T::kThrowDamage, T::kHoldDamage, T::kArmAiTimers}) {
     char symbol[64];
     std::snprintf(symbol, sizeof(symbol), "REX_HOOK_RAW(%s_sub_%08X)", prefix, address);
     CHECK(Count(hook, symbol) == 1);
@@ -1350,6 +1385,7 @@ int main() {
   TestLeavingTheLobbyDropsTheCpu();
   TestOwnershipStaysInLocalMatch();
   TestDifficultyReachesTheRealRange();
+  TestNoDamageLevelOutlivesItsOpponent();
   TestCycleCommandIsOutsideTheMenuRange();
   TestCpuCursorFollowsThePlayerOnlyAfterTheirPick();
   TestPickFinished();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -22,13 +24,20 @@ struct Base013VersusCpu {
   static constexpr uint32_t kEnterSelect = 0x823E9B98;
   static constexpr uint32_t kSelectInput = 0x82247E90;
   static constexpr uint32_t kLoadMatch = 0x82248188;
+  static constexpr uint32_t kResolveAiLevel = 0x8238F8C0;
+  static constexpr uint32_t kHitDamage = 0x821C3668;
+  static constexpr uint32_t kThrowDamage = 0x82387B60;
+  static constexpr uint32_t kHoldDamage = 0x82387B38;
+  static constexpr uint32_t kArmAiTimers = 0x823822C0;
   static constexpr uint32_t kGameMode = 0x83CA294F;
+  static constexpr uint32_t kHdStyle = 0x83A3876D;
   static constexpr uint32_t kLobbySlots = 0x83A37C08;
   static constexpr uint32_t kSelectDone = 0x83C133A4;
   static constexpr uint32_t kSelectMask = 0x83C133A7;
   static constexpr uint32_t kSideState = 0x83C133C0;
   static constexpr uint32_t kColourPrompt = 0x83CA6C78;
   static constexpr uint32_t kSideHuman = 0x83C133AC;
+  static constexpr uint32_t kActiveFighter = 0x83CD52D8;
   static constexpr uint32_t kGameState = 0x83CD52DC;
   static constexpr uint32_t kFighterBlock = 0x83E09CC0;
 };
@@ -46,13 +55,20 @@ struct TitleUpdate023VersusCpu {
   static constexpr uint32_t kEnterSelect = 0x823EA2D0;
   static constexpr uint32_t kSelectInput = 0x82247ED8;
   static constexpr uint32_t kLoadMatch = 0x822481D0;
+  static constexpr uint32_t kResolveAiLevel = 0x8238F8B0;
+  static constexpr uint32_t kHitDamage = 0x821C3788;
+  static constexpr uint32_t kThrowDamage = 0x82387C30;
+  static constexpr uint32_t kHoldDamage = 0x82387C08;
+  static constexpr uint32_t kArmAiTimers = 0x82382390;
   static constexpr uint32_t kGameMode = 0x83CA2E67;
+  static constexpr uint32_t kHdStyle = 0x83A387E5;
   static constexpr uint32_t kLobbySlots = 0x83A37C08;
   static constexpr uint32_t kSelectDone = 0x83C13424;
   static constexpr uint32_t kSelectMask = 0x83C13427;
   static constexpr uint32_t kSideState = 0x83C13440;
   static constexpr uint32_t kColourPrompt = 0x83CA7190;
   static constexpr uint32_t kSideHuman = 0x83C1342C;
+  static constexpr uint32_t kActiveFighter = 0x83CD57F0;
   static constexpr uint32_t kGameState = 0x83CD57F4;
   static constexpr uint32_t kFighterBlock = 0x83E0A1D8;
 };
@@ -64,8 +80,12 @@ inline constexpr uint32_t kFighterPadPreviousOffset = 914;
 inline constexpr uint32_t kFighterLockedOffset = 899;
 inline constexpr uint32_t kFighterConfirmWindowOffset = 940;
 inline constexpr uint32_t kFighterCommitOffset = 162;
+inline constexpr uint32_t kFighterAiLevelOffset = 88;
+inline constexpr uint32_t kFighterReactionOffset = 473;
 inline constexpr uint32_t kGameDifficultyOffset = 901;
 inline constexpr uint32_t kGameLadderOffset = 1232;
+inline constexpr uint32_t kGameAttractOffset = 920;
+inline constexpr uint32_t kGameAiLevelOffset = 1156;
 
 inline constexpr int32_t kEmptyLobbySlot = -1;
 // Reads as seated to the lobby's comparisons and is never an index: it only exists inside the lobby update.
@@ -95,10 +115,33 @@ constexpr uint8_t CpuGuestDifficulty(int level) { return uint8_t(level - 1); }
 // rows would stop at the first opponent's bounds; Classic's rows do not depend on it.
 constexpr uint16_t CpuLadderStep(int level) { return uint16_t((level - 1) * 2 + 1); }
 
+// The level the guest AI indexes its decision tables with: 0 is the game's easiest, 31 its hardest.
+inline constexpr std::array<uint8_t, kCpuDifficultyLevels> kRemixAiLevels = {0, 3, 5, 7, 9, 11, 13, 15};
+inline constexpr std::array<uint8_t, kCpuDifficultyLevels> kClassicAiLevels = {0, 3, 7, 12, 17, 21, 27, 31};
+constexpr uint16_t CpuAiLevel(bool classic, int level) {
+  return (classic ? kClassicAiLevels : kRemixAiLevels)[size_t(level - 1)];
+}
+
+// Even the game's easiest AI beats a beginner by answering at once, so level 1 also sees a threat later.
+inline constexpr int kRemixBeginnerDelay = 30;
+inline constexpr int kClassicBeginnerDelay = 45;
+constexpr uint8_t CpuReaction(bool classic, int level, uint8_t game) {
+  if (level != 1) return game;
+  return uint8_t(std::min(game + (classic ? kClassicBeginnerDelay : kRemixBeginnerDelay), 127));
+}
+
+// The Arcade option holds the game's own result at one value up to level 4, and CPU Akuma is forced to the maximum.
+inline constexpr int kFlattenedCpuLevels = 4;
+inline constexpr uint16_t kForcedAiLevel = 31;
+constexpr uint16_t ResolvedCpuAiLevel(bool classic, int level, uint16_t game) {
+  return level > kFlattenedCpuLevels && game != kForcedAiLevel ? game : CpuAiLevel(classic, level);
+}
+
 class VersusCpuOpponent {
  public:
   void Reset() {
     level_ = 0;
+    damage_level_ = 0;
     side_ = -1;
     in_lobby_ = true;
   }
@@ -124,10 +167,13 @@ class VersusCpuOpponent {
 
   int SideIn(uint8_t game_mode) const { return game_mode == kLocalVersusGameMode && level_ != 0 ? side_ : -1; }
   int level() const { return level_; }
+  uint16_t damage_level() const { return damage_level_; }
+  void SetDamageLevel(uint16_t level) { damage_level_ = level; }
   bool in_lobby() const { return in_lobby_; }
 
  private:
   int level_ = 0;
+  uint16_t damage_level_ = 0;
   int side_ = -1;
   bool in_lobby_ = false;
 };

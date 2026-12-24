@@ -197,6 +197,23 @@ function Get-ValidationGroupText($Group, [int]$Width = 0) {
     return "$lead$(Get-ValidationFit $Group.Text $(if ($Width -gt 0) { $room } else { 0 }))$tail"
 }
 
+# The files a run left, as full paths, in the order they are shown. A single failed step adds its own log.
+function Get-ValidationArtifacts($V) {
+    $paths = [ordered]@{ 'Logs' = $V.Directory }
+    foreach ($file in @(@('Summary', 'summary.txt'), @('Failures', 'failures.txt'), @('JSON', 'summary.json'), @('Full log', 'validation.log'))) {
+        $paths[$file[0]] = Join-Path $V.Directory $file[1]
+    }
+    if (-not (Test-Path -LiteralPath $paths['Failures'] -PathType Leaf)) { $paths.Remove('Failures') }
+    $failed = @($V.Steps.Values | Where-Object { $_.Status -in $script:ValidationFailed })
+    if ($failed.Count -eq 1) { $paths['Failed suite log'] = $failed[0].Log }
+    return $paths
+}
+
+function Get-ValidationArtifactLines($V) {
+    $paths = Get-ValidationArtifacts $V
+    foreach ($label in $paths.Keys) { "$($label): $($paths[$label])" }
+}
+
 function Get-ValidationPlatformState($V, [string]$Platform) {
     $counts = @{}
     foreach ($step in $V.Steps.Values) { if ($step.Platform -eq $Platform) { $counts[$step.Status] = 1 + $counts[$step.Status] } }
@@ -228,11 +245,8 @@ function Get-ValidationFinalLines($V, [string]$State, [int]$Width = 0) {
         if ($more -gt 0) { $lines += "- $more additional failure group$(if ($more -gt 1) { 's' })" }
         $lines += ''
     }
-    $folder = if ($V.Base) { [IO.Path]::GetRelativePath($V.Base, $V.Directory) } else { $V.Directory }
-    $lines += "Logs: $folder"
-    if ($bad) { $lines += "Summary: summary.txt$(if ($groups.Count) { ', failures.txt' })", 'Full log: validation.log' }
     # A path is never cut: it has to stay usable.
-    return @($lines | ForEach-Object { if ($_ -like 'Logs: *') { $_ } else { Get-ValidationFit $_ $Width } })
+    return @($lines | ForEach-Object { Get-ValidationFit $_ $Width }) + @(Get-ValidationArtifactLines $V)
 }
 
 function Get-ValidationProblemLines($Step, [int]$Shown) {
@@ -253,7 +267,7 @@ function Get-ValidationFailureList($V) {
     'Failures:'
     foreach ($step in $failed) {
         "$($step.Status)  $($step.Id): $($step.Diagnosis.Text)"
-        "      $(Join-Path 'suites' (Split-Path $step.Log -Leaf))"
+        "      $($step.Log)"
     }
 }
 
@@ -308,9 +322,7 @@ function Get-ValidationReport($V, [string]$State) {
         foreach ($step in $skipped) { "  $($step.Id): $($step.Detail)" }
     }
     ''
-    "Summary:  $(Join-Path $V.Directory 'summary.txt')"
-    "JSON:     $(Join-Path $V.Directory 'summary.json')"
-    "Full log: $(Join-Path $V.Directory 'validation.log')"
+    Get-ValidationArtifactLines $V
 }
 
 function Get-ValidationExcerpt($Step, [int]$Max = 40) {
@@ -378,7 +390,6 @@ function Get-ValidationCompileErrors($V) {
 function Write-ValidationSummary($V, [string]$State) {
     $now = $V.Clock.Elapsed.TotalSeconds
     if ($State -eq 'RUNNING' -and $now - $V.LastSummary -lt 5) { return }
-    [IO.File]::WriteAllLines((Join-Path $V.Directory 'summary.txt'), [string[]]@(Get-ValidationReport $V $State), $script:ValidationUtf8)
     $totals = [ordered]@{ total = $V.Steps.Count }
     $counts = (Get-ValidationTotals $V).ByStatus
     foreach ($status in $counts.Keys) { $totals[$status] = $counts[$status] }
@@ -391,6 +402,7 @@ function Write-ValidationSummary($V, [string]$State) {
             $names += 'failures.txt'
         }
     }
+    [IO.File]::WriteAllLines((Join-Path $V.Directory 'summary.txt'), [string[]]@(Get-ValidationReport $V $State), $script:ValidationUtf8)
     $json = [ordered]@{
         title = $V.Title; command = $V.Command; commit = $V.Commit; result = $State; started = $V.Started
         seconds = [Math]::Round($now, 1); directory = $V.Directory; log = (Join-Path $V.Directory 'validation.log')

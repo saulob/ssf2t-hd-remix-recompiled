@@ -207,15 +207,18 @@ inline constexpr Feature kFeatures[] = {
      "VersusCpu::kTextHudPlayerName,VersusCpu::kSetGameDifficulty,VersusCpu::kSelectInput,"
      "VersusCpu::kEnterSelect,VersusCpu::kSelectMask,"
      "VersusCpu::kLoadMatch,VersusCpu::kGameMode,VersusCpu::kLobbySlots,VersusCpu::kSelectDone,VersusCpu::kSideHuman,"
-     "VersusCpu::kSideState,VersusCpu::kGameState,"
+     "VersusCpu::kSideState,VersusCpu::kGameState,VersusCpu::kResolveAiLevel,"
+     "VersusCpu::kHdStyle,VersusCpu::kHitDamage,VersusCpu::kThrowDamage,VersusCpu::kHoldDamage,"
+     "VersusCpu::kArmAiTimers,VersusCpu::kActiveFighter,"
      "VersusCpu::kFighterBlock,VersusCpu::kColourPrompt,Confirm::kGameMode",
      "VersusCpu::kUpdateLocalLobby,VersusCpu::kInitLocalLobby,VersusCpu::kIsSlotOccupied,"
      "VersusCpu::kIsSlotOccupiedResults,VersusCpu::kGetPlayerName,VersusCpu::kTextPlayerName,"
      "VersusCpu::kTextHudPlayerName,VersusCpu::kSetGameDifficulty,VersusCpu::kSelectInput,"
-     "VersusCpu::kEnterSelect,VersusCpu::kLoadMatch",
+     "VersusCpu::kEnterSelect,VersusCpu::kLoadMatch,VersusCpu::kResolveAiLevel,"
+     "VersusCpu::kHitDamage,VersusCpu::kThrowDamage,VersusCpu::kHoldDamage,VersusCpu::kArmAiTimers",
      "", "", "", "", "", "src/character/versus_cpu.h,src/character/versus_cpu_hook.cpp,src/character/cpu_marker.h,"
      "src/character/cpu_marker.cpp",
-     "", "", "", "", "tests/versus_cpu_tests.cpp"},
+     "", "", "", "", "tests/versus_cpu_tests.cpp,tests/versus_cpu_ai_tests.cpp"},
     {"Launcher", "", "", "",
      "ssf2t_launcher,ssf2t_skip_launcher,ssf2t_launcher_x,ssf2t_launcher_y,ssf2t_launcher_width,ssf2t_launcher_height,"
      "ssf2t_launcher_maximized,ssf2t_launcher_fullscreen",

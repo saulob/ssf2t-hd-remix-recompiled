@@ -3,7 +3,8 @@
 // cancels and one runs guest code; then the runtime is torn down as TitleApp does after the title exits. No guest code
 // may run once the main thread has finished, and every other guest thread must have stopped by then. A last case adds a
 // thread that never reaches a kernel wait: after runtime.terminate_timeout_ms the runtime must force it out of guest
-// code. Each case runs in a child process, as it can crash.
+// code. Each case runs in a child process, as it can crash. Counterproofs then check that the verdict still rejects a
+// forced stop that comes too early.
 // Run: ssf2t_title_thread_shutdown_tests [runs]
 
 #include <algorithm>
@@ -12,9 +13,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/object/object_table.h>
@@ -51,8 +54,18 @@ constexpr auto kAfterTeardown = std::chrono::milliseconds(1200);
 constexpr auto kChildLimit = std::chrono::seconds(20);
 
 constexpr auto kRunawayTimeout = std::chrono::milliseconds(300);
+// Short enough that the other workers cannot make up the difference to kRunawayTimeout.
+constexpr auto kEarlyTimeout = std::chrono::milliseconds(200);
+// ReXGlue counts the time left in whole milliseconds, so its timeout ends up to 1 ms early.
+constexpr auto kTimeoutResolution = std::chrono::milliseconds(1);
 // How far past the timeout the forced stop may take on a loaded machine.
 constexpr auto kForceStopSlack = std::chrono::milliseconds(5000);
+
+#if defined(_WIN32)
+constexpr const char* kPlatform = "Windows";
+#else
+constexpr const char* kPlatform = "Linux";
+#endif
 
 enum ChildExit {
   kOk = 0,
@@ -63,6 +76,53 @@ enum ChildExit {
   kForcedTooLate = 6
 };
 
+struct Shutdown {
+  bool runaway = false;
+  std::chrono::milliseconds timeout{0};
+  Clock::duration elapsed{0};
+  int late_rounds = 0;
+  bool still_running = false;
+};
+
+ChildExit Judge(const Shutdown& shutdown, std::chrono::milliseconds resolution = kTimeoutResolution) {
+  if (shutdown.late_rounds) {
+    return kLateGuestCode;
+  }
+  if (shutdown.still_running) {
+    return kStillRunning;
+  }
+  if (!shutdown.runaway) {
+    return kOk;
+  }
+  if (shutdown.elapsed < shutdown.timeout - resolution) {
+    return kForcedBeforeTimeout;
+  }
+  return shutdown.elapsed > shutdown.timeout + kForceStopSlack ? kForcedTooLate : kOk;
+}
+
+const char* Reason(int code) {
+  switch (code) {
+    case kOk:
+      return "ok";
+    case kSetupFailed:
+      return "setup failed";
+    case kLateGuestCode:
+      return "guest code ran after the title finished";
+    case kStillRunning:
+      return "a guest thread was still running";
+    case kForcedBeforeTimeout:
+      return "forced before the timeout";
+    case kForcedTooLate:
+      return "forced too late";
+    default:
+      return "unexpected exit";
+  }
+}
+
+double Milliseconds(Clock::duration duration) {
+  return std::chrono::duration<double, std::milli>(duration).count();
+}
+
 struct Title {
   TitleRuntime* runtime = nullptr;
   X_HANDLE timer = 0;
@@ -72,8 +132,36 @@ struct Title {
   std::atomic<bool> teardown{false};
   std::atomic<int> late_rounds{0};
   std::atomic<int64_t> terminate_begin{0};
+  std::string wait_order;
 };
 Title title;
+
+const char* WorkerName(uint32_t entry) {
+  switch (entry) {
+    case kPollerEntry:
+      return "poller";
+    case kTimerEntry:
+      return "timer";
+    case kBusyEntry:
+      return "busy";
+    case kRunawayEntry:
+      return "never-waiting";
+    default:
+      return "other";
+  }
+}
+
+// The runtime waits for the threads one by one in the registry's order, which differs between standard libraries.
+std::string WaitOrder(TitleRuntime& runtime) {
+  std::string order;
+  for (const auto& thread : runtime.GetThreadRegistry().All()) {
+    const uint32_t entry = thread->GetCreationParams()->start_address;
+    if (thread->IsGuestThread() && entry != kMainEntry) {
+      order += std::string(order.empty() ? "" : ", ") + WorkerName(entry) + (thread->IsRunning() ? "" : " (stopped)");
+    }
+  }
+  return order;
+}
 
 void Delay(int64_t interval) {
   KernelThread::GetCallingThread()->Delay(0, 0, uint64_t(interval));
@@ -133,6 +221,7 @@ REX_FUNC(Main) {
     Delay(kShortSleep);
   }
   Delay(-20 * 10000);
+  title.wait_order = WaitOrder(*title.runtime);
   title.terminate_begin.store(Clock::now().time_since_epoch().count());
   title.runtime->GetTitleExit().TerminateTitle();
 }
@@ -151,7 +240,8 @@ bool IsRunning(TitleRuntime& runtime, X_HANDLE handle) {
   return thread && thread->IsRunning();
 }
 
-int RunChild(bool runaway) {
+int RunChild(const std::string& mode) {
+  const bool runaway = mode != "child";
   ssf2t::test::HeadlessApp app("ssf2t_title_thread_shutdown_tests");
   if (!app.Start() || !ssf2t::test::UseNoGameFiles() || !rex::ppc::AddRecompiledCode(REX_RECOMPILED_CODE())) {
     return kSetupFailed;
@@ -168,12 +258,15 @@ int RunChild(bool runaway) {
     return kSetupFailed;
   }
   title.runtime = runtime.get();
-  if (runaway && !runtime->GetRuntimeSettings().terminate_timeout_ms.Set(uint32_t(kRunawayTimeout.count()))) {
+  const auto set_timeout = mode == "forced-early" ? kEarlyTimeout : kRunawayTimeout;
+  if (runaway && !runtime->GetRuntimeSettings().terminate_timeout_ms.Set(uint32_t(set_timeout.count()))) {
     return kSetupFailed;
   }
   if (!runtime->Load()) {
     return kSetupFailed;
   }
+  const auto configured = std::chrono::milliseconds(runtime->GetRuntimeSettings().terminate_timeout_ms.Get());
+  const auto expected = runaway ? kRunawayTimeout : configured;
   title.scratch = runtime->GetGuestHeap().SystemHeapAlloc(64);
   const auto timer = runtime->GetObjectTable().Emplace<TimerObject>({}, 1u);
   if (!timer) {
@@ -194,11 +287,26 @@ int RunChild(bool runaway) {
   title.finished.store(true);
   const auto elapsed = Clock::now() - Clock::time_point(Clock::duration(title.terminate_begin.load()));
   bool still_running = false;
-  for (const X_HANDLE thread : {poller, timer_waiter, busy, runaway_thread}) {
-    still_running = still_running || (thread && IsRunning(*runtime, thread));
+  std::string states;
+  for (const auto& [name, thread] : {std::pair{"poller", poller}, std::pair{"timer", timer_waiter},
+                                     std::pair{"busy", busy}, std::pair{"never-waiting", runaway_thread}}) {
+    if (thread) {
+      const bool running = IsRunning(*runtime, thread);
+      still_running = still_running || running;
+      states += std::string(states.empty() ? "" : ", ") + name + (running ? " running" : " stopped");
+    }
   }
-  std::printf("    title finished in %.1f ms; the workers are %s\n",
-              std::chrono::duration<double, std::milli>(elapsed).count(), still_running ? "still running" : "gone");
+  std::printf("    platform: %s\n", kPlatform);
+  std::printf("    timeout: %lld ms set on the runtime, %lld ms expected", static_cast<long long>(configured.count()),
+              static_cast<long long>(expected.count()));
+  if (runaway) {
+    std::printf(", forced stop accepted from %lld to %lld ms",
+                static_cast<long long>((expected - kTimeoutResolution).count()),
+                static_cast<long long>((expected + kForceStopSlack).count()));
+  }
+  std::printf("\n    wait order: %s\n", title.wait_order.c_str());
+  std::printf("    observed: %.3f ms from TerminateTitle to the end of the main thread\n", Milliseconds(elapsed));
+  std::printf("    threads after: %s\n", states.c_str());
   std::fflush(stdout);
   for (const X_HANDLE handle : {main_thread, poller, timer_waiter, busy, runaway_thread, title.timer}) {
     rex::kernel::CloseOwned(runtime->GetObjectTable(), handle);
@@ -208,46 +316,87 @@ int RunChild(bool runaway) {
   const auto teardown_start = Clock::now();
   runtime.reset();
   app.Shutdown();
-  std::printf("    runtime torn down in %.1f ms\n",
-              std::chrono::duration<double, std::milli>(Clock::now() - teardown_start).count());
+  std::printf("    runtime torn down in %.1f ms\n", Milliseconds(Clock::now() - teardown_start));
   std::fflush(stdout);
   std::this_thread::sleep_for(kAfterTeardown);
 
   const int late = title.late_rounds.load();
+  const ChildExit verdict = Judge({runaway, expected, elapsed, late, still_running});
   std::printf("    guest rounds after the title finished: %d\n", late);
+  std::printf("    verdict: %s\n", Reason(verdict));
   std::fflush(stdout);
-  if (late) {
-    return kLateGuestCode;
+  return verdict;
+}
+
+// Runs one child and prints a FAIL line that names the scenario when it does not end as expected.
+bool RunScenario(const char* self, const char* mode, const std::string& name, int expected) {
+  std::printf("%s\n", name.c_str());
+  std::fflush(stdout);
+  const auto result = ssf2t::test::RunChildProcess(self, mode, kChildLimit);
+  if (result.Exited(expected)) {
+    std::printf("  ok (exit code %d)\n", expected);
+    return true;
   }
-  if (still_running) {
-    return kStillRunning;
+  const bool exited = result.state == ssf2t::test::ChildResult::State::kExited;
+  std::printf("FAIL: %s: %s (%s, expected %d)\n", name.c_str(),
+              exited ? Reason(result.code) : "the process did not end by itself", result.Describe().c_str(), expected);
+  return false;
+}
+
+// The verdict on given times.
+int CheckVerdicts() {
+  using std::chrono::microseconds;
+  struct Case {
+    const char* what;
+    Shutdown shutdown;
+    ChildExit expected;
+    std::chrono::milliseconds resolution = kTimeoutResolution;
+  };
+  const auto forced = [](int64_t us) { return Shutdown{true, kRunawayTimeout, microseconds(us)}; };
+  const Case cases[] = {
+      {"299.9 ms is on time", forced(299900), kOk},
+      {"299.9 ms fails a comparison without the resolution", forced(299900), kForcedBeforeTimeout,
+       std::chrono::milliseconds(0)},
+      {"299.0 ms is on time", forced(299000), kOk},
+      {"298.999 ms is early", forced(298999), kForcedBeforeTimeout},
+      {"no wait at all is early", forced(0), kForcedBeforeTimeout},
+      {"5300 ms is on time", forced(5300000), kOk},
+      {"5300.001 ms is late", forced(5300001), kForcedTooLate},
+      {"late guest code fails", {true, kRunawayTimeout, microseconds(300000), 1}, kLateGuestCode},
+      {"a running thread fails", {true, kRunawayTimeout, microseconds(300000), 0, true}, kStillRunning},
+  };
+  int failures = 0;
+  for (const Case& test : cases) {
+    const ChildExit verdict = Judge(test.shutdown, test.resolution);
+    if (verdict != test.expected) {
+      std::printf("FAIL: verdict, %s: got %s\n", test.what, Reason(verdict));
+      ++failures;
+    }
   }
-  if (runaway && elapsed < kRunawayTimeout) {
-    return kForcedBeforeTimeout;
-  }
-  return runaway && elapsed > kRunawayTimeout + kForceStopSlack ? kForcedTooLate : kOk;
+  std::printf("verdict counterproofs: %d of %d as expected\n", int(std::size(cases)) - failures, int(std::size(cases)));
+  return failures;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc == 2 && (std::strcmp(argv[1], "child") == 0 || std::strcmp(argv[1], "runaway") == 0)) {
-    return RunChild(std::strcmp(argv[1], "runaway") == 0);
+  if (argc == 2) {
+    for (const char* mode : {"child", "runaway", "forced-early"}) {
+      if (std::strcmp(argv[1], mode) == 0) {
+        return RunChild(mode);
+      }
+    }
   }
   const int runs = argc > 1 ? std::max(1, std::atoi(argv[1])) : 5;
   int failures = 0;
-  for (int i = 0; i <= runs; ++i) {
-    const bool runaway = i == runs;
-    if (runaway) {
-      std::printf("guest thread that never waits\n");
-    } else {
-      std::printf("run %d\n", i + 1);
-    }
-    std::fflush(stdout);
-    const auto result = ssf2t::test::RunChildProcess(argv[0], runaway ? "runaway" : "child", kChildLimit);
-    std::printf("  %s\n", result.Exited(kOk) ? "ok" : result.Describe().c_str());
-    failures += !result.Exited(kOk);
+  for (int i = 0; i < runs; ++i) {
+    failures += !RunScenario(argv[0], "child", "cooperative threads, run " + std::to_string(i + 1), kOk);
   }
+  failures += !RunScenario(argv[0], "runaway", "never-waiting thread", kOk);
   std::printf("%s: %d of %d shutdowns failed\n", failures ? "FAIL" : "PASS", failures, runs + 1);
-  return failures ? 1 : 0;
+
+  int counterproofs = CheckVerdicts();
+  counterproofs += !RunScenario(argv[0], "forced-early", "counterproof: the runtime forces the thread after 200 of 300 ms",
+                                kForcedBeforeTimeout);
+  return failures || counterproofs ? 1 : 0;
 }
