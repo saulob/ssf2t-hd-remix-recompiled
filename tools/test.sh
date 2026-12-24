@@ -15,6 +15,7 @@
 #   tools/test.sh --check-environment     only check that this machine can run the gate (Ubuntu 20.04, glibc 2.31, tools)
 #   tools/test.sh --list                  print the step ids and names, run nothing
 #   tools/test.sh --cpu-matrix            also offer the issue 17 matrix, which is not part of the gate
+#   tools/test.sh --akuma-matrix          the same for the issue 13 matrix
 #   tools/test.sh --check-ids --only ID,ID  only say whether every id is a step, run nothing
 #   tools/test.sh --filter PATTERN        only the steps whose id or name matches (repeatable; * and ? are wildcards),
 #                                         with what they need; --only ID,ID takes exact ids
@@ -39,6 +40,7 @@ CHECK_IDS=0
 ONLY=""
 FILTERS=()
 CPU_MATRIX=0
+AKUMA_MATRIX=0
 JOBS=1
 TIMEOUT=""
 LOG_DIR=""
@@ -50,6 +52,7 @@ add_filter() {
 for name in json.load(open(sys.argv[1], encoding="utf-8"))["filters"].get(sys.argv[2], [sys.argv[2]]): print(name)' \
     "$(dirname "${BASH_SOURCE[0]}")/issues.json" "$1")" || { echo "tools/issues.json could not be read" >&2; exit 2; }
   [[ $1 != issue-17-matrix ]] || CPU_MATRIX=1
+  [[ $1 != issue-13-matrix ]] || AKUMA_MATRIX=1
   local -a names
   mapfile -t names <<<"$expanded"
   FILTERS+=("${names[@]}")
@@ -63,6 +66,7 @@ while [ $# -gt 0 ]; do
     --peer-vectors) [ $# -ge 2 ] || { echo "--peer-vectors needs a file" >&2; exit 2; }; PEER_VECTORS="$(realpath "$2")"; shift ;;
     --list) LIST=1 ;;
     --cpu-matrix) CPU_MATRIX=1 ;;
+    --akuma-matrix) AKUMA_MATRIX=1 ;;
     --check-ids) CHECK_IDS=1 ;;
     --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
     --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
@@ -813,7 +817,8 @@ for image in base013 tu023; do
     "delay-leak|the late reaction outside Local Match is caught" \
     "left-difficulty|the difficulty of a CPU match left for the next mode is caught" \
     "demonstration-leak|a level that leaks into the demonstration is caught" \
-    "no-effect-library|a super finish without the game's effect library is caught"; do
+    "no-effect-library|a super finish without the game's effect library is caught" \
+    "wrong-akuma-table|a CPU Akuma who plays a table the game does not give him is caught"; do
     defect="${case%%|*}"
     step "versus_cpu_ai_$image${defect:+_$defect}" "issue 17: ${case#*|} ($image)" "$build_area;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_versus_cpu_ai_tests suite_run ssf2t_versus_cpu_ai_tests "$image" ${defect:+"--defect=$defect"}
@@ -822,6 +827,39 @@ for image in base013 tu023; do
     for style in remix classic; do
       step "versus_cpu_matrix_${image}_$style" "issue 17: every fighter, level and kind of player, $style ($image)" "$build_area" 3600 0 \
         "~build_suites" ssf2t_versus_cpu_ai_tests suite_run ssf2t_versus_cpu_ai_tests "$image" "--matrix=$style"
+    done
+  fi
+  for case in "|Akuma's four fixes in fights on the recompiled game, Off against On (air fireball, Raging Demon, red fireball, Dragon Punch, damage, safe jumps, CPU, modes, rounds, Classic, online, other fighters)" \
+    "original-box|the original air fireball box is caught" \
+    "short-front|a cut at the front of the air fireball is caught" \
+    "tall-box|a taller air fireball box is caught" \
+    "mirrored-box|an air fireball box on the wrong side is caught" \
+    "classic-leak|the corrected box in Classic is caught" \
+    "online-leak|the fixes in an online match are caught" \
+    "netplay-leak|the fixes in the developer Netplay Test are caught" \
+    "other-fighter|a cut on another fighter's projectile is caught" \
+    "active-when-off|fixes that play with the option Off are caught" \
+    "demon-locks-jump|a Raging Demon that stops the jump after blockstun is caught" \
+    "demon-never-grabs|a Raging Demon that never grabs is caught" \
+    "red-invulnerable|a red fireball invulnerable on its first frame is caught" \
+    "red-unthrowable|a red fireball nobody can throw is caught" \
+    "dragon-first-frame|a Dragon Punch active on its first frame is caught" \
+    "dragon-late|a Dragon Punch with too much startup is caught" \
+    "dragon-lost-hit|a Dragon Punch that loses its strong hit is caught" \
+    "dragon-strong-twice|a Dragon Punch with more damage than the original is caught" \
+    "boss-leak|the fixes on the Arcade's own Akuma are caught" \
+    "wrong-akuma-table|an Akuma who plays a table the game does not give him is caught" \
+    "damage|a change of damage is caught" \
+    "recovery|a change of recovery is caught" \
+    "residue|fixes left over after another match are caught"; do
+    defect="${case%%|*}"
+    step "akuma_combat_$image${defect:+_$defect}" "issue 13: ${case#*|} ($image)" "$build_area;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_akuma_combat_tests suite_run ssf2t_akuma_combat_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  if [ "$AKUMA_MATRIX" = 1 ] || [[ $ONLY == *akuma_matrix* ]]; then
+    for part in projectile moves; do
+      step "akuma_matrix_${image}_$part" "issue 13: Akuma against every fighter, $part ($image)" "$build_area;$A_HOOK" 3600 0 \
+        "~build_suites" ssf2t_akuma_combat_tests suite_run ssf2t_akuma_combat_tests "$image" "--matrix=$part"
     done
   fi
 done

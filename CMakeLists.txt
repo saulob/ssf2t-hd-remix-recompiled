@@ -896,6 +896,20 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_versus_cpu_ai_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_versus_cpu_ai_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_versus_cpu_ai_tests)
+
+    # Issue #13: Akuma's bug fixes in fights on both recompiled images, Off against On.
+    add_executable(ssf2t_akuma_combat_tests EXCLUDE_FROM_ALL tests/akuma_combat_tests.cpp
+        src/character/evil_ryu_actions.cpp src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp
+        src/character/evil_ryu_sprites.cpp src/character/fighter_identity.cpp src/character/ultra_moves_hook.cpp
+        src/character/violent_ken_actions.cpp src/character/violent_ken_data.cpp src/character/violent_ken_moves.cpp
+        src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_akuma_combat_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_akuma_combat_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_akuma_combat_tests)
+    target_link_libraries(ssf2t_akuma_combat_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_akuma_combat_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_akuma_combat_tests)
 endif()
 
 add_executable(ssf2t_audio_output_tests EXCLUDE_FROM_ALL tests/audio_output_tests.cpp)

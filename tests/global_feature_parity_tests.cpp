@@ -13,6 +13,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <sstream>
 #include <string_view>
 
 #include "feature_parity.h"
@@ -842,9 +843,72 @@ void CheckGatesAreReviewed() {
   }
 }
 
+struct Gate {
+  std::string ps1, sh;
+};
+
+// Both scripts comment a whole line with #.
+template <typename Drop>
+std::string WithoutLines(const std::string& script, Drop drop) {
+  std::string kept, line;
+  for (std::istringstream lines(script); std::getline(lines, line);) {
+    const size_t text = line.find_first_not_of(" \t");
+    const bool comment = text != std::string::npos && line[text] == '#';
+    if (!comment && !drop(line)) kept += line + '\n';
+  }
+  return kept;
+}
+
+bool WindowsRuns(const std::string& ps1, const std::string& suite) {
+  return Has(ps1, "'" + suite + "'") || Has(ps1, "'" + suite + " ") || Has(ps1, "-Target 'ssf2t_" + suite + "_tests'");
+}
+bool LinuxRuns(const std::string& sh, const std::string& suite) { return Has(sh, "ssf2t_" + suite + "_tests"); }
+
+std::string SuiteOf(const std::string& test) {
+  std::string suite = fs::path(test).stem().string();
+  if (suite.ends_with("_tests")) suite.resize(suite.size() - 6);
+  return suite;
+}
+
+std::string NotRunBy(const Gate& gate, const std::string& test) {
+  const std::string suite = SuiteOf(test);
+  const bool linux_only = test == "tests/linux_appimage_tests.cpp" || test == "tests/online_websocket_tls_tests.cpp" ||
+                          test == "tests/clipboard_sdl_tests.cpp";
+  std::string missing;
+  if (!linux_only && !WindowsRuns(gate.ps1, suite)) missing += "tools/test.ps1";
+  if (!LinuxRuns(gate.sh, suite)) missing += missing.empty() ? "tools/test.sh" : " and tools/test.sh";
+  return missing;
+}
+
+// The counterproof of the check above: a suite taken out of either script, or only commented out, is reported.
+void CheckMissingSuitesAreSeen(const Gate& gate, const std::set<std::string>& tests) {
+  int seen = 0;
+  for (const std::string& test : tests) {
+    const std::string suite = SuiteOf(test);
+    const bool windows = WindowsRuns(gate.ps1, suite);
+    const auto on_windows = [&](const std::string& line) { return WindowsRuns(line, suite); };
+    const auto on_linux = [&](const std::string& line) { return LinuxRuns(line, suite); };
+    const Gate without[] = {{WithoutLines(gate.ps1, on_windows), gate.sh}, {gate.ps1, WithoutLines(gate.sh, on_linux)}};
+    const std::string wanted[] = {windows ? "tools/test.ps1" : "", "tools/test.sh"};
+    for (size_t i = 0; i < std::size(without); ++i) {
+      ++g_checks;
+      const std::string missing = NotRunBy(without[i], test);
+      if (missing == wanted[i]) ++seen;
+      else FailGlobal("without " + suite + " in " + (i == 0 ? "tools/test.ps1" : "tools/test.sh") + " the check reports \"" + missing + "\"");
+    }
+    const std::string commented = WithoutLines("# '" + suite + "' -Target 'ssf2t_" + suite + "_tests'\n", [](const std::string&) { return false; });
+    ++g_checks;
+    if (WindowsRuns(commented, suite) || LinuxRuns(commented, suite)) FailGlobal("a commented " + suite + " counts as run");
+  }
+  std::printf("a missing suite: %d of %zu removals reported\n", seen, tests.size() * 2);
+}
+
 void CheckTests() {
-  const std::string ps1 = ReadText(Root() / "tools/test.ps1");
-  const std::string sh = ReadText(Root() / "tools/test.sh");
+  const auto script = [](const char* path) {
+    return WithoutLines(ReadText(Root() / path), [](const std::string&) { return false; });
+  };
+  const Gate gate{script("tools/test.ps1"), script("tools/test.sh")};
+  const auto& [ps1, sh] = gate;
   std::set<std::string> listed;
   for (size_t f = 0; f < kFeatureCount; ++f) {
     Expect(*sp::kFeatures[f].tests != '\0', f, "no test proves it");
@@ -855,14 +919,11 @@ void CheckTests() {
         FailFeature(f, "test " + test + " does not exist");
         continue;
       }
-      std::string suite = fs::path(test).stem().string();
-      if (suite.ends_with("_tests")) suite.resize(suite.size() - 6);
-      const bool linux_only = test == "tests/linux_appimage_tests.cpp" || test == "tests/online_websocket_tls_tests.cpp" ||
-                             test == "tests/clipboard_sdl_tests.cpp";
-      if (!linux_only && !Has(ps1, "'" + suite + "'") && !Has(ps1, "'" + suite + " ")) FailFeature(f, "test " + test + " is not run by tools/test.ps1");
-      if (!Has(sh, "ssf2t_" + suite + "_tests")) FailFeature(f, "test " + test + " is not run by tools/test.sh");
+      const std::string missing = NotRunBy(gate, test);
+      if (!missing.empty()) FailFeature(f, "test " + test + " is not run by " + missing);
     }
   }
+  CheckMissingSuitesAreSeen(gate, listed);
   const std::string self = "global_feature_parity";
   ++g_checks;
   if (!Has(ps1, "'" + self + " ") && !Has(ps1, "'" + self + "'")) FailGlobal("tools/test.ps1 does not run the global feature parity test");

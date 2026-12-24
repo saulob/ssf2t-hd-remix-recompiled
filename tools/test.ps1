@@ -123,6 +123,7 @@ if ($PSBoundParameters.ContainsKey('Issue')) {
     }
 }
 $CpuMatrix = $Filter -contains 'issue-17-matrix'
+$AkumaMatrix = $Filter -contains 'issue-13-matrix'
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
 $JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
@@ -639,7 +640,8 @@ foreach ($image in 'base013', 'tu023') {
             @('delay-leak', 'issue 17: the late reaction outside Local Match is caught'),
             @('left-difficulty', 'issue 17: the difficulty of a CPU match left for the next mode is caught'),
             @('demonstration-leak', 'issue 17: a level that leaks into the demonstration is caught'),
-            @('no-effect-library', 'issue 17: a super finish without the game''s effect library is caught'))) {
+            @('no-effect-library', 'issue 17: a super finish without the game''s effect library is caught'),
+            @('wrong-akuma-table', 'issue 17: a CPU Akuma who plays a table the game does not give him is caught'))) {
         $defect, $title = $case
         Add-Step (New-SuiteStep -Id "windows/versus_cpu_ai_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Local multiplayer' -Target 'ssf2t_versus_cpu_ai_tests' `
@@ -649,6 +651,43 @@ foreach ($image in 'base013', 'tu023') {
         foreach ($style in 'remix', 'classic') {
             $step = New-SuiteStep -Id "windows/versus_cpu_matrix_${image}_$style" -Name "issue 17: every fighter, level and kind of player, $style ($image)" `
                 -In $buildArea, 'Local multiplayer' -Target 'ssf2t_versus_cpu_ai_tests' -SuiteArgs $image, "--matrix=$style"
+            $step.Timeout = 3600
+            Add-Step $step
+        }
+    }
+    foreach ($case in @(
+            @('', 'issue 13: Akuma''s four fixes in fights on the recompiled game, Off against On (air fireball, Raging Demon, red fireball, Dragon Punch, damage, safe jumps, CPU, modes, rounds, Classic, online, other fighters)'),
+            @('original-box', 'issue 13: the original air fireball box is caught'),
+            @('short-front', 'issue 13: a cut at the front of the air fireball is caught'),
+            @('tall-box', 'issue 13: a taller air fireball box is caught'),
+            @('mirrored-box', 'issue 13: an air fireball box on the wrong side is caught'),
+            @('classic-leak', 'issue 13: the corrected box in Classic is caught'),
+            @('online-leak', 'issue 13: the fixes in an online match are caught'),
+            @('netplay-leak', 'issue 13: the fixes in the developer Netplay Test are caught'),
+            @('other-fighter', 'issue 13: a cut on another fighter''s projectile is caught'),
+            @('active-when-off', 'issue 13: fixes that play with the option Off are caught'),
+            @('demon-locks-jump', 'issue 13: a Raging Demon that stops the jump after blockstun is caught'),
+            @('demon-never-grabs', 'issue 13: a Raging Demon that never grabs is caught'),
+            @('red-invulnerable', 'issue 13: a red fireball invulnerable on its first frame is caught'),
+            @('red-unthrowable', 'issue 13: a red fireball nobody can throw is caught'),
+            @('dragon-first-frame', 'issue 13: a Dragon Punch active on its first frame is caught'),
+            @('dragon-late', 'issue 13: a Dragon Punch with too much startup is caught'),
+            @('dragon-lost-hit', 'issue 13: a Dragon Punch that loses its strong hit is caught'),
+            @('dragon-strong-twice', 'issue 13: a Dragon Punch with more damage than the original is caught'),
+            @('boss-leak', 'issue 13: the fixes on the Arcade''s own Akuma are caught'),
+            @('wrong-akuma-table', 'issue 13: an Akuma who plays a table the game does not give him is caught'),
+            @('damage', 'issue 13: a change of damage is caught'),
+            @('recovery', 'issue 13: a change of recovery is caught'),
+            @('residue', 'issue 13: fixes left over after another match are caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/akuma_combat_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches' -Target 'ssf2t_akuma_combat_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    if ($AkumaMatrix) {
+        foreach ($part in 'projectile', 'moves') {
+            $step = New-SuiteStep -Id "windows/akuma_matrix_${image}_$part" -Name "issue 13: Akuma against every fighter, $part ($image)" `
+                -In $buildArea, 'Hooks and patches' -Target 'ssf2t_akuma_combat_tests' -SuiteArgs $image, "--matrix=$part"
             $step.Timeout = 3600
             Add-Step $step
         }
@@ -691,7 +730,7 @@ function Find-LinuxDistro([bool]$CheckEnvironment) {
 }
 
 function Get-LinuxPlan([string]$Distro, [string]$WslRoot) {
-    $matrix = @(if ($CpuMatrix) { '--cpu-matrix' })
+    $matrix = @(if ($CpuMatrix) { '--cpu-matrix' }; if ($AkumaMatrix) { '--akuma-matrix' })
     $output = @(& wsl.exe -d $Distro --exec bash "$WslRoot/tools/test.sh" --list @matrix 2>&1 | ForEach-Object { "$_".Trim() })
     $steps = @($output | Where-Object { $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$' } | ForEach-Object {
             $null = $_ -match '^@@STEP ([^|]+)\|([^|]*)\|([^|]*)\|(.+)$'

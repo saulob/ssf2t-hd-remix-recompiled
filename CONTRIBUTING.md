@@ -39,13 +39,16 @@ The Linux half needs the packages listed in `tools/setup-linux-build-env.sh`; th
 .\tools\build.ps1                          # once, to configure the build and stage the runtime
 .\tools\test.ps1                           # the whole gate, Windows and Linux (WSL)
 .\tools\test.ps1 -Filter netplay            # steps matching an id or name, with what they need
-.\tools\test.ps1 -Filter issue-23          # the wider set of suites around a fix (also issue-2, issue-17, issue-22, issues-19-26)
+.\tools\test.ps1 -Filter issue-23          # the wider set of suites around a fix (also issue-2, issue-13, issue-17, issue-22, issues-19-26)
 .\tools\test.ps1 -Filter issue-17-matrix   # every fighter and level, not part of the gate
+.\tools\test.ps1 -Filter issue-13-matrix   # Akuma's fixes against every fighter, not part of the gate
 .\tools\test.ps1 -Filter launcher-lifecycle # Play starts the game and the launcher ends
 .\tools\test.ps1 -List                     # step ids and names
 .\tools\test.ps1 -Filter issue-23 -FailFast # stop at the first failure; -ShowFailures lists each one
 ```
 
 The terminal ends with a short summary; `failures.txt` in the run folder has each group of failures with its evidence and logs. A group marked `similar symptoms` shares what was seen, not a proven cause.
+
+A fix that changes how a fight plays is tested in fights: `tests/fight_arena.h` boots a recompiled image, starts a round between any two fighters and steps it frame by frame with scripted pads. `tests/versus_cpu_ai_tests.cpp` and `tests/akuma_combat_tests.cpp` are built on it.
 
 A new suite needs a target under `ssf2t_runtime_tests` in `CMakeLists.txt`, an entry in `tools/test.ps1` and in `tools/test.sh`, its issue number in `tools/issues.json` when it proves a fix, and a line for its feature in `src/feature_parity.h`.

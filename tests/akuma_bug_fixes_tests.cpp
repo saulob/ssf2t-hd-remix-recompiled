@@ -1,12 +1,14 @@
 // The Akuma bug fixes option against the real frame data of both builds. The guest builds these tables in its startup
 // code, so the bytes below were read after running that code; everything else is checked from production source.
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "character/akuma_bug_fixes.h"
@@ -61,6 +63,7 @@ struct Build {
   uint32_t remix_actions;
   uint32_t classic_block;
   uint32_t classic_actions;
+  uint32_t air_fireball_boxes;
 };
 
 constexpr uint32_t kFireballSubs = 0x194;
@@ -73,10 +76,11 @@ constexpr uint16_t kUpBitOfTheGuestJumpTest = 8;
 constexpr uint32_t kRyuRecords = 0x10000;
 constexpr uint32_t kKenRecords = 0x20000;
 constexpr uint16_t kFireballOffsets[] = {0x1354, 0x13B8, 0x141C, 0x1480, 0x1544, 0x1608};
+constexpr uint8_t kStrongDragonPunchAttacks[] = {54, 55, 56};
 constexpr uint16_t kDragonPunchOffsets[] = {0x17B4, 0x1878, 0x193C};
 
-constexpr Build kBase013 = {"Base013", 0x83A37250, 0x8485C180, 0x8485FDBC, 0x8496C500, 0x8497013C};
-constexpr Build kTu023 = {"TU023", 0x83A37250, 0x8485C6A0, 0x848602DC, 0x8496CA20, 0x8497065C};
+constexpr Build kBase013 = {"Base013", 0x83A37250, 0x8485C180, 0x8485FDBC, 0x8496C500, 0x8497013C, 0x84AF94D8};
+constexpr Build kTu023 = {"TU023", 0x83A37250, 0x8485C6A0, 0x848602DC, 0x8496CA20, 0x8497065C, 0x84AF99F8};
 
 const std::vector<Frame> kBlueFireball = {{4, 0, 0, 0, 0}, {4, 1, 1, 1, 0}, {4, 1, 1, 1, 0}, {20, 35, 26, 22, 0}};
 const std::vector<Frame> kRedFireball = {{2, 0, 0, 0, 0}, {2, 0, 0, 0, 0}, {2, 1, 1, 1, 0}, {2, 1, 1, 1, 0},
@@ -180,6 +184,18 @@ int TicksBeforeAttack(const std::vector<Frame>& frames) {
   return ticks;
 }
 
+// The ticks of the move that carry a hit, each with the id of its attack.
+std::vector<std::pair<int, uint8_t>> ActiveTicks(const std::vector<Frame>& frames) {
+  std::vector<std::pair<int, uint8_t>> active;
+  int tick = 0;
+  for (const Frame& frame : frames) {
+    for (int i = 0; i < frame.duration; ++i, ++tick) {
+      if (frame.attack != 0) active.emplace_back(tick, frame.attack);
+    }
+  }
+  return active;
+}
+
 int TotalTicks(const std::vector<Frame>& frames) {
   int ticks = 0;
   for (const Frame& frame : frames) ticks += frame.duration;
@@ -223,11 +239,13 @@ void TestDragonPunch(const Build& build) {
   SparseMemory memory = Guest(build);
   const uint32_t table = build.remix_actions;
   for (uint8_t sub = 0; sub < 3; ++sub) {
-    const Frame frame = Read(memory, table, kAkumaDragonPunchAction, sub, kAkumaEarlyDragonPunchFrame);
-    Check(frame.attack == kAkumaEarlyDragonPunchAttacks[sub], name + " the shipped early hit is an Akuma-only id");
+    const Frame startup = Read(memory, table, kAkumaDragonPunchAction, sub, 0);
+    const Frame hit = Read(memory, table, kAkumaDragonPunchAction, sub, 1);
+    Check(startup.duration == kAkumaDragonPunchShortTicks && hit.duration == kAkumaDragonPunchLongTicks[sub],
+          name + " the shipped lengths of the first two frames");
     Check(TicksBeforeAttack(kDragonPunches[sub]) == 1, name + " the shipped hit comes one tick in");
   }
-  const std::vector<int> startup_after_fix = {4, 4, 5};
+  const std::vector<int> startup_after_fix = {3, 3, 4};
   Check(SetAkumaFrames(memory, table, true), name + " the fix installs");
   for (uint8_t sub = 0; sub < 3; ++sub) {
     std::vector<Frame> frames;
@@ -236,17 +254,24 @@ void TestDragonPunch(const Build& build) {
     }
     Check(TicksBeforeAttack(frames) == startup_after_fix[sub], name + " the first hit comes after the startup pose");
     Check(TotalTicks(frames) == TotalTicks(kDragonPunches[sub]), name + " the move's length is unchanged");
-    Check(frames[2].attack == kRyuDragonPunches[sub][1].attack, name + " the first hit is the id Ryu's move starts with");
-    Check(frames[3].attack == kRyuDragonPunches[sub][2].attack, name + " the second hit is the id Ryu's move follows with");
-    Check(Same(frames[0], kDragonPunches[sub][0]), name + " the first frame is unchanged");
-    Check(frames[1].duration == kDragonPunches[sub][1].duration, name + " the startup pose keeps its duration");
-    Check(Unhittable(frames[1]), name + " the Dragon Punch stays invulnerable");
-    for (uint8_t i = 2; i < frames.size(); ++i) {
-      Check(Same(frames[i], kDragonPunches[sub][i]), name + " the rest of the Dragon Punch is unchanged");
+    Check(frames[1].attack == kStrongDragonPunchAttacks[sub], name + " the strong hit stays, with its own id");
+    Check(frames[0].duration + frames[1].duration == kDragonPunches[sub][0].duration + kDragonPunches[sub][1].duration,
+          name + " the later frames start where they started");
+    Check(Unhittable(frames[0]) && Unhittable(frames[1]), name + " the Dragon Punch stays invulnerable");
+    Check(ActiveTicks(frames).size() < ActiveTicks(kDragonPunches[sub]).size() &&
+              std::ranges::includes(ActiveTicks(kDragonPunches[sub]), ActiveTicks(frames)),
+          name + " no tick gains a hit");
+    for (uint8_t i = 0; i < frames.size(); ++i) {
+      Frame frame = frames[i];
+      if (i < 2) frame.duration = kDragonPunches[sub][i].duration;
+      Check(Same(frame, kDragonPunches[sub][i]), name + " nothing else of the Dragon Punch changes");
     }
   }
-  Check(TicksBeforeAttack(kRyuDragonPunches[0]) == 4 && TicksBeforeAttack(kRyuDragonPunches[1]) == 4,
-        "jab and strong match Ryu's startup pose");
+  for (size_t sub = 0; sub < kKenDragonPunches.size(); ++sub) {
+    Check(TicksBeforeAttack(kKenDragonPunches[sub]) < startup_after_fix[sub] &&
+              startup_after_fix[sub] < TicksBeforeAttack(kRyuDragonPunches[sub]),
+          "the startup lies between Ken's and Ryu's");
+  }
 }
 
 void TestScope(const Build& build) {
@@ -301,6 +326,39 @@ void TestSafety(const Build& build) {
   SparseMemory short_table = shipped;
   short_table.Put16(table, kAkumaDragonPunchAction);
   Check(!SetAkumaFrames(short_table, table, true), name + " a table without these actions is rejected");
+}
+
+void TestAirFireball(const Build& build) {
+  const std::string name = build.name;
+  constexpr uint32_t kEntries = 0x12, kNextMoveEntry = kAirFireballEntries + 1;
+  SparseMemory memory;
+  const uint32_t pack = build.air_fireball_boxes;
+  const auto entry = [&](uint32_t id) { return pack + kEntries + id * kAttackEntryBytes; };
+  const auto put = [&](uint32_t id, const GuestAttackBox& box) {
+    memory.Put8(entry(id), uint8_t(box.x)), memory.Put8(entry(id) + 1, uint8_t(box.y));
+    memory.Put8(entry(id) + 2, box.half_width), memory.Put8(entry(id) + 3, box.half_height);
+  };
+  memory.Put16(pack + kAttackEntriesOffset, uint16_t(kEntries));
+  for (uint32_t id = 0; id <= kNextMoveEntry; ++id) put(id, kAirFireballOriginalBox);
+  for (uint32_t id = 1; id <= kAirFireballEntries; ++id) {
+    Check(IsAirFireballBox(memory, pack, entry(id)), name + " every air fireball entry is recognized");
+    Check(!IsAirFireballBox(memory, pack, entry(id) + 1), name + " an address inside an entry is not one");
+  }
+  Check(!IsAirFireballBox(memory, pack, entry(0)), name + " the empty entry is not the air fireball");
+  Check(!IsAirFireballBox(memory, pack, entry(kNextMoveEntry)), name + " an entry past the move is not the air fireball");
+  Check(!IsAirFireballBox(memory, pack, pack - 0x1000) && !IsAirFireballBox(memory, 0, entry(1)),
+        name + " another pack, or none, is not the air fireball");
+  put(1, {-7, 10, 9, 11});
+  Check(!IsAirFireballBox(memory, pack, entry(1)), name + " an entry with another box is left alone");
+  Check(memory.writes.empty(), name + " recognizing the box writes nothing");
+}
+
+void TestAirFireballBox() {
+  constexpr GuestAttackBox before = kAirFireballOriginalBox, after = kAirFireballFixedBox;
+  Check(before.Rear() == -2 && before.Front() == 16, "the original box: 2 px behind the projectile to 16 px ahead");
+  Check(after.Rear() == 2 && after.Front() == 16, "the corrected box: only the rear 4 px are gone");
+  Check(after.y == before.y && after.half_height == before.half_height, "the box keeps its height and vertical position");
+  Check(after.half_width * 2 == 14 && before.half_width * 2 == 18, "18 px wide before, 14 px after");
 }
 
 constexpr DemonThrower kDashingAkuma = {true, kFighterStateSpecial, kAkumaDemonDashStep, kAkumaRagingDemonMove};
@@ -375,7 +433,7 @@ void TestPatchList() {
     Check(patch.action == kAkumaFireballAction || patch.action == kAkumaDragonPunchAction, "no other move is listed");
   }
   Check(seen.size() == std::size(kAkumaFramePatches), "no two patches overlap");
-  Check(red == 18 && dragon_punch == 3, "6 red fireball frames x 3 hurt ids and 3 Dragon Punch frames");
+  Check(red == 18 && dragon_punch == 6, "6 red fireball frames x 3 hurt ids and the lengths of 6 Dragon Punch frames");
   Check((red != 0) == kAkumaFixesWhenApplied.red_fireball, "the report matches the red fireball patches");
   Check((dragon_punch != 0) == kAkumaFixesWhenApplied.dragon_punch, "the report matches the Dragon Punch patches");
 }
@@ -385,13 +443,14 @@ void TestPolicy() {
   Check(std::string(kAkumaBugFixesLabel) == "Akuma bug fixes", "launcher label");
   Check(!kDefaultAkumaBugFixes, "default Off");
   for (const uint8_t mode : {kArcadeGameMode, kLocalVersusGameMode, kTrainingGameMode}) {
-    Check(!AkumaBugFixesActive(false, mode, false), "Off stays off in every offline mode");
-    Check(AkumaBugFixesActive(true, mode, false), "On applies in every offline mode");
-    Check(!AkumaBugFixesActive(true, mode, true), "the developer Netplay Test plays the original game");
+    Check(!AkumaBugFixesActive(false, mode, false, true), "Off stays off in every offline mode");
+    Check(AkumaBugFixesActive(true, mode, false, true), "On applies in every offline mode");
+    Check(!AkumaBugFixesActive(true, mode, false, false), "an Akuma who plays the Classic data stays original");
+    Check(!AkumaBugFixesActive(true, mode, true, true), "the developer Netplay Test plays the original game");
   }
-  Check(!AkumaBugFixesActive(true, kOnlineSelectMode, false), "online plays the original game");
+  Check(!AkumaBugFixesActive(true, kOnlineSelectMode, false, true), "online plays the original game");
   Check(kAkumaFixesWhenApplied.raging_demon, "the Raging Demon gate is reported");
-  Check(!kAkumaFixesWhenApplied.air_fireball, "the air fireball hit box is not claimed");
+  Check(kAkumaFixesWhenApplied.air_fireball, "the air fireball box is reported");
 }
 
 std::string Source(const std::string& path) {
@@ -421,7 +480,8 @@ void TestSources() {
 
   const std::string hooks = Source("src/character/akuma_bug_fixes.cpp");
   Check(Has(Source("src/port_settings.h"), "REX_SETTING(bool, akuma_bug_fixes, false"), "the setting defaults to false");
-  for (const char* hook : {"base013_sub_82389310", "tu023_sub_823893E0", "base013_sub_8238D028", "tu023_sub_8238D018"}) {
+  for (const char* hook : {"base013_sub_82389310", "tu023_sub_823893E0", "base013_sub_8238D028", "tu023_sub_8238D018",
+                           "base013_sub_821C90B0", "tu023_sub_821C91D0"}) {
     Check(Has(hooks, std::string("REX_HOOK_RAW(") + hook), std::string("hooked ") + hook);
   }
   Check(Has(hooks, "if (!option && !g_fixes_active) return Report(Reported::kOff);"),
@@ -430,10 +490,6 @@ void TestSources() {
         "the catch gate is off when the option is, and in Classic");
   Check(!Has(hooks, "AkumaEnabled"), "Enable Akuma and this option stay independent");
   Check(Has(hooks, "raging_demon={} red_fireball={} dragon_punch={} air_fireball={}"), "the install is reported");
-  for (const char* projectile : {"83B574D4", "84AF94D8", "83A4F6D4", "0xF9", "kAirFireball"}) {
-    Check(!Has(hooks, projectile) && !Has(Source("src/character/akuma_bug_fixes.h"), projectile),
-          std::string("the unresolved air fireball data is not touched: ") + projectile);
-  }
 
   Check(!Has(Source("src/character/akuma.cpp"), "kAkumaBugFixes"), "Enable Akuma does not read this option");
   Check(!Has(Source("src/online_runtime.cpp"), "kAkumaBugFixes"), "online negotiation is unchanged");
@@ -442,7 +498,7 @@ void TestSources() {
   for (const char* other : {"src/character/ultra_moves_hook.cpp", "src/character/ultra_hook_table.h",
                             "src/character/versus_cpu_hook.cpp", "src/netplay_hook.cpp"}) {
     const std::string text = Source(other);
-    for (const char* address : {"82389310", "823893E0", "8238D028", "8238D018"}) {
+    for (const char* address : {"82389310", "823893E0", "8238D028", "8238D018", "821C90B0", "821C91D0"}) {
       Check(!Has(text, address), std::string("no second hook in ") + other);
     }
   }
@@ -451,8 +507,9 @@ void TestSources() {
   Check(Has(readme, "### Akuma bug fixes"), "the README has the section");
   Check(Has(readme, "https://www.sirlin.net/sf-hdr/akuma"), "the README links the article");
   Check(Has(readme, "https://github.com/saulob/ssf2t-hd-remix-recompiled/issues/13"), "the README links the issue");
-  Check(Has(readme, "| Air fireball: oversized hit box behind the projectile | Not corrected yet |"),
-        "the README does not claim the air fireball");
+  Check(Has(readme, "| Air fireball: oversized hit box behind the projectile | Corrected, needs community validation |"),
+        "the README lists the air fireball");
+  Check(Has(readme, "not an official value"), "the README does not present the new box as Sirlin's");
 }
 
 }  // namespace
@@ -461,11 +518,13 @@ int main() {
   TestPolicy();
   TestPatchList();
   TestRagingDemon();
+  TestAirFireballBox();
   for (const Build& build : {kBase013, kTu023}) {
     TestRedFireball(build);
     TestDragonPunch(build);
     TestScope(build);
     TestSafety(build);
+    TestAirFireball(build);
   }
   TestSources();
   if (failures != 0) {

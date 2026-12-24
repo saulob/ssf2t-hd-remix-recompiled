@@ -63,12 +63,14 @@ inline constexpr Feature kFeatures[] = {
      "src/character/akuma_portrait.cpp,src/character/akuma_select.cpp",
      "", "", "", "", "tests/secret_select_tests.cpp", "kEnableAkumaLabel"},
     {"Akuma bug fixes",
-     "AkumaFixes::kFighterBlock,AkumaFixes::kHdStyle,AkumaFixes::kInitFighter1,AkumaFixes::kRemixFighterData,"
+     "AkumaFixes::kAirFireballBoxes,AkumaFixes::kAttackOverlap1,AkumaFixes::kFighterBlock,AkumaFixes::kHdStyle,"
+     "AkumaFixes::kInitFighter1,AkumaFixes::kRemixFighterData,AkumaFixes::kSelectedAkumaActions,"
      "AkumaFixes::kThrowAttempt1",
-     "AkumaFixes::kInitFighter1,AkumaFixes::kThrowAttempt1",
+     "AkumaFixes::kAttackOverlap1,AkumaFixes::kInitFighter1,AkumaFixes::kThrowAttempt1",
      "kAkumaBugFixesSetting", "", "", "", "",
      "src/character/akuma_bug_fixes.cpp",
-     "", "", "", "", "tests/akuma_bug_fixes_tests.cpp", "kAkumaBugFixesLabel"},
+     "", "", "", "", "tests/akuma_bug_fixes_tests.cpp,tests/akuma_combat_tests.cpp",
+     "kAkumaBugFixesLabel"},
     {"Ultra fighters (Evil Ryu and Violent Ken)",
      "Audio::kSoundFlags,Audio::kSoundQueue,Audio::kSoundQueueHead,Audio::kSoundQueueTail,"
      "Audio::kSoundSlots,Confirm::kOldVersionPrompt,Cursor::kArcadePositions,Cursor::kGridPositions,"
