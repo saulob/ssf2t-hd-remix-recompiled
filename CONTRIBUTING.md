@@ -19,7 +19,12 @@ A fix for a GitHub issue or a launcher bug report includes at least one automate
 .\tools\test.ps1                           # the whole gate, Windows and Linux (WSL)
 .\tools\test.ps1 -Filter issues-19-26      # online access and purchase screen
 .\tools\test.ps1 -Filter issue-22          # sound volume, channels and stability
+.\tools\test.ps1 -Filter issue-23          # Character Select grid
+.\tools\test.ps1 -Filter launcher-lifecycle # Play starts the game and the launcher ends
 .\tools\test.ps1 -List                     # step ids and names
+.\tools\test.ps1 -Filter issue-23 -FailFast # stop at the first failure; -ShowFailures lists each one
 ```
+
+The terminal ends with a short summary; `failures.txt` in the run folder has each group of failures with its evidence and logs. A group marked `similar symptoms` shares what was seen, not a proven cause.
 
 A new suite needs a target under `ssf2t_runtime_tests` in `CMakeLists.txt`, an entry in `tools/test.ps1` and in `tools/test.sh`, and a line for its feature in `src/feature_parity.h`.

@@ -44,19 +44,4 @@ inline ViewRect GuestView(float display_width, float display_height, float guest
   return {(display_width - width) * 0.5f, (display_height - height) * 0.5f, width, height};
 }
 
-// Fixed cell in the 1280x720 guest picture, matching the guest's Akuma cell.
-inline constexpr float kPortraitCenterX = 640.0f;
-inline constexpr float kPortraitCenterY = 360.0f;
-inline constexpr float kPortraitWidth = 80.0f;
-inline constexpr float kPortraitHeight = 92.0f;
-
-inline ViewRect AkumaPortraitRect(const ViewRect& view, float guest_width) {
-  const float scale = view.height / 720.0f;
-  const float width = kPortraitWidth * scale;
-  const float height = kPortraitHeight * scale;
-  const float center_x = view.x + ((guest_width - 1280.0f) * 0.5f + kPortraitCenterX) * scale;
-  const float center_y = view.y + kPortraitCenterY * scale;
-  return {center_x - width * 0.5f, center_y - height * 0.5f, width, height};
-}
-
 }  // namespace ssf2t::character

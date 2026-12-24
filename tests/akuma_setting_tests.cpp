@@ -13,6 +13,7 @@
 #include "character/akuma_navigation.h"
 #include "character/akuma_portrait.h"
 #include "character/akuma_select.h"
+#include "character/select_grid.h"
 #include "netplay/fight_snapshot.h"
 
 namespace {
@@ -123,19 +124,11 @@ int main() {
     Check(std::memcmp(&before, &state, sizeof(state)) == 0, "the round trip leaves the selection state as it was");
   }
 
-  const ViewRect hd = GuestView(1280, 720, 16.0f / 9.0f, true);
-  const ViewRect slot = AkumaPortraitRect(hd, 1280);
-  Check(kPortraitCenterX == 640.0f && kPortraitCenterY == 360.0f, "portrait centre is 640,360");
-  Check(kPortraitWidth == 80.0f && kPortraitHeight == 92.0f, "portrait size is 80x92");
-  Check(std::fabs(slot.x - 600.0f) < 0.01f && std::fabs(slot.y - 314.0f) < 0.01f, "slot top-left at 1280x720");
-  Check(std::fabs(slot.x + slot.width - 680.0f) < 0.01f && std::fabs(slot.y + slot.height - 406.0f) < 0.01f,
-        "slot bottom-right at 1280x720");
   const ViewRect tall = GuestView(1920, 1200, 16.0f / 9.0f, true);
   Check(std::fabs(tall.height - 1080.0f) < 0.1f && std::fabs(tall.y - 60.0f) < 0.1f, "letterbox centres the picture");
   const ViewRect stretched = GuestView(1920, 1200, 16.0f / 9.0f, false);
   Check(stretched.width == 1920 && stretched.height == 1200, "stretch fills the window");
-  const ViewRect scaled = AkumaPortraitRect(GuestView(2560, 1440, 16.0f / 9.0f, true), 1280);
-  Check(std::fabs(scaled.width - slot.width * 2.0f) < 0.1f && std::fabs(scaled.height - slot.height * 2.0f) < 0.1f, "the slot follows the viewport scale");
+
 
   std::array<uint8_t, 0x2D + 16384> texture{};
   std::memcpy(texture.data(), "SG28XT03", 8);
@@ -172,102 +165,58 @@ int main() {
   }
 
   {
-    uint8_t next = 0;
-    AkumaNavigation off;
-    Check(!off.Resolve(false, 0, kGuile, NavDirection::kUp, next), "Off does not redirect Up from the top row");
-    Check(off.column[0] == kNoColumn && off.column[1] == kNoColumn, "Off remembers no column");
-    Check(!off.Resolve(false, 0, kAkumaLive, NavDirection::kUp, next), "Off does not touch Akuma exits");
-
-    for (int column = 0; column < kRosterColumns; ++column) {
-      AkumaNavigation nav;
-      Check(nav.Resolve(true, 0, kTopRow[column], NavDirection::kUp, next) && next == kAkumaLive,
-            "Up from a top-row fighter enters Akuma");
-      Check(nav.column[0] == column && nav.column[1] == kNoColumn, "the source column is remembered for P1 only");
-      AkumaNavigation down = nav;
-      Check(down.Resolve(true, 0, kAkumaLive, NavDirection::kDown, next) && next == kTopRow[column],
-            "Akuma + Down returns to the same top-row fighter");
-      Check(down.column[0] == kNoColumn, "leaving Akuma clears the remembered column");
-      Check(nav.Resolve(true, 0, kAkumaLive, NavDirection::kUp, next) && next == kBottomRow[column],
-            "Akuma + Up reaches the bottom-row fighter in the same column");
-      Check(!nav.Resolve(true, 0, kBottomRow[column], NavDirection::kUp, next), "bottom-row Up keeps the original move");
-      Check(!nav.Resolve(true, 0, kTopRow[column], NavDirection::kDown, next), "top-row Down keeps the original move");
-    }
-
-    Check(kTopRow[kGuileColumn] == kGuile && kBottomRow[kGuileColumn] == 7, "Guile is one of the eight columns");
-
-    AkumaNavigation both;
-    both.Resolve(true, 0, kTopRow[1], NavDirection::kUp, next);
-    both.Resolve(true, 1, kTopRow[6], NavDirection::kUp, next);
-    Check(both.column[0] == 1 && both.column[1] == 6, "P1 and P2 remember their columns independently");
-    Check(both.Resolve(true, 0, kAkumaLive, NavDirection::kUp, next) && next == kBottomRow[1], "P1 exits through its column");
-    Check(both.column[1] == 6, "P1 leaving Akuma does not touch P2");
-    Check(both.Resolve(true, 1, kAkumaLive, NavDirection::kDown, next) && next == kTopRow[6], "P2 exits through its column");
-
-    AkumaNavigation fresh;
-    Check(fresh.Resolve(true, 0, kAkumaLive, NavDirection::kDown, next) && next == kGuile, "unknown column falls back to Guile");
-    Check(fresh.Resolve(true, 1, kAkumaLive, NavDirection::kUp, next) && next == kBottomRow[kGuileColumn],
-          "unknown column Up falls back to Guile's column");
-    fresh.column[0] = 99;
-    Check(fresh.Resolve(true, 0, kAkumaLive, NavDirection::kDown, next) && next == kGuile, "invalid column falls back to Guile");
-    Check(!fresh.Resolve(true, 2, kGuile, NavDirection::kUp, next), "an invalid side is ignored");
-    Check(!fresh.Resolve(true, 0, 16, NavDirection::kUp, next), "a non-roster value is not redirected");
-  }
-
-  {
     using namespace ssf2t::character;
-    uint8_t next = 0;
+    constexpr SecretCells kAkumaOnly = {true, false, false};
+    constexpr SecretCells kEveryone = {true, true, true};
+    constexpr SecretCells kNoAkuma = {false, true, true};
+    constexpr uint8_t kHonda = 1;
+    constexpr uint8_t kChunLi = 5;
 
-    for (int column = 0; column < kVersusColumns; ++column) {
-      AkumaNavigation nav;
-      const uint8_t top = kVersusTopRow[column];
-      Check(nav.Resolve(true, SelectLayout::kVersus, 0, top, NavDirection::kUp, next) && next == kAkumaLive,
-            "Local Match: Up from every top-row cell enters Akuma");
-      Check(nav.column[0] == column && nav.column[1] == kNoColumn, "Local Match: the source column is remembered");
-      AkumaNavigation down = nav;
-      Check(down.Resolve(true, SelectLayout::kVersus, 0, kAkumaLive, NavDirection::kDown, next) && next == top,
-            "Local Match: Akuma + Down returns to the same top-row cell");
-      Check(nav.Resolve(true, SelectLayout::kVersus, 0, kAkumaLive, NavDirection::kUp, next) &&
-                next == kVersusBottomRow[column],
-            "Local Match: Akuma + Up reaches the bottom-row cell of the column");
-      Check(!nav.Resolve(true, SelectLayout::kVersus, 0, kVersusBottomRow[column], NavDirection::kUp, next),
-            "Local Match: bottom-row Up keeps the original move");
-      Check(!nav.Resolve(true, SelectLayout::kVersus, 0, top, NavDirection::kDown, next),
-            "Local Match: top-row Down keeps the original move");
+    for (const SecretCells& cells : {kAkumaOnly, kEveryone}) {
+      Check(GridMove(kHonda, PadDirection::kRight, cells) == kAkumaLive, "Right from Honda enters Akuma");
+      Check(GridMove(kBlanka, PadDirection::kLeft, cells) == kAkumaLive, "Left from Blanka enters Akuma");
+      Check(GridMove(kAkumaLive, PadDirection::kLeft, cells) == kHonda, "Akuma + Left is Honda");
+      Check(GridMove(kAkumaLive, PadDirection::kRight, cells) == kBlanka, "Akuma + Right is Blanka");
+      for (const uint8_t top : {uint8_t(16), uint8_t(0), kHonda, kBlanka, kGuile, uint8_t(17)}) {
+        Check(GridMove(top, PadDirection::kUp, cells) != kAkumaLive, "Up from the top row is no longer Akuma");
+      }
     }
-    Check(kVersusTopRow[kHondaColumn] == 1, "Local Match: the guest's own Akuma entry is Honda");
-
-    AkumaNavigation off;
-    Check(!off.Resolve(false, SelectLayout::kVersus, 0, kVersusTopRow[3], NavDirection::kUp, next),
-          "Off: Local Match navigation is untouched");
-    for (const uint8_t middle : {uint8_t(10), uint8_t(4), uint8_t(5), uint8_t(6), uint8_t(7), uint8_t(9)}) {
-      AkumaNavigation nav;
-      Check(!nav.Resolve(true, SelectLayout::kVersus, 0, middle, NavDirection::kUp, next),
-            "Local Match: the middle row never enters Akuma");
+    Check(GridMove(kAkumaLive, PadDirection::kDown, kAkumaOnly) == kAkumaLive &&
+              GridMove(kAkumaLive, PadDirection::kUp, kAkumaOnly) == kAkumaLive,
+          "alone in his column, Akuma has no vertical move");
+    Check(GridMove(kChunLi, PadDirection::kRight, kAkumaOnly) == 6, "the empty cell under Akuma is skipped");
+    for (const uint8_t live : {kHonda, kAkumaLive}) {
+      Check(!GridMove(live, PadDirection::kUp, kNoAkuma), "Off: the guest keeps its own route from Honda to Akuma");
     }
-
-    AkumaNavigation both;
-    both.Resolve(true, SelectLayout::kVersus, 0, kVersusTopRow[1], NavDirection::kUp, next);
-    both.Resolve(true, SelectLayout::kVersus, 1, kVersusTopRow[5], NavDirection::kUp, next);
-    Check(both.column[0] == 1 && both.column[1] == 5, "Local Match: P1 and P2 remember their own columns");
-    Check(both.Resolve(true, SelectLayout::kVersus, 1, kAkumaLive, NavDirection::kDown, next) &&
-              next == kVersusTopRow[5],
-          "Local Match: P2 returns through its own column");
-    Check(both.column[0] == 1, "Local Match: P2 leaving Akuma keeps P1's column");
-
-    AkumaNavigation moved;
-    moved.Resolve(true, SelectLayout::kVersus, 0, kVersusTopRow[4], NavDirection::kUp, next);
-    Check(moved.Resolve(true, SelectLayout::kArcade, 0, kAkumaLive, NavDirection::kDown, next) &&
-              next == kTopRow[kGuileColumn],
-          "A column from the other grid is not reused");
-
-    Check(SelectLayoutForMode(0) == SelectLayout::kArcade, "mode 0 is the arcade grid");
-    Check(SelectLayoutForMode(1) == SelectLayout::kVersus && SelectLayoutForMode(2) == SelectLayout::kVersus,
-          "local modes use the versus grid");
+    for (int row = 0; row < kGridRows; ++row) {
+      for (int column = 0; column < kGridColumns; ++column) {
+        const uint8_t from = GridIdAt({row, column});
+        if (!GridIdAvailable(from, kNoAkuma)) continue;
+        for (const PadDirection direction :
+             {PadDirection::kUp, PadDirection::kDown, PadDirection::kLeft, PadDirection::kRight}) {
+          Check(GridMove(from, direction, kNoAkuma) != kAkumaLive, "Off: no move of the open grid reaches Akuma");
+        }
+      }
+    }
+    for (const uint8_t style : {uint8_t(0), uint8_t(1)}) {
+      const uint8_t arcade = SecretRouteLive(kArcadeGameMode, style);
+      Check(arcade == (style == 0 ? kNoRoute : kGuile), "Arcade's secret route is Up from Guile, and only in Remix");
+      Check(GridMove(kGuile, PadDirection::kUp, kNoAkuma, arcade).has_value() == (style == 0),
+            "Off: Arcade's route is left to the guest");
+      Check(GridMove(kHonda, PadDirection::kUp, kNoAkuma, arcade).has_value(), "Honda has no route in Arcade");
+      Check(SecretRouteLive(1, style) == kHonda, "the other modes have theirs on Honda");
+    }
+    Check(UsesExtendedGrid(kEveryone) && UsesExtendedGrid(kAkumaOnly) && !UsesExtendedGrid({}),
+          "a secret character opens the grid, in every mode");
   }
 
   {
     using namespace ssf2t::character;
     // The guest's own tables decide the visual rows: positions give the grid, the navigation table gives the Akuma cell.
+    constexpr int kRosterColumns = 8;
+    constexpr int kGuileColumn = 3;
+    constexpr std::array<uint8_t, kRosterColumns> kTopRow = {0, 1, 2, 3, 13, 14, 10, 9};
+    constexpr std::array<uint8_t, kRosterColumns> kBottomRow = {4, 5, 6, 7, 12, 15, 11, 8};
     constexpr uint32_t kImageBase = 0x82000000;
     constexpr uint32_t kArcadeNav = 0x83A2D320;
     constexpr uint32_t kVersusNav = 0x83A2D298;
@@ -298,21 +247,27 @@ int main() {
       };
       Check(matches(row_of(kArcadePositions, 48, kRosterColumns), kTopRow), "the arcade top row is the y=48 row of the guest positions");
       Check(matches(row_of(kArcadePositions, 16, kRosterColumns), kBottomRow), "the arcade bottom row is the y=16 row of the guest positions");
-      Check(matches(row_of(kVersusPositions, 80, kVersusColumns), kVersusTopRow), "the versus top row is the y=80 row of the guest positions");
-      Check(matches(row_of(kVersusPositions, 16, kVersusColumns), kVersusBottomRow), "the versus bottom row is the y=16 row of the guest positions");
+      constexpr int kVersusColumns = kGridColumns - 1;
+      const auto without_secret = [](int row) {
+        std::vector<uint8_t> ids(kSelectGrid[size_t(row)].begin(), kSelectGrid[size_t(row)].end());
+        ids.erase(ids.begin() + kSecretColumn);
+        return ids;
+      };
+      const std::vector<uint8_t> versus_top = without_secret(0);
+      Check(matches(row_of(kVersusPositions, 80, kVersusColumns), versus_top), "the versus top row is the y=80 row of the guest positions");
+      Check(matches(row_of(kVersusPositions, 48, kVersusColumns), without_secret(1)), "the versus middle row is the y=48 row of the guest positions");
+      Check(matches(row_of(kVersusPositions, 16, kVersusColumns), without_secret(2)), "the versus bottom row is the y=16 row of the guest positions");
       Check(position(kArcadePositions, kAkumaLive).second == 112 && position(kVersusPositions, kAkumaLive).second == 112,
-            "Akuma sits one row above the top row in both grids");
-      Check(nav(kArcadeNav, TopRowAt(SelectLayout::kArcade, NativeAkumaColumn(SelectLayout::kArcade)), 0) == kAkumaLive,
+            "the guest's own Akuma cell is one row above the top row in both grids");
+      Check(nav(kArcadeNav, kTopRow[size_t(kGuileColumn)], 0) == kAkumaLive,
             "the arcade grid enters Akuma from the native column");
-      Check(nav(kVersusNav, TopRowAt(SelectLayout::kVersus, NativeAkumaColumn(SelectLayout::kVersus)), 0) == kAkumaLive,
-            "the versus grid enters Akuma from the native column");
+      Check(nav(kVersusNav, kHondaLive, 0) == kAkumaLive, "the versus grid enters Akuma from Honda");
       for (int column = 0; column < kRosterColumns; ++column) {
-        Check(nav(kArcadeNav, TopRowAt(SelectLayout::kArcade, column), 1) == BottomRowAt(SelectLayout::kArcade, column),
+        Check(nav(kArcadeNav, kTopRow[size_t(column)], 1) == kBottomRow[size_t(column)],
               "arcade columns pair top and bottom through the guest's Down move");
       }
       for (int column = 0; column < kVersusColumns; ++column) {
-        const int top = TopRowAt(SelectLayout::kVersus, column);
-        Check(nav(kVersusNav, top, 3) == TopRowAt(SelectLayout::kVersus, (column + 1) % kVersusColumns),
+        Check(nav(kVersusNav, versus_top[size_t(column)], 3) == versus_top[size_t((column + 1) % kVersusColumns)],
               "the versus top row is chained by the guest's Right move");
       }
     }

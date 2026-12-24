@@ -5,6 +5,7 @@
 
 #include <rex/ppc/hook.h>
 
+#include "character/roster_cells_hook.h"
 #include "title_update_image.h"
 
 REX_EXTERN(__imp__base013_sub_823F75D8);
@@ -220,6 +221,7 @@ void MaskDrawer(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
 // the VS and winner screen background here.
 template <typename G>
 void QuadDraw(PPCContext& ctx, uint8_t* base, const DrawCalls& calls) {
+  ssf2t::character::PlaceRosterQuad(ctx, base);
   const uint32_t caller = uint32_t(ctx.lr);
   if (caller == G::kCharacterSelectQuadReturn) {
     DrawCharacterSelectBackground<G>(ctx, base, calls);

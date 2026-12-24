@@ -198,7 +198,8 @@ std::map<std::string, uint32_t> SharedConstants(const std::string& text) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Hooks: REX_HOOK_RAW(<prefix>_sub_<address>) and SSF2T_NET_HOOK(<prefix>, <address>, Traits, handler).
+// Hooks: REX_HOOK_RAW(<prefix>_sub_<address>), SSF2T_NET_HOOK(<prefix>, <address>, Traits, handler) and the macros of a
+// file that wrap REX_HOOK_RAW around their first argument.
 
 struct Hook {
   std::string file;
@@ -237,6 +238,24 @@ std::vector<std::pair<size_t, size_t>> TitleUpdateRegions(const std::string& tex
   return regions;
 }
 
+std::set<std::string> HookMacros(const std::string& text) {
+  std::set<std::string> names;
+  const std::string define = "\n#define ";
+  for (size_t at = text.find(define); at != std::string::npos; at = text.find(define, at + 1)) {
+    size_t end = text.find('\n', at + 1);
+    while (end != std::string::npos && text.find_last_not_of("\r\n", end) != std::string::npos &&
+           text[text.find_last_not_of("\r\n", end)] == '\\') {
+      end = text.find('\n', end + 1);
+    }
+    const std::string macro = text.substr(at + define.size(), end == std::string::npos ? end : end - at - define.size());
+    const size_t open = macro.find('('), name_end = macro.find_first_of(",)", open);
+    if (open == std::string::npos || open > macro.find(' ') || name_end == std::string::npos) continue;
+    const std::string first = Trim(macro.substr(open + 1, name_end - open - 1));
+    if (macro.find("REX_HOOK_RAW(" + first + ")") != std::string::npos) names.insert(macro.substr(0, open));
+  }
+  return names;
+}
+
 std::vector<Hook> FindHooks() {
   std::vector<Hook> hooks;
   for (const fs::path& path : SourceFiles()) {
@@ -259,6 +278,13 @@ std::vector<Hook> FindHooks() {
       Hook hook{Relative(path), (*it)[1] == "tu023", uint32_t(std::stoul((*it)[2], nullptr, 16)),
                 Normalize("T::" + std::string((*it)[4])), size_t(it->position())};
       hooks.push_back(hook);
+    }
+    for (const std::string& macro : HookMacros(text)) {
+      const std::regex use("\n" + macro + R"(\((base013|tu023)_sub_([0-9A-F]{8})([^)]*)\))");
+      for (std::sregex_iterator it(text.begin(), text.end(), use), end; it != end; ++it) {
+        hooks.push_back({Relative(path), (*it)[1] == "tu023", uint32_t(std::stoul((*it)[2], nullptr, 16)),
+                         Normalize(macro + (*it)[3].str()), size_t(it->position())});
+      }
     }
   }
   return hooks;

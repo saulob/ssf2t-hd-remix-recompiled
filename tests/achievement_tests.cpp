@@ -15,6 +15,7 @@
 #include "achievement_ui.h"
 #include "guest_memory.h"
 #include "overlay_rules.h"
+#include "sdk_source.h"
 
 using namespace ssf2t;
 
@@ -33,8 +34,7 @@ int g_checks = 0;
   } while (0)
 
 std::string ReadSource(const char* name) {
-  std::ifstream in(std::filesystem::path(SSF2T_SOURCE_DIR) / "src" / name, std::ios::binary);
-  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return ssf2t::test::ReadUnixText(std::filesystem::path(SSF2T_SOURCE_DIR) / "src" / name);
 }
 
 bool Has(const std::string& text, const char* needle) {
@@ -324,9 +324,10 @@ void TestWindowCloseHardExits() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   const size_t start = app.find("static void OnWindowClose(");
   CHECK(start != std::string::npos);
-  const std::string body = app.substr(start, app.find("\n  }\n", start) - start);
-  CHECK(Has(body, "PrepareHardExit();"));
-  CHECK(Has(body, "std::_Exit(0);"));
+  const size_t end = app.find("\n  }\n", start);
+  CHECK(end != std::string::npos);
+  const std::string body = app.substr(start, end - start);
+  CHECK(Has(body, "HardExit(0);"));
   CHECK(!Has(body, "TerminateTitle"));
   CHECK(!Has(body, "OnShutdown"));
   CHECK(!Has(body, "Shutdown("));

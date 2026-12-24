@@ -1,5 +1,6 @@
 #include <array>
 #include <cstdio>
+#include <optional>
 #include <string_view>
 #include <tuple>
 
@@ -7,8 +8,10 @@
 #include "character/fighter_identity.h"
 #include "character/roster_cells.h"
 #include "character/secret_select.h"
+#include "character/select_grid.h"
 #include "character/select_mode.h"
 #include "character/ultra_navigation.h"
+#include "select_moves.h"
 
 namespace {
 
@@ -63,7 +66,7 @@ void NativeCommit(Fighter& fighter, uint8_t game_mode, uint8_t hd_style, uint32_
 }
 
 void ConfirmCell(Fighter& fighter, uint8_t hd_style, bool available) {
-  if (!ClassicAkumaConfirmed(ClassicStyle(hd_style), available, fighter.live, true)) return;
+  if (!ClassicAkumaLocks(ClassicStyle(hd_style), available, fighter.live)) return;
   fighter.character = kAkumaClassicCarrier;
   fighter.window = kAkumaWindowOpen;
   fighter.timer = 0;
@@ -102,23 +105,57 @@ SecretCellInputs AllLocal() {
   return in;
 }
 
+struct Reached {
+  uint8_t live = 0;
+  bool ultra = false;
+};
+
+// One pad move as the navigation hook makes it.
+Reached Move(uint8_t mode, uint8_t style, const SecretCells& cells, UltraNavigation& ultra, int side, uint8_t live,
+             PadDirection direction) {
+  if (!UsesExtendedGrid(cells)) return {live, false};
+  const std::optional<uint8_t> next = MoveOnGrid(ultra, side, live, direction, cells, SecretRouteLive(mode, style));
+  return {next.value_or(live), ultra.OnUltraCell(side)};
+}
+
+// The cell and the direction that lead to a secret fighter on the mode's grid.
+struct Route {
+  uint8_t live = 0;
+  PadDirection direction = PadDirection::kUp;
+};
+
+constexpr uint8_t kHonda = 1;
+constexpr uint8_t kChunLi = 5;
+constexpr uint8_t kFeiLong = 14;
+
+constexpr Route kAkumaRoute = {kHonda, PadDirection::kRight};
+constexpr Route kEvilRyuRoute = {kChunLi, PadDirection::kRight};
+constexpr Route kViolentKenRoute = {kFeiLong, PadDirection::kRight};
+
 // Visible, reachable and confirmable from one policy answer, on the real roster plan and the real navigation.
 void CheckCellsAgree(const char* name, uint8_t mode, uint8_t style, int side, const SecretCellInputs& in, bool want_akuma,
                      bool want_evil, bool want_violent) {
   const SecretCells cells = ResolveSecretCells(in);
   Check(cells.akuma == want_akuma && cells.evil_ryu == want_evil && cells.violent_ken == want_violent, name);
   RosterCellInputs roster;
+  roster.arcade = mode == kArcadeGameMode;
   roster.akuma = cells.akuma;
   roster.evil_ryu = cells.evil_ryu;
   roster.violent_ken = cells.violent_ken;
   const RosterCellPlan plan = PlanRosterCells(roster);
+  Check(plan.extended == UsesExtendedGrid(cells) && plan.mysteries == (plan.extended && roster.arcade),
+        "Arcade opens the same grid, with the two cells the guest does not draw there");
+  Check(plan.empty == (plan.extended ? std::array<bool, kGridRows>{!cells.akuma, !cells.evil_ryu, !cells.violent_ken}
+                                       : std::array<bool, kGridRows>{}),
+        "the open grid closes the cell of every fighter it does not offer");
 
-  const SelectLayout layout = SelectLayoutForMode(mode);
-  AkumaNavigation akuma;
-  uint8_t next = 0;
-  const bool akuma_reached = akuma.Resolve(cells.akuma, layout, side, kGuile, NavDirection::kUp, next);
+  ResetIdentities();
+  UltraNavigation none;
+  const Route to_akuma = kAkumaRoute;
+  const Reached first = Move(mode, style, cells, none, side, to_akuma.live, to_akuma.direction);
+  const bool akuma_reached = first.live == kAkumaSelect;
   Fighter fighter;
-  fighter.live = akuma_reached ? next : kGuile;
+  fighter.live = akuma_reached ? first.live : kGuile;
   fighter.character = fighter.live;
   uint32_t gate = 0;
   if (ClassicStyle(style)) {
@@ -132,8 +169,9 @@ void CheckCellsAgree(const char* name, uint8_t mode, uint8_t style, int side, co
 
   ResetIdentities();
   UltraNavigation evil;
-  const bool evil_reached = evil.Resolve(cells.evil_ryu, cells.violent_ken, side, kEvilRyuNeighbourLive,
-                                         PadDirection::kRight).action == UltraMoveAction::kEnter;
+  const Route to_evil = kEvilRyuRoute;
+  Move(mode, style, cells, evil, side, to_evil.live, to_evil.direction);
+  const bool evil_reached = evil.OnEvilRyu(side);
   const bool evil_fights = ResolveFighterIdentity(kRyuGuestCharacter, false, true, RequestedIdentity(side)).identity ==
                            FighterIdentity::kEvilRyu;
   Check(plan.evil_ryu == cells.evil_ryu && evil_reached == cells.evil_ryu && evil_fights == cells.evil_ryu,
@@ -141,8 +179,9 @@ void CheckCellsAgree(const char* name, uint8_t mode, uint8_t style, int side, co
 
   ResetIdentities();
   UltraNavigation violent;
-  const bool violent_reached = violent.Resolve(cells.evil_ryu, cells.violent_ken, side, kViolentKenNeighbourLive,
-                                               PadDirection::kRight).action == UltraMoveAction::kEnter;
+  const Route to_violent = kViolentKenRoute;
+  Move(mode, style, cells, violent, side, to_violent.live, to_violent.direction);
+  const bool violent_reached = violent.OnViolentKen(side);
   const bool violent_fights = ResolveFighterIdentity(kKenGuestCharacter, false, true, RequestedIdentity(side)).identity ==
                               FighterIdentity::kViolentKen;
   Check(plan.violent_ken == cells.violent_ken && violent_reached == cells.violent_ken &&
@@ -195,24 +234,26 @@ void TestSecretCellMatrix() {
 }
 
 void TestPreviousGateNegativeControls() {
-  const auto reachable = [](bool gate, uint8_t mode, int side) {
-    AkumaNavigation navigation;
-    uint8_t next = 0;
-    return navigation.Resolve(gate, SelectLayoutForMode(mode), side, kGuile, NavDirection::kUp, next);
+  const auto lands = [](const SecretCells& cells, uint8_t mode, const Route& route) {
+    ResetIdentities();
+    UltraNavigation ultra;
+      const Reached reached = Move(mode, kClassicStyle, cells, ultra, 0, route.live, route.direction);
+    const uint8_t id = SelectedGridId(ultra, 0, reached.live, {true, true, true});
+    ResetIdentities();
+    return id;
   };
   for (const uint8_t mode : {kTrainingGameMode, kLocalVersusGameMode, kOnlineSelectMode}) {
     SecretCellInputs in = AllLocal();
     in.online_select = OnlineSelectMode(mode);
     const SecretCells cells = ResolveSecretCells(in);
-    Check(!reachable(PreviousGateOpen(mode, kClassicStyle) && cells.akuma, mode, 0),
-          "negative control: the previous Arcade gate left this Classic mode's cell unreachable");
-    Check(reachable(cells.akuma, mode, 0), "the policy reaches the same cell");
-    UltraNavigation dead;
     const bool gate = PreviousGateOpen(mode, kClassicStyle);
-    Check(dead.Resolve(gate && cells.evil_ryu, gate && cells.violent_ken, 0, kEvilRyuNeighbourLive,
-                       PadDirection::kRight).action == UltraMoveAction::kNone,
+    const SecretCells gated = {gate && cells.akuma, gate && cells.evil_ryu, gate && cells.violent_ken};
+    Check(lands(gated, mode, kAkumaRoute) != kAkumaSelect,
+          "negative control: the previous Arcade gate left this Classic mode's cell unreachable");
+    Check(lands(cells, mode, kAkumaRoute) == kAkumaSelect, "the policy reaches the same cell");
+    Check(lands(gated, mode, kEvilRyuRoute) != kEvilRyuCursorLive,
           "negative control: the previous gate kept Evil Ryu out of this Classic mode");
-    ResetIdentities();
+    Check(lands(cells, mode, kEvilRyuRoute) == kEvilRyuCursorLive, "the policy reaches Evil Ryu too");
   }
   for (const uint8_t style : {kClassicStyle, kRemixStyle}) {
     Check(PreviousGateOpen(kArcadeGameMode, style), "Arcade worked before");
@@ -303,8 +344,7 @@ void TestNormalFightersAreUntouched() {
     }
     ResetIdentities();
     UltraNavigation nav;
-    const UltraMove move = nav.Resolve(true, true, 0, 2, PadDirection::kRight);
-    Check(move.action == UltraMoveAction::kNone && !nav.OnUltraCell(0), "an ordinary move stays the guest's");
+    Check(test::Move(nav, 0, 2, PadDirection::kRight) == kGuile && !nav.OnUltraCell(0), "an ordinary move asks for nobody");
     Check(ResolveFighterIdentity(kRyuGuestCharacter, false, true, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
           "normal Ryu stays Ryu");
     Check(ResolveFighterIdentity(kKenGuestCharacter, false, true, RequestedIdentity(0)).identity == FighterIdentity::kKen,
@@ -338,10 +378,8 @@ void TestTwoSidesAreIndependent() {
           continue;
         }
         const bool evil = picks[size_t(side)] == Pick::kEvilRyu;
-        const UltraMove move = nav.Resolve(true, true, side, evil ? kEvilRyuNeighbourLive : kViolentKenNeighbourLive,
-                                           PadDirection::kRight);
-        fighter.live = move.live;
-        fighter.character = move.live;
+        fighter.live = evil ? test::EnterEvilRyu(nav, side) : test::EnterViolentKen(nav, side);
+        fighter.character = fighter.live;
       }
       for (int side = 0; side < 2; ++side) {
         const Fighter& fighter = fighters[size_t(side)];
@@ -369,9 +407,9 @@ void TestTrainingKeepsTheChoice() {
   UltraNavigation nav;
   SelectSession session;
   Check(session.Touch(1000), "Training's Character Select starts a session");
-  nav.Resolve(true, true, 0, kEvilRyuNeighbourLive, PadDirection::kRight);
+  test::EnterEvilRyu(nav, 0);
   Check(!session.Touch(2000), "the dummy's turn follows inside the same session, so player 1 keeps the cell");
-  nav.Resolve(true, true, 1, kViolentKenNeighbourLive, PadDirection::kRight);
+  test::EnterViolentKen(nav, 1);
   Check(nav.OnEvilRyu(0) && nav.OnViolentKen(1), "both Training sides hold their cells");
   for (int reset = 0; reset < 3; ++reset) {
     ResetFightIdentities();
@@ -394,18 +432,12 @@ void TestTrainingKeepsTheChoice() {
 
 int main() {
 
-  constexpr std::array<uint8_t, 8> kVisualTop = {0, 1, 2, 3, 13, 14, 10, 9};
-  constexpr std::array<uint8_t, 8> kVisualBottom = {4, 5, 6, 7, 12, 15, 11, 8};
-  constexpr std::array<uint8_t, 6> kVersusMiddleRow = {10, 4, 5, 6, 7, 9};
-  constexpr uint8_t kLastTop = kVisualTop[7];
-  Check(kLastTop == kEvilRyuNeighbourLive, "the Evil Ryu cell follows the rightmost top-row cell");
   constexpr uint8_t kRyu = 0;
 
   {
     ResetIdentities();
     UltraNavigation off;
-    Check(off.Resolve(false, false, 0, kLastTop, PadDirection::kRight).action == UltraMoveAction::kNone,
-          "Off: Right from the last top-row cell stays with the guest");
+    test::Move(off, 0, kChunLi, PadDirection::kRight, {});
     Check(!off.OnEvilRyu(0), "Off: Evil Ryu is not selected");
     Check(RequestedIdentity(0) == FighterIdentity::kGuest, "Off: no Evil Ryu identity is requested");
     Check(ResolveFighterIdentity(kRyu, false, false, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
@@ -415,167 +447,67 @@ int main() {
   {
     ResetIdentities();
     UltraNavigation nav;
-    for (int column = 0; column < 7; ++column) {
-      Check(nav.Resolve(true, false, 0, kVisualTop[column], PadDirection::kRight).action == UltraMoveAction::kNone,
-            "On: Right from an inner top-row cell stays with the guest");
-    }
-    for (int column = 0; column < kRosterColumns; ++column) {
-      Check(nav.Resolve(true, false, 0, kVisualBottom[column], PadDirection::kRight).action == UltraMoveAction::kNone,
-            "On: bottom row never enters Evil Ryu");
-    }
-    Check(nav.Resolve(true, false, 0, kLastTop, PadDirection::kUp).action == UltraMoveAction::kNone,
-          "On: Up from the last top-row cell stays with the guest");
-    Check(nav.Resolve(true, false, 0, kLastTop, PadDirection::kLeft).action == UltraMoveAction::kNone,
-          "On: Left from the last top-row cell stays with the guest");
-    Check(!nav.OnEvilRyu(0), "On: guest moves do not select Evil Ryu");
-
-    const UltraMove enter = nav.Resolve(true, false, 0, kLastTop, PadDirection::kRight);
-    Check(enter.action == UltraMoveAction::kEnter, "On: Right from the last top-row cell enters Evil Ryu");
-    Check(enter.live == kRyu, "Evil Ryu rests the guest cursor on the Ryu carrier");
-    Check(nav.OnEvilRyu(0), "Evil Ryu is selected for player 1");
-    Check(!nav.OnEvilRyu(1), "Player 2 is not affected by player 1");
-    Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu, "Player 1 requests Evil Ryu");
-    Check(RequestedIdentity(1) == FighterIdentity::kGuest, "Player 2 requests nothing");
-
-    Check(nav.Resolve(true, false, 0, kRyu, PadDirection::kDown).action == UltraMoveAction::kHold,
-          "Down on Evil Ryu holds while Violent Ken is unavailable");
-    Check(nav.Resolve(true, false, 0, kRyu, PadDirection::kRight).action == UltraMoveAction::kHold,
-          "Right on Evil Ryu stays");
-    Check(nav.Resolve(true, false, 0, kRyu, PadDirection::kUp).action == UltraMoveAction::kHold, "Up on Evil Ryu stays");
-    Check(nav.OnEvilRyu(0), "Held moves keep Evil Ryu selected");
-
-    Check(nav.Resolve(true, false, 1, kVisualBottom[1], PadDirection::kRight).action == UltraMoveAction::kNone,
-          "Player 2 navigates independently");
-    Check(nav.Resolve(true, false, 1, kRyu, PadDirection::kRight).action == UltraMoveAction::kNone,
-          "Player 2 on guest Ryu is not held by player 1's Evil Ryu");
-
-    const UltraMove leave = nav.Resolve(true, false, 0, kRyu, PadDirection::kLeft);
-    Check(leave.action == UltraMoveAction::kLeave, "Left on Evil Ryu leaves");
-    Check(leave.live == kLastTop, "Left on Evil Ryu returns to the last original top-row cell");
-    Check(!nav.OnEvilRyu(0), "Evil Ryu is no longer selected after Left");
-    Check(RequestedIdentity(0) == FighterIdentity::kGuest, "Leaving clears the Evil Ryu request");
-  }
-
-  {
-    ResetIdentities();
-    UltraNavigation nav;
-    nav.Resolve(true, false, 0, kLastTop, PadDirection::kRight);
-    nav.Resolve(true, false, 1, kLastTop, PadDirection::kRight);
-    Check(nav.OnEvilRyu(0) && nav.OnEvilRyu(1), "Both players can select Evil Ryu independently");
-    nav.Resolve(true, false, 1, kRyu, PadDirection::kLeft);
-    Check(nav.OnEvilRyu(0) && !nav.OnEvilRyu(1), "Player 2 leaving keeps player 1 on Evil Ryu");
+    Check(test::EnterEvilRyu(nav, 0) == kRyu, "Evil Ryu rests the guest cursor on the Ryu carrier");
+    Check(nav.OnEvilRyu(0) && !nav.OnEvilRyu(1), "Evil Ryu is selected for player 1 alone");
     Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kGuest,
-          "Requests follow each player");
-  }
-
-  {
-    ResetIdentities();
-    UltraNavigation nav;
-    nav.Resolve(true, false, 0, kLastTop, PadDirection::kRight);
+          "only player 1 requests Evil Ryu");
+    Check(test::Move(nav, 1, kRyu, PadDirection::kRight) == kHonda && nav.OnEvilRyu(0),
+          "player 2 on guest Ryu is not held by player 1's Evil Ryu");
+    Check(test::EnterEvilRyu(nav, 1) == kRyu && nav.OnEvilRyu(0) && nav.OnEvilRyu(1),
+          "both players can stand on Evil Ryu");
     const FighterIdentityInfo fight = ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(0));
-    Check(fight.identity == FighterIdentity::kEvilRyu, "Confirming Evil Ryu yields the Evil Ryu fight identity");
-    Check(fight.guest_character == kRyu, "The guest still fights as Ryu");
-    const FighterIdentityInfo other = ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(1));
-    Check(other.identity == FighterIdentity::kRyu, "Player 2 as Ryu stays Ryu while player 1 is Evil Ryu");
+    Check(fight.identity == FighterIdentity::kEvilRyu && fight.guest_character == kRyu,
+          "confirming Evil Ryu yields his fight identity on Ryu");
     Check(ResolveFighterIdentity(kRyu, false, false, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
-          "Turning the option off before the fight removes the Evil Ryu identity");
+          "turning the option off before the fight removes the Evil Ryu identity");
     Check(ResolveFighterIdentity(kAkumaGuestCharacter, false, true, RequestedIdentity(0)).identity ==
               FighterIdentity::kGuest,
-          "A non-Ryu guest fighter never becomes Evil Ryu");
+          "a non-Ryu guest fighter never becomes Evil Ryu");
+
+    Check(test::Move(nav, 0, kRyu, PadDirection::kLeft) == kChunLi, "Left on Evil Ryu returns to Chun-Li");
+    Check(!nav.OnEvilRyu(0) && nav.OnEvilRyu(1), "player 1 leaving keeps player 2 on Evil Ryu");
+    Check(RequestedIdentity(0) == FighterIdentity::kGuest && RequestedIdentity(1) == FighterIdentity::kEvilRyu,
+          "leaving clears only that player's request");
+    Check(ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
+          "player 1 as Ryu stays Ryu while player 2 is Evil Ryu");
 
     nav.Reset();
-    Check(!nav.OnEvilRyu(0) && RequestedIdentity(0) == FighterIdentity::kGuest, "Reset clears the selection");
-    Check(ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
-          "After a reset Ryu is Ryu");
+    Check(!nav.OnEvilRyu(1) && RequestedIdentity(1) == FighterIdentity::kGuest, "Reset clears the selection");
   }
 
   {
     ResetIdentities();
     UltraNavigation nav;
-    nav.Resolve(true, false, 0, kLastTop, PadDirection::kRight);
-    nav.Resolve(false, false, 0, kRyu, PadDirection::kLeft);
-    Check(!nav.OnEvilRyu(0), "Turning the option off clears the selection");
-    Check(nav.Resolve(true, false, 2, kLastTop, PadDirection::kRight).action == UltraMoveAction::kNone,
-          "Invalid sides are ignored");
+    test::EnterEvilRyu(nav, 0);
+    test::Move(nav, 0, kRyu, PadDirection::kLeft, {true, false, false});
+    Check(!nav.OnEvilRyu(0), "a move after the option goes off clears the selection");
+    test::EnterEvilRyu(nav, 2);
+    Check(nav.Mask() == 0, "invalid sides are ignored");
   }
 
   {
-    // Local Match: both players navigate the same select, each with their own cell, cursor and requested identity.
+    // Every mode: the same independence on the open grid.
+    for (const uint8_t mode : kGameModes) {
     ResetIdentities();
     UltraNavigation nav;
-    for (const SelectLayout layout : {SelectLayout::kArcade, SelectLayout::kVersus}) {
-      nav.Reset();
-      const uint8_t last = layout == SelectLayout::kArcade ? kTopRow[7] : kVersusMiddleRow.back();
-      Check(last == kEvilRyuNeighbourLive, "Evil Ryu follows id 9 in both grids");
-      Check(nav.Resolve(true, false, 0, last, PadDirection::kRight).action == UltraMoveAction::kEnter, "P1 enters Evil Ryu");
-      Check(nav.OnEvilRyu(0) && !nav.OnEvilRyu(1), "only P1 is on Evil Ryu");
-      Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kGuest,
-            "P1 asks for Evil Ryu, P2 asks for nothing");
-
-      Check(nav.Resolve(true, false, 1, last, PadDirection::kRight).action == UltraMoveAction::kEnter, "P2 enters Evil Ryu");
-      Check(nav.OnEvilRyu(0) && nav.OnEvilRyu(1), "both players can stand on Evil Ryu");
-      Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kEvilRyu,
-            "both ask for Evil Ryu");
-
-      Check(nav.Resolve(true, false, 0, kRyu, PadDirection::kLeft).action == UltraMoveAction::kLeave, "P1 leaves");
-      Check(!nav.OnEvilRyu(0) && nav.OnEvilRyu(1), "P1 leaving keeps P2 on Evil Ryu");
-      Check(RequestedIdentity(0) == FighterIdentity::kGuest && RequestedIdentity(1) == FighterIdentity::kEvilRyu,
-            "P1 leaving clears only P1's request");
-
-      Check(nav.Resolve(true, false, 1, kRyu, PadDirection::kLeft).action == UltraMoveAction::kLeave, "P2 leaves");
-      Check(nav.Resolve(true, false, 1, last, PadDirection::kRight).action == UltraMoveAction::kEnter, "P2 can re-enter");
-      Check(!nav.OnEvilRyu(0), "P2 entering never selects P1");
-      Check(nav.Resolve(true, false, 0, kRyu, PadDirection::kRight).action == UltraMoveAction::kNone,
-            "P1 on guest Ryu is not held by P2's Evil Ryu");
-      Check(nav.Resolve(true, false, 1, kRyu, PadDirection::kRight).action == UltraMoveAction::kHold, "P2 holds on Evil Ryu");
-
-      for (const PadDirection direction :
-           {PadDirection::kUp, PadDirection::kDown, PadDirection::kLeft, PadDirection::kRight}) {
-        nav.Resolve(true, false, 1, kRyu, direction);
-        Check(RequestedIdentity(0) != FighterIdentity::kViolentKen && RequestedIdentity(1) != FighterIdentity::kViolentKen,
-              "no move selects Violent Ken");
-        nav.Resolve(true, false, 1, last, PadDirection::kRight);
-      }
-      Check(ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(1)).identity == FighterIdentity::kEvilRyu,
-            "P2's confirmed Evil Ryu resolves to the Evil Ryu fighter");
-      Check(ResolveFighterIdentity(kRyu, false, true, RequestedIdentity(0)).identity == FighterIdentity::kRyu,
-            "P1's ordinary Ryu is untouched by P2's confirm");
-    }
-
-    Check(EvilRyuCursorX(SelectLayout::kArcade) == 336 && EvilRyuCursorX(SelectLayout::kVersus) == 304,
-          "the cursor sits one cell right of the grid's last column");
-    Check(EvilRyuCursorX(SelectLayout::kArcade) - 304 == 32 && EvilRyuCursorX(SelectLayout::kVersus) - 272 == 32,
-          "both grids put the Evil Ryu cell one 32-unit pitch right of id 9");
-  }
-
-  {
-    // Akuma and Evil Ryu share the select: Up and Down belong to Akuma, Right from id 9 and everything on the host cell
-    // to Evil Ryu, in both grids.
-    for (const SelectLayout layout : {SelectLayout::kArcade, SelectLayout::kVersus}) {
-      for (int column = 0; column < LayoutColumns(layout); ++column) {
-        ResetIdentities();
-        UltraNavigation ultra;
-        AkumaNavigation akuma;
-        const uint8_t top = TopRowAt(layout, column);
-        uint8_t next = 0;
-        Check(ultra.Resolve(true, false, 0, top, PadDirection::kUp).action == UltraMoveAction::kNone,
-              "Evil Ryu never takes Up from the top row");
-        Check(akuma.Resolve(true, layout, 0, top, NavDirection::kUp, next) && next == kAkumaSelect,
-              "Up from every top-row cell reaches Akuma while Evil Ryu is on");
-        Check(ultra.Resolve(true, false, 0, kAkumaSelect, PadDirection::kDown).action == UltraMoveAction::kNone,
-              "Evil Ryu leaves Akuma's exits alone");
-      }
-      ResetIdentities();
-      UltraNavigation ultra;
-      AkumaNavigation akuma;
-      uint8_t next = 0;
-      Check(ultra.Resolve(true, false, 0, kEvilRyuNeighbourLive, PadDirection::kRight).action == UltraMoveAction::kEnter,
-            "Right from id 9 reaches Evil Ryu while Akuma is on");
-      Check(akuma.Resolve(true, layout, 0, kEvilRyuNeighbourLive, NavDirection::kUp, next) ==
-                (layout == SelectLayout::kArcade),
-            "id 9 sits on the arcade top row but on the versus middle row");
-      Check(ultra.Resolve(true, false, 0, kRyu, PadDirection::kUp).action == UltraMoveAction::kHold,
-            "Up on Evil Ryu holds instead of reaching Akuma");
+    const auto move = [&](int side, uint8_t live, PadDirection direction) {
+      return Move(mode, kRemixStyle, test::kEveryone, nav, side, live, direction);
+    };
+    Check(move(0, kChunLi, PadDirection::kRight).live == kRyu && nav.OnEvilRyu(0) && !nav.OnEvilRyu(1),
+          "P1 enters Evil Ryu from Chun-Li, alone");
+    Check(move(1, kFeiLong, PadDirection::kRight).live == kViolentKenCarrierLive && nav.OnViolentKen(1),
+          "P2 enters Violent Ken from Fei Long");
+    Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kViolentKen,
+          "each side asks for its own fighter");
+    Check(move(1, kViolentKenCarrierLive, PadDirection::kUp).live == kRyu && nav.OnEvilRyu(0) && nav.OnEvilRyu(1),
+          "both players can stand on Evil Ryu");
+    Check(move(0, kRyu, PadDirection::kUp).live == kAkumaSelect && !nav.OnUltraCell(0) && nav.OnEvilRyu(1),
+          "Up from Evil Ryu is Akuma, and only for the side that moved");
+    Check(move(1, kRyu, PadDirection::kRight).live == 6 && !nav.OnUltraCell(1) &&
+              RequestedIdentity(1) == FighterIdentity::kGuest,
+          "Right from Evil Ryu is Zangief and clears the request");
+    Check(move(1, kRyu, PadDirection::kRight).live == kHonda, "guest Ryu is not taken for Evil Ryu");
+    ResetIdentities();
     }
   }
 
@@ -592,15 +524,16 @@ int main() {
               GameModeName(kOnlineSelectMode) == std::string_view("online") &&
               GameModeName(4) == std::string_view("unknown"),
           "the mode byte names the diagnostic mode");
-    Check(SelectLayoutForMode(kTrainingGameMode) == SelectLayout::kVersus, "Training selects on the 3x6 grid");
-    Check(SelectLayoutForMode(kLocalVersusGameMode) == SelectLayout::kVersus, "Local Versus selects on the 3x6 grid");
-    Check(SelectLayoutForMode(kOnlineSelectMode) == SelectLayout::kVersus, "Online selects on the 3x6 grid");
-    Check(SelectLayoutForMode(kArcadeGameMode) == SelectLayout::kArcade, "Arcade selects on the 2x8 grid");
+    for (const SecretCells& cells : {SecretCells{true, false, false}, test::kEvilRyuOnly, test::kViolentKenOnly,
+                                     test::kEveryone}) {
+      Check(UsesExtendedGrid(cells), "any secret fighter opens the grid");
+    }
+    Check(!UsesExtendedGrid({}), "without a secret fighter the grid is the guest's");
 
     ResetIdentities();
     UltraNavigation evil;
-    evil.Resolve(true, true, 0, kEvilRyuNeighbourLive, PadDirection::kRight);
-    evil.Resolve(true, true, 1, kViolentKenNeighbourLive, PadDirection::kRight);
+    test::EnterEvilRyu(evil, 0);
+    test::EnterViolentKen(evil, 1);
     evil.Leave(0);
     Check(!evil.OnUltraCell(0) && RequestedIdentity(0) == FighterIdentity::kGuest, "Leave ends that side's Ultra choice");
     Check(evil.OnViolentKen(1) && RequestedIdentity(1) == FighterIdentity::kViolentKen, "Leave spares the other side");
@@ -617,26 +550,22 @@ int main() {
   {
     ResetIdentities();
     UltraNavigation nav;
-    Check(nav.Resolve(false, false, 0, kViolentKenNeighbourLive, PadDirection::kRight).action == UltraMoveAction::kNone,
-          "a disabled Violent Ken cell cannot be entered");
-    Check(nav.Resolve(true, false, 0, kViolentKenNeighbourLive, PadDirection::kRight).action == UltraMoveAction::kNone,
-          "an unavailable Violent Ken cell cannot be entered");
+    test::Move(nav, 0, kFeiLong, PadDirection::kRight, {});
+    test::Move(nav, 0, kFeiLong, PadDirection::kRight, test::kEvilRyuOnly);
+    Check(!nav.OnUltraCell(0), "an unavailable Violent Ken cell cannot be entered");
     Check(RequestedIdentity(0) == FighterIdentity::kGuest, "no Violent Ken is requested while unavailable");
 
-    const UltraMove enter = nav.Resolve(false, true, 0, kViolentKenNeighbourLive, PadDirection::kRight);
-    Check(enter.action == UltraMoveAction::kEnter && enter.live == kViolentKenCarrierLive,
-          "Right from id 8 enters Violent Ken with the Ken carrier");
+    Check(test::Move(nav, 0, kFeiLong, PadDirection::kRight, test::kViolentKenOnly) == kViolentKenCarrierLive,
+          "Right from Fei Long enters Violent Ken with the Ken carrier");
     Check(nav.OnViolentKen(0) && !nav.OnEvilRyu(0), "Violent Ken is selected for player 1");
     Check(RequestedIdentity(0) == FighterIdentity::kViolentKen, "Player 1 requests Violent Ken");
     const FighterIdentityInfo fight = ResolveFighterIdentity(kKenGuestCharacter, false, true, RequestedIdentity(0));
     Check(fight.identity == FighterIdentity::kViolentKen && fight.guest_character == kKenGuestCharacter,
           "Confirming Violent Ken yields the Violent Ken fight identity on Ken");
-    Check(nav.Resolve(false, true, 0, kViolentKenCarrierLive, PadDirection::kDown).action == UltraMoveAction::kHold,
-          "Down on Violent Ken holds");
-
-    const UltraMove leave = nav.Resolve(false, true, 0, kViolentKenCarrierLive, PadDirection::kLeft);
-    Check(leave.action == UltraMoveAction::kLeave && leave.live == kViolentKenNeighbourLive,
-          "Left from Violent Ken returns to id 8");
+    test::Move(nav, 0, kViolentKenCarrierLive, PadDirection::kDown, test::kViolentKenOnly);
+    Check(nav.OnViolentKen(0), "alone in his column, Violent Ken has no vertical move");
+    Check(test::Move(nav, 0, kViolentKenCarrierLive, PadDirection::kLeft, test::kViolentKenOnly) == kFeiLong,
+          "Left from Violent Ken returns to Fei Long");
     Check(!nav.OnViolentKen(0) && RequestedIdentity(0) == FighterIdentity::kGuest, "Leaving clears the Violent Ken request");
   }
 

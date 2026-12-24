@@ -259,7 +259,7 @@ void TestPlatformImplementationPairs() {
   const std::string relaunch = Read("src/relaunch_command.h");
   Check(Has(relaunch, "appimage && *appimage ? std::string(appimage)"),
         "relaunch no longer restarts the original AppImage on Linux");
-  Check(Has(Read("src/launcher.cpp") + Read("src/ssf2t_hd_remix_app.h") + Read("src/platform.cpp"), "MakeRelaunchCommand("),
+  Check(Has(Read("src/launcher.cpp") + Read("src/ssf2t_hd_remix_app.h") + Read("src/relaunch.cpp"), "MakeRelaunchCommand("),
         "nothing builds the relaunch command");
 
   const std::string gamepad = Read("src/imgui_gamepad.cpp");

@@ -7,6 +7,7 @@
 #include "character/ultra_navigation.h"
 #include "character/ultra_select_presentation.h"
 #include "guest_memory.h"
+#include "select_moves.h"
 
 namespace {
 
@@ -29,7 +30,7 @@ SelectPresentation Present(const UltraNavigation& nav, std::array<uint32_t, 2> h
 }
 
 void Enter(UltraNavigation& nav, int side) {
-  nav.Resolve(true, false, side, kEvilRyuNeighbourLive, PadDirection::kRight);
+  test::EnterEvilRyu(nav, side);
 }
 
 void TestCombinations() {
@@ -48,11 +49,11 @@ void TestCombinations() {
   p = Present(nav, {kRyu, kRyu});
   Check(p.evil[0] && p.evil[1], "Evil vs Evil shows both");
 
-  nav.Resolve(true, false, 0, kRyuGuestCharacter, PadDirection::kLeft);
+  test::Move(nav, 0, kEvilRyuCarrierLive, PadDirection::kLeft);
   p = Present(nav, {kHonda, kRyu});
   Check(!p.evil[0] && p.evil[1], "P1 Ryu / P2 Evil: only P2 is Evil Ryu");
 
-  nav.Resolve(true, false, 1, kRyuGuestCharacter, PadDirection::kLeft);
+  test::Move(nav, 1, kEvilRyuCarrierLive, PadDirection::kLeft);
   p = Present(nav, {kRyu, kRyu});
   Check(!p.evil[0] && !p.evil[1], "both leaving clears both");
 }
@@ -65,16 +66,16 @@ void TestIsolation() {
   Check(!Present(nav, {kRyu, 5}).evil[1], "P2 on another fighter is not Evil Ryu");
   Check(!Present(nav, {kHonda, kRyu}).evil[0], "P1 off the carrier shows no Evil Ryu");
 
-  nav.Resolve(true, false, 1, kEvilRyuNeighbourLive, PadDirection::kUp);
+  test::Move(nav, 1, test::kBesideEvilRyu, PadDirection::kUp);
   Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu, "P2 moving does not clear P1");
 
   Enter(nav, 1);
-  nav.Resolve(true, false, 1, kRyuGuestCharacter, PadDirection::kLeft);
+  test::Move(nav, 1, kEvilRyuCarrierLive, PadDirection::kLeft);
   Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kGuest,
         "P2 backing out never clears P1 or leaves P2 requested");
   Check(Present(nav, {kRyu, kRyu}).evil[0] && !Present(nav, {kRyu, kRyu}).evil[1], "presentation follows");
 
-  nav.Resolve(true, false, 0, kRyuGuestCharacter, PadDirection::kLeft);
+  test::Move(nav, 0, kEvilRyuCarrierLive, PadDirection::kLeft);
   Enter(nav, 1);
   Check(RequestedIdentity(0) == FighterIdentity::kGuest && RequestedIdentity(1) == FighterIdentity::kEvilRyu,
         "P1 backing out never touches P2");

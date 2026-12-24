@@ -40,7 +40,9 @@ constexpr std::string_view kEssentialInfo[] = {
     "Window closing",
     "Title terminated",
     "Launcher closed",
-    "Restarted in a new window",
+    "Process ",
+    "Restart:",
+    "Startup:",
 };
 
 // Routine lines stop at this size, so a session left running cannot fill the disk; warnings go on to twice the size.

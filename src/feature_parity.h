@@ -52,11 +52,12 @@ struct Feature {
 
 inline constexpr Feature kFeatures[] = {
     {"Akuma",
-     "Move::kHdStyle,Move::kLive,Move::kMode,Move::kPad,Move::kSelected,Move::kSpecial,Select::kConfirmResult,"
+     "Move::kHdStyle,Move::kLive,Move::kPad,Move::kSelected,Move::kSpecial,"
      "Select::kHdStyle,Select::kLive,Select::kOnlineAkumaGate,Select::kSpecial,UltraHooks::kUnlockAkuma1,"
      "UltraHooks::kDrawRoster1,"
-     "UltraHooks::kNavigateSelect1",
-     "UltraHooks::kUnlockAkuma1,UltraHooks::kNavigateSelect1,UltraHooks::kDrawRoster1",
+     "UltraHooks::kLockFighter1,UltraHooks::kCommitAkuma1,UltraHooks::kNavigateSelect1",
+     "UltraHooks::kUnlockAkuma1,UltraHooks::kNavigateSelect1,UltraHooks::kDrawRoster1,UltraHooks::kLockFighter1,"
+     "UltraHooks::kCommitAkuma1",
      "kEnableAkumaSetting", "", "", "", "",
      "src/character/akuma.cpp,src/character/akuma_navigation.cpp,src/character/select_activity.cpp,"
      "src/character/akuma_portrait.cpp,src/character/akuma_select.cpp",
@@ -70,17 +71,20 @@ inline constexpr Feature kFeatures[] = {
      "", "", "", "", "tests/akuma_bug_fixes_tests.cpp", "kAkumaBugFixesLabel"},
     {"Ultra fighters (Evil Ryu and Violent Ken)",
      "Audio::kSoundFlags,Audio::kSoundQueue,Audio::kSoundQueueHead,Audio::kSoundQueueTail,"
-     "Audio::kSoundSlots,Confirm::kOldVersionPrompt,Cursor::kHdPositions,Cursor::kLive,"
-     "Cursor::kVersusPositions,"
+     "Audio::kSoundSlots,Confirm::kOldVersionPrompt,Cursor::kArcadePositions,Cursor::kGridPositions,"
+     "Cursor::kGridLayout,Cursor::kLive,"
      "Ending::kEndingCharacter,Hd::kBeatenSide,Hd::kColourP1,Hd::kColourP2,Hd::kContinuePortraits,"
      "Hd::kLoserPortraitSlot,Hd::kLosingPortraits,Hd::kMysteryLargePortrait,Hd::kPortraitPaletteRows,"
-     "Hd::kRyuPaletteSlot10,Hud::kFightHudActive,Hud::kWidgets,Moves::kActionTables,"
+     "Hd::kRyuPaletteSlot10,Hud::kFightHudActive,Hud::kWidgets,Labels::kGridLayout,Labels::kSprites,Labels::kStringIndex,"
+     "Labels::kStrings,Labels::kText,Labels::kTextCopy,Labels::kTextCursor,Moves::kActionTables,"
      "Palette::kPaletteRamPointer,Quote::kTaunts,Results::kLocalRecords,Results::kMatchWinner,"
-     "Roster::kLayout,Roster::kLive,Roster::kMode,Select::kMode,UltraHooks::kPlayerCharacterIndex1,"
+     "Roster::kLive,Roster::kMode,Roster::kMysteryCell,Roster::kUi,Select::kMode,UltraHooks::kPlayerCharacterIndex1,"
      "UltraHooks::kAnnounceWinnerName1,UltraHooks::kLoadSounds1,UltraHooks::kRequestSound1,"
      "UltraHooks::kRoundEndScream1,UltraHooks::kObserveLock1,UltraHooks::kAskLockedSide1,"
-     "UltraHooks::kEnterSelect1,UltraHooks::kPlaceCursor1,"
-     "UltraHooks::kPlayEnding1,UltraHooks::kGateSuper1,UltraHooks::kDrawPortraits1,"
+     "UltraHooks::kEnterSelect1,UltraHooks::kTouchSelect1,UltraHooks::kTouchSelect2,"
+     "UltraHooks::kPlaceCursor1,UltraHooks::kWriteName1,"
+     "UltraHooks::kWritePlayerLabel1,UltraHooks::kPlacePrompt1,UltraHooks::kPlaceHighlight1,"
+     "UltraHooks::kPlayEnding1,UltraHooks::kGateSuper1,UltraHooks::kDrawPortraits1,UltraHooks::kPlaceSprite1,"
      "UltraHooks::kDrawSprite1,UltraHooks::kUpdateHud1,UltraHooks::kEmitSprites1,"
      "UltraHooks::kEmitSprites2,UltraHooks::kEmitSprites3,UltraHooks::kEmitSprites4,"
      "UltraHooks::kEmitSprites5,UltraHooks::kHeavyPunch1,UltraHooks::kTrackHalfCircle1,UltraHooks::kLoadGrabRange1,"
@@ -93,8 +97,10 @@ inline constexpr Feature kFeatures[] = {
      "UltraHooks::kShowQuote1,UltraHooks::kShowWinText1",
      "UltraHooks::kPlayerCharacterIndex1,UltraHooks::kAnnounceWinnerName1,UltraHooks::kLoadSounds1,"
      "UltraHooks::kRequestSound1,UltraHooks::kRoundEndScream1,UltraHooks::kObserveLock1,UltraHooks::kAskLockedSide1,"
-     "UltraHooks::kEnterSelect1,UltraHooks::kPlaceCursor1,UltraHooks::kPlayEnding1,UltraHooks::kGateSuper1,"
-     "UltraHooks::kDrawPortraits1,UltraHooks::kDrawSprite1,UltraHooks::kUpdateHud1,"
+     "UltraHooks::kEnterSelect1,UltraHooks::kTouchSelect1,UltraHooks::kTouchSelect2,"
+     "UltraHooks::kPlaceCursor1,UltraHooks::kPlayEnding1,UltraHooks::kGateSuper1,"
+     "UltraHooks::kWriteName1,UltraHooks::kWritePlayerLabel1,UltraHooks::kPlacePrompt1,UltraHooks::kPlaceHighlight1,"
+     "UltraHooks::kDrawPortraits1,UltraHooks::kPlaceSprite1,UltraHooks::kDrawSprite1,UltraHooks::kUpdateHud1,"
      "UltraHooks::kEmitSprites1,UltraHooks::kEmitSprites2,UltraHooks::kEmitSprites3,"
      "UltraHooks::kEmitSprites4,UltraHooks::kEmitSprites5,UltraHooks::kHeavyPunch1,UltraHooks::kTrackHalfCircle1,"
      "UltraHooks::kLoadGrabRange1,UltraHooks::kLookupAction1,UltraHooks::kRunKenSpecialClass1,"
@@ -118,13 +124,14 @@ inline constexpr Feature kFeatures[] = {
      "src/character/ultra_hd_palette_hook.cpp,src/character/ultra_hud_hook.cpp,"
      "src/character/ultra_moves_hook.cpp,src/character/ultra_navigation.cpp,"
      "src/character/ultra_palette_hook.cpp,src/character/roster_cells_hook.cpp,"
+     "src/character/select_labels_hook.cpp,"
      "src/character/ultra_portraits.cpp,src/character/ultra_results_hook.cpp,"
      "src/character/ultra_winner_hook.cpp,src/character/violent_ken_actions.cpp,"
      "src/character/violent_ken_audio.cpp,src/character/violent_ken_data.cpp,"
      "src/character/violent_ken_moves.cpp",
      "", "", "", "", "tests/violent_ken_tests.cpp,tests/violent_ken_audio_tests.cpp,tests/secret_select_tests.cpp,"
      "tests/ultra_ending_tests.cpp,tests/evil_ryu_moves_tests.cpp,tests/debug_hotkeys_removed_tests.cpp,"
-     "tests/local_join_select_tests.cpp",
+     "tests/local_join_select_tests.cpp,tests/select_grid_tests.cpp,tests/select_screen_tests.cpp",
      "kEnableUltraFightersLabel"},
     {"Game files and Title Update", "", "", "", "", "", "", "",
      "src/game_files.cpp,src/stfs.cpp,src/guest_image.cpp,src/title_update_image.h", "", "", "", "",
@@ -154,7 +161,7 @@ inline constexpr Feature kFeatures[] = {
      "Fight::kLeftSidePanelQuadReturn,Fight::kRightSidePanelQuadReturn,Fight::kVertexReserve,Fight::kVertexCommit,"
      "Fight::kCharacterSelectTexture,Fight::kDevicePointer,Fight::kTextureHeader,Fight::kBindSampler0,"
      "Fight::kBindTexture,Fight::kXdkSetTexture",
-     "Fight::kQuadDraw", "", "", "", "", "", "src/fight_area.h", "", "", "", "", "tests/fight_area_tests.cpp"},
+     "Fight::kQuadDraw,Fight::kSidePanelDraw", "", "", "", "", "", "src/fight_area.h", "", "", "", "", "tests/fight_area_tests.cpp"},
     {"Aspect ratio and presentation", "", "", "ssf2t_aspect_ratio,kLetterboxSetting", "", "", "", "",
      "src/aspect_ratio.h,src/aspect_render.cpp,src/presentation_setting.h", "", "", "", "",
      "tests/window_placement_tests.cpp", "Aspect Ratio,kPresentationLabel"},
@@ -223,7 +230,8 @@ inline constexpr Feature kFeatures[] = {
     {"Local multiplayer", "", "", "ssf2t_player_1_name,ssf2t_player_2_name", "", "", "", "",
      "src/local_player_name.h,src/player_name_setting.h,src/match_input.h,src/input_owner.h,src/pad_slot_scan.h", "", "",
      "", "", "tests/player_name_tests.cpp,tests/keyboard_tests.cpp", "kPlayerNamesTitle"},
-    {"Save data and user data", "", "", "", "", "", "", "", "src/user_data.cpp,src/log_path.cpp,src/port_folder.cpp", "", "", "", "",
+    {"Save data and user data", "", "", "", "", "", "", "",
+     "src/user_data.cpp,src/log_path.cpp,src/path_text.cpp,src/port_folder.cpp", "", "", "", "",
      "tests/user_data_tests.cpp,tests/log_path_tests.cpp,tests/linux_appimage_tests.cpp"},
     {"Game license", "", "", "", "", "", "", "", "src/game_license.h,src/game_license.cpp", "", "", "", "",
      "tests/game_license_tests.cpp,tests/game_files_tests.cpp,tests/online_access_tests.cpp"},
@@ -231,7 +239,8 @@ inline constexpr Feature kFeatures[] = {
      "src/log_filter.cpp,src/session_log.cpp,src/active_log.cpp,src/diagnostics.cpp,src/crash_report.cpp", "", "",
      "src/crash_report.cpp:HandleUnhandledException", "src/crash_report.cpp:InstallPosixHandlers",
      "tests/crash_report_tests.cpp,tests/log_filter_tests.cpp,tests/diagnostics_tests.cpp,tests/active_log_tests.cpp", "Detailed logging"},
-    {"Relaunch", "", "", "", "", "", "", "", "src/relaunch_command.h", "", "", "", "", "tests/relaunch_tests.cpp"},
+    {"Relaunch", "", "", "", "", "", "", "", "src/relaunch_command.h,src/relaunch.cpp,src/launcher_session.h,src/slow_step.h", "", "", "", "",
+     "tests/relaunch_tests.cpp,tests/launcher_lifecycle_tests.cpp"},
     {"Self-updater", "", "", "", "", "", "", "",
      "src/update_config.cpp,src/updater/update_controller.cpp,src/updater/update_platform.cpp,"
      "src/updater/update_job.cpp,src/updater/update_paths.cpp,src/updater/update_zip.cpp,src/updater/update_ui.cpp,"
@@ -405,6 +414,7 @@ inline constexpr GateReview kGateReviews[] = {
     {"src/online/random.cpp", "operating system random bytes of each platform"},
     {"src/online/connection_test.cpp", "socket length type of each platform"},
     {"src/session_log.cpp", "log file handoff between runs on each platform"},
+    {"src/relaunch.cpp", "process creation of each platform"},
     {"src/updater/install_transaction.cpp", "file replacement primitives of each platform"},
     {"src/updater/update_paths.cpp", "path rules of each platform"},
     {"src/updater/update_zip.cpp", "path handling of each platform"},

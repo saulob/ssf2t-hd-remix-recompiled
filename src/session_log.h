@@ -22,9 +22,13 @@ void RemoveDiscardedSessionLogs();
 // Flushes before a hard exit. Loggers stay alive: a thread still running may log until the process ends.
 void PrepareHardExit();
 
+// Flushes the log and ends the process with no teardown. On Windows std::_Exit is not enough: it still runs the static
+// destructors of the DLLs, after every other thread is gone, and ReXGlue waits there for its threads forever.
+[[noreturn]] void HardExit(int code);
+
 // The launcher and the game share one normal log. A relaunch hands the active log to the next
 // process: Begin sets the inherited path, Cancel clears it when the relaunch fails, and the child
-// takes it once the previous process has exited.
+// takes it once the previous process has exited, and logs how long that took.
 void BeginSessionLogHandoff();
 void CancelSessionLogHandoff();
 

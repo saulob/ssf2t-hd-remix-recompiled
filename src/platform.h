@@ -96,7 +96,4 @@ void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& sav
 // Set once the window has been shown; empty when no window was placed.
 std::optional<PreShowResult> TakePreShowResult();
 
-// Starts a new instance with this run's command line plus `extra_args`.
-bool RelaunchSelf(std::wstring_view extra_args);
-
 }  // namespace ssf2t

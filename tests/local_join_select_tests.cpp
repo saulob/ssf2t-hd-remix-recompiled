@@ -15,6 +15,7 @@
 #include "character/fighter_identity.h"
 #include "character/ultra_navigation.h"
 #include "character/ultra_select_presentation.h"
+#include "select_moves.h"
 
 #ifndef SSF2T_SOURCE_DIR
 #error SSF2T_SOURCE_DIR must name the repository root
@@ -51,8 +52,8 @@ SelectEntry Join(int joiner, int defender_character) {
 void Enter(UltraNavigation& nav, const SelectEntry& entry) { nav.Restore(UltraMaskKeptByDefender(nav.Mask(), entry)); }
 
 void Pick(UltraNavigation& nav, int side, FighterIdentity identity) {
-  if (identity == FighterIdentity::kEvilRyu) nav.Resolve(true, true, side, kEvilRyuNeighbourLive, PadDirection::kRight);
-  if (identity == FighterIdentity::kViolentKen) nav.Resolve(true, true, side, kViolentKenNeighbourLive, PadDirection::kRight);
+  if (identity == FighterIdentity::kEvilRyu) test::EnterEvilRyu(nav, side);
+  if (identity == FighterIdentity::kViolentKen) test::EnterViolentKen(nav, side);
 }
 
 SelectPresentation Present(const UltraNavigation& nav, uint32_t hover_p1, uint32_t hover_p2) {
@@ -141,18 +142,14 @@ void TestNavigationAfterRestore() {
   UltraNavigation nav;
   Pick(nav, kP1, FighterIdentity::kViolentKen);
   Enter(nav, Join(kP2, kKenGuestCharacter));
-  Check(nav.Resolve(true, true, kP1, kViolentKenCarrierLive, PadDirection::kRight).action == UltraMoveAction::kHold,
-        "the restored cell holds Right");
-  const UltraMove up = nav.Resolve(true, true, kP1, kViolentKenCarrierLive, PadDirection::kUp);
-  Check(up.action == UltraMoveAction::kSwitch && up.live == kEvilRyuCarrierLive && nav.OnEvilRyu(kP1),
-        "Up reaches the Evil Ryu cell");
-  nav.Resolve(true, true, kP1, kEvilRyuCarrierLive, PadDirection::kDown);
-  const UltraMove left = nav.Resolve(true, true, kP1, kViolentKenCarrierLive, PadDirection::kLeft);
-  Check(left.action == UltraMoveAction::kLeave && left.live == kViolentKenNeighbourLive, "Left leaves to the neighbour");
+  Check(test::Move(nav, kP1, kViolentKenCarrierLive, PadDirection::kUp) == kEvilRyuCarrierLive && nav.OnEvilRyu(kP1),
+        "Up from the restored cell reaches the Evil Ryu cell");
+  test::Move(nav, kP1, kEvilRyuCarrierLive, PadDirection::kDown);
+  const uint8_t left = test::Move(nav, kP1, kViolentKenCarrierLive, PadDirection::kLeft);
+  Check(left == test::kBesideViolentKen && !nav.OnUltraCell(kP1), "Left leaves to the neighbour");
   Check(RequestedIdentity(kP1) == FighterIdentity::kGuest, "leaving replaces the restored selection");
   Check(FightIdentity(kP1, kKenGuestCharacter) == FighterIdentity::kKen, "a new selection takes over");
-  Check(nav.Resolve(true, true, kP1, left.live, PadDirection::kRight).action == UltraMoveAction::kEnter,
-        "moving back re-enters the cell");
+  test::Move(nav, kP1, left, PadDirection::kRight);
   Check(nav.OnViolentKen(kP1), "the cell is selected again");
   Check(!nav.OnUltraCell(kP2), "the other side never moved");
 }
@@ -218,8 +215,7 @@ void TestHooksAreWired() {
   Check(Has(activity, "EnterSelect<ssf2t::netplay::TitleUpdate023Netplay, ssf2t::character::TitleUpdate023Select>"),
         "TU023 hook");
   const std::string cursor = Source("src/character/ultra_cursor_hook.cpp");
-  Check(Has(cursor, "GlobalUltraNavigation().OnUltraCell(side)") && Has(cursor, "kViolentKenCursorLive"),
-        "the cursor follows the restored cell");
+  Check(Has(cursor, "SelectedGridId(GlobalUltraNavigation(), side,"), "the cursor follows the restored cell");
 }
 
 constexpr uint32_t kImageBase = 0x82000000;

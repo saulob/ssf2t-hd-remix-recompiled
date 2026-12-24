@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "character/akuma_portrait.h"
+#include "character/roster_cells.h"
 #include "character/ultra_fighters.h"
 #include "character/ultra_portraits.h"
 
@@ -73,58 +74,18 @@ void GatingTests() {
 }
 
 void GeometryTests() {
-  const ViewRect view{0, 0, 1280, 720};
-  const ViewRect akuma = AkumaPortraitRect(view, 1280);
-  Check(Near(akuma.x + akuma.width * 0.5f, 640) && Near(akuma.y + akuma.height * 0.5f, 360), "Akuma center unchanged");
-  Check(Near(akuma.width, 80) && Near(akuma.height, 92), "Akuma size unchanged");
-
-  const ViewRect top = UltraPortraitRect(view, 1280, UltraPortrait::kEvilRyu);
-  const ViewRect bottom = UltraPortraitRect(view, 1280, UltraPortrait::kViolentKen);
-  Check(Near(top.width, 80) && Near(top.height, 92), "Evil Ryu cell size matches the roster cell");
-  Check(Near(bottom.width, 80) && Near(bottom.height, 92), "Violent Ken cell size matches the roster cell");
-  Check(Near(top.x, 954.67f) && Near(top.y, 506.0f), "Evil Ryu rectangle");
-  Check(Near(bottom.x, 954.67f) && Near(bottom.y, 602.0f), "Violent Ken rectangle");
-  Check(Near(top.x, bottom.x), "both portraits share one column");
-  Check(Near(bottom.y - top.y, kRosterRowPitch) && Near(kRosterRowPitch, 96.0f), "rows are one roster row apart");
-  Check(Near(top.y + top.height * 0.5f, 552.0f) && Near(bottom.y + bottom.height * 0.5f, 648.0f),
-        "cell centers are 552 and 648");
-
-  const ViewRect versus_top = UltraPortraitRect(view, 1280, UltraPortrait::kEvilRyu, SelectLayout::kVersus);
-  const ViewRect versus_bottom = UltraPortraitRect(view, 1280, UltraPortrait::kViolentKen, SelectLayout::kVersus);
-  Check(Near(top.x - versus_top.x, kRosterColumnPitch), "the versus grid's extra column is one pitch left of the arcade one");
-  Check(Near(versus_top.x + versus_top.width * 0.5f, 640.0f + (304.0f - 192.0f) * (19.0f / 12.0f) * (14.0f / 9.0f)),
-        "the versus Evil Ryu cell is one pitch right of the grid's last column");
-  Check(Near(versus_top.y, top.y) && Near(versus_bottom.y, bottom.y) && Near(versus_top.x, versus_bottom.x),
-        "the rows do not move between grids");
-
-  const float column7_center = kPortraitCenterX + (7.0f - kRosterCenterColumn) * kRosterColumnPitch;
-  Check(Near(top.x + top.width * 0.5f - column7_center, kRosterColumnPitch), "new column follows column 7 by one pitch");
-  Check(top.x > akuma.x + akuma.width, "new column sits right of Akuma's cell");
-  Check(Near(kRosterColumnPitch, 78.8148f, 0.001f), "column pitch");
-  Check(top.x + top.width < 1280, "new column stays on the picture");
-}
-
-void ViewportTests() {
-  const ViewRect base{0, 0, 1280, 720};
-  const ViewRect base_top = UltraPortraitRect(base, 1280, UltraPortrait::kEvilRyu);
-  for (const float scale : {1.0f, 1.5f, 2.25f}) {
-    const ViewRect view{0, 0, 1280 * scale, 720 * scale};
-    const ViewRect top = UltraPortraitRect(view, 1280, UltraPortrait::kEvilRyu);
-    const ViewRect bottom = UltraPortraitRect(view, 1280, UltraPortrait::kViolentKen);
-    Check(Near(top.x, base_top.x * scale) && Near(top.y, base_top.y * scale), "rectangle origin scales with DPI");
-    Check(Near(top.width, 80 * scale) && Near(top.height, 92 * scale), "rectangle size scales with DPI");
-    Check(Near(bottom.y - top.y, 96 * scale), "row spacing scales with DPI");
-    const ViewRect akuma = AkumaPortraitRect(view, 1280);
-    Check(Near(akuma.x + akuma.width * 0.5f, 640 * scale), "Akuma scales with the same transform");
+  constexpr float kPitchX = 78.8148f, kPitchY = 96.0f;
+  const ViewRect open_akuma = ArcadeToPicture(SecretCellQuad(0, true));
+  const ViewRect open_evil = ArcadeToPicture(SecretCellQuad(1, true));
+  const ViewRect open_violent = ArcadeToPicture(SecretCellQuad(2, true));
+  for (const ViewRect& cell : {open_akuma, open_evil, open_violent}) {
+    Check(Near(cell.x + cell.width * 0.5f, 640.0f, 0.1f), "the open grid's secret cells are centred on the picture");
+    Check(Near(cell.width, kPitchX, 0.1f) && Near(cell.height, kPitchY),
+          "a secret cell of the open grid is one full pitch, like the guest's own");
   }
-
-  const ViewRect letterboxed = GuestView(2000, 720, 1280.0f / 720.0f, true);
-  const ViewRect inside = UltraPortraitRect(letterboxed, 1280, UltraPortrait::kEvilRyu);
-  Check(Near(inside.x, letterboxed.x + base_top.x), "letterbox offset applies");
-
-  const ViewRect wide{0, 0, 1706.0f, 720};
-  const ViewRect wide_top = UltraPortraitRect(wide, 1706, UltraPortrait::kEvilRyu);
-  Check(Near(wide_top.x, base_top.x + (1706 - 1280) * 0.5f), "wider guest picture keeps the column centred with the roster");
+  Check(Near(open_evil.y - open_akuma.y, kPitchY) && Near(open_violent.y - open_evil.y, kPitchY),
+        "the open grid stacks Akuma, Evil Ryu and Violent Ken one row apart");
+  Check(Near(open_akuma.y, 408.0f) && Near(open_violent.y + open_violent.height, 696.0f), "the open grid's height");
 }
 
 void TextureTests() {
@@ -192,8 +153,6 @@ void NoGuestWritesTests() {
   std::array<uint8_t, 64> guest{};
   guest.fill(0xAB);
   const auto before = guest;
-  const ViewRect view{0, 0, 1280, 720};
-  (void)UltraPortraitRect(view, 1280, UltraPortrait::kEvilRyu);
   (void)UltraPortraitVisible(true, true, true, true);
   const auto file = Container({{0, 1}, {1, 2}});
   (void)ParseUltraPortrait(file.data(), file.size(), UltraPortrait::kEvilRyu);
@@ -206,7 +165,6 @@ int main() {
   SettingTests();
   GatingTests();
   GeometryTests();
-  ViewportTests();
   TextureTests();
   FrameTests();
   NoGuestWritesTests();

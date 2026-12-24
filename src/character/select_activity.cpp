@@ -21,7 +21,6 @@ struct Base013Select {
   static constexpr uint32_t kHdStyle = 0x83A3876D;
   static constexpr uint32_t kLive = 0x83CA6C9C;
   static constexpr uint32_t kSpecial = 0x83C133A8;
-  static constexpr uint32_t kConfirmResult = 0x83CD52A8;
   static constexpr uint32_t kOnlineAkumaGate = 0x83C24DB0;
 };
 
@@ -30,7 +29,6 @@ struct TitleUpdate023Select {
   static constexpr uint32_t kHdStyle = 0x83A387E5;
   static constexpr uint32_t kLive = 0x83CA71B4;
   static constexpr uint32_t kSpecial = 0x83C13428;
-  static constexpr uint32_t kConfirmResult = 0x83CD57C0;
   static constexpr uint32_t kOnlineAkumaGate = 0x83C25128;
 };
 
@@ -67,20 +65,20 @@ bool SelectingFighter(const uint8_t* base, uint32_t& fighter, int& side) {
   return side == 0 || side == 1;
 }
 
-// The guest's own confirm code runs next with this carrier, so nothing after the hook sees id 32 as a character.
+// The guest gives a locked fighter his colour here, after a confirm and when the time ends alike; from this carrier on
+// nothing sees id 32 as a character.
 template <typename G, typename S>
-void ConfirmSelect(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
-  TouchSelect<S>(ctx, base, original);
+void LockFighter(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   uint32_t fighter = 0;
   int side = 0;
-  if (!SelectingFighter<G>(base, fighter, side)) return;
-  const bool classic = ClassicStyle(*GuestHost(base, S::kHdStyle));
-  const bool available = SecretCellsFor(*GuestHost(base, S::kMode)).akuma;
-  const bool confirmed = LoadBE32(base, S::kConfirmResult) != 0;
-  if (!ClassicAkumaConfirmed(classic, available, *GuestHost(base, S::kLive + side), confirmed)) return;
-  GuestStore8(base, fighter + kFighterCharacterOffset, kAkumaClassicCarrier);
-  GuestStore8(base, fighter + kFighterWindowOffset, kAkumaWindowOpen);
-  GuestStore8(base, fighter + kFighterWindowTimerOffset, 0);
+  if (SelectingFighter<G>(base, fighter, side) &&
+      ClassicAkumaLocks(ClassicStyle(*GuestHost(base, S::kHdStyle)), SecretCellsFor(*GuestHost(base, S::kMode)).akuma,
+                        *GuestHost(base, S::kLive + side))) {
+    GuestStore8(base, fighter + kFighterCharacterOffset, kAkumaClassicCarrier);
+    GuestStore8(base, fighter + kFighterWindowOffset, kAkumaWindowOpen);
+    GuestStore8(base, fighter + kFighterWindowTimerOffset, 0);
+  }
+  original(ctx, base);
 }
 
 // The commit reads the three punches from the pad word, and online in Classic it also wants a session word the
@@ -143,7 +141,8 @@ REX_HOOK_RAW(base013_sub_8223DF78) {
   ssf2t::character::EnterSelect<ssf2t::netplay::Base013Netplay, ssf2t::character::Base013Select>(
       ctx, base, __imp__base013_sub_8223DF78);
 }
-SSF2T_SELECT_AKUMA_HOOK(base013_sub_82240F78, ConfirmSelect, Base013Netplay, Base013Select)
+SSF2T_SELECT_TOUCH_HOOK(base013_sub_82240F78, Base013Select)
+SSF2T_SELECT_AKUMA_HOOK(base013_sub_82241B88, LockFighter, Base013Netplay, Base013Select)
 SSF2T_SELECT_AKUMA_HOOK(base013_sub_82240870, CommitAkuma, Base013Netplay, Base013Select)
 SSF2T_SELECT_TOUCH_HOOK(base013_sub_82245310, Base013Select)
 
@@ -153,7 +152,8 @@ REX_HOOK_RAW(tu023_sub_8223E0A8) {
   ssf2t::character::EnterSelect<ssf2t::netplay::TitleUpdate023Netplay, ssf2t::character::TitleUpdate023Select>(
       ctx, base, __imp__tu023_sub_8223E0A8);
 }
-SSF2T_SELECT_AKUMA_HOOK(tu023_sub_822410A8, ConfirmSelect, TitleUpdate023Netplay, TitleUpdate023Select)
+SSF2T_SELECT_TOUCH_HOOK(tu023_sub_822410A8, TitleUpdate023Select)
+SSF2T_SELECT_AKUMA_HOOK(tu023_sub_82241BF0, LockFighter, TitleUpdate023Netplay, TitleUpdate023Select)
 SSF2T_SELECT_AKUMA_HOOK(tu023_sub_822409A0, CommitAkuma, TitleUpdate023Netplay, TitleUpdate023Select)
 SSF2T_SELECT_TOUCH_HOOK(tu023_sub_82245378, TitleUpdate023Select)
 #endif

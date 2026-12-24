@@ -1,6 +1,6 @@
 // The modular runtime next to the program: every module starts from the program's own folder and is of the version the
-// program was built with, a missing module fails the start cleanly, and guest memory maps physical addresses where the
-// port reads them. Each case runs in a child process, as it can hang or crash.
+// program was built with, a missing module fails the start cleanly, guest memory maps physical addresses where the port
+// reads them, and the Linux crash report names a bad guest address in plain text. Each case runs in a child process, as it can hang or crash.
 // Run: ssf2t_runtime_modules_tests
 
 #include <chrono>
@@ -21,7 +21,13 @@
 
 #if !defined(_WIN32)
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <link.h>
+#include <sys/resource.h>
+
+#include <algorithm>
+#include <fstream>
+#include <iterator>
 #endif
 
 namespace {
@@ -141,6 +147,46 @@ int RunMemory() {
   return g_failures ? 1 : 0;
 }
 
+#if !defined(_WIN32)
+constexpr const char* kCrashText = "ssf2t_runtime_modules_tests_crash.txt";
+
+// Reads a guest address that is never mapped, with the output going to a file.
+int RunCrash() {
+  const rlimit no_core{0, 0};
+  setrlimit(RLIMIT_CORE, &no_core);
+  const std::filesystem::path file = std::filesystem::temp_directory_path() / kCrashText;
+  const int out = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (out < 0 || dup2(out, STDOUT_FILENO) < 0 || dup2(out, STDERR_FILENO) < 0) {
+    return 1;
+  }
+  ssf2t::test::HeadlessApp app("ssf2t_runtime_modules_tests_crash");
+  if (!app.Start() || !ssf2t::test::UseNoGameFiles()) {
+    return 1;
+  }
+  rex::kernel::TitleRuntime runtime;
+  if (!runtime.Load()) {
+    return 1;
+  }
+  return *reinterpret_cast<volatile uint8_t*>(runtime.GetMembase().GetBase() + 6) ? 2 : 3;
+}
+
+bool CheckCrashText(const char* self) {
+  const std::filesystem::path file = std::filesystem::temp_directory_path() / kCrashText;
+  std::error_code ec;
+  std::filesystem::remove(file, ec);
+  const auto result = ssf2t::test::RunChildProcess(self, "crash", std::chrono::seconds(60));
+  std::printf("crash\n  %s\n", result.Describe().c_str());
+  std::ifstream in(file, std::ios::binary);
+  const std::string text{std::istreambuf_iterator<char>(in), {}};
+  std::filesystem::remove(file, ec);
+  const auto control = [](unsigned char c) { return (c < ' ' && c != '\n' && c != '\t') || c == 0x7F; };
+  CHECK(result.state == ssf2t::test::ChildResult::State::kCrashed);
+  CHECK(text.find("unhandled title read of 0x00000006, guest address 0x00000006") != std::string::npos);
+  CHECK(std::none_of(text.begin(), text.end(), control));
+  return g_failures == 0;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -154,6 +200,11 @@ int main(int argc, char** argv) {
   if (mode == "memory") {
     return RunMemory();
   }
+#if !defined(_WIN32)
+  if (mode == "crash") {
+    return RunCrash();
+  }
+#endif
   int failures = 0;
   for (const char* test : {"start", "start", "missing", "memory"}) {
     std::printf("%s\n", test);
@@ -162,6 +213,9 @@ int main(int argc, char** argv) {
     std::printf("  %s\n", result.Describe().c_str());
     failures += !result.Exited(0);
   }
+#if !defined(_WIN32)
+  failures += !CheckCrashText(argv[0]);
+#endif
   std::printf("%s: %d failures\n", failures ? "FAIL" : "PASS", failures);
   return failures ? 1 : 0;
 }

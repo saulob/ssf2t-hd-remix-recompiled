@@ -104,7 +104,7 @@ void TestUnreadableCommandLine() {
 
 void TestWiring() {
   std::printf("relaunch wiring\n");
-  const std::string platform = ReadFile(std::string(SSF2T_SRC_DIR) + "/platform.cpp");
+  const std::string platform = ReadFile(std::string(SSF2T_SRC_DIR) + "/relaunch.cpp");
   CHECK(Has(platform, "MakeRelaunchCommand(std::move(args), std::getenv(\"APPIMAGE\")"));
   CHECK(Has(platform, "posix_spawn(&pid, command->executable.c_str()"));  // no shell, no command string
   CHECK(Has(platform, "BeginSessionLogHandoff();"));

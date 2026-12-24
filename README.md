@@ -152,13 +152,15 @@ The recompiled C++ is generated from your own game files, so the repository does
 4. `.\tools\build.ps1` builds `build\ssf2t_hd_remix.exe`; it runs `codegen.ps1` first, so a build never needs `default.xexp`. It also checks that the ReXGlue modules in `tools\rexglue\<version>` were built from this project's patches (`patches\rexglue-sdk`) and rebuilds them from the pinned source when they were not; the first time that downloads the source and takes a while. See [docs/rexglue-runtime-patch.md](docs/rexglue-runtime-patch.md).
 5. `.\tools\test.ps1` runs the headless tests for Windows and, inside WSL (Ubuntu 20.04: the `UbuntuBuild` distribution, or the one `SSF2T_WSL_DISTRO` names), for Linux; it is the only command needed for parity.
 
-   The terminal shows progress and failures. Each run keeps its full logs in a new `build\logs\validation\run_NNN` folder: `summary.txt`, `summary.json`, `validation.log` and one log per step in `suites\`; `build\logs\validation\latest` holds a copy of the newest run's three files. The estimated time left comes from the durations of earlier runs (`timings.json`) and says so when it rests on little history. The exit code is 0 when everything passed, 1 when something failed or could not run, and 2 for a partial run with nothing failed.
+   The terminal shows one progress area and then a short summary, with the failures grouped by what they have in common. Each run keeps everything else in a new `build\logs\validation\run_NNN` folder: `summary.txt`, `summary.json`, `failures.txt` (each group with its evidence), `validation.log` and one log per step in `suites\`; `build\logs\validation\latest` holds a copy of the newest run's files. The estimated time left comes from the durations of earlier runs (`timings.json`) and says so when it rests on little history. The exit code is 0 when everything passed, 1 when something failed or could not run, and 2 for a partial run with nothing failed.
 
    ```powershell
    .\tools\test.ps1 -List                        # step ids and names
    .\tools\test.ps1 -Filter netplay              # steps matching an id or name, with what they need
    .\tools\test.ps1 -Platform Windows -Verbose   # one platform, with the output on screen
    .\tools\test.ps1 -Jobs 8 -Timeout 1200        # steps at once (default 4), seconds per step
+   .\tools\test.ps1 -FailFast                    # stop at the first failure
+   .\tools\test.ps1 -ShowFailures                # list every failed step after the summary
    ```
 
    `-SkipLinux`, `-SkipRuntime`, `-Config` and `-BuildDir` work as before.

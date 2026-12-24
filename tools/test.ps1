@@ -12,12 +12,15 @@
   inspects the glibc versions, RUNPATH and dependencies of the Linux binaries. The wire vectors each platform
   produces are checked by the other platform and by the Worker.
 
-  The terminal shows progress and failures; every step's command, output, exit code and duration are kept in a new
-  folder build\logs\validation\run_NNN (validation.log, summary.txt, summary.json, suites\<step>.log); latest\ holds the newest.
+  The terminal shows one progress area and, at the end, one short summary with the failures grouped by what they have in
+  common. Everything else goes to a new folder build\logs\validation\run_NNN: validation.log, summary.txt, summary.json,
+  failures.txt (each group with its evidence) and suites\<step>.log; latest\ holds the newest reports. Redirected output
+  is plain text: the stages, a line a minute and the same summary.
 
   Every check runs even after one fails. Step results are PASS, FAIL, CRASH, TIMEOUT, BLOCKED, NOT RUN or SKIPPED.
   Exit 0: everything passed. Exit 1: something required failed, crashed, timed out, was blocked or could not run, or
-  the run was interrupted. Exit 2: nothing failed, but steps were left out on purpose (-Filter, -Platform, -SkipRuntime,
+  the run was interrupted (Ctrl+C included; Windows PowerShell 5.1 cannot run this script and
+  "powershell.exe -File" also exits 1). Exit 2: nothing failed, but steps were left out on purpose (-Filter, -Platform, -SkipRuntime,
   -SkipLinux), so the run is partial and is not the parity gate.
 
   The C++ suites are built into the configured build folder against the patched runtime in tools\rexglue, so run
@@ -39,11 +42,21 @@
 .PARAMETER Timeout
   Seconds any one test step may take, instead of the defaults (600 for a suite, 900 for Node and script checks).
 
+.PARAMETER ShowFailures
+  After the summary, list every failed step with its diagnosis and log.
+
+.PARAMETER FailFast
+  Stop at the first step that fails, crashes or times out. What did not run is reported as NOT RUN.
+
+.PARAMETER Verbose
+  Print the output of every step as it arrives, instead of the progress area.
+
 .EXAMPLE
   .\tools\test.ps1
   .\tools\test.ps1 -List
   .\tools\test.ps1 -Filter netplay
   .\tools\test.ps1 -Platform Windows -Filter 'localization*' -Verbose
+  .\tools\test.ps1 -Filter issue-23 -FailFast -ShowFailures
   .\tools\test.ps1 -SkipLinux       # Windows checks only (partial)
   .\tools\test.ps1 -SkipRuntime     # no Windows C++ build or suites (partial)
   $env:SSF2T_WSL_DISTRO = 'OtherBuild'; .\tools\test.ps1    # another WSL distro; the default is UbuntuBuild
@@ -63,7 +76,9 @@ param(
     [ValidateRange(1, 16)]
     [int]$Jobs,
     [ValidateRange(1, 86400)]
-    [int]$Timeout
+    [int]$Timeout,
+    [switch]$ShowFailures,
+    [switch]$FailFast
 )
 $ErrorActionPreference = 'Stop'
 $ShowVerbose = $VerbosePreference -eq 'Continue'
@@ -72,6 +87,9 @@ $VerbosePreference = 'SilentlyContinue'
 $Root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot '_validation.ps1')
+# Every way out of this script removes the handler: an interactive session must get its Ctrl+C back.
+trap { Stop-ValidationInterrupt; break }
+Start-ValidationInterrupt
 $CommandLine = (@('.\tools\test.ps1') + @($PSBoundParameters.GetEnumerator() | ForEach-Object {
             if ($_.Value -is [Management.Automation.SwitchParameter]) { "-$($_.Key)" } else { "-$($_.Key) $($_.Value -join ',')" } })) -join ' '
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
@@ -84,6 +102,13 @@ $FilterAliases = @{
     # GitHub issue #22: sound volume, channels and stability, and the suites that share their hooks and runtime.
     'issue-22' = @('sound_voices', 'audio_output', 'audio_driver', 'audio_worker', 'xma_context', 'evil_ryu_audio',
         'violent_ken_audio', 'runtime_modules', 'lifecycle', 'title_thread_shutdown', 'rexglue_runtime', 'rexglue_stack', 'guest_parity', 'global_feature_parity')
+    # GitHub issue #23: the Character Select grid, and the suites that share its hooks, cells and fighters.
+    'issue-23' = @('select_grid', 'select_screen', 'akuma_setting', 'ultra_navigation', 'ultra_portraits', 'ultra_select_presentation',
+        'roster_cells', 'secret_select', 'local_join_select', 'violent_ken', 'fighter_identity', 'versus_cpu',
+        'character_packages', 'fight_area', 'guest_parity', 'global_feature_parity',
+        'launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
+    # The launcher process ends when the game takes over.
+    'launcher-lifecycle' = @('launcher_lifecycle', 'lifecycle', 'relaunch', 'log_filter', 'launcher_quit')
 }
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
@@ -169,6 +194,21 @@ $Suites = @(
     @('ultra endings (Evil Ryu and Violent Ken: package, text, routing, patches, guest switch)', 'ultra_ending', 'Base013', 'TU023', 'Hooks and patches'),
     @('character packages (table, consumers, required sets, fixture validation)', 'character_packages', 'Packaging structure', 'Base013', 'TU023'),
     @('roster cells (Akuma and Ultra cells inside the native roster pass: lifetime, fade order, geometry, plan)', 'roster_cells', 'Base013', 'TU023', 'Hooks and patches'),
+    @('issue 23: the 7x3 Character Select grid (layout, approved picture, moves, offers, picture formats, both images)', 'select_grid', 'Base013', 'TU023', 'Hooks and patches', 'Display / Graphics', 'Local multiplayer'),
+    @('issue 23 mutation: an Ultra column over player 2''s portrait is caught', 'select_grid_ultra_over_p2_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: Akuma above the grid, over the map is caught', 'select_grid_akuma_over_map_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a fighter with two cells is caught', 'select_grid_duplicate_cell_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a fourth column out of place is caught', 'select_grid_fourth_column_shifted_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: player 1''s portrait moved too far is caught', 'select_grid_p1_portrait_too_far_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a defect on the side of player 2 alone is caught', 'select_grid_p2_left_behind_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a cursor outside its cell is caught', 'select_grid_cursor_off_cell_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: Evil Ryu and Violent Ken swapped is caught', 'select_grid_ultra_cells_swapped_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a fighter no move reaches is caught', 'select_grid_fighter_unreachable_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: the old way in from the right side is caught', 'select_grid_old_side_route_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a cell that confirms another fighter is caught', 'select_grid_wrong_fighter_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: a closed cell that can be selected is caught', 'select_grid_closed_cell_selectable_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: Arcade left on its old 2x8 grid is caught', 'select_grid_arcade_left_out_mutant', 'Base013', 'TU023', 'Display / Graphics'),
+    @('issue 23 mutation: Arcade''s title over the third row is caught', 'select_grid_arcade_title_stays_mutant', 'Base013', 'TU023', 'Display / Graphics'),
     @('violent ken audio (package, Ken event map, side routing, announcer)', 'violent_ken_audio', 'Base013', 'TU023'),
     @('akuma setting', 'akuma_setting', 'Settings', 'Base013', 'TU023'),
     @('fighter identity', 'fighter_identity', 'Base013', 'TU023'),
@@ -223,10 +263,14 @@ $Suites = @(
     @('active log', 'active_log', 'Core runtime'),
     @('log filter and session log', 'log_filter', 'Core runtime'),
     @('lifecycle', 'lifecycle', 'Core runtime'),
+    @('launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)', 'launcher_lifecycle', 'Core runtime', 'Launcher controls', 'Settings'),
+    @('launcher lifecycle: the exit that left the launcher running is caught', 'launcher_lifecycle --defect=old-exit', 'Core runtime', 'Launcher controls'),
+    @('launcher lifecycle: a launcher that waits for the game is caught', 'launcher_lifecycle --defect=waits-for-game', 'Core runtime', 'Launcher controls'),
+    @('launcher lifecycle: a game that ends early is caught, with its exit code', 'launcher_lifecycle --defect=game-dies', 'Core runtime', 'Launcher controls'),
     @('physical heap stress', 'physical_heap_stress!', 'Core runtime'),
     @('title thread shutdown', 'title_thread_shutdown', 'Core runtime'),
     @('dispatch thread shutdown (repeated in child processes)', 'dispatch_shutdown', 'Core runtime'),
-    @('runtime modules (load, missing driver, memory)', 'runtime_modules', 'Core runtime'),
+    @('runtime modules (load, missing driver, memory, crash text)', 'runtime_modules', 'Core runtime'),
     @('issue 22: stereo output (channels, volume, continuity, device loss)', 'audio_output stereo', 'Core runtime'),
     @('issue 22: 5.1 output (channels, volume, continuity, device loss)', 'audio_output surround', 'Core runtime'),
     @('issue 22: the SDL3 driver plays without a sound card', 'audio_output sdl3', 'Core runtime', 'Hooks and patches'),
@@ -240,7 +284,7 @@ $Suites = @(
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
-    'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
+    'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'launcher_lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
@@ -316,7 +360,7 @@ $RestoreMutated = {
         $kept = Join-Path $script:Run.Directory "mutated-$(Split-Path $path -Leaf)"
         [IO.File]::WriteAllBytes($kept, $now)
         [IO.File]::WriteAllBytes($path, $step.Data.Sources[$path])
-        Write-Host "Restored $path after the interrupted mutation run (mutated copy: $kept)" -ForegroundColor Yellow
+        $script:Run.Header.Add("Restored: $path after the interrupted mutation run (mutated copy: $kept)")
     }
 }
 foreach ($mutation in @(
@@ -368,6 +412,7 @@ $PrepareBuild = {
     $step.File = Join-Path $cmakeBin 'cmake.exe'
     $step.Arguments = @('--build', $BuildDir, '--target') + $step.Data.Targets
     if ($JobsGiven) { $step.Arguments += @('--parallel', "$JobCount") }
+    $step.Arguments += @('--', '-k', '0')
     $step.Data.Ninja = Join-Path $ninjaBin 'ninja.exe'
     $step.Data.Compiled = $true
 }
@@ -461,7 +506,7 @@ $StartLobby = {
     param($step)
     $port = 18000 + (Get-Random -Maximum 2000)
     $log = [IO.Path]::ChangeExtension($step.Log, '.lobby.log')
-    $server = Start-Process -FilePath $Node -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err" `
+    $server = Start-Process -FilePath $Node -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" `
         -ArgumentList @("`"$(Join-Path $Lobby 'local\server.js')`"", '--host', '127.0.0.1', '--port', "$port", '--db', ':memory:')
     $step.Data.Server = $server
     $listening = $false
@@ -512,6 +557,29 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/sound_voices_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_sound_voices_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'issue 23: the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)'),
+            @('quads-stay', 'issue 23: a grid that does not open is caught'),
+            @('p2-stays', 'issue 23: a grid that opens on the side of player 1 alone is caught'),
+            @('panels-last', 'issue 23: side panels over the portraits is caught'),
+            @('akuma-above-grid', 'issue 23: a second Akuma above the grid is caught'),
+            @('extras-beside', 'issue 23: Evil Ryu and Violent Ken beside the grid is caught'),
+            @('both-grids', 'issue 23: the old grid drawn with the new one is caught'),
+            @('sprites-stay', 'issue 23: Arcade texts left in their old places is caught'),
+            @('title-stays', 'issue 23: Arcade''s title over the third row is caught'),
+            @('time-up-ryu', 'issue 23: Classic Akuma locking as Ryu when the time ends is caught'),
+            @('arcade-left-out', 'issue 23: Arcade left out of the grid is caught'),
+            @('arcade-rejected', 'issue 23: the rejected Arcade screen is caught'),
+            @('cursor-stays', 'issue 23: cursors left in their old places is caught'),
+            @('guest-moves', 'issue 23: a pad that moves on the old grid is caught'),
+            @('old-side-route', 'issue 23: the old way to Evil Ryu, past Sagat is caught'),
+            @('labels-stay', 'issue 23: names and labels left behind their portraits is caught'),
+            @('wrong-fighter', 'issue 23: Violent Ken locking as another fighter is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/select_screen_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Display / Graphics', 'Local multiplayer', 'Rollback' -Target 'ssf2t_select_screen_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
 }
 
@@ -590,18 +658,26 @@ $CheckPrepared = {
     }
 }
 
+$LinuxPeerSteps = 'wire_peer', 'wire_worker_peer'
+
 function Invoke-LinuxGate($Step) {
     $distro = $LinuxWork.Distro
     $captures = Join-Path $script:Run.Directory 'linux'
     New-Item -ItemType Directory -Force -Path $captures | Out-Null
+    $wireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
+    $build = $script:Run.Steps['windows/build']
+    $peers = $build -and $build.Status -ne 'SKIPPED' -and -not (Get-BuildBlock 'ssf2t_wire_parity_tests') -and (Test-Path -LiteralPath $wireExe)
+    if (-not $peers) {
+        foreach ($peer in @(Get-LinuxSteps | Where-Object { -not $_.Status -and $_.Data.LinuxId -in $LinuxPeerSteps })) {
+            Complete-ValidationStep $script:Run $peer 'BLOCKED' "no Windows wire vectors: windows/build is $($build.Status)"
+        }
+    }
     $pending = @(Get-LinuxSteps | Where-Object { -not $_.Status } | ForEach-Object { $_.Data.LinuxId })
     $arguments = @('-d', $distro, '--exec', 'bash', "$($LinuxWork.Work)/tools/test.sh", '--build-dir', $LinuxWork.Build,
         '--only', ($pending -join ','), '--jobs', "$JobCount", '--log-dir', (ConvertTo-WslPath $distro $captures),
         '--emit-vectors', (ConvertTo-WslPath $distro (Join-Path $script:Run.Directory 'linux-vectors.txt')))
     if ($script:Timeout) { $arguments += @('--timeout', "$($script:Timeout)") }
-    $wireExe = Join-Path $BuildDir 'ssf2t_wire_parity_tests.exe'
-    $build = $script:Run.Steps['windows/build']
-    if ($build -and $build.Status -ne 'SKIPPED' -and -not (Get-BuildBlock 'ssf2t_wire_parity_tests') -and (Test-Path -LiteralPath $wireExe)) {
+    if ($peers) {
         $vectors = Join-Path $script:Run.Directory 'windows-vectors.txt'
         Write-LfFile $vectors @(& $wireExe --print)
         $arguments += @('--peer-vectors', (ConvertTo-WslPath $distro $vectors))
@@ -614,11 +690,12 @@ $CloseLinuxGate = {
     $reported = @(Get-LinuxSteps | Where-Object Reported).Count
     Close-ValidationRemote $script:Run 'linux/' (Join-Path $script:Run.Directory 'linux') $status
     if ($status -in 'TIMEOUT', 'CRASH', 'NOT RUN') { return }
-    if (-not $reported) { return @{ Status = 'FAIL'; Detail = 'tools/test.sh reported no step result' } }
+    if (-not $reported) { return @{ Status = 'FAIL'; Detail = Get-ValidationFailureCause 'tools/test.sh reported no step result' $step.Log } }
     if ($LinuxInfo['build_dir'] -ne $LinuxWork.Build) { return @{ Status = 'FAIL'; Detail = "tools/test.sh --build-dir did not report using $($LinuxWork.Build)" } }
     if ($status -eq 'FAIL' -and @(Get-LinuxSteps | Where-Object { $_.Status -and $_.Status -notin 'PASS', 'SKIPPED' }).Count) {
         return @{ Status = 'PASS'; Detail = 'ran to the end; the failed steps are listed on their own' }
     }
+    if ($status -eq 'FAIL') { return @{ Status = 'FAIL'; Detail = Get-ValidationFailureCause 'tools/test.sh failed' $step.Log } }
 }
 
 if ($IncludeLinux) {
@@ -642,13 +719,19 @@ if ($IncludeLinux) {
                 -Platform 'Linux' -Areas 'Linux environment', 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Alone -Timeout 3600 `
                 -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--prepare') -OnLine $ReadLinuxLine `
                 -OnStop $CheckPrepared -Data @{ Requires = @() })
+        Add-Step (New-ValidationStep -Id 'linux/inventory' -Name 'Linux step ids: tools/test.sh accepts every id the gate can send' -Stage 'Linux prepare' `
+                -Platform 'Linux' -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Timeout 600 `
+                -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--check-ids', '--only', (@($linuxPlan | ForEach-Object { $_.Id }) -join ',')) `
+                -OnStop { param($step, $status) if ($status -eq 'FAIL') { return @{ Status = 'FAIL'; Detail = Get-ValidationFailureCause 'tools/test.sh rejects step ids' $step.Log } } } `
+                -Data @{ Requires = @() })
         Add-Step (New-ValidationStep -Id 'linux/gate' -Name 'Linux gate process (tools/test.sh --build-dir)' -Stage 'Linux gate process' -Platform 'Linux' `
-                -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Needs 'linux/prepare' -Alone -Timeout 10800 `
-                -OnStart { param($step) Invoke-LinuxGate $step } -OnLine $ReadLinuxLine -OnStop $CloseLinuxGate -Data @{ Requires = @('linux/prepare') })
+                -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Needs 'linux/prepare', 'linux/inventory' -Alone -Timeout 10800 `
+                -OnStart { param($step) Invoke-LinuxGate $step } -OnLine $ReadLinuxLine -OnStop $CloseLinuxGate `
+                -Data @{ Requires = @('linux/prepare', 'linux/inventory') })
         foreach ($entry in $linuxPlan) {
             $requires = @('linux/gate') + @($entry.Needs | ForEach-Object { "linux/$_" })
-            if ($entry.Id -in 'wire_peer', 'wire_worker_peer') { $requires += 'windows/build' }
-            Add-Step (New-ValidationStep -Id "linux/$($entry.Id)" -Name $entry.Name -Stage 'Linux suites' -Platform 'Linux' -Areas $entry.Areas -External `
+            if ($entry.Id -in $LinuxPeerSteps) { $requires += 'windows/build' }
+            Add-Step (New-ValidationStep -Id "linux/$($entry.Id)" -Name $entry.Name -Stage 'Linux suites' -Platform 'Linux' -Areas $entry.Areas -External -Needs 'linux/gate' `
                     -Data @{ Requires = $requires; LinuxId = $entry.Id })
         }
     }
@@ -695,7 +778,7 @@ if ($IncludeLinux -and $IncludeWindows) {
 
 function Get-LeftOutReason($Step) {
     if ($Step.Platform -eq 'Windows' -and -not $IncludeWindows) { return "-Platform $Platform" }
-    if ($Step.Id -like 'linux/*' -and $Step.Data.LinuxId -in 'wire_peer', 'wire_worker_peer' -and ($SkipRuntime -or -not $IncludeWindows)) {
+    if ($Step.Id -like 'linux/*' -and $Step.Data.LinuxId -in $LinuxPeerSteps -and ($SkipRuntime -or -not $IncludeWindows)) {
         return 'needs the Windows build of the same run'
     }
     if ($SkipRuntime -and $Step.Platform -eq 'Windows' -and $Step.Data.Requires -contains 'windows/build') { return '-SkipRuntime' }
@@ -714,6 +797,7 @@ $matched = @($wanted | Where-Object { $_.Id -ne 'linux/environment' }).Count
 if (-not $matched -and ($Filter.Count -or -not $wanted.Count)) {
     Write-Host "No step matches $CommandLine (use -List to see the step ids and names)." -ForegroundColor Red
     if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
+    Stop-ValidationInterrupt
     exit 1
 }
 while ($wanted.Count) {
@@ -730,7 +814,9 @@ if ($List) {
     }
     if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
     Write-Host "$($selected.Count) steps"
-    exit 0
+    $listed = if ([Ssf2tValidationInterrupt]::Requested) { 1 } else { 0 }
+    Stop-ValidationInterrupt
+    exit $listed
 }
 
 # A partial run compiles only what it runs; the whole selection builds the one aggregate target.
@@ -758,11 +844,10 @@ function Get-ParityResults {
     $LinuxResults
 }
 
-function Get-AreaLine([string]$Label, [object[]]$Mine, [bool]$Compact, [string]$Suffix = '', [string]$Pass = 'PASS') {
+function Get-AreaLine([string]$Label, [object[]]$Mine, [string]$Suffix = '', [string]$Pass = 'PASS') {
     $failed = @($Mine | Where-Object Status -eq 'FAIL').Count
     $passed = @($Mine | Where-Object Status -eq 'PASS').Count
     $skipped = @($Mine | Where-Object Status -eq 'NOT RUN').Count
-    if ($Compact -and -not $failed) { return }
     $text = if ($failed) { "FAIL ($failed of $($Mine.Count) checks)" }
     elseif (-not $passed) { 'NOT RUN' }
     elseif ($skipped) { "PASS ($passed checks, $skipped not run)" }
@@ -771,44 +856,91 @@ function Get-AreaLine([string]$Label, [object[]]$Mine, [bool]$Compact, [string]$
 }
 
 $ParityFooter = {
-    param($compact)
     $results = @(Get-ParityResults)
     $windows = @($Areas | ForEach-Object {
             $area = $_
-            Get-AreaLine $(if ($AreaLabels.ContainsKey($area)) { $AreaLabels[$area] } else { $area }) @($results | Where-Object { $_.Platform -eq 'Windows' -and $_.Areas -contains $area }) $compact })
+            Get-AreaLine $(if ($AreaLabels.ContainsKey($area)) { $AreaLabels[$area] } else { $area }) @($results | Where-Object { $_.Platform -eq 'Windows' -and $_.Areas -contains $area }) })
     $linuxOrder = @($LinuxAreas | Where-Object { $_ -ne 'Linux test.sh gate' }) + @('Linux environment', 'Linux test.sh gate' | Where-Object { $_ -eq 'Linux test.sh gate' -or -not $LinuxAreas.Contains($_) })
     $linux = @($linuxOrder | ForEach-Object {
             $area = $_
             $mine = @($results | Where-Object { $_.Platform -eq 'Linux' -and $_.Areas -contains $area })
-            if ($mine.Count) { Get-AreaLine $area $mine $compact ' (WSL)' $(if ($area -in 'Linux clipboard runtime', 'Linux test.sh --build-dir') { 'EXECUTED PASS' } else { 'PASS' }) } })
+            if ($mine.Count) { Get-AreaLine $area $mine ' (WSL)' $(if ($area -in 'Linux clipboard runtime', 'Linux test.sh --build-dir') { 'EXECUTED PASS' } else { 'PASS' }) } })
     $both = @(
-        Get-AreaLine $CrossArea @($results | Where-Object { $_.Areas -contains $CrossArea }) $compact
-        Get-AreaLine 'Global feature parity (both platforms)' @($results | Where-Object { $_.Areas -contains 'Global feature parity' -or $_.Areas -contains 'Linux global feature parity' }) $compact)
+        Get-AreaLine $CrossArea @($results | Where-Object { $_.Areas -contains $CrossArea })
+        Get-AreaLine 'Global feature parity (both platforms)' @($results | Where-Object { $_.Areas -contains 'Global feature parity' -or $_.Areas -contains 'Linux global feature parity' }))
     ''
-    "Parity$(if ($compact) { ' areas with failures' }):"
-    if ($compact -and -not ($windows.Count + $linux.Count + $both.Count)) { '  none' }
+    'Parity:'
     if ($windows.Count) { 'Windows, executed on Windows'; $windows }
     if ($linux.Count) {
         $where = $LinuxInfo['distro'] ?? $LinuxWork.Distro
         "Linux, executed in WSL$(if ($where) { " ($where)" })"
         $environment = @($LinuxInfo.Keys | Where-Object { $_ -in 'glibc', 'compiler', 'cmake', 'ninja', 'node', 'highest_glibc' } | ForEach-Object { "$_=$($LinuxInfo[$_])" })
-        if ($environment.Count -and -not $compact) { "  $($environment -join '; ')" }
+        if ($environment.Count) { "  $($environment -join '; ')" }
         $linux
     }
     if ($both.Count) { 'Windows and Linux together'; $both }
-    if (-not $compact) {
-        ''
-        'MANUAL RUNTIME VALIDATION (not covered by this script; needs the real game, a window, audio, a pad or two machines):'
-        '  - rendering, presentation and aspect ratios on screen (D3D12 and Vulkan)'
-        '  - physical controllers and keyboard feel in the launcher and in game'
-        '  - audio output and the desktop/window-manager integration of the Linux AppImage'
-        '  - online play between real peers across NATs (direct UDP and relay)'
+    ''
+    'MANUAL RUNTIME VALIDATION (not covered by this script; needs the real game, a window, audio, a pad or two machines):'
+    '  - rendering, presentation and aspect ratios on screen (D3D12 and Vulkan)'
+    '  - physical controllers and keyboard feel in the launcher and in game'
+    '  - audio output and the desktop/window-manager integration of the Linux AppImage'
+    '  - online play between real peers across NATs (direct UDP and relay)'
+}
+
+# Function names of crash addresses, from the symbols of the build that crashed. An ELF module is named with file offsets.
+function Invoke-Symbolizer([string]$File, [string[]]$ToolArgs) {
+    $info = [Diagnostics.ProcessStartInfo]::new($File)
+    foreach ($argument in $ToolArgs) { $info.ArgumentList.Add($argument) }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $process.StandardInput.Close()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        if (-not $process.WaitForExit(30000)) { $process.Kill($true); throw 'no answer within 30 s' }
+        return @($output.Result -split "`r?`n")
+    } finally { $process.Dispose() }
+}
+
+$ResolveSymbols = {
+    param($platform, $module, $offsets)
+    $addresses = @($offsets)
+    if ($platform -eq 'Linux') {
+        if (-not $LinuxWork.Build) { return }
+        $object = "$($LinuxWork.Build)/$module"
+        $segments = @(Invoke-Symbolizer 'wsl.exe' @('-d', $LinuxWork.Distro, '--exec', 'readelf', '-lW', $object) |
+                Where-Object { $_ -match '^\s*LOAD\s+(0x\w+)\s+(0x\w+)\s+0x\w+\s+(0x\w+)' } | ForEach-Object { , @([long]$Matches[1], [long]$Matches[2], [long]$Matches[3]) })
+        $addresses = @($offsets | ForEach-Object {
+                $offset = [long]$_
+                $segment = $segments | Where-Object { $offset -ge $_[0] -and $offset -lt $_[0] + $_[2] } | Select-Object -First 1
+                '0x{0:x}' -f $(if ($segment) { $offset - $segment[0] + $segment[1] } else { $offset }) })
+        $output = Invoke-Symbolizer 'wsl.exe' (@('-d', $LinuxWork.Distro, '--exec', 'llvm-symbolizer-20', '--no-inlines', "--obj=$object") + $addresses)
+    } else {
+        $output = Invoke-Symbolizer (Join-Path (Get-VisualStudioRoot) 'VC\Tools\Llvm\x64\bin\llvm-symbolizer.exe') (@('--relative-address', '--no-inlines', "--obj=$(Join-Path $BuildDir $module)") + $addresses)
     }
+    $names = @{}
+    $blocks = @(($output -join "`n").Trim() -split "`n`n")
+    for ($index = 0; $index -lt $blocks.Count -and $index -lt $offsets.Count; $index++) {
+        $name = ($blocks[$index] -split "`n")[0]
+        if ($name -and $name -ne '??') { $names[$offsets[$index]] = $name }
+    }
+    return $names
+}
+
+if ([Ssf2tValidationInterrupt]::Requested) {
+    Write-Host 'SSF2T VALIDATION INTERRUPTED (before the run started; nothing was executed)' -ForegroundColor Red
+    Stop-ValidationInterrupt
+    exit 1
 }
 
 # ---- Run -------------------------------------------------------------------------------------------------------
 
-$Run = New-Validation (Join-Path $Root 'build\logs\validation') 'SSF2T parity gate' $CommandLine $JobCount $ShowVerbose
+$Run = New-Validation (Join-Path $Root 'build\logs\validation') 'SSF2T HD Remix' $CommandLine $JobCount $ShowVerbose `
+    $ShowFailures $FailFast
+$Run.Base = $Root
+$Run.Symbolizer = $ResolveSymbols
 $Run.Footer = $ParityFooter
 $Run.Scope = $Config
 $finished = $false
@@ -839,5 +971,8 @@ try {
     $finished = $true
 } finally {
     $code = Complete-Validation $Run -Interrupted:(-not $finished)
+    Stop-ValidationInterrupt
+    # A pipeline that was stopped all the same never gets past this block.
+    if (-not $finished) { exit $code }
 }
 exit $code

@@ -47,6 +47,7 @@
 #include "online/identity.h"
 #include "online/online_service.h"
 #include "online_runtime.h"
+#include "platform.h"
 #include "player_match.h"
 #include "player_match_guest.h"
 #include "player_match_invite.h"
@@ -128,15 +129,6 @@ REX_EXTERN(__imp__XamInputGetState) {
   }
   ctx.r3.u64 = 0;
 }
-
-namespace ssf2t {
-
-std::string Utf8(const fs::path& path) {
-  const std::u8string text = path.u8string();
-  return std::string(text.begin(), text.end());
-}
-
-}  // namespace ssf2t
 
 namespace {
 

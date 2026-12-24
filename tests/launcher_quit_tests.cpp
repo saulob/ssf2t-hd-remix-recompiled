@@ -85,7 +85,7 @@ void TestFallbackLauncher() {
 void TestWindowClose() {
   std::printf("the window close button still follows the normal Quit path\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
-  CHECK(Has(app, "callbacks.quit = [this] { launcher_choice_ = LauncherChoice::kQuit; };"));
+  CHECK(Has(app, "callbacks.quit = [this] { launcher_.Quit(); };"));
 }
 
 }  // namespace

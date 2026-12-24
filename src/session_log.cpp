@@ -20,10 +20,12 @@
 #include <unistd.h>
 #endif
 
+#include <rex/logging/log_category.h>
 #include <rex/logging/logger.h>
 
 #include "active_log.h"
 #include "log_filter.h"
+#include "relaunch.h"
 
 namespace ssf2t {
 namespace {
@@ -61,25 +63,42 @@ bool LogContainsCrashReport(const std::filesystem::path& file) {
   return false;
 }
 
-void WaitForPreviousProcess(unsigned long pid) {
+constexpr int kPreviousProcessLimitMs = 30000;
+
+// False when the process was still running at the limit.
+bool WaitForPreviousProcess(ProcessId pid) {
 #if defined(_WIN32)
   HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
   if (process == nullptr) {
-    return;
+    return true;
   }
-  WaitForSingleObject(process, 30000);
+  const DWORD result = WaitForSingleObject(process, kPreviousProcessLimitMs);
   CloseHandle(process);
+  return result != WAIT_TIMEOUT;
 #else
   if (pid == 0) {
-    return;
+    return true;
   }
-  for (int attempt = 0; attempt < 3000; ++attempt) {
+  for (int waited = 0; waited < kPreviousProcessLimitMs; waited += 10) {
     if (kill(static_cast<pid_t>(pid), 0) != 0 && errno == ESRCH) {
-      return;
+      return true;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
+  return false;
 #endif
+}
+
+void ContinuePreviousProcess(ProcessId pid) {
+  const auto start = std::chrono::steady_clock::now();
+  const bool ended = WaitForPreviousProcess(pid);
+  const auto waited =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  if (ended) {
+    REXLOG_INFO("Process {} continues process {}, which ended after {} ms", CurrentProcessId(), pid, waited);
+  } else {
+    REXLOG_WARN("Process {} continues process {}, which is still running after {} ms", CurrentProcessId(), pid, waited);
+  }
 }
 
 bool IsSessionLogName(std::string_view name) {
@@ -214,6 +233,14 @@ void PrepareHardExit() {
   REX_LOGGER().Flush();
 }
 
+void HardExit(int code) {
+  PrepareHardExit();
+#if defined(_WIN32)
+  TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
+#endif
+  std::_Exit(code);
+}
+
 void BeginSessionLogHandoff() {
   const std::filesystem::path file = ActiveLogFile();
   if (file.empty()) {
@@ -243,7 +270,7 @@ void CancelSessionLogHandoff() {
 std::optional<std::filesystem::path> TakeInheritedSessionLog(
     const std::vector<std::filesystem::path>& allowed_folders) {
   std::filesystem::path file;
-  unsigned long parent = 0;
+  ProcessId parent = 0;
 
 #if defined(_WIN32)
   wchar_t path[32768];
@@ -275,7 +302,7 @@ std::optional<std::filesystem::path> TakeInheritedSessionLog(
   if (!IsAllowedSessionLog(file, allowed_folders)) {
     return std::nullopt;
   }
-  WaitForPreviousProcess(parent);
+  ContinuePreviousProcess(parent);
   return file;
 }
 

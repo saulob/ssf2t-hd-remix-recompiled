@@ -1,0 +1,28 @@
+The crash report of the Linux build names the guest address and thread, with no bytes of the stack after the text.
+
+std::format_to_n of libstdc++ 13 returns first + max as .out when the text is shorter than max. DescribeCrashAddress
+continued from there, so the report printed the rest of its 256 byte buffer and lost the guest address and the guest
+thread. The .size of the result is right in every version. Linux only: the MSVC library has no such defect.
+diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
+index 48913f8..644c7c9 100644
+--- a/src/kernel/memory.cpp
++++ b/src/kernel/memory.cpp
+@@ -13,6 +13,7 @@
+ #include <array>
+ #include <atomic>
+ #include <bit>
++#include <cstddef>
+ #include <cstring>
+ #include <optional>
+ #include <span>
+@@ -158,7 +159,9 @@ u32 DescribeCrashAddress(u64 host_address, std::span<char> out) {
+   char* cursor = out.data();
+   char* const end = out.data() + out.size();
+   const auto append = [&]<typename... Args>(std::format_string<Args...> format, Args&&... args) {
+-    cursor = std::format_to_n(cursor, end - cursor, format, std::forward<Args>(args)...).out;
++    // The .out of libstdc++ 13 is the end of the buffer even when the text is shorter.
++    const auto text = std::format_to_n(cursor, end - cursor, format, std::forward<Args>(args)...);
++    cursor += std::min<std::ptrdiff_t>(text.size, end - cursor);
+   };
+   if (const auto& fault = t_guest_fault) {
+     const std::string_view access = fault->is_write ? "write" : "read";

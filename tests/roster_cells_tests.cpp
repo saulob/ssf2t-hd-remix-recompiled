@@ -168,29 +168,47 @@ void TestGuestFrame(const Build& build) {
   const auto center_x = [](const ArcadeQuad& quad) { return quad.x + quad.width * 0.5f; };
   const auto center_y = [](const ArcadeQuad& quad) { return quad.y + quad.height * 0.5f; };
 
-  float arcade_right = 0;
-  for (int cell = 0; cell < kOriginalCells; ++cell) arcade_right = std::max(arcade_right, native_x(0, cell));
+  float versus_left = float(kScreenCentreX);
   float versus_right = 0;
-  for (int cell = 0; cell < kOriginalCells; ++cell) versus_right = std::max(versus_right, native_x(1, cell));
-  constexpr float half = kNativeCellSize * 0.5f;
+  for (int cell = 0; cell < kOriginalCells; ++cell) {
+    versus_left = std::min(versus_left, native_x(1, cell));
+    versus_right = std::max(versus_right, native_x(1, cell));
+  }
+  // The guest's sixteen cells, opened by the one rule the quad hook applies, leave exactly the secret column free.
+  const auto moved = [&](int mode, int cell) {
+    const float x = native_x(mode, cell), y = native_y(mode, cell);
+    const GridPoint shift = GridQuadShift(uint8_t(mode), {x, y, kNativeCellSize, kNativeCellSize});
+    return ArcadeQuad{x + float(shift.x), y + float(shift.y), kNativeCellSize, kNativeCellSize};
+  };
+  const auto shifted = [](float x) { return x + float(GridQuadShift(1, {x, 0, kNativeCellSize, kNativeCellSize}).x); };
+  const float opened_left = shifted(versus_left);
+  const float opened_right = shifted(versus_right) + kNativeCellSize;
+  Check(opened_right - opened_left == versus_right + kNativeCellSize - versus_left + kNativeCellSize,
+        "versus: the open grid is one column wider than the guest's");
+  for (int row = 0; row < kGridRows; ++row) {
+    const ArcadeQuad secret = SecretCellQuad(row, true);
+    Check(Near(center_x(secret), float(kScreenCentreX), 0.001f), "versus: the secret cells are on the centre line");
+    for (int cell = 0; cell < kOriginalCells; ++cell) {
+      for (const int mode : {0, 1}) {
+        const ArcadeQuad quad = moved(mode, cell);
+        const bool same_row = Near(quad.y, secret.y, 0.001f);
+        Check(!same_row || quad.x + kNativeCellSize <= secret.x || quad.x >= secret.x + secret.width,
+              "no original cell shares the room of a secret one");
+      }
+    }
+  }
+  for (int cell = 0; cell < kOriginalCells; ++cell) {
+    const ArcadeQuad arcade = moved(0, cell), versus = moved(1, cell);
+    Check(arcade.x == versus.x && arcade.y == versus.y, "Arcade's cells end in the same places as the other modes'");
+  }
 
-  const ArcadeQuad evil = PictureToArcade(UltraPortraitRect(kGuestPicture, kPictureWidth, UltraPortrait::kEvilRyu));
-  const ArcadeQuad violent =
-      PictureToArcade(UltraPortraitRect(kGuestPicture, kPictureWidth, UltraPortrait::kViolentKen));
-  Check(Near(center_x(evil), arcade_right + kNativeCellSize + half, 0.1f), "arcade: Evil Ryu is one column past the grid");
-  Check(Near(center_x(violent), center_x(evil), 0.001f), "arcade: both cells share the column");
-  Check(Near(center_y(evil), native_y(0, 0) + half, 0.1f), "arcade: Evil Ryu sits on the top roster row");
-  Check(Near(center_y(violent), native_y(0, 4) + half, 0.1f), "arcade: Violent Ken sits on the bottom roster row");
-
-  const ArcadeQuad versus_evil =
-      PictureToArcade(UltraPortraitRect(kGuestPicture, kPictureWidth, UltraPortrait::kEvilRyu, SelectLayout::kVersus));
-  Check(Near(center_x(versus_evil), versus_right + kNativeCellSize + half, 0.1f),
-        "versus: the cells are one column past the grid");
-
-  const ArcadeQuad akuma = PictureToArcade(AkumaPortraitRect(kGuestPicture, kPictureWidth));
-  Check(Near(center_x(akuma), image.Float(0x82000BE0) + half, 0.2f) &&
-            Near(center_y(akuma), image.Float(0x82000AD0) + half, 0.1f),
-        "Akuma stays centred on the guest's Akuma cell");
+  const float akuma_x = image.Float(0x82000BE0), akuma_y = image.Float(0x82000AD0);
+  for (const uint8_t mode : {uint8_t(0), uint8_t(1)}) {
+    const GridPoint shift = GridQuadShift(mode, {akuma_x, akuma_y, kNativeCellSize, kNativeCellSize});
+    const ArcadeQuad secret = SecretCellQuad(0, true);
+    Check(Near(akuma_x + float(shift.x), secret.x, 0.2f) && Near(akuma_y + float(shift.y), secret.y, 0.1f),
+          "the guest's own Akuma cell lands on the port's");
+  }
 }
 
 void TestGeometryIsKept() {
@@ -238,7 +256,10 @@ void TestPaddedArt() {
 }
 
 void TestPlan() {
-  Check(!PlanRosterCells({}).any(), "everything disabled adds nothing");
+  const RosterCellPlan none = PlanRosterCells({.arcade = true});
+  Check(!none.extended && !none.mysteries && !none.akuma && !none.evil_ryu && !none.violent_ken &&
+            none.empty == std::array<bool, kGridRows>{},
+        "everything disabled adds nothing");
 
   RosterCellInputs evil;
   evil.evil_ryu = true;
@@ -283,8 +304,35 @@ void TestPlan() {
   lone_akuma.on_evil_ryu = {true, true};
   plan = PlanRosterCells(lone_akuma);
   Check(plan.akuma && !plan.names[0] && !plan.names[1], "Ultra fighters off draws no name plate");
+  RosterCellInputs lone_ken;
+  lone_ken.violent_ken = true;
+  lone_ken.on_evil_ryu = {true, false};
+  lone_ken.on_violent_ken = {false, true};
+  plan = PlanRosterCells(lone_ken);
+  Check(!plan.names[0] && plan.names[1] == RosterArt::kViolentKenName, "only a fighter on offer gets a name plate");
   lone_akuma.live2 = kAkumaLiveSelect;
   Check(!PlanRosterCells(lone_akuma).akuma, "Akuma on a cursor hands over to the guest's own cell");
+
+  RosterCellInputs open;
+  open.akuma = true;
+  plan = PlanRosterCells(open);
+  Check(plan.extended && plan.akuma && plan.empty == std::array<bool, kGridRows>{false, true, true},
+        "Akuma alone opens the grid and leaves the two cells below him closed");
+  open.live2 = kAkumaLiveSelect;
+  plan = PlanRosterCells(open);
+  Check(!plan.akuma && !plan.empty[0], "a hovered Akuma is the guest's own cell, not a closed one");
+  open = {};
+  open.evil_ryu = open.violent_ken = true;
+  plan = PlanRosterCells(open);
+  Check(!plan.akuma && plan.empty == std::array<bool, kGridRows>{true, false, false},
+        "with the Akuma option off his cell is closed");
+  open.live1 = kAkumaLiveSelect;
+  Check(!PlanRosterCells(open).empty[0], "the guest's own secret route still shows Akuma in his cell");
+  Check(!PlanRosterCells(both).mysteries, "the guest draws the two mystery cells itself");
+  both.arcade = true;
+  plan = PlanRosterCells(both);
+  Check(plan.extended && plan.mysteries && plan.empty == std::array<bool, kGridRows>{true, false, false},
+        "Arcade opens the same grid, and the port draws its two mystery cells");
 
   const RosterCellPlan first = PlanRosterCells(both);
   const RosterCellPlan second = PlanRosterCells(both);

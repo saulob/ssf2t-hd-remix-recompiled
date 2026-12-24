@@ -223,6 +223,7 @@ set(SSF2T_SOURCES
     src/character/violent_ken_moves.cpp
     src/character/ultra_palette_hook.cpp
     src/character/roster_cells_hook.cpp
+    src/character/select_labels_hook.cpp
     src/character/ultra_portraits.cpp
     src/crash_report.cpp
     src/diagnostics.cpp
@@ -270,9 +271,11 @@ set(SSF2T_SOURCES
     src/player_match_net.cpp
     src/player_match_net_hook.cpp
     src/ping_display.cpp
+    src/path_text.cpp
     src/platform.cpp
     src/port_folder.cpp
     src/port_settings.cpp
+    src/relaunch.cpp
     src/session_log.cpp
     src/setting_access.cpp
     src/settings.cpp
@@ -733,7 +736,7 @@ target_compile_options(ssf2t_player_match_tests PRIVATE -Wall -Wextra)
 add_dependencies(ssf2t_runtime_tests ssf2t_player_match_tests)
 
 add_executable(ssf2t_game_license_tests EXCLUDE_FROM_ALL tests/game_license_tests.cpp src/game_license.cpp
-    src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+    src/path_text.cpp src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
 target_include_directories(ssf2t_game_license_tests PRIVATE src)
 target_compile_definitions(ssf2t_game_license_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 ssf2t_link_test_runtime(ssf2t_game_license_tests)
@@ -765,7 +768,7 @@ foreach(_mutant fix_removed trial_unlocked record_ignored)
     set(_name ssf2t_game_license_${_mutant}_mutant_tests)
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_mutant}")
     add_executable(${_name} EXCLUDE_FROM_ALL tests/game_license_tests.cpp "${_dir}/game_license.cpp"
-        src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+        src/path_text.cpp src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
     target_include_directories(${_name} PRIVATE "${_dir}" src tests)
     target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_EXPECT_FAILURE)
     ssf2t_link_test_runtime(${_name})
@@ -782,11 +785,68 @@ target_include_directories(ssf2t_player_match_online_off_mutant_tests PRIVATE "$
 target_compile_definitions(ssf2t_player_match_online_off_mutant_tests PRIVATE SSF2T_EXPECT_FAILURE)
 add_dependencies(ssf2t_runtime_tests ssf2t_player_match_online_off_mutant_tests)
 
+# Issue #23: the 7x3 Character Select grid, and again with one defect at a time. An optional last argument names a check
+# the defect must leave alone.
+add_executable(ssf2t_select_grid_tests EXCLUDE_FROM_ALL tests/select_grid_tests.cpp
+    src/character/ultra_navigation.cpp src/character/fighter_identity.cpp)
+target_include_directories(ssf2t_select_grid_tests PRIVATE src)
+target_compile_definitions(ssf2t_select_grid_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ssf2t_select_grid_tests PRIVATE -Wall -Wextra)
+add_dependencies(ssf2t_runtime_tests ssf2t_select_grid_tests)
+
+function(ssf2t_select_grid_mutant mutant old new expected)
+    ssf2t_mutant_source(grid_${mutant} character/select_grid.h "${old}" "${new}")
+    set(_name ssf2t_select_grid_${mutant}_mutant_tests)
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/select_grid_tests.cpp
+        src/character/ultra_navigation.cpp src/character/fighter_identity.cpp)
+    target_include_directories(${_name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/grid_${mutant}" src)
+    target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_EXPECTED_CHECK="${expected}")
+    if(ARGC GREATER 4)
+        target_compile_definitions(${_name} PRIVATE SSF2T_SPARED_CHECK="${ARGV4}")
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endfunction()
+
+ssf2t_select_grid_mutant(ultra_over_p2 "(cell.column - kSecretColumn) * kGridCellSize"
+    "(cell.column == kSecretColumn && cell.row > 0 ? 4 : cell.column - kSecretColumn) * kGridCellSize"
+    "no cell overlaps player 2's large portrait" "no cell overlaps player 1's large portrait")
+ssf2t_select_grid_mutant(akuma_over_map "kGridTopRowY - cell.row * kGridCellSize"
+    "(cell.column == kSecretColumn && cell.row == 0 ? 96 : kGridTopRowY - cell.row * kGridCellSize)"
+    "nothing is drawn over the world map")
+ssf2t_select_grid_mutant(duplicate_cell "{11, 13, 14, kViolentKenCursorLive," "{11, 13, 14, kEvilRyuCursorLive,"
+    "no fighter has two cells")
+ssf2t_select_grid_mutant(fourth_column_shifted "return {kScreenCentreX - kGridHalfShift + (" "return {kScreenCentreX + ("
+    "Akuma, Evil Ryu and Violent Ken fill the fourth column")
+ssf2t_select_grid_mutant(p1_portrait_too_far "return {offset < 0 ?"
+    "return {offset < -100.0f ? -3 * kGridHalfShift : offset < 0 ?"
+    "player 1's large portrait is where the picture has it" "player 2's large portrait is where the picture has it")
+ssf2t_select_grid_mutant(p2_left_behind "? -kGridHalfShift : kGridHalfShift, 0};" "? -kGridHalfShift : 0, 0};"
+    "player 2's large portrait is where the picture has it" "player 1's large portrait is where the picture has it")
+ssf2t_select_grid_mutant(cursor_off_cell "{origin.x + kGridCellSize / 2," "{origin.x + kGridCellSize * 2,"
+    "each cursor is centred on its cell")
+ssf2t_select_grid_mutant(ultra_cells_swapped "return kSelectGrid[size_t(cell.row)]"
+    "return kSelectGrid[size_t(cell.column == kSecretColumn && cell.row > 0 ? 3 - cell.row : cell.row)]"
+    "the 21 cells are the approved ones")
+ssf2t_select_grid_mutant(fighter_unreachable "!GridIdAvailable(GridIdAt(to), cells)"
+    "(!GridIdAvailable(GridIdAt(to), cells) || GridIdAt(to) == 12)" "every open cell is reachable from every other")
+ssf2t_select_grid_mutant(old_side_route "if (!from) return std::nullopt;"
+    "if (!from) return std::nullopt; if (id == 9 && direction == PadDirection::kRight) return kEvilRyuCursorLive;"
+    "every move wraps along its row or column, past closed cells only")
+ssf2t_select_grid_mutant(wrong_fighter "return FighterIdentity::kEvilRyu;" "return FighterIdentity::kViolentKen;"
+    "the confirmed fighter is the one in the cell")
+ssf2t_select_grid_mutant(closed_cell_selectable "return cells.evil_ryu;" "return true;" "no move lands on a closed cell")
+ssf2t_select_grid_mutant(arcade_left_out "if (game_mode == kArcadeGameMode) return ArcadeQuadShift(quad);"
+    "if (game_mode == kArcadeGameMode) return {};" "Arcade's cells are the ones of the other modes"
+    "no fighter has two cells")
+ssf2t_select_grid_mutant(arcade_title_stays "{546, 553, {0, -140}}" "{546, 553, {0, 0}}"
+    "Arcade's title is above the map, clear of the third row and the timer" "Arcade's cells are the ones of the other modes")
+
 # Issues #19 and #26 on both recompiled images: the real hooks and the game's own functions and menus. Headless.
 if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     add_executable(ssf2t_online_access_tests EXCLUDE_FROM_ALL tests/online_access_tests.cpp
         src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/player_match.cpp src/player_match_hook.cpp
-        src/player_match_lobby.cpp src/player_match_net.cpp src/port_settings.cpp src/setting_access.cpp src/stfs.cpp
+        src/player_match_lobby.cpp src/path_text.cpp src/player_match_net.cpp src/port_settings.cpp src/setting_access.cpp src/stfs.cpp
         src/updater/third_party/miniz/miniz.c ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
     target_include_directories(ssf2t_online_access_tests PRIVATE src tests)
     target_compile_definitions(ssf2t_online_access_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -806,6 +866,20 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_sound_voices_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_sound_voices_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_sound_voices_tests)
+
+    # Issue #23: the game's own Character Select on both recompiled images, its drawing captured in memory.
+    add_executable(ssf2t_select_screen_tests EXCLUDE_FROM_ALL tests/select_screen_tests.cpp
+        src/character/akuma_portrait.cpp src/character/akuma_select.cpp src/character/evil_ryu_assets.cpp
+        src/character/evil_ryu_moves.cpp src/character/evil_ryu_sprites.cpp src/character/fighter_identity.cpp
+        src/character/ultra_confirm_hook.cpp src/character/ultra_navigation.cpp src/character/ultra_portraits.cpp
+        src/guest_image.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_select_screen_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_select_screen_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_select_screen_tests)
+    target_link_libraries(ssf2t_select_screen_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_select_screen_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_select_screen_tests)
 endif()
 
 add_executable(ssf2t_audio_output_tests EXCLUDE_FROM_ALL tests/audio_output_tests.cpp)
@@ -1049,7 +1123,9 @@ add_executable(ssf2t_log_filter_tests EXCLUDE_FROM_ALL
     src/crash_report.cpp
     src/log_filter.cpp
     src/log_path.cpp
+    src/path_text.cpp
     src/port_settings.cpp
+    src/relaunch.cpp
     src/session_log.cpp
     src/setting_access.cpp
 )
@@ -1066,6 +1142,14 @@ else()
     target_link_libraries(ssf2t_log_filter_tests PRIVATE ${CMAKE_DL_LIBS})
 endif()
 add_dependencies(ssf2t_runtime_tests ssf2t_log_filter_tests)
+
+# The launcher process ends when the game takes over: real processes with the headless runtime. No window.
+add_executable(ssf2t_launcher_lifecycle_tests EXCLUDE_FROM_ALL tests/launcher_lifecycle_tests.cpp
+    src/active_log.cpp src/log_filter.cpp src/log_path.cpp src/online/instance.cpp src/path_text.cpp
+    src/port_settings.cpp src/relaunch.cpp src/session_log.cpp src/setting_access.cpp)
+target_include_directories(ssf2t_launcher_lifecycle_tests PRIVATE src tests)
+ssf2t_link_test_runtime(ssf2t_launcher_lifecycle_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_launcher_lifecycle_tests)
 
 # Both recompiled game images are in the one executable and the build keeps them current. Static, headless.
 add_executable(ssf2t_guest_build_tests EXCLUDE_FROM_ALL tests/guest_build_tests.cpp)

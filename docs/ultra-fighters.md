@@ -4,7 +4,7 @@
 
 The port implements Evil Ryu and Violent Ken as two additional playable fighters. They are off by default and are turned on with one launcher option, **Enable Evil Ryu and Violent Ken** (Gameplay page; setting `ssf2t_enable_ultra_fighters`). With the option on:
 
-- Character Select gains one extra cell for each fighter, to the right of the original roster.
+- Character Select gains one extra cell for each fighter: in the middle column of the grid, the same in every mode.
 - Each fighter has its own moves, palettes, portraits, HUD name and icon, voices, winner screen, results row, Character Moves page and ending.
 - Both can be used in Local Match, Arcade and, when both players and both builds agree, in an Online Match.
 
@@ -39,7 +39,7 @@ The port keeps its own identity per side. The guest never learns about it: the g
 | Guest carrier | Ryu, guest character 0 | Ken, guest character 4 |
 | Action-control label (source comments for the move tables) | 18 | 19 |
 | Secret-character key / bit in the setup word | `evil_ryu` / 2 | `violent_ken` / 4 |
-| Character Select cell | top roster row of the extra column | bottom roster row of the extra column |
+| Character Select cell | column 4 of the second row | column 4 of the third row |
 | Online identity | reported as character 17 (carrier stays 0) | reported as character 18 (carrier stays 4) |
 
 Other `FighterIdentity` values: `kGuest` = 0 (use the normal guest selection), `kRyu` = 1, `kKen` = 3.
@@ -49,7 +49,6 @@ Several numbering schemes coexist; they are independent of one another:
 | Scheme | Evil Ryu | Violent Ken | Where |
 |---|---|---|---|
 | Guest character id (carrier) | 0 | 4 | `fighter_identity.h` |
-| Cell entry: live id the cursor leaves from | 9 | 8 | `ultra_navigation.h` |
 | Cell cursor: unused live id that carries the cursor | 18 | 19 | `ultra_navigation.h` |
 | Roster cell record id in `ultra_portraits.bin` / roster row | 0 / row 2 | 1 / row 3 | `ultra_portraits.h` |
 | Large portrait id | 17 (the unused id after Akuma) | Ken's id 4, or spare id 1 | `ultra_select_presentation.h` |
@@ -90,7 +89,36 @@ Every hook starts with `if (!UltraFightersEnabled()) return original(...)`, so w
 
 ## Character Select integration
 
-**Layout.** The cells sit one column to the right of the guest grid: column 8 in the arcade grid (2x8) and column 7 in the versus grid (3x6, used by Local Match and Online Match). Evil Ryu is on the top roster row, Violent Ken on the one below. The cells are drawn inside the guest's own roster pass (`roster_cells_hook.cpp`), so the cursors, markers and the full-screen fade land on top of them.
+**Layout.** Any available secret fighter gives every mode, Arcade included, one 7x3 grid: the guest's 3x6 grid opened by one column in the middle. `select_grid.h` is the only place that knows it: cells, coordinates, moves, identities and how far the guest's own art moves all come from there.
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---|---|---|---|---|---|---|
+| 1 | ? | Ryu | E. Honda | Akuma | Blanka | Guile | ? |
+| 2 | Balrog | Ken | Chun-Li | Evil Ryu | Zangief | Dhalsim | Sagat |
+| 3 | Vega | T. Hawk | Fei Long | Violent Ken | Dee Jay | Cammy | M. Bison |
+
+- The guest still draws its own roster. `PlaceRosterQuad` (called by the quad hook in `fight_area_hook.cpp`) moves each of those quads half a cell (16 arcade units, 39.4 pixels of a 1280x720 picture) away from the centre, large portraits and frames included, while the roster pass runs. In Arcade it moves each cell of the guest's 2x8 grid to its place in this one instead, and the large portraits stay.
+- `select_labels_hook.cpp` moves the names, 1P/2P labels and NORMAL / SUPER prompts with their portrait, and `PlaceHandicap` the handicap rulers.
+- The guest draws its side panels last, which would cover the moved portraits, so on this grid they are drawn first.
+- With only some of the three available, the others' cells are drawn dark and framed, and the cursor passes over them. With none, the screen is the guest's own: 2x8 in Arcade, 3x6 elsewhere. No other condition brings the old grids back.
+- A 5:4 picture has no room at its sides, so there the whole grid is scaled back to the width of the guest's.
+
+**Arcade.** The third row takes the room Arcade's title had, so the texts around the grid move with it (`ArcadeSpriteShift`; `PlaceSprite` applies it while the guest turns each sprite into a draw, and puts the sprite back, so guest memory and rollback states keep the guest's own layout). In pixels of a 1280x720 picture:
+
+| Element | Guest's place | With the 7x3 grid |
+|---|---|---|
+| Grid | x 325-955, y 504-696 | x 364-916, y 408-696 |
+| Title | y 444-504 | y 24-84 |
+| Names | y 408-456 | y 360-408 |
+| 1P / 2P labels | y 456-510 | y 408-462 |
+| Flags | y 504-552 | y 456-504 |
+| Countries | y 552-576 | y 504-528 |
+| Press Start | beside the portraits | same height, moved outwards to clear the title |
+| Large portraits, map, timer | | unchanged |
+
+The guest draws no "?" cells in Arcade, though its cursor and random pick handle them there, so the host draws them with the guest's own texture.
+
+The added cells are drawn inside the guest's own roster pass (`roster_cells_hook.cpp`), so the cursors, markers and the full-screen fade land on top of them.
 
 **Availability.**
 
@@ -105,10 +133,10 @@ A fighter whose required packages are not valid is never offered, locally or onl
 
 | Game mode byte | Menu item | Grid | Availability |
 |---|---|---|---|
-| 0 | Arcade | 2x8 | Local options and packages |
-| 1 | Local Versus | 3x6 | Local options and packages |
-| 2 | Training | 3x6 | Local options and packages |
-| 3 | Ranked, Player and Tournament Match | 3x6 | The negotiated set, per fighter |
+| 0 | Arcade | 2x8, or 7x3 | Local options and packages |
+| 1 | Local Versus | 3x6, or 7x3 | Local options and packages |
+| 2 | Training | 3x6, or 7x3 | Local options and packages |
+| 3 | Ranked, Player and Tournament Match | 3x6, or 7x3 | The negotiated set, per fighter |
 
 In the developer Netplay Test the Ultra cells are not drawn: its two instances agree on a fight through frame zero guest state, which holds no Ultra identity. Akuma stays, because he is guest state.
 
@@ -116,23 +144,13 @@ Classic uses the same grids as Remix and the same action hooks, but its own Ryu 
 
 Training selects both sides in turn from one controller, the guest copying the pad across. Player 1's cell stays through the dummy's turn because the select session has no gap, and a Training reset re-resolves the identity from the same request. A new Character Select clears it.
 
-**Akuma in Classic.** The guest has no cursor route to him in Classic: its move tables have no Akuma entry and its commit (`sub_82240870` / TU `sub_822409A0`) ignores the live cell. The cell therefore feeds the guest's own secret, the same way in every mode. While hovering, `live` is 32 and the special byte set, as in Remix, with the selected-cell word written too because the Classic cursor step drops id 32 unless the hover already says Akuma. On confirm, `ConfirmSelect` gives the guest the Ryu slot and opens the secret's window (`+162` = 2, `+161` = 0). On the next tick the guest's own window call commits; `CommitAkuma` only supplies, for that one call, the three punches and the online session word (`0x83C24DB0` / TU `0x83C25128`) that online Classic otherwise refuses without, since the negotiated set already decided. The commit picks Classic Akuma from the style. The Start and three punches secret is untouched.
+**Akuma in Classic.** The guest has no cursor route to him in Classic: its move tables have no Akuma entry and its commit (`sub_82240870` / TU `sub_822409A0`) ignores the live cell. The cell therefore feeds the guest's own secret, the same way in every mode. While hovering, `live` is 32 and the special byte set, as in Remix, with the selected-cell word written too because the Classic cursor step drops id 32 unless the hover already says Akuma. When the guest locks the fighter, after a confirm or when the time ends (`sub_82241B88` / TU `sub_82241BF0`), `LockFighter` gives it the Ryu slot and opens the secret's window (`+162` = 2, `+161` = 0). On the next tick the guest's own window call commits; `CommitAkuma` only supplies, for that one call, the three punches and the online session word (`0x83C24DB0` / TU `0x83C25128`) that online Classic otherwise refuses without, since the negotiated set already decided. The commit picks Classic Akuma from the style. The Start and three punches secret is untouched.
 
-**Navigation** (`UltraNavigation::Resolve`, tried before the Akuma navigation):
-
-| From | Input | Result |
-|---|---|---|
-| Original roster cell with live id 9 | Right | Enters Evil Ryu: the guest moves, then the host selects the cell and puts the guest cursor back on carrier Ryu |
-| Original roster cell with live id 8 | Right | Enters Violent Ken (carrier Ken) |
-| Evil Ryu | Left | Back to live id 9 |
-| Evil Ryu | Down | Moves to Violent Ken if available |
-| Violent Ken | Left | Back to live id 8 |
-| Violent Ken | Up | Moves to Evil Ryu if available |
-| Either cell | any other direction | Held: the guest move is skipped |
+**Navigation on the 7x3 grid** (`GridMove`): the neighbour in the grid, wrapping along the row or column as the guest's 3x6 table does, past the cells that cannot be selected. The port writes the cell, then runs the guest's own handler without a direction so it settles there. With the Akuma option off, the guest's hidden way to him stays: Up from E. Honda, or from Guile in Remix Arcade. Classic Arcade has none.
 
 If the cell a side is on stops being available (for example the option or negotiation changes), the side drops back to the guest selection.
 
-**Cursor.** The guest places a cursor from `live[side]`. While an Ultra cell is selected, the cursor object is updated with `live[side]` pointed at an unused live id (18 or 19) whose position-table entry is rewritten to the cell (X 336 arcade / 304 versus; Y 48 Evil Ryu / 16 Violent Ken), then the carrier id is put back.
+**Cursor.** The guest places a cursor from `live[side]`. While an Ultra cell is selected, the cursor object is updated with `live[side]` pointed at an unused live id (18 or 19) whose position-table entry is rewritten to the cell (`GridCursorPoint`), then the carrier id is put back. Every other cell gets its place the same way.
 
 **Confirmation.** Confirming locks the carrier, as for any fighter; the requested identity already says which Ultra fighter it is. A new interactive select (a gap of at least 3 s in select activity) resets the cell mask and the host move trackers.
 
@@ -291,8 +309,7 @@ Rolled-back and replayed frames must reproduce host-side state exactly, so every
 Layout, in order:
 
 1. One byte: the `UltraNavigation` cell mask (bit 0 P1 Evil Ryu, bit 1 P2 Evil Ryu, bit 2 P1 Violent Ken, bit 3 P2 Violent Ken). Restoring it also restores the requested identity of each side.
-2. Per side: the Akuma column memory (`int8`) and layout (`uint8`).
-3. Both sides' `HostMove` records, saved as raw bytes (the type is statically asserted trivially copyable): move kind and phase, tail, variant, tick counter, dash state, the teleport / Shun Goku / Rasetsu / Shinbu recognisers, rise velocity, ground height.
+2. Both sides' `HostMove` records, saved as raw bytes (the type is statically asserted trivially copyable): move kind and phase, tail, variant, tick counter, dash state, the teleport / Shun Goku / Rasetsu / Shinbu recognisers, rise velocity, ground height.
 
 Not in the blob, by design: action-table, box-pack and walk-row copies (rebuilt deterministically from the guest table), the results book (`HostResultsBook`, never saved), and audio marks (refused during replayed frames). The identity itself is derived from the fighter on each use, so there is no cached copy to go stale.
 
@@ -329,10 +346,12 @@ Permanent messages useful for these characters:
 | `src/character/ultra_fighters.*` | Setting, per-mode availability |
 | `src/character/fighter_identity.*` | `FighterIdentity`, requested and resolved identity per side |
 | `src/character/secret_select.h` | Local vs. negotiated availability, selection validation, reported identity |
-| `src/character/ultra_navigation.*` | Cell navigation, mask, classic guard, select session |
-| `src/character/akuma_navigation.*` | Select-screen move dispatch (Ultra cells first, then Akuma) |
+| `src/character/select_grid.h` | The 7x3 grid: cells, coordinates, moves, identities |
+| `src/character/ultra_navigation.*` | Ultra cell mask, select session |
+| `src/character/akuma_navigation.*` | Select-screen moves on the 7x3 grid, Classic Akuma's hover |
 | `src/character/ultra_cursor_hook.cpp`, `ultra_confirm_hook.cpp` | Cursor placement, confirm/classic observation |
-| `src/character/roster_cells*.{h,cpp}`, `ultra_portraits.*` | Roster cells and name plates, `ultra_portraits.bin` |
+| `src/character/roster_cells*.{h,cpp}`, `ultra_portraits.*` | Roster cells, the opened grid and name plates, `ultra_portraits.bin` |
+| `src/character/select_labels_hook.cpp` | Names, player labels and prompts of the opened grid, Arcade's texts |
 | `src/character/ultra_select_presentation.h`, `portrait_loan.h` | Presentation rules, portrait ids and loans |
 | `src/character/ultra_hd_palette_hook.cpp` | Sprite, name and portrait draws, HD palette, beaten portrait |
 | `src/character/ultra_palette_hook.cpp`, `evil_ryu_palette.*` | Palette RAM words, palette package parsing |
@@ -353,4 +372,4 @@ Permanent messages useful for these characters:
 | `src/launcher.cpp`, `src/settings.cpp` | Setting toggle and persistence |
 | `src/feature_parity.h` | Feature registry |
 | `cmake/stage_character_packages.cmake`, `tools/character-packages.ps1`, `tools/update-character-packages.ps1`, `tools/linux-policy.sh` | Staging and checking the packages |
-| `tests/` | `character_packages_tests`, `ultra_*_tests`, `evil_ryu_*_tests`, `violent_ken_*_tests`, `roster_cells_tests`, `secret_select_tests`, `fighter_identity_tests`, `character_moves_tests` |
+| `tests/` | `character_packages_tests`, `ultra_*_tests`, `evil_ryu_*_tests`, `violent_ken_*_tests`, `roster_cells_tests`, `select_grid_tests`, `select_screen_tests`, `secret_select_tests`, `fighter_identity_tests`, `character_moves_tests` |

@@ -20,7 +20,9 @@
 #include "crash_report.h"
 #include "log_filter.h"
 #include "log_path.h"
+#include "platform.h"
 #include "port_settings.h"
+#include "relaunch.h"
 #include "session_log.h"
 #include "setting_access.h"
 
@@ -31,15 +33,6 @@
 #include <windows.h>
 #include <shellapi.h>
 #endif
-
-namespace ssf2t {
-
-std::string Utf8(const std::filesystem::path& path) {
-  const std::u8string text = path.u8string();
-  return std::string(text.begin(), text.end());
-}
-
-}  // namespace ssf2t
 
 namespace {
 
@@ -138,7 +131,9 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Execution complete: clean exit, uptime 00:00:12"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Window closing, shutting down..."));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Launcher closed"));
-  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Restarted in a new window; hard-exiting this process."));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Restart: process 1234 started in 12 ms"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Process 1234 continues process 1200, which ended after 40 ms"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Startup: loading the game took 1200 ms"));
 }
 
 void TestSettingValue(const std::filesystem::path& dir) {
@@ -523,6 +518,18 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
     }
     return 0;
   }
+  if (mode == L"relaunch") {
+    SetDetailedLogging(false);
+    const auto child = ssf2t::RelaunchSelf(L"--relaunched");
+    return child && *child != ssf2t::CurrentProcessId() ? 0 : 2;
+  }
+  if (mode == L"relaunch-refused") {
+    SetDetailedLogging(false);
+    // Longer than Windows accepts for a command line.
+    if (ssf2t::RelaunchSelf(std::wstring(200000, L'x'))) return 2;
+    wchar_t inherited[4];
+    return GetEnvironmentVariableW(L"SSF2T_SESSION_LOG", inherited, 4) == 0 ? 0 : 3;
+  }
   if (mode == L"hard-exit") {
     ssf2t::PrepareHardExit();
     std::_Exit(0);
@@ -722,7 +729,22 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(handoff_text, "game detailed segment"));
   CHECK(Has(handoff_log.filename().string(), "ssf2t_hd_remix_"));
 
+  // With Detailed logging off the parent deletes its own log, unless the process it started took it over.
+  const std::filesystem::path relaunch = root / "child_relaunch";
+  std::filesystem::create_directories(relaunch);
+  CHECK(RunChild(L"--child relaunch \"" + relaunch.wstring() + L"\"") == 0);
+  CHECK(WaitForLogText(relaunch, "game detailed segment"));
+  CHECK(CountLogs(relaunch) == 1);
+  CHECK(Has(ReadText(OnlyLog(relaunch)), "pre-crash warning"));
+
+  const std::filesystem::path relaunch_refused = root / "child_relaunch_refused";
+  std::filesystem::create_directories(relaunch_refused);
+  CHECK(RunChild(L"--child relaunch-refused \"" + relaunch_refused.wstring() + L"\"") == 0);
+  CHECK(!AnyFile(relaunch_refused, "", ".log"));
+
   std::error_code ec;
+  std::filesystem::remove_all(relaunch, ec);
+  std::filesystem::remove_all(relaunch_refused, ec);
   std::filesystem::remove_all(root / "child_clean", ec);
   std::filesystem::remove_all(root / "child_hard_exit", ec);
   std::filesystem::remove_all(root / "child_delete_fail", ec);
@@ -779,14 +801,14 @@ void TestWiring() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Has(app, "ApplyDetailedLogging();"));
   CHECK(Has(app, "InstallSessionLogCleanup();"));
-  CHECK(Has(app, "PrepareHardExit();"));
+  CHECK(Has(app, "HardExit(0);"));
   CHECK(Has(app, "DiscardSessionLogBeforeHardExit();"));
   CHECK(Has(app, "RemoveDiscardedSessionLogs();"));
   CHECK(Has(app, "TakeInheritedSessionLog({"));
   CHECK(Has(app, "OnTitleLaunch(rex::kernel::TitleRuntime& title) override"));
   CHECK(Has(app, "LogStartupDiagnostics("));
   CHECK(Has(app, "FormatCleanExit("));
-  CHECK(Has(app, "Restarted in a new window; hard-exiting this process."));
+  CHECK(Has(app, "Restart: launcher window destroyed"));
   CHECK(Has(launcher, "Launcher closed"));
   CHECK(Has(filter, "Execution complete: clean exit"));
   CHECK(Has(app, "args_.Get(\"log_file\")"));
@@ -798,9 +820,10 @@ void TestWiring() {
   CHECK(!Has(app, ".dmp"));
   CHECK(!Has(app, "MiniDump"));
 
-  const std::string platform = ReadSource("platform.cpp");
-  CHECK(Has(platform, "BeginSessionLogHandoff();"));
-  CHECK(Has(platform, "CancelSessionLogHandoff();"));
+  const std::string relaunch = ReadSource("relaunch.cpp");
+  CHECK(Has(relaunch, "BeginSessionLogHandoff();"));
+  CHECK(Has(relaunch, "CancelSessionLogHandoff();"));
+  CHECK(!Has(ReadSource("platform.cpp"), "SessionLogHandoff("));
   CHECK(!Has(ReadSource("launcher_achievements.cpp"), "AttachSessionLog("));
   CHECK(Has(launcher, "Settings().detailed_logging.Set("));
   CHECK(Has(launcher, "ApplyDetailedLogging();"));
@@ -817,7 +840,8 @@ int main() {
   int wide_argc = 0;
   LPWSTR* wide_argv = CommandLineToArgvW(GetCommandLineW(), &wide_argc);
   if (wide_argv != nullptr && wide_argc >= 4 && std::wstring_view(wide_argv[1]) == L"--child") {
-    const std::wstring mode = wide_argv[2];
+    const bool relaunched = std::wstring_view(wide_argv[wide_argc - 1]) == L"--relaunched";
+    const std::wstring mode = relaunched ? L"handoff-child" : wide_argv[2];
     const std::filesystem::path dir = wide_argv[3];
     LocalFree(wide_argv);
     return RunChildMode(mode, dir);

@@ -65,8 +65,7 @@ void TestHostWindowCloseHardExits() {
   CHECK(Has(Between(event, "Type::kClose)", "}"), "OnWindowClose();"));
   CHECK(Has(app, "listener_guard_ = ui.AddEventListener(*this);"));
   const std::string body = FunctionBody(app, "static void OnWindowClose(");
-  CHECK(Has(body, "PrepareHardExit();"));
-  CHECK(Has(body, "std::_Exit(0);"));
+  CHECK(Has(body, "HardExit(0);"));
   CHECK(!Has(body, "TerminateTitle"));
   CHECK(!Has(body, "Unload("));
   CHECK(!Has(body, "Shutdown("));
@@ -84,7 +83,7 @@ void TestNormalExitKeepsTeardown() {
   CHECK(Has(Between(ReadSource("window_host.cpp"), "void DetachWindowHost(", "GuestFrameStats GetGuestFrameStats("), "rex::hid::SetInputActivityCallback(nullptr);"));
   const std::string exit = FunctionBody(app, "void OnTitleExit(");
   CHECK(Has(exit, "rex::app::RequestShutdown("));
-  CHECK(!Has(exit, "_Exit"));
+  CHECK(!Has(exit, "HardExit(") && !Has(exit, "_Exit(") && !Has(exit, "TerminateProcess("));
   CHECK(Has(FunctionBody(app, "void OnTitleUnload("), "CloseTitleUi();") ||
         Has(app, "void OnTitleUnload(rex::kernel::TitleRuntime&) override { CloseTitleUi(); }"));
 }
@@ -123,8 +122,7 @@ void TestSessionLogFinalizationWiring() {
 
   const std::string closing = FunctionBody(app, "static void OnWindowClose(");
   CHECK(Has(closing, "DiscardSessionLogBeforeHardExit();"));
-  CHECK(Has(closing, "PrepareHardExit();"));
-  CHECK(Has(closing, "std::_Exit(0);"));
+  CHECK(Has(closing, "HardExit(0);"));
   CHECK(!Has(closing, "FinalizeSessionLog"));
   CHECK(!Has(FunctionBody(app, "void OnShutdown("), "FinalizeSessionLog();"));
   CHECK(Has(FunctionBody(app, "void OnRelease("), "FinalizeSessionLog();"));
@@ -152,8 +150,7 @@ void TestIntentionalExitsWriteNoCrashBlock() {
   std::printf("window close and normal shutdown never write a crash block\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   const std::string closing = FunctionBody(app, "static void OnWindowClose(");
-  CHECK(Has(closing, "PrepareHardExit();"));
-  CHECK(Has(closing, "std::_Exit(0);"));
+  CHECK(Has(closing, "HardExit(0);"));
   CHECK(!Has(closing, "CrashReport"));
   const std::string shutdown = FunctionBody(app, "void OnShutdown(");
   CHECK(!Has(shutdown, "CrashReport"));
@@ -163,10 +160,10 @@ void TestOnlyPlayStartsTheGame() {
   std::printf("only an explicit Play resumes the runtime; the updater cannot\n");
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Count(app, "LaunchTitle()") == 1);
-  CHECK(Count(app, "launcher_choice_ = LauncherChoice::kPlay;") == 1);
-  CHECK(Has(Between(app, "callbacks.play =", "callbacks.window_changed ="), "LauncherChoice::kPlay;"));
+  CHECK(Count(app, "launcher_.Play();") == 1);
+  CHECK(Has(Between(app, "callbacks.play =", "callbacks.window_changed ="), "launcher_.Play();"));
   const std::string session = FunctionBody(app, "void RunSession(");
-  const size_t gate = session.find("if (launcher_choice_ != LauncherChoice::kPlay) {");
+  const size_t gate = session.find("if (launcher_.choice() != LauncherChoice::kPlay) {");
   CHECK(gate != std::string::npos && gate < session.find("LaunchTitle()"));
 
   const std::string launcher = ReadSource("launcher.cpp");
@@ -185,6 +182,26 @@ void TestOnlyPlayStartsTheGame() {
     CHECK(!Has(updater, start));
   }
   CHECK(Has(FunctionBody(launcher, "void RestartToUpdate("), "Finish(cb_.quit);"));
+}
+
+// ssf2t_launcher_lifecycle_tests runs these calls in real processes; here only the app is seen to use them.
+void TestRestartEndsTheLauncher() {
+  std::printf("a restart ends the launcher process through the runtime's own shutdown\n");
+  const std::string app = ReadSource("ssf2t_hd_remix_app.h");
+  CHECK(Has(Between(app, "callbacks.restart =", "callbacks.quit ="), "launcher_.Restart([this] { return RestartForGame(); })"));
+  const std::string restart = FunctionBody(app, "bool RestartForGame(");
+  CHECK(Has(restart, "RelaunchSelf(L\"--ssf2t_skip_launcher=true\")"));
+  CHECK(Has(restart, "LimitShutdown(kRestartShutdownLimit);"));
+  CHECK(!Has(restart, "HardExit("));
+  const std::string entry = FunctionBody(app, "static int Main(");
+  const size_t session = entry.find("app.RunSession();");
+  CHECK(session != std::string::npos && session < entry.find("app.Shutdown();"));
+
+  // std::_Exit can leave the process running on Windows, so nothing but HardExit calls it.
+  for (const char* source : {"ssf2t_hd_remix_app.h", "launcher.cpp", "platform.cpp", "relaunch.cpp"}) {
+    CHECK(!Has(ReadSource(source), "_Exit("));
+  }
+  CHECK(Count(ReadSource("session_log.cpp"), "_Exit(") == 1);
 }
 
 void TestLauncherAchievementsRuntimeOnlyFromItsPage() {
@@ -221,6 +238,7 @@ int main() {
   TestNoSeparateCrashArtifacts();
   TestIntentionalExitsWriteNoCrashBlock();
   TestOnlyPlayStartsTheGame();
+  TestRestartEndsTheLauncher();
   TestLauncherAchievementsRuntimeOnlyFromItsPage();
   TestControllerIgnoredInBackground();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

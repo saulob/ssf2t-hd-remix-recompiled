@@ -18,6 +18,7 @@
 #include "character/violent_ken_data.h"
 #include "guest_memory.h"
 #include "online/secret_characters.h"
+#include "select_moves.h"
 
 namespace {
 
@@ -31,9 +32,6 @@ void Check(bool condition, const char* what) {
   std::printf("FAIL %s\n", what);
   ++failures;
 }
-
-constexpr uint8_t kBottomEnd = kViolentKenNeighbourLive;
-constexpr uint8_t kTopEnd = kEvilRyuNeighbourLive;
 
 void TestIdentity() {
   ResetIdentities();
@@ -58,37 +56,35 @@ void TestIdentity() {
 void TestNavigation() {
   ResetIdentities();
   UltraNavigation nav;
-  Check(nav.Resolve(false, false, 0, kBottomEnd, PadDirection::kRight).action == UltraMoveAction::kNone,
-        "Off: the bottom row stays with the guest");
-  const UltraMove enter = nav.Resolve(true, true, 0, kBottomEnd, PadDirection::kRight);
-  Check(enter.action == UltraMoveAction::kEnter && enter.live == kKenGuestCharacter, "Right from id 8 enters on Ken");
+  test::Move(nav, 0, test::kBesideViolentKen, PadDirection::kRight, {});
+  Check(!nav.OnUltraCell(0), "Off: no move reaches him");
+  Check(test::EnterViolentKen(nav, 0) == kKenGuestCharacter, "Right from Fei Long enters on Ken");
   Check(nav.OnViolentKen(0) && !nav.OnEvilRyu(0) && !nav.OnViolentKen(1), "P1 alone is on Violent Ken");
   Check(RequestedIdentity(0) == FighterIdentity::kViolentKen, "P1 requests Violent Ken");
 
-  const UltraMove up = nav.Resolve(true, true, 0, kKenGuestCharacter, PadDirection::kUp);
-  Check(up.action == UltraMoveAction::kSwitch && up.live == kRyuGuestCharacter, "Up moves to Evil Ryu on the Ryu carrier");
+  Check(test::Move(nav, 0, kKenGuestCharacter, PadDirection::kUp) == kRyuGuestCharacter,
+        "Up moves to Evil Ryu on the Ryu carrier");
   Check(nav.OnEvilRyu(0) && !nav.OnViolentKen(0), "Up leaves Violent Ken");
-  const UltraMove down = nav.Resolve(true, true, 0, kRyuGuestCharacter, PadDirection::kDown);
-  Check(down.action == UltraMoveAction::kSwitch && down.live == kKenGuestCharacter, "Down moves back");
-  const UltraMove left = nav.Resolve(true, true, 0, kKenGuestCharacter, PadDirection::kLeft);
-  Check(left.action == UltraMoveAction::kLeave && left.live == kBottomEnd, "Left returns to id 8");
+  Check(test::Move(nav, 0, kRyuGuestCharacter, PadDirection::kDown) == kKenGuestCharacter && nav.OnViolentKen(0),
+        "Down moves back");
+  Check(test::Move(nav, 0, kKenGuestCharacter, PadDirection::kLeft) == test::kBesideViolentKen, "Left returns to Fei Long");
   Check(!nav.OnUltraCell(0) && RequestedIdentity(0) == FighterIdentity::kGuest, "Left clears the request");
 
-  Check(nav.Resolve(true, false, 0, kBottomEnd, PadDirection::kRight).action == UltraMoveAction::kNone,
-        "Violent Ken unavailable: the guest keeps Right from id 8");
-  Check(nav.Resolve(false, true, 0, kTopEnd, PadDirection::kRight).action == UltraMoveAction::kNone,
-        "Evil Ryu unavailable: the guest keeps Right from id 9");
-  nav.Resolve(true, false, 0, kTopEnd, PadDirection::kRight);
-  Check(nav.Resolve(true, false, 0, kRyuGuestCharacter, PadDirection::kDown).action == UltraMoveAction::kHold,
-        "Down holds when Violent Ken is unavailable");
+  test::Move(nav, 0, test::kBesideViolentKen, PadDirection::kRight, test::kEvilRyuOnly);
+  Check(!nav.OnUltraCell(0), "Violent Ken unavailable: Right from Fei Long passes his cell");
+  test::Move(nav, 0, test::kBesideEvilRyu, PadDirection::kRight, test::kViolentKenOnly);
+  Check(!nav.OnUltraCell(0), "Evil Ryu unavailable: Right from Chun-Li passes his cell");
+  test::EnterEvilRyu(nav, 0);
+  test::Move(nav, 0, kRyuGuestCharacter, PadDirection::kDown, test::kEvilRyuOnly);
+  Check(nav.OnEvilRyu(0), "Down stays when Evil Ryu is alone in the column");
   nav.Reset();
-  nav.Resolve(false, true, 0, kBottomEnd, PadDirection::kRight);
-  Check(nav.Resolve(false, true, 0, kKenGuestCharacter, PadDirection::kUp).action == UltraMoveAction::kHold,
-        "Up holds when Evil Ryu is unavailable");
+  test::EnterViolentKen(nav, 0);
+  test::Move(nav, 0, kKenGuestCharacter, PadDirection::kUp, test::kViolentKenOnly);
+  Check(nav.OnViolentKen(0), "Up stays when Violent Ken is alone in the column");
   nav.Reset();
 
-  nav.Resolve(true, true, 0, kTopEnd, PadDirection::kRight);
-  nav.Resolve(true, true, 1, kBottomEnd, PadDirection::kRight);
+  test::EnterEvilRyu(nav, 0);
+  test::EnterViolentKen(nav, 1);
   Check(nav.OnEvilRyu(0) && nav.OnViolentKen(1), "the sides are independent");
   Check(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kViolentKen,
         "both requests stand");
@@ -99,7 +95,7 @@ void TestNavigation() {
   Check(nav.OnEvilRyu(0) && nav.OnViolentKen(1), "rollback restores each cell");
   Check(RequestedIdentity(1) == FighterIdentity::kViolentKen, "rollback restores the request");
 
-  nav.Resolve(false, false, 1, kKenGuestCharacter, PadDirection::kLeft);
+  test::Move(nav, 1, kKenGuestCharacter, PadDirection::kLeft, test::kEvilRyuOnly);
   Check(!nav.OnViolentKen(1), "losing availability clears the cell");
   nav.Reset();
 }

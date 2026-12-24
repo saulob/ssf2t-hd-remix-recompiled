@@ -15,6 +15,7 @@
 #include "character/ultra_navigation.h"
 #include "netplay/host_state.h"
 #include "online/secret_characters.h"
+#include "select_moves.h"
 
 using namespace ssf2t::character;
 using ssf2t::online::EffectiveSecrets;
@@ -187,15 +188,13 @@ void TestEveryPairingOfSecretAndNormalFightersIsAccepted() {
 void TestBothSidesCanSelectEvilRyuIndependently() {
   ResetIdentities();
   UltraNavigation navigation;
-  const UltraMove first = navigation.Resolve(true, false, 0, kEvilRyuNeighbourLive, PadDirection::kRight);
-  CHECK(first.action == UltraMoveAction::kEnter);
+  CHECK(test::EnterEvilRyu(navigation, 0) == kEvilRyuCarrierLive);
   CHECK(navigation.OnEvilRyu(0) && !navigation.OnEvilRyu(1));
   CHECK(RequestedIdentity(0) == FighterIdentity::kEvilRyu && RequestedIdentity(1) == FighterIdentity::kGuest);
-  const UltraMove second = navigation.Resolve(true, false, 1, kEvilRyuNeighbourLive, PadDirection::kRight);
-  CHECK(second.action == UltraMoveAction::kEnter);
+  CHECK(test::EnterEvilRyu(navigation, 1) == kEvilRyuCarrierLive);
   CHECK(navigation.OnEvilRyu(0) && navigation.OnEvilRyu(1));
   CHECK(navigation.Mask() == 3);
-  navigation.Resolve(true, false, 0, kEvilRyuCarrierLive, PadDirection::kLeft);
+  test::Move(navigation, 0, kEvilRyuCarrierLive, PadDirection::kLeft);
   CHECK(!navigation.OnEvilRyu(0) && navigation.OnEvilRyu(1));
   ResetIdentities();
 }
@@ -204,50 +203,43 @@ void TestBothSidesCanSelectEvilRyuIndependently() {
 void TestRollbackRestoresTheHostSelection() {
   ResetIdentities();
   UltraNavigation ultra;
-  AkumaNavigation akuma;
   HostMoves moves;
   std::vector<uint8_t> saved(kHostRollbackBytes);
-  SaveHostRollback(ultra, akuma, moves, saved.data());
+  SaveHostRollback(ultra, moves, saved.data());
 
-  ultra.Resolve(true, false, 1, kEvilRyuNeighbourLive, PadDirection::kRight);
-  uint8_t parked = 0;
-  akuma.Resolve(true, SelectLayout::kVersus, 0, 2, NavDirection::kUp, parked);
+  test::EnterEvilRyu(ultra, 1);
   moves.For(0).kind = HostMoveKind::kTeleport;
   moves.For(0).ticks = 17;
   CHECK(ultra.OnEvilRyu(1) && RequestedIdentity(1) == FighterIdentity::kEvilRyu);
 
   std::vector<uint8_t> mispredicted(kHostRollbackBytes);
-  SaveHostRollback(ultra, akuma, moves, mispredicted.data());
+  SaveHostRollback(ultra, moves, mispredicted.data());
 
-  LoadHostRollback(ultra, akuma, moves, saved.data());
+  LoadHostRollback(ultra, moves, saved.data());
   CHECK(!ultra.OnEvilRyu(0) && !ultra.OnEvilRyu(1));
   CHECK(RequestedIdentity(1) == FighterIdentity::kGuest);
-  CHECK(akuma.column[0] == kNoColumn && !moves.Active(0));
+  CHECK(!moves.Active(0));
 
-  LoadHostRollback(ultra, akuma, moves, mispredicted.data());
+  LoadHostRollback(ultra, moves, mispredicted.data());
   CHECK(!ultra.OnEvilRyu(0) && ultra.OnEvilRyu(1));
   CHECK(RequestedIdentity(1) == FighterIdentity::kEvilRyu);
-  CHECK(akuma.column[0] != kNoColumn && akuma.layout[0] == SelectLayout::kVersus);
   CHECK(moves.For(0).kind == HostMoveKind::kTeleport && moves.For(0).ticks == 17);
 
   std::vector<uint8_t> again(kHostRollbackBytes);
-  SaveHostRollback(ultra, akuma, moves, again.data());
-  CHECK(again[0] == mispredicted[0] && again[1] == mispredicted[1] && again[2] == mispredicted[2]);
+  SaveHostRollback(ultra, moves, again.data());
+  CHECK(again == mispredicted);
   ResetIdentities();
 }
 
 void TestAnOnlineSelectStartsFromNothing() {
   ResetIdentities();
   UltraNavigation ultra;
-  AkumaNavigation akuma;
   HostMoves moves;
-  ultra.Resolve(true, false, 0, kEvilRyuNeighbourLive, PadDirection::kRight);
+  test::EnterEvilRyu(ultra, 0);
   moves.For(1).kind = HostMoveKind::kRagingDemon;
-  uint8_t next = 0;
-  akuma.Resolve(true, SelectLayout::kArcade, 1, 3, NavDirection::kUp, next);
-  ResetHostSelect(ultra, akuma, moves);
+  ResetHostSelect(ultra, moves);
   CHECK(ultra.Mask() == 0 && RequestedIdentity(0) == FighterIdentity::kGuest);
-  CHECK(!moves.Active(1) && akuma.column[1] == kNoColumn);
+  CHECK(!moves.Active(1));
   ResetIdentities();
 }
 

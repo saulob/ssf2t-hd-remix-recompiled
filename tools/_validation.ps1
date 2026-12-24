@@ -1,9 +1,43 @@
 # One validation run: a numbered folder under build\logs\validation, steps run as captured processes (several at once
-# when safe), one progress area, summary.txt/summary.json and a copy of the newest ones in latest. Dot-sourced by tools\test.ps1 and tools\test-validation.ps1.
+# when safe) and one progress area. _validation_report.ps1 groups the failures and writes the reports.
+# Dot-sourced by tools\test.ps1 and tools\test-validation.ps1.
 
 $script:ValidationBad = 'FAIL', 'CRASH', 'TIMEOUT', 'BLOCKED', 'NOT RUN'
 $script:ValidationStatuses = @('PASS') + $script:ValidationBad + 'SKIPPED'
 $script:ValidationUtf8 = [Text.UTF8Encoding]::new($false)
+$script:ValidationStrictUtf8 = [Text.UTF8Encoding]::new($false, $true)
+. (Join-Path $PSScriptRoot '_validation_report.ps1')
+
+# A console Ctrl+C that reaches PowerShell stops the pipeline, so the script's "exit" never runs and "-File" reports 0.
+# This handler runs before the host's and only counts; the third press is left to the host.
+if (-not ('Ssf2tValidationInterrupt' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class Ssf2tValidationInterrupt {
+    delegate bool Handler(uint type);
+    [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(Handler handler, bool add);
+    static readonly Handler handler = On;
+    static int count;
+    public static bool Requested { get { return Volatile.Read(ref count) > 0; } }
+    static bool On(uint type) { return type <= 1 && Interlocked.Increment(ref count) < 3; }
+    public static void Start() { Stop(); count = 0; SetConsoleCtrlHandler(handler, true); }
+    public static void Stop() { SetConsoleCtrlHandler(handler, false); }
+}
+'@
+}
+
+function Start-ValidationInterrupt { [Ssf2tValidationInterrupt]::Start() }
+
+function Stop-ValidationInterrupt { [Ssf2tValidationInterrupt]::Stop() }
+
+function Test-ValidationInterrupt($V) {
+    if (-not $V.Interrupted -and [Ssf2tValidationInterrupt]::Requested) {
+        $V.Interrupted = $true
+        $V.StopReason = 'the run was interrupted'
+    }
+    return $V.Interrupted
+}
 
 function New-ValidationRunDirectory([string]$Root) {
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
@@ -58,11 +92,12 @@ function New-ValidationStep {
         Areas = $Areas; Alone = [bool]($Alone -or $Run); Timeout = $Timeout; Directory = $Directory; Environment = $Environment
         Precheck = $Precheck; OnStart = $OnStart; OnLine = $OnLine; OnStop = $OnStop; Distro = $Distro; External = [bool]$External
         Data = $Data; Status = ''; Code = $null; Seconds = 0.0; Detail = ''; Failures = @(); Log = ''; Writer = $null; Clock = $null
-        Verdict = $null; Reported = $false; RemoteId = ''
+        Verdict = $null; Reported = $false; RemoteId = ''; Diagnosis = $null
     }
 }
 
-function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$Jobs = 1, [bool]$ShowVerbose = $false) {
+function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$Jobs = 1, [bool]$ShowVerbose = $false,
+    [bool]$ShowFailures = $false, [bool]$FailFast = $false) {
     $directory = New-ValidationRunDirectory $Root
     $latest = Join-Path $Root 'latest'
     New-Item -ItemType Directory -Force -Path $latest | Out-Null
@@ -79,14 +114,14 @@ function New-Validation([string]$Root, [string]$Title, [string]$Command, [int]$J
         Title = $Title; Command = $Command; Directory = $directory; Jobs = [Math]::Max(1, $Jobs); Verbose = $ShowVerbose
         Interactive = ($interactive -and -not $ShowVerbose); Clock = [Diagnostics.Stopwatch]::StartNew()
         Started = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'); Header = [Collections.Generic.List[string]]::new()
-        Steps = [ordered]@{}; Running = [Collections.Generic.List[object]]::new(); Stage = ''; Drawn = 0; LastDraw = 0.0; PipeGrace = 10
+        Steps = [ordered]@{}; Running = [Collections.Generic.List[object]]::new(); Stage = ''; Drawn = @(); DrawnText = ''; LastDraw = 0.0; PipeGrace = 10
         Closed = $false; Closing = $false; Encoding = $encoding; Footer = $null; Error = ''; Commit = ''; Latest = $latest
         Scope = ''; HistoryPath = $historyPath; History = Read-ValidationHistory $historyPath; Samples = @{}
+        ShowFailures = $ShowFailures; FailFast = $FailFast; StopReason = ''; Interrupted = $false; Base = ''; Symbolizer = $null; ConsoleSize = $null; LastSummary = -10.0
         Log = [IO.StreamWriter]::new([IO.FileStream]::new((Join-Path $directory 'validation.log'), 'Append', 'Write', 'ReadWrite'), $script:ValidationUtf8)
     }
     $v.Log.AutoFlush = $true
     $v.Log.WriteLine("$Title | $Command | started $($v.Started)")
-    [Console]::WriteLine("$Title - logs: $directory")
     return $v
 }
 
@@ -97,33 +132,12 @@ function Add-ValidationStep($V, $Step) {
     $V.Steps[$Step.Id] = $Step
 }
 
-function Get-ValidationFailureLines([string]$Path, [int]$Max = 40) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $pattern = 'PARITY FAIL|\bFAIL(ED|URE)?\b|^(\[stderr\] )?not ok\b|^\s*✖|(?i:\b(fatal )?error( [A-Z]+\d+)?:)|^(\[stderr\] )?ERROR\b|' +
-        'Exception:|Assertion .*fail|^TIMEOUT\b|\b[1-9]\d* failures?\b|^# fail [1-9]'
-    $found = [ordered]@{}
-    $stream = [IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite')
-    $reader = [IO.StreamReader]::new($stream, $script:ValidationUtf8)
-    try {
-        $body = $false
-        while ($null -ne ($line = $reader.ReadLine())) {
-            if ($line -eq '--- output ---' -or $line -eq '--- stdout ---') { $body = $true; continue }
-            if ($body -and $line -cmatch $pattern) {
-                $found[$line.Trim()] = $true
-                if ($found.Count -ge $Max) { break }
-            }
-        }
-    } finally { $reader.Dispose() }
-    return @($found.Keys)
-}
-
-function Get-ValidationTail([string]$Path, [int]$Count = 8) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $lines = @(Get-Content -LiteralPath $Path -Encoding utf8)
-    $start = [Array]::IndexOf($lines, '--- output ---')
-    if ($start -lt 0) { $start = [Array]::IndexOf($lines, '--- stdout ---') }
-    return @($lines | Select-Object -Skip ($start + 1) |
-            Where-Object { $_.Trim() -and $_ -notmatch '^(---|Status:|Exit code:|Duration:|Diagnosis:)' } | Select-Object -Last $Count)
+# A runner that ends before reporting any step says why on stderr.
+function Get-ValidationFailureCause([string]$Summary, [string]$Path, [int]$Count = 3) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $Summary }
+    $errors = @((Read-ValidationText $Path) -split "`r?`n" | ForEach-Object { if ($_ -match '^\[stderr\] (.*\S)') { $Matches[1] } } | Select-Object -Last $Count)
+    if (-not $errors.Count) { return $Summary }
+    return "$($Summary): $($errors -join ' / ')"
 }
 
 function Format-ValidationCommand($Step) {
@@ -151,8 +165,15 @@ function Open-ValidationStepLog($V, $Step) {
     }
 }
 
-function Add-ValidationLine($V, $Step, [string]$Line, [bool]$IsError = $false) {
+# Logs are text: terminal colors go, any other control character stays visible as \xNN.
+function ConvertTo-ValidationText([string]$Line) {
     $Line = $Line -replace "$([char]27)\[[0-9;?]*[A-Za-z]", ''
+    if ($Line -notmatch '[\x00-\x08\x0B-\x1F\x7F]') { return $Line }
+    return [regex]::Replace($Line, '[\x00-\x08\x0B-\x1F\x7F]', { param($match) '\x{0:X2}' -f [int][char]$match.Value })
+}
+
+function Add-ValidationLine($V, $Step, [string]$Line, [bool]$IsError = $false) {
+    $Line = ConvertTo-ValidationText $Line
     if ($Step.OnLine) { $null = & $Step.OnLine $Line $Step }
     if ($IsError) { $Line = "[stderr] $Line" }
     if ($Step.Writer) { $Step.Writer.WriteLine($Line) }
@@ -160,9 +181,15 @@ function Add-ValidationLine($V, $Step, [string]$Line, [bool]$IsError = $false) {
     if ($V.Verbose) { [Console]::WriteLine($Line) }
 }
 
-function Get-ValidationCount($V, [string[]]$Statuses) { return @($V.Steps.Values | Where-Object { $_.Status -in $Statuses }).Count }
-
-function Get-ValidationPlanned($V) { return @($V.Steps.Values | Where-Object { $_.Status -ne 'SKIPPED' }).Count }
+# Steps by status; Planned leaves out the skipped ones, Done has a result, Executed really ran.
+function Get-ValidationTotals($V) {
+    $totals = [ordered]@{}
+    foreach ($status in $script:ValidationStatuses) { $totals[$status] = 0 }
+    $open = 0
+    foreach ($step in $V.Steps.Values) { if ($step.Status) { $totals[$step.Status]++ } else { $open++ } }
+    $done = $V.Steps.Count - $open - $totals['SKIPPED']
+    return @{ ByStatus = $totals; Planned = $done + $open; Done = $done; Executed = $done - $totals['BLOCKED'] - $totals['NOT RUN'] }
+}
 
 function Read-ValidationHistory([string]$Path) {
     $history = @{}
@@ -179,7 +206,9 @@ function Save-ValidationHistory($V) {
     try {
         $history = Read-ValidationHistory $V.HistoryPath
         foreach ($key in $V.Samples.Keys) { $history[$key] = @(@($history[$key]) + $V.Samples[$key] | Where-Object { $null -ne $_ } | Select-Object -Last 8) }
-        [IO.File]::WriteAllText($V.HistoryPath, (ConvertTo-Json ([ordered]@{ schema = 1; steps = $history }) -Depth 4), $script:ValidationUtf8)
+        $written = "$($V.HistoryPath).$PID.tmp"
+        [IO.File]::WriteAllText($written, (ConvertTo-Json ([ordered]@{ schema = 1; steps = $history }) -Depth 4), $script:ValidationUtf8)
+        [IO.File]::Move($written, $V.HistoryPath, $true)
     } catch { [Console]::WriteLine("The step timings could not be saved: $($_.Exception.Message)") }
 }
 
@@ -219,69 +248,117 @@ function Format-ValidationEta($V) {
     $eta = Get-ValidationEta $V
     if (-not $eta) { return 'calculating' }
     $unit = if ($eta.Seconds -lt 60) { 2 } elseif ($eta.Seconds -lt 600) { 30 } else { 60 }
-    $text = '~' + (Format-ValidationTime ([Math]::Ceiling($eta.Seconds / $unit) * $unit))
+    $text = Format-ValidationTime ([Math]::Ceiling($eta.Seconds / $unit) * $unit)
     if ($eta.Confidence -lt 0.75) { $text += ' (low confidence)' }
     return $text
 }
 
+# The first text that fits, else the last one cut short: a line that wraps would break the redraw.
+function Get-ValidationFit([string[]]$Texts, [int]$Width) {
+    foreach ($text in $Texts) { if ($Width -le 0 -or $text.Length -le $Width) { return $text } }
+    $last = $Texts[-1]
+    if ($Width -le 3) { return $last.Substring(0, $Width) }
+    return $last.Substring(0, $Width - 3) + '...'
+}
+
+function Get-ValidationShortId($Step) { return $Step.Id -replace '^(windows|linux|cross)/', '' }
+
+function Get-ValidationPlatforms($V) {
+    return @($V.Steps.Values | Where-Object { $_.Status -ne 'SKIPPED' } | ForEach-Object { $_.Platform } | Select-Object -Unique)
+}
+
+function Get-ValidationHeader($V) {
+    "$($V.Title) - Validation"
+    "Run $((Split-Path $V.Directory -Leaf) -replace '^run_', '') | $((Get-ValidationPlatforms $V) -join ' + ')"
+}
+
 function Get-ValidationProgressLines($V, [int]$Width = 0) {
-    $planned = Get-ValidationPlanned $V
-    $done = @($V.Steps.Values | Where-Object { $_.Status -and $_.Status -ne 'SKIPPED' }).Count
-    $percent = [int][Math]::Floor(100 * $done / [Math]::Max($planned, 1))
+    $totals = Get-ValidationTotals $V
+    $percent = [int][Math]::Floor(100 * $totals.Done / [Math]::Max($totals.Planned, 1))
     if (-not $V.Closed) { $percent = [Math]::Min($percent, 99) }
-    $fill = [int][Math]::Floor($percent * 30 / 100)
+    $bar = if ($Width -gt 0) { [Math]::Max(5, [Math]::Min(30, $Width - 7)) } else { 30 }
+    $fill = [int][Math]::Floor($percent * $bar / 100)
     $active = @($V.Steps.Values | Where-Object { -not $_.Status -and $_.Clock })
     $external = @($active | Where-Object External)
     if ($external.Count) { $active = $external }
-    $running = @($active | Select-Object -First 3 | ForEach-Object { "$($_.Name) ($(Format-ValidationTime $_.Clock.Elapsed.TotalSeconds))" }) -join ', '
-    if ($active.Count -gt 3) { $running += ", +$($active.Count - 3) more" }
-    $counts = 'Passed: {0} | Failed: {1}' -f (Get-ValidationCount $V 'PASS'), (Get-ValidationCount $V 'FAIL', 'CRASH', 'TIMEOUT')
-    $notRun = Get-ValidationCount $V 'BLOCKED', 'NOT RUN'
-    if ($notRun) { $counts += " | Blocked or not run: $notRun" }
+    $ids = @($active | ForEach-Object { Get-ValidationShortId $_ })
+    $running = @(for ($shown = [Math]::Min(3, $ids.Count); $shown -gt 0; $shown--) {
+            $text = $ids[0..($shown - 1)] -join ', '
+            if ($ids.Count -gt $shown) { $text += ", +$($ids.Count - $shown)" }
+            "Running: $text"
+        })
+    if (-not $running.Count) { $running = @('Running:') }
+    $counts = @(@('Passed', 'Pass', 'P', $totals.ByStatus['PASS'], $true), @('Failed', 'Fail', 'F', $totals.ByStatus['FAIL'], $true),
+        @('Crashed', 'Crash', 'C', $totals.ByStatus['CRASH'], $true), @('Timed out', 'Time', 'T', $totals.ByStatus['TIMEOUT'], $false),
+        @('Blocked', 'Block', 'B', $totals.ByStatus['BLOCKED'], $false), @('Not run', 'NoRun', 'N', $totals.ByStatus['NOT RUN'], $false) |
+            Where-Object { $_[4] -or $_[3] })
+    $eta = Format-ValidationEta $V
+    $shortEta = $eta -replace ' \(.*', ''
+    $elapsed = "Elapsed: $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)"
     $lines = @(
-        '[{0}{1}] {2}%' -f ('=' * $fill), ('-' * (30 - $fill)), $percent
-        "Stage:     $($V.Stage)"
-        "Running:   $running"
-        "Completed: $done/$planned"
-        $counts
-        "Elapsed:   $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)"
-        "ETA:       $(Format-ValidationEta $V)")
-    if ($Width -gt 3) { $lines = @($lines | ForEach-Object { if ($_.Length -gt $Width) { $_.Substring(0, $Width - 3) + '...' } else { $_ } }) }
+        Get-ValidationHeader $V
+        ''
+        '[{0}{1}] {2}%' -f ('=' * $fill), ('-' * ($bar - $fill)), $percent
+        "Stage: $($V.Stage)"
+        Get-ValidationFit $running $Width
+        "Completed: $($totals.Done)/$($totals.Planned)"
+        Get-ValidationFit @(0..2 | ForEach-Object { $name = $_; @($counts | ForEach-Object { "$($_[$name]): $($_[3])" }) -join $(if ($name -lt 2) { ' | ' } else { ' ' }) }) $Width
+        Get-ValidationFit @("$elapsed | ETA: $eta", "$elapsed | ETA: $shortEta", "ETA: $shortEta") $Width)
+    if ($Width -gt 0) { $lines = @($lines | ForEach-Object { Get-ValidationFit $_ $Width }) }
     return $lines
 }
 
-function Clear-ValidationProgress($V) {
-    if (-not $V.Interactive -or -not $V.Drawn) { return }
-    $escape = [char]27
-    [Console]::Out.Write("$escape[$($V.Drawn)A`r$escape[0J")
-    $V.Drawn = 0
+function Get-ValidationConsoleSize($V) {
+    if ($V.ConsoleSize) { return $V.ConsoleSize }
+    try { return @([Console]::WindowWidth, [Console]::WindowHeight) } catch { return @(101, 50) }
 }
 
-# An interactive terminal redraws one area in place; other outputs get one line a minute while nothing finishes.
+# Goes back to the first row of the area. A window made narrower since then has wrapped the lines into more rows.
+function Get-ValidationRewind($V, [int]$Columns) {
+    $rows = 0
+    foreach ($length in $V.Drawn) { $rows += [Math]::Max(1, [int][Math]::Ceiling($length / [Math]::Max(1, $Columns))) }
+    if ($rows) { return "$([char]27)[${rows}A`r" }
+    return ''
+}
+
+function Clear-ValidationProgress($V) {
+    if (-not $V.Interactive -or -not $V.Drawn.Count) { return }
+    [Console]::Out.Write("$(Get-ValidationRewind $V (Get-ValidationConsoleSize $V)[0])$([char]27)[0J")
+    $V.Drawn = @()
+    $V.DrawnText = ''
+}
+
+# An interactive terminal redraws one area in place; other outputs get one line a minute.
 function Write-ValidationProgress($V, [switch]$Force) {
     if ($V.Verbose) { return }
     $now = $V.Clock.Elapsed.TotalSeconds
-    if ($V.Interactive) {
-        if (-not $Force -and $now - $V.LastDraw -lt 0.5) { return }
-        $width = 100
-        try { $width = [Math]::Max(20, [Console]::WindowWidth - 1) } catch { $null = $_ }
-        $lines = @(Get-ValidationProgressLines $V $width)
-        $escape = [char]27
-        $text = if ($V.Drawn) { "$escape[$($V.Drawn)A`r" } else { '' }
-        foreach ($line in $lines) { $text += "$escape[2K$line`n" }
-        [Console]::Out.Write("$text$escape[0J")
-        $V.Drawn = $lines.Count
-    } elseif ($now - $V.LastDraw -ge 60) {
+    if (-not $V.Interactive) {
+        if ($now - $V.LastDraw -lt 60) { return }
         $lines = @(Get-ValidationProgressLines $V)
-        [Console]::WriteLine("   $($lines[2]) | $($lines[3]) | $($lines[5]) | $($lines[6])")
-    } else { return }
+        [Console]::WriteLine("$($lines[6]) | $($lines[7]) | $($lines[8])")
+        $V.LastDraw = $now
+        return
+    }
+    if (-not $Force -and $now - $V.LastDraw -lt 0.25) { return }
     $V.LastDraw = $now
+    $columns, $rows = Get-ValidationConsoleSize $V
+    $lines = @(Get-ValidationProgressLines $V ([Math]::Max(10, $columns - 1)))
+    if ($rows -le $lines.Count) { $lines = @($lines[3, 7, 8, 6] | Select-Object -First ([Math]::Max(1, $rows - 1))) }
+    $text = "$columns|$($lines -join "`n")"
+    if ($text -eq $V.DrawnText) { return }
+    $escape = [char]27
+    $drawing = @($lines | ForEach-Object {
+            $line = if ($_ -match '^P(assed|ass)?: \d') { $_ -replace '\b(Failed|Fail|F|Crashed|Crash|C|Timed out|Time|T): [1-9]\d*', "$escape[31m`$0$escape[0m" } else { $_ }
+            "$line$escape[K`n" }) -join ''
+    [Console]::Out.Write("$escape[?25l$(Get-ValidationRewind $V $columns)$drawing$escape[0J$escape[?25h")
+    $V.Drawn = @($lines | ForEach-Object { $_.Length })
+    $V.DrawnText = $text
 }
 
 function Set-ValidationStage($V, [string]$Stage) {
     if ($V.Stage -eq $Stage) { return }
     $V.Stage = $Stage
-    if (-not $V.Interactive) { [Console]::WriteLine("== $Stage") }
+    if (-not $V.Interactive) { [Console]::WriteLine("Stage: $Stage") }
 }
 
 function Complete-ValidationStep($V, $Step, [string]$Status, [string]$Detail = '', $Code = $null, $Seconds = $null) {
@@ -293,7 +370,6 @@ function Complete-ValidationStep($V, $Step, [string]$Status, [string]$Detail = '
     $Step.Seconds = if ($null -ne $Seconds) { [Math]::Round([double]$Seconds, 1) } elseif ($Step.Clock) { [Math]::Round($Step.Clock.Elapsed.TotalSeconds, 1) } else { 0.0 }
     if ($Status -eq 'SKIPPED') { return }
     if ($Status -eq 'PASS') { $V.Samples["$($V.Scope)|$($Step.Id)"] = $Step.Seconds }
-    if ($Status -in 'FAIL', 'CRASH', 'TIMEOUT') { $Step.Failures = @(Get-ValidationFailureLines $Step.Log) }
     $footer = @('---', "Status:    $Status", "Exit code: $(if ($null -ne $Code) { Format-ExitCode $Code } else { 'none' })",
         "Duration:  $($Step.Seconds) s", "Diagnosis: $(if ($Step.Detail) { $Step.Detail } else { 'none' })")
     if (-not $Step.Writer -and -not (Test-Path -LiteralPath $Step.Log)) {
@@ -305,32 +381,18 @@ function Complete-ValidationStep($V, $Step, [string]$Status, [string]$Detail = '
         $Step.Writer.Dispose()
         $Step.Writer = $null
     }
+    if ($Status -in 'FAIL', 'CRASH', 'TIMEOUT') {
+        $Step.Failures = @(Get-ValidationFailureLines $Step.Log)
+        $Step.Diagnosis = Get-ValidationDiagnosis $Step
+        if ($V.FailFast -and -not $V.StopReason) { $V.StopReason = "-FailFast stopped the run after $($Step.Id) $Status" }
+    }
     $V.Log.WriteLine("[$($Step.Id)] $Status after $($Step.Seconds) s $($Step.Detail)")
     if ($V.Closing) { return }
-    $done = @($V.Steps.Values | Where-Object { $_.Status -and $_.Status -ne 'SKIPPED' }).Count
-    $bad = $Status -in $script:ValidationBad
-    if ($V.Interactive) {
-        if ($bad -and $Status -notin 'BLOCKED', 'NOT RUN') {
-            Clear-ValidationProgress $V
-            foreach ($line in Get-ValidationProblemLines $Step 3) { [Console]::WriteLine($line) }
-        }
-        Write-ValidationProgress $V -Force
-    } else {
-        [Console]::WriteLine(('[{0}/{1}] {2,-7} {3} ({4} s)' -f $done, (Get-ValidationPlanned $V), $Status, $Step.Name, $Step.Seconds))
-        if ($bad) { foreach ($line in @(Get-ValidationProblemLines $Step 3 | Select-Object -Skip 1)) { [Console]::WriteLine($line) } }
-        $V.LastDraw = $V.Clock.Elapsed.TotalSeconds
-    }
+    if ($V.Verbose) {
+        $totals = Get-ValidationTotals $V
+        [Console]::WriteLine(('[{0}/{1}] {2,-7} {3} ({4} s)' -f $totals.Done, $totals.Planned, $Status, $Step.Id, $Step.Seconds))
+    } elseif ($V.Interactive) { Write-ValidationProgress $V }
     Write-ValidationSummary $V 'RUNNING'
-}
-
-function Get-ValidationProblemLines($Step, [int]$Shown) {
-    "  $($Step.Status)  $($Step.Id) - $($Step.Name)$(if ($Step.Detail) { ": $($Step.Detail)" })"
-    if ($Step.Status -in 'FAIL', 'CRASH', 'TIMEOUT') {
-        $lines = if ($Step.Failures.Count) { @($Step.Failures | Select-Object -First $Shown) } else { @(Get-ValidationTail $Step.Log $Shown) }
-        foreach ($line in $lines) { "        $line" }
-        if ($Step.Failures.Count -gt $Shown) { "        ... $($Step.Failures.Count - $Shown) more in the log" }
-    }
-    "        Log: $($Step.Log)"
 }
 
 function Stop-WslOwned([string]$Distro, [string]$Owner) {
@@ -359,6 +421,11 @@ function Start-ValidationJob($V, $Step) {
     Set-ValidationStage $V $Step.Stage
     try {
         $extra = if ($Step.OnStart) { & $Step.OnStart $Step }
+        if (Test-ValidationInterrupt $V) {
+            if ($Step.OnStop) { $null = & $Step.OnStop $Step 'NOT RUN' }
+            Complete-ValidationStep $V $Step 'NOT RUN' "$($V.StopReason), while this step was starting"
+            return
+        }
         Open-ValidationStepLog $V $Step
         $info = [Diagnostics.ProcessStartInfo]::new($Step.File)
         foreach ($argument in $Step.Arguments) { $info.ArgumentList.Add($argument) }
@@ -449,8 +516,27 @@ function Invoke-ValidationBlockStep($V, $Step) {
         $detail = $_.Exception.Message
         Add-ValidationLine $V $Step "ERROR: $detail"
     }
+    if ((Test-ValidationInterrupt $V) -and $status -ne 'PASS') { $status = 'NOT RUN'; $detail = "$($V.StopReason), while this step ran" }
     if ($detail -and $status -ne 'PASS') { Add-ValidationLine $V $Step "$($status): $detail" }
     Complete-ValidationStep $V $Step $status $detail
+}
+
+# The lines of a captured stream. Bytes that are not UTF-8 become \xNN.
+function Read-ValidationCapture([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    $binary = $false
+    try { $text = $script:ValidationStrictUtf8.GetString($bytes) } catch {
+        $binary = $true
+        $text = @([Text.Encoding]::Latin1.GetString($bytes) -split "`n" | ForEach-Object {
+                $line = $_
+                try { $script:ValidationStrictUtf8.GetString([Text.Encoding]::Latin1.GetBytes($line)) }
+                catch { [regex]::Replace($line, '[\x80-\xFF]', { param($match) '\x{0:X2}' -f [int][char]$match.Value }) }
+            }) -join "`n"
+    }
+    if ($text -match '[\x00-\x08]') { $binary = $true }
+    $lines = @($text -split "`r?`n")
+    if ($lines[-1] -eq '') { $lines = @($lines | Select-Object -SkipLast 1) }
+    return @{ Lines = $lines; Binary = $binary }
 }
 
 # External steps belong to a runner of another system, started by one of these steps. It reports them as
@@ -458,9 +544,10 @@ function Invoke-ValidationBlockStep($V, $Step) {
 function Import-ValidationCapture($V, $Step, [string]$CaptureDir) {
     foreach ($stream in 'out', 'err') {
         $path = Join-Path $CaptureDir "$($Step.RemoteId).$stream"
-        if (Test-Path -LiteralPath $path) {
-            foreach ($captured in [IO.File]::ReadLines($path)) { Add-ValidationLine $V $Step $captured ($stream -eq 'err') }
-        }
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $captured = Read-ValidationCapture $path
+        foreach ($line in $captured.Lines) { Add-ValidationLine $V $Step $line ($stream -eq 'err') }
+        if ($captured.Binary) { Add-ValidationLine $V $Step "(bytes that are not text are shown as \xNN; the raw output is $(Split-Path $CaptureDir -Leaf)\$(Split-Path $path -Leaf))" }
     }
 }
 
@@ -488,19 +575,19 @@ function Read-ValidationRemoteLine($V, [string]$Line, [string]$Prefix, [string]$
 function Close-ValidationRemote($V, [string]$Prefix, [string]$CaptureDir, [string]$HostStatus) {
     foreach ($remote in @($V.Steps.Values | Where-Object { $_.External -and $_.Id.StartsWith($Prefix) -and -not $_.Status })) {
         if (-not $remote.Clock) {
-            Complete-ValidationStep $V $remote 'NOT RUN' "the runner that owns it ended before it ($HostStatus)"
+            Complete-ValidationStep $V $remote 'NOT RUN' $(if ($V.StopReason) { $V.StopReason } else { "the runner that owns it ended before it ($HostStatus)" })
             continue
         }
         Import-ValidationCapture $V $remote $CaptureDir
         $status = if ($HostStatus -in 'TIMEOUT', 'NOT RUN') { $HostStatus } else { 'CRASH' }
-        Complete-ValidationStep $V $remote $status 'the runner that owns it ended while this step ran'
+        Complete-ValidationStep $V $remote $status $(if ($V.StopReason) { "$($V.StopReason), while this step ran" } else { 'the runner that owns it ended while this step ran' })
     }
 }
 
 # Starts what can start: plan order, a step waits for the steps it needs, and one marked Alone never shares the machine.
 function Start-ValidationReady($V, [Collections.Generic.List[object]]$Queue) {
     $index = 0
-    while ($index -lt $Queue.Count) {
+    while ($index -lt $Queue.Count -and -not (Test-ValidationInterrupt $V) -and -not $V.StopReason) {
         $step = $Queue[$index]
         $needed = @($step.Needs | ForEach-Object { $V.Steps[$_] } | Where-Object { $_ })
         $broken = $needed | Where-Object { $_.Status -and $_.Status -ne 'PASS' } | Select-Object -First 1
@@ -513,6 +600,7 @@ function Start-ValidationReady($V, [Collections.Generic.List[object]]$Queue) {
         if ($V.Running.Count -and ($step.Alone -or $V.Running.Count -ge $V.Jobs -or @($V.Running | Where-Object { $_.Step.Alone }).Count)) { return }
         $Queue.RemoveAt($index)
         $reason = if ($step.Precheck) { & $step.Precheck $step }
+        if (Test-ValidationInterrupt $V) { Complete-ValidationStep $V $step 'NOT RUN' "$($V.StopReason), while this step was starting"; return }
         if ($reason) { Complete-ValidationStep $V $step $reason.Status $reason.Detail; continue }
         if ($step.Run) { Invoke-ValidationBlockStep $V $step } else { Start-ValidationJob $V $step }
     }
@@ -522,8 +610,10 @@ function Invoke-ValidationSteps($V, [object[]]$Steps) {
     $queue = [Collections.Generic.List[object]]::new()
     foreach ($step in $Steps) { if (-not $step.External -and -not $step.Status) { $queue.Add($step) } }
     Write-ValidationSummary $V 'RUNNING'
-    while ($queue.Count -or $V.Running.Count) {
+    if (-not $V.Interactive) { foreach ($line in @(Get-ValidationHeader $V) + '') { [Console]::WriteLine($line) } }
+    while (($queue.Count -or $V.Running.Count) -and -not (Test-ValidationInterrupt $V) -and -not $V.StopReason) {
         Start-ValidationReady $V $queue
+        if ($V.StopReason) { break }
         if (-not $V.Running.Count) {
             foreach ($step in $queue) { Complete-ValidationStep $V $step 'BLOCKED' "the steps it needs never ran: $($step.Needs -join ', ')" }
             $queue.Clear()
@@ -549,116 +639,53 @@ function Invoke-ValidationSteps($V, [object[]]$Steps) {
     }
 }
 
-function Get-ValidationReport($V, [string]$State, [switch]$Compact) {
-    "$($V.Title) $State"
-    ''
-    "Command:  $($V.Command)"
-    "Started:  $($V.Started)"
-    "Duration: $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)"
-    if (-not $Compact) { $V.Header }
-    if ($V.Error) { "Runner error: $($V.Error)" }
-    $counts = @($script:ValidationStatuses | ForEach-Object { "$(Get-ValidationCount $V $_) $_" }) -join ', '
-    "Steps:    $($V.Steps.Count) ($counts)"
-    $failed = @($V.Steps.Values | Where-Object { $_.Status -in 'FAIL', 'CRASH', 'TIMEOUT' })
-    if ($failed.Count) {
-        ''
-        'FAILED'
-        foreach ($step in $failed) {
-            Get-ValidationProblemLines $step $(if ($Compact) { 5 } else { 40 })
-            if (-not $Compact) { "        Duration: $($step.Seconds) s" }
-        }
-    }
-    $unrun = @($V.Steps.Values | Where-Object { $_.Status -in 'BLOCKED', 'NOT RUN' })
-    if ($unrun.Count) {
-        ''
-        'NOT EXECUTED (required, so the run does not pass)'
-        $shown = if ($Compact) { 10 } else { $unrun.Count }
-        foreach ($step in @($unrun | Select-Object -First $shown)) { "  $($step.Status)  $($step.Id): $($step.Detail)" }
-        if ($unrun.Count -gt $shown) { "  ... $($unrun.Count - $shown) more in summary.txt" }
-    }
-    if ($V.Footer -and $State -ne 'RUNNING') { & $V.Footer ([bool]$Compact) }
-    if (-not $Compact) {
-        ''
-        'STEPS'
-        foreach ($step in @($V.Steps.Values | Where-Object { $_.Status -and $_.Status -ne 'SKIPPED' })) {
-            '  {0,-8} {1,8:N1} s  {2,-44} {3}' -f $step.Status, $step.Seconds, $step.Id, $step.Name
-        }
-        $skipped = @($V.Steps.Values | Where-Object Status -eq 'SKIPPED')
-        if ($skipped.Count) {
-            ''
-            'SKIPPED'
-            foreach ($step in $skipped) { "  $($step.Id): $($step.Detail)" }
-        }
-    }
-    ''
-    "Summary:  $(Join-Path $V.Directory 'summary.txt')"
-    "JSON:     $(Join-Path $V.Directory 'summary.json')"
-    "Full log: $(Join-Path $V.Directory 'validation.log')"
-}
-
-function Get-ValidationCompileErrors($V) {
-    $found = [ordered]@{}
-    foreach ($step in $V.Steps.Values) {
-        foreach ($line in $step.Failures) {
-            if ($line -notmatch '^(?:\[stderr\] )?(?<place>.+?(?:\(\d+(?:,\d+)?\)|:\d+:\d+)|LINK|[^:]+\.obj)\s*:\s*(?<message>(?:fatal )?error\b.*)$') { continue }
-            $key = "$($Matches.place)|$($Matches.message)"
-            if (-not $found.Contains($key)) { $found[$key] = [ordered]@{ place = $Matches.place; message = $Matches.message; results = @() } }
-            if ($found[$key].results -notcontains $step.Id) { $found[$key].results = @($found[$key].results) + $step.Id }
-        }
-    }
-    return @($found.Values)
-}
-
 function Read-ValidationText([string]$Path) {
     $reader = [IO.StreamReader]::new([IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite'), $script:ValidationUtf8)
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
-}
-
-function Write-ValidationSummary($V, [string]$State) {
-    [IO.File]::WriteAllLines((Join-Path $V.Directory 'summary.txt'), [string[]]@(Get-ValidationReport $V $State), $script:ValidationUtf8)
-    $totals = [ordered]@{ total = $V.Steps.Count }
-    foreach ($status in $script:ValidationStatuses) { $totals[$status] = Get-ValidationCount $V $status }
-    $json = [ordered]@{
-        title = $V.Title; command = $V.Command; commit = $V.Commit; result = $State; started = $V.Started
-        seconds = [Math]::Round($V.Clock.Elapsed.TotalSeconds, 1); directory = $V.Directory; log = (Join-Path $V.Directory 'validation.log')
-        error = $V.Error; totals = $totals; compileErrors = @(Get-ValidationCompileErrors $V)
-        steps = @($V.Steps.Values | ForEach-Object {
-                [ordered]@{ id = $_.Id; name = $_.Name; stage = $_.Stage; platform = $_.Platform; status = $_.Status; exitCode = $_.Code
-                    seconds = $_.Seconds; detail = $_.Detail; log = $_.Log; failures = @($_.Failures) } })
-    }
-    [IO.File]::WriteAllText((Join-Path $V.Directory 'summary.json'), (ConvertTo-Json $json -Depth 6), $script:ValidationUtf8)
-    foreach ($name in 'summary.txt', 'summary.json', 'validation.log') {
-        try { [IO.File]::WriteAllText((Join-Path $V.Latest $name), (Read-ValidationText (Join-Path $V.Directory $name)), $script:ValidationUtf8) }
-        catch { $null = $_ }
-    }
 }
 
 # Ends the run, also from a finally block after Ctrl+C. 0: all passed; 1: something required failed or did not run, or
 # the run was interrupted; 2: partial (steps left out on purpose) with nothing failed.
 function Complete-Validation($V, [switch]$Interrupted) {
     if ($V.Closed) { return }
+    $terminal = $V.Interactive
     Clear-ValidationProgress $V
     $V.Interactive = $false
     $V.Closing = $true
+    $Interrupted = (Test-ValidationInterrupt $V) -or $Interrupted
+    if ($Interrupted) { $V.StopReason = 'the run was interrupted' }
     foreach ($job in $V.Running.ToArray()) {
         Stop-ValidationJob $job
+        Read-ValidationJob $V $job
         if ($job.Step.OnStop) { $null = & $job.Step.OnStop $job.Step 'NOT RUN' }
         $null = $V.Running.Remove($job)
-        Complete-ValidationStep $V $job.Step 'NOT RUN' 'interrupted while running'
+        Complete-ValidationStep $V $job.Step 'NOT RUN' "$(if ($V.StopReason) { $V.StopReason } else { 'the run ended' }), while this step ran"
     }
     foreach ($step in @($V.Steps.Values | Where-Object { -not $_.Status })) {
-        Complete-ValidationStep $V $step 'NOT RUN' $(if ($Interrupted) { 'the run was interrupted before it' } else { 'it never reported a result' })
+        $owner = if ($step.External -and -not $V.StopReason) { $step.Needs | ForEach-Object { $V.Steps[$_] } | Where-Object { $_ -and $_.Status -notin 'PASS', 'SKIPPED' } | Select-Object -First 1 }
+        if ($owner) { Complete-ValidationStep $V $step 'BLOCKED' "blocked by $($owner.Id) ($($owner.Status))"; continue }
+        Complete-ValidationStep $V $step 'NOT RUN' $(if ($V.StopReason) { $V.StopReason } else { 'it never reported a result' })
     }
-    $state = if ($Interrupted) { 'INTERRUPTED' } elseif ($V.Error -or (Get-ValidationCount $V $script:ValidationBad)) { 'FAILED' }
-    elseif (Get-ValidationCount $V 'SKIPPED') { 'PARTIAL' } else { 'PASSED' }
+    $counts = (Get-ValidationTotals $V).ByStatus
+    $state = if ($Interrupted) { 'INTERRUPTED' }
+    elseif ($V.Error -or @($script:ValidationBad | Where-Object { $counts[$_] }).Count) { 'FAILED' }
+    elseif ($counts['SKIPPED']) { 'PARTIAL' } else { 'PASSED' }
     $V.Closed = $true
+    if (-not $Interrupted) { Resolve-ValidationSymbols $V }
     $V.Log.WriteLine("$($V.Title) $state after $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)")
     $V.Log.Dispose()
     Write-ValidationSummary $V $state
     Save-ValidationHistory $V
-    [Console]::WriteLine('')
-    foreach ($line in Get-ValidationReport $V $state -Compact) { [Console]::WriteLine($line) }
-    Write-Host "RESULT: $state" -ForegroundColor @{ PASSED = 'Green'; FAILED = 'Red'; INTERRUPTED = 'Red'; PARTIAL = 'Yellow' }[$state]
+    # Ctrl+C while the reports were written: the run did not end, whatever its steps say.
+    if ($state -ne 'INTERRUPTED' -and (Test-ValidationInterrupt $V)) {
+        $state = 'INTERRUPTED'
+        [IO.File]::AppendAllText((Join-Path $V.Directory 'validation.log'), "$($V.Title) $state while its reports were written`n", $script:ValidationUtf8)
+        Write-ValidationSummary $V $state
+    }
+    $lines = @(Get-ValidationFinalLines $V $state $(if ($terminal) { [Math]::Max(20, (Get-ValidationConsoleSize $V)[0] - 1) } else { 110 }))
+    if ($V.ShowFailures) { $lines += @(Get-ValidationFailureList $V) }
+    if ($terminal) { $lines[0] = "$([char]27)[$(@{ PASSED = 32; PARTIAL = 33 }[$state] ?? 31)m$($lines[0])$([char]27)[0m" }
+    foreach ($line in $lines) { [Console]::WriteLine($line) }
     try { [Console]::OutputEncoding = $V.Encoding } catch { $null = $_ }
     return @{ PASSED = 0; FAILED = 1; INTERRUPTED = 1; PARTIAL = 2 }[$state]
 }

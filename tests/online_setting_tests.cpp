@@ -615,10 +615,12 @@ void TestPlayerMatchAssignmentDrivesTheSessionNotTheDeveloperSetting() {
 void TestGameRuntimeReconnectsWithoutTheLauncher() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   const size_t session = app.find("void RunSession() {");
+  const size_t shown = app.find("if (show_launcher_) {", session);
   const size_t skipped = app.find("} else {", session);
   const size_t configured = app.find("ConfigureOnline(user_data_.root, guest_);", skipped);
-  const size_t launched = app.find("if (StartTitle(game_data_root_, [this] { return LaunchTitle(); })) {", skipped);
-  CHECK(session != std::string::npos && skipped != std::string::npos && configured != std::string::npos);
+  const size_t launched = app.find("StartTitle(game_data_root_, [this] { return LaunchTitle(); })", session);
+  CHECK(session != std::string::npos && shown != std::string::npos && shown < skipped);
+  CHECK(skipped != std::string::npos && configured != std::string::npos);
   CHECK(launched != std::string::npos && configured < launched);
   const std::string runtime = ReadSource("online_runtime.cpp");
   CHECK(Has(runtime, "online runtime reconnect begin"));

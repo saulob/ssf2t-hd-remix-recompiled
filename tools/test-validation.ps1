@@ -20,12 +20,13 @@ function New-FakeStep([string]$Id, [string]$Code, [hashtable]$Extra = @{}) {
     New-ValidationStep -Id $Id -Name "fake $Id" -File $Pwsh -Arguments @('-NoProfile', '-NonInteractive', '-Command', $Code) @Extra
 }
 
-function Invoke-FakeRun([object[]]$Steps, [int]$Jobs = 4, [switch]$Interrupt, [int]$PipeGrace = 10) {
+function Invoke-FakeRun([object[]]$Steps, [int]$Jobs = 4, [switch]$Interrupt, [int]$PipeGrace = 10,
+    [switch]$ShowFailures, [switch]$FailFast, [switch]$ShowVerbose) {
     $console = [Console]::Out
     $captured = [IO.StringWriter]::new()
     [Console]::SetOut($captured)
     try {
-        $run = New-Validation (Join-Path $Work 'runs') 'synthetic' 'synthetic run' $Jobs
+        $run = New-Validation (Join-Path $Work 'runs') 'synthetic' 'synthetic run' $Jobs $ShowVerbose $ShowFailures $FailFast
         $run.PipeGrace = $PipeGrace
         foreach ($step in $Steps) { Add-ValidationStep $run $step }
         if ($Interrupt) {
@@ -35,6 +36,89 @@ function Invoke-FakeRun([object[]]$Steps, [int]$Jobs = 4, [switch]$Interrupt, [i
         $code = Complete-Validation $run -Interrupted:$Interrupt 6>$null
     } finally { [Console]::SetOut($console) }
     return @{ Run = $run; Code = $code; Output = $captured.ToString() }
+}
+
+function Get-OutputLines([string]$Text) { return @(($Text -replace "`r", '').TrimEnd("`n") -split "`n") }
+
+# What a terminal shows after this output: every row, the scrolled ones first, and how many lines wrapped.
+function Get-FakeScreen([string]$Text, [int]$Width, [int]$Height) {
+    $rows = [Collections.Generic.List[string]]::new()
+    $rows.Add('')
+    $row = $column = $wraps = 0
+    foreach ($token in [regex]::Matches($Text, "$([char]27)\[([?0-9;]*)([A-Za-z])|`n|`r|[^$([char]27)`n`r]+")) {
+        if ($token.Value -eq "`n") {
+            $row++
+            $column = 0
+            while ($rows.Count -le $row) { $rows.Add('') }
+        } elseif ($token.Value -eq "`r") { $column = 0 }
+        elseif ($token.Groups[2].Success) {
+            switch -CaseSensitive ($token.Groups[2].Value) {
+                'A' { $row = [Math]::Max([Math]::Max(0, $rows.Count - $Height), $row - [int]$token.Groups[1].Value) }
+                'K' { if ($rows[$row].Length -gt $column) { $rows[$row] = $rows[$row].Substring(0, $column) } }
+                'J' {
+                    if ($rows[$row].Length -gt $column) { $rows[$row] = $rows[$row].Substring(0, $column) }
+                    for ($below = $row + 1; $below -lt $rows.Count; $below++) { $rows[$below] = '' }
+                }
+                'm' { }
+                default { if ($token.Groups[1].Value -ne '?25') { throw "unexpected terminal sequence $($token.Value -replace [char]27, 'ESC')" } }
+            }
+        } else {
+            $left = $token.Value
+            while ($left.Length) {
+                if ($column -ge $Width) { $row++; $column = 0; $wraps++; while ($rows.Count -le $row) { $rows.Add('') } }
+                $part = $left.Substring(0, [Math]::Min($left.Length, $Width - $column))
+                $old = $rows[$row].PadRight($column)
+                $rows[$row] = $old.Substring(0, $column) + $part + $(if ($old.Length -gt $column + $part.Length) { $old.Substring($column + $part.Length) })
+                $column += $part.Length
+                $left = $left.Substring($part.Length)
+            }
+        }
+    }
+    return @{ Rows = @(($rows -join "`n").TrimEnd("`n") -split "`n"); Wraps = $wraps }
+}
+
+# A step of a scripted run: its output and result are given, no process starts.
+function New-ScriptedStep([string]$Id, [string]$Status = 'PASS', [string[]]$Output = @('fine'), $Code = $null, [string]$Detail = '') {
+    $platform = if ($Id -like 'linux/*') { 'Linux' } else { 'Windows' }
+    New-ValidationStep -Id $Id -Name "scripted $Id" -Stage $(if ($platform -eq 'Linux') { 'Linux' } else { 'Windows suites' }) -Platform $platform -File 'scripted' `
+        -External:($platform -eq 'Linux') -Data @{ Status = $Status; Output = $Output; Code = $Code; Detail = $Detail }
+}
+
+function Invoke-ScriptedRun([object[]]$Steps, [int[]]$Size, [switch]$ShowFailures) {
+    $console = [Console]::Out
+    $captured = [IO.StringWriter]::new()
+    [Console]::SetOut($captured)
+    $saved = $env:SSF2T_PROGRESS
+    $env:SSF2T_PROGRESS = if ($Size) { '1' } else { '0' }
+    try {
+        $run = New-Validation (Join-Path $Work 'scripted') 'SSF2T HD Remix' 'scripted run' 4 $false $ShowFailures
+        $run.Base = $Work
+        $run.ConsoleSize = $Size
+        foreach ($step in $Steps) { Add-ValidationStep $run $step }
+        foreach ($step in $Steps) {
+            $step.Clock = [Diagnostics.Stopwatch]::StartNew()
+            Set-ValidationStage $run $step.Stage
+            Open-ValidationStepLog $run $step
+            foreach ($line in $step.Data.Output) { Add-ValidationLine $run $step $line }
+            Complete-ValidationStep $run $step $step.Data.Status $step.Data.Detail $step.Data.Code 1
+        }
+        $code = Complete-Validation $run
+    } finally {
+        [Console]::SetOut($console)
+        $env:SSF2T_PROGRESS = $saved
+    }
+    return @{ Run = $run; Code = $code; Output = $captured.ToString() }
+}
+
+# A crash report of the runtime. Every run loads the program at another address; the offsets stay.
+function New-CrashReport([string]$Module, [long]$Offset, [string]$Guest, [string]$Exception = 'ACCESS_VIOLATION (0xc0000005)', [string]$Prefix = '') {
+    [long]$base = 0x7ff600000000 + 0x10000L * (Get-Random -Maximum 60000)
+    $lines = @("==== $Module crash report, rexglue 0.15.0 ====",
+        ('exception: {0} at 0x{1:x16} ({2}+0x{3:x8})' -f $Exception, ($base + $Offset), $Module, $Offset))
+    if ($Guest) { $lines += "unhandled title read of $Guest, guest address $Guest" }
+    $lines += 'registers:', ('    rip = 0x{0:x16}' -f ($base + $Offset)), 'backtrace:', ('    [ 0] 0x{0:x16} (rexbase.dll+0x{1:x8})' -f ($base + 77), 77)
+    foreach ($frame in 0, 0x1000, 0x2000) { $lines += '    [ 1] 0x{0:x16} ({1}+0x{2:x8})' -f ($base + $Offset + $frame), $Module, ($Offset + $frame) }
+    return @($lines + '==== end of crash report ====' | ForEach-Object { "$Prefix$_" })
 }
 
 function Get-Summary($Result) { Get-Content -LiteralPath (Join-Path $Result.Run.Directory 'summary.txt') -Raw }
@@ -70,7 +154,7 @@ try {
         New-FakeStep 'ok' "'out line'"
         New-FakeStep 'bad' "'FAIL: the synthetic assertion'; [Console]::Error.WriteLine('to stderr'); exit 3"
         New-FakeStep 'crash' '[Environment]::Exit(-1073741819)'
-        New-FakeStep 'slow' "`$child = Start-Process -FilePath '$Pwsh' -ArgumentList '-NoProfile','-Command','Start-Sleep 60' -PassThru; `$child.Id | Set-Content -LiteralPath '$childPid'; Start-Sleep 60" @{ Timeout = 6 }
+        New-FakeStep 'slow' "`$child = Start-Process -FilePath '$Pwsh' -ArgumentList '-NoProfile','-Command','Start-Sleep 60' -NoNewWindow -PassThru; `$child.Id | Set-Content -LiteralPath '$childPid'; Start-Sleep 60" @{ Timeout = 6 }
         New-ValidationStep -Id 'missing' -Name 'missing program' -File (Join-Path $Work 'no-such.exe')
         New-FakeStep 'blocked' "'never'" @{ Needs = 'bad' }
         New-FakeStep 'unmet' "'never'" @{ Precheck = { @{ Status = 'NOT RUN'; Detail = 'no fixture' } } }
@@ -86,10 +170,15 @@ try {
     }
     Check 'a run with failures exits 1' ($result.Code -eq 1)
     $summary = Get-Summary $result
-    Check 'the summary says FAILED' ($summary.StartsWith('synthetic FAILED'))
+    Check 'the summary says FAILED' ($summary.StartsWith('synthetic - Validation FAILED'))
     Check 'the summary gives the failure reason' ($summary.Contains('FAIL: the synthetic assertion'))
     Check 'the summary gives the log of the failed step' ($summary.Contains($steps[1].Log))
-    Check 'the terminal names the failed step and its log' ($result.Output.Contains('FAIL  bad') -and $result.Output.Contains($steps[1].Log))
+    $lines = Get-OutputLines $result.Output
+    Check 'the terminal names the failure and the log folder' ($lines -contains '- bad: the synthetic assertion' -and $lines -contains "Logs: $($result.Run.Directory)")
+    Check 'the terminal counts each status' (@('Completed: 7/9', 'Passed: 1', 'Failed: 4', 'Crashed: 1', 'Timed out: 1', 'Blocked: 1', 'Not run: 1' | Where-Object { $lines -cnotcontains $_ }).Count -eq 0)
+    $report = Get-Content -LiteralPath (Join-Path $result.Run.Directory 'failures.txt') -Raw
+    Check 'failures.txt has each failed step, its reason and its log' ($report.Contains($steps[1].Log) -and $report.Contains('FAIL: the synthetic assertion') -and
+        $report.Contains($steps[3].Log) -and $report.Contains('synthetic exception'))
     Check 'the terminal does not repeat passing output' (-not $result.Output.Contains('out line'))
     $bad = Get-Content -LiteralPath $steps[1].Log -Raw
     foreach ($text in 'Command:', '-Command', 'Platform:  Windows', '[stderr] to stderr', 'Exit code: exit code 3 (0x00000003)', 'Duration:', 'Status:    FAIL') {
@@ -102,7 +191,10 @@ try {
     Check 'a timeout stops the whole process tree' ((Test-Path -LiteralPath $childPid) -and -not $left)
 
     $result = Invoke-FakeRun @(New-FakeStep 'ok' "'fine'")
-    Check 'a clean run exits 0 and says PASSED' ($result.Code -eq 0 -and (Get-Summary $result).StartsWith('synthetic PASSED'))
+    Check 'a clean run exits 0 and says PASSED' ($result.Code -eq 0 -and (Get-Summary $result).StartsWith('synthetic - Validation PASSED'))
+    Check 'a clean run ends with a smaller summary' ((Get-OutputLines $result.Output).Count -le 16 -and $result.Output -notmatch 'Failed|Crashed|Main failures')
+    Check 'a clean run leaves no failures.txt, not even an older one' (-not (Test-Path -LiteralPath (Join-Path $result.Run.Directory 'failures.txt')) -and
+        -not (Test-Path -LiteralPath (Join-Path $result.Run.Latest 'failures.txt')))
 
     $skipped = New-FakeStep 'left_out' "'never'"
     $steps = @((New-FakeStep 'ok' "'fine'"), $skipped)
@@ -117,8 +209,31 @@ try {
     } finally { [Console]::SetOut($console) }
     Check 'a partial run exits 2' ($code -eq 2 -and $skipped.Status -eq 'SKIPPED')
 
+    $result = Invoke-FakeRun @((New-FakeStep 'chatty' "'spoken'; [Console]::Error.WriteLine('muttered')")) -ShowVerbose
+    Check '-Verbose shows the output and the result of each step' ($result.Output.Contains("spoken") -and $result.Output.Contains('[stderr] muttered') -and
+        $result.Output -match '\[1/1\] PASS +chatty')
+
+    # ---- -FailFast ----
+    $never = Join-Path $Work 'never.txt'
+    $steps = @(
+        New-FakeStep 'proof' "'FAIL the defect that the counterproof put in'; 'the defect is detected'"
+        New-ValidationStep -Id 'fixture' -Name 'no fixture' -File $Pwsh -Precheck { @{ Status = 'NOT RUN'; Detail = 'no fixture' } }
+        New-FakeStep 'first_bad' "'FAIL: the first one'; exit 1" @{ Alone = $true }
+        New-FakeStep 'later' "Set-Content -LiteralPath '$never' -Value x"
+    )
+    $result = Invoke-FakeRun $steps 1 -FailFast
+    Check '-FailFast passes a counterproof and a missing fixture and stops at the first failure' ((@($steps | ForEach-Object { $_.Status }) -join ',') -eq 'PASS,NOT RUN,FAIL,NOT RUN')
+    Check '-FailFast starts nothing after it' (-not (Test-Path -LiteralPath $never) -and $result.Code -eq 1)
+    Check '-FailFast says why the rest did not run' ($steps[3].Detail -eq '-FailFast stopped the run after first_bad FAIL' -and $result.Output.Contains($steps[3].Detail))
+    Check 'what -FailFast left out is no failure group' ($result.Output -match '- first_bad: the first one' -and $result.Output -notmatch 'steps not run|- later')
+    $steps = @((New-FakeStep 'long' 'Start-Sleep 60'), (New-FakeStep 'proof_--defect=x' '[Environment]::Exit(-1073741819)'))
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-FakeRun $steps 2 -FailFast
+    Check '-FailFast stops what runs beside a crashed counterproof' ($steps[1].Status -eq 'CRASH' -and $steps[0].Status -eq 'NOT RUN' -and $watch.Elapsed.TotalSeconds -lt 40)
+
+    # ---- Interruption ----
     $result = Invoke-FakeRun @((New-FakeStep 'running' 'Start-Sleep 60'), (New-FakeStep 'pending' "'never'")) -Interrupt
-    Check 'an interrupted run exits 1' ($result.Code -eq 1 -and (Get-Summary $result).StartsWith('synthetic INTERRUPTED'))
+    Check 'an interrupted run exits 1' ($result.Code -eq 1 -and (Get-Summary $result).StartsWith('synthetic - Validation INTERRUPTED'))
     Check 'an interrupted run marks every step NOT RUN' (@($result.Run.Steps.Values | Where-Object Status -ne 'NOT RUN').Count -eq 0)
 
     # ---- A process that leaves its pipes held ----
@@ -188,21 +303,21 @@ try {
     $text = Get-FakeEta @(New-FakeStep 'new' "'x'")
     Check "no history and nothing finished is calculating ($text)" ($text -eq 'calculating')
     $text = Get-FakeEta @((New-FakeStep 'a' "'x'"), (New-FakeStep 'b' "'x'"))
-    Check "parallel steps share the jobs ($text)" ($text -eq '~01:30')
+    Check "parallel steps share the jobs ($text)" ($text -eq '01:30')
     $text = Get-FakeEta @((New-FakeStep 'a' "'x'"), (New-FakeStep 'c' "'x'" @{ Alone = $true }))
-    Check "a step marked Alone adds its whole time ($text)" ($text -eq '~02:30')
+    Check "a step marked Alone adds its whole time ($text)" ($text -eq '02:30')
     $finishedStep = New-FakeStep 'done' "'x'"
     $finishedStep.Status = 'PASS'
     $finishedStep.Seconds = 300
     $text = Get-FakeEta @($finishedStep, (New-FakeStep 'c' "'x'"), (New-FakeStep 'new' "'x'")) 1
-    Check "an estimate mostly without history says so ($text)" ($text -eq '~06:00 (low confidence)')
+    Check "an estimate mostly without history says so ($text)" ($text -eq '06:00 (low confidence)')
     $late = New-FakeStep 'r' "'x'"
     $late.Clock = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(200) }
     $text = Get-FakeEta @($late)
-    Check "an overdue step still has time left ($text)" ($text -eq '~00:30')
+    Check "an overdue step still has time left ($text)" ($text -eq '00:30')
     $hostStep = New-ValidationStep -Id 'host' -Name 'host' -File 'wsl.exe' -Distro 'x' -OnLine { } -Alone
     $text = Get-FakeEta @($hostStep, (New-ValidationStep -Id 'c' -Name 'remote' -External)) 1
-    Check "a runner of another system is not counted twice ($text)" ($text -eq '~01:00')
+    Check "a runner of another system is not counted twice ($text)" ($text -eq '01:00')
 
     $console = [Console]::Out
     [Console]::SetOut([IO.StringWriter]::new())
@@ -230,25 +345,387 @@ try {
     [Console]::SetOut($drawn)
     try {
         $run = New-Validation (Join-Path $Work 'runs') 'synthetic' 'synthetic run' 1
-        $steps = @((New-FakeStep 'one' "'x'"), (New-FakeStep 'two' "'x'"))
+        $run.ConsoleSize = @(100, 30)
+        $steps = @((New-FakeStep 'windows/one' "'x'"), (New-FakeStep 'windows/two' "'x'"), (New-FakeStep 'left_out' "'x'"))
         foreach ($step in $steps) { Add-ValidationStep $run $step }
+        Complete-ValidationStep $run $steps[2] 'SKIPPED' 'left out by -Filter'
         Set-ValidationStage $run 'Checks'
         $steps[1].Clock = [Diagnostics.Stopwatch]::StartNew()
         Complete-ValidationStep $run $steps[0] 'PASS'
         $lines = @(Get-ValidationProgressLines $run)
         $narrow = @(Get-ValidationProgressLines $run 20)
+        $many = foreach ($id in 'windows/three', 'linux/four', 'five') { $extra = New-FakeStep $id "'x'"; $extra.Clock = [Diagnostics.Stopwatch]::StartNew(); Add-ValidationStep $run $extra; $extra }
+        $crowded = @(Get-ValidationProgressLines $run)[5], @(Get-ValidationProgressLines $run 22)[5]
+        foreach ($extra in $many) { $run.Steps.Remove($extra.Id) }
+        Write-ValidationProgress $run -Force
         Complete-ValidationStep $run $steps[1] 'FAIL' 'synthetic'
+        Write-ValidationProgress $run -Force
+        $run.Drawn = @(60, 0, 39)
+        $rewind = Get-ValidationRewind $run 40
         $null = Complete-Validation $run 6>$null
     } finally { [Console]::SetOut($console) }
-    Check 'the progress area has a bar with a percentage' ($lines[0] -eq ('[' + ('=' * 15) + ('-' * 15) + '] 50%'))
+    Check 'the progress area names the run and its platforms' ($lines[0] -eq 'synthetic - Validation' -and $lines[1] -match '^Run \d{3} \| Windows$' -and $lines[2] -eq '')
+    Check 'the progress area has a bar with the percentage of the selected steps' ($lines[3] -eq ('[' + ('=' * 15) + ('-' * 15) + '] 50%'))
     Check 'the progress area shows stage, running, counts, elapsed and ETA' (
-        $lines[1] -eq 'Stage:     Checks' -and $lines[2] -like 'Running:   fake two (*)' -and $lines[3] -eq 'Completed: 1/2' -and
-        $lines[4] -eq 'Passed: 1 | Failed: 0' -and $lines[5] -like 'Elapsed:   *' -and $lines[6] -like 'ETA:       *')
-    Check 'a narrow terminal cuts the lines' (@($narrow | Where-Object { $_.Length -gt 20 }).Count -eq 0)
-    Check 'the area is redrawn in place' ($drawn.ToString().Contains("$([char]27)[7A"))
+        $lines[4] -eq 'Stage: Checks' -and $lines[5] -eq 'Running: two' -and $lines[6] -eq 'Completed: 1/2' -and
+        $lines[7] -eq 'Passed: 1 | Failed: 0 | Crashed: 0' -and $lines[8] -match '^Elapsed: \d\d:\d\d \| ETA: \S' -and $lines.Count -eq 9)
+    Check "several running steps share one line ($($crowded -join ' / '))" ($crowded[0] -eq 'Running: two, three, four, +1' -and $crowded[1] -eq 'Running: two, +3')
+    Check "a narrow terminal keeps every line inside it ($($narrow -join ' / '))" (@($narrow | Where-Object { $_.Length -gt 20 }).Count -eq 0 -and $narrow[7] -match '1\D+0\D+0' -and $narrow[3].EndsWith('50%'))
+    Check 'the area is redrawn in place' ($drawn.ToString().Contains("$([char]27)[9A"))
+    Check 'the failure counter turns red' ($drawn.ToString().Contains("$([char]27)[31mFailed: 1$([char]27)[0m"))
+    Check 'a window made narrower is redrawn over its wrapped lines' ($rewind -eq "$([char]27)[4A`r")
     $env:SSF2T_PROGRESS = '0'
-    $result = Invoke-FakeRun @(New-FakeStep 'ok' "'fine'")
-    Check 'without a terminal each step is one line' ($result.Output -match '\[1/1\] PASS +fake ok')
+
+    # ---- A run like run_033: 428 steps, 13 failures, 68 crashes of one kind ----
+    function New-GateSteps([switch]$Clean) {
+        $defects = @('') + @(1..16 | ForEach-Object { "_defect-$_" })
+        $shared = @('parity_static', 'roster_cells', 'online_setting', 'achievement', 'log_filter', 'lifecycle')
+        foreach ($platform in 'windows', 'linux') {
+            foreach ($image in 'base013', 'tu023') {
+                $offset = if ($image -eq 'base013') { 0x2cbb45f } else { 0x2dbb45f }
+                foreach ($defect in $defects) {
+                    $id = "$platform/select_screen_$image$defect"
+                    if ($Clean) { New-ScriptedStep $id 'PASS' @('  caught a grid that stays', 'FAIL is what the defect looks like', 'the defect is detected') 0; continue }
+                    $exception, $prefix = if ($platform -eq 'linux') { 'SIGSEGV (0xb)', '[stderr] ' } else { 'ACCESS_VIOLATION (0xc0000005)', '2026-12-23 21:53:01.042 C system     t91404 ' }
+                    New-ScriptedStep $id 'CRASH' (New-CrashReport 'select_screen_tests' $offset '0x00000006' $exception $prefix) $(if ($platform -eq 'linux') { 139 } else { -1073741819 })
+                }
+            }
+            foreach ($suite in $shared) {
+                if ($Clean) { New-ScriptedStep "$platform/$suite"; continue }
+                $folder = if ($platform -eq 'linux') { '../../../tests' } else { 'S:/repos/port/tests' }
+                New-ScriptedStep "$platform/$suite" 'FAIL' @("FAIL $folder/$($suite)_tests.cpp:86  !Has(exit, `"$suite`")", '86 checks, 1 failures') 1 'exit code 1 (0x00000001)'
+            }
+            foreach ($number in 1..$(if ($platform -eq 'linux') { 174 } else { 173 })) { New-ScriptedStep "$platform/passing_$number" }
+        }
+        if ($Clean) { New-ScriptedStep 'windows/launcher_lifecycle' } else {
+            New-ScriptedStep 'windows/launcher_lifecycle' 'FAIL' @('  FAIL restart: the game keeps running without the launcher') 1 'exit code 1 (0x00000001)' }
+    }
+    $longest = 0
+    foreach ($size in @(120, 30), @(80, 25), @(42, 14), @(30, 6)) {
+        $gate = @(New-GateSteps)
+        $result = Invoke-ScriptedRun $gate $size
+        $screen = Get-FakeScreen ("earlier 1`nearlier 2`n" + $result.Output) $size[0] $size[1]
+        $where = "$($size[0]) columns"
+        Check "run_033, ${where}: 428 steps, 347 passed, 13 failed, 68 crashed" ($gate.Count -eq 428 -and
+            @('Completed: 428/428', 'Passed: 347', 'Failed: 13', 'Crashed: 68' | Where-Object { $screen.Rows -cnotcontains $_ }).Count -eq 0)
+        Check "run_033, ${where}: no line wraps" ($screen.Wraps -eq 0)
+        Check "run_033, ${where}: only the summary stays, after what the terminal held before ($($screen.Rows.Count - 2) lines)" (
+            $screen.Rows[0] -eq 'earlier 1' -and $screen.Rows[1] -eq 'earlier 2' -and $screen.Rows[2] -eq (Get-ValidationFit 'SSF2T VALIDATION FAILED' ($size[0] - 1)) -and $screen.Rows.Count -le 27)
+        $longest = [Math]::Max($longest, $screen.Rows.Count - 2)
+        if ($size[0] -eq 120) {
+            Check 'run_033: the 68 crashes are one group, first, with the guest address' ($screen.Rows -ccontains '- select_screen: 68 crashes, guest read 0x00000006 (similar symptoms)')
+            Check 'run_033: one suite that fails the same check on both platforms is one group' ($screen.Rows -ccontains '- roster_cells: 2 failures, roster_cells_tests.cpp:86 !Has(exit, "roster_cells")')
+            Check 'run_033: five groups and the count of the others' (@($screen.Rows -like '- *').Count -eq 6 -and $screen.Rows -ccontains '- 3 additional failure groups')
+            Check 'run_033: the counters turned red in place' ($result.Output -match "$([char]27)\[31mFailed: \d+$([char]27)\[0m \| $([char]27)\[31mCrashed: \d+$([char]27)\[0m")
+            Check 'run_033: every individual log is kept' (@($gate | Where-Object { -not (Test-Path -LiteralPath $_.Log) }).Count -eq 0)
+            $report = Get-Content -LiteralPath (Join-Path $result.Run.Directory 'failures.txt') -Raw
+            Check 'run_033: failures.txt lists every failed step' (@($gate | Where-Object { $_.Status -ne 'PASS' -and -not $report.Contains($_.Log) }).Count -eq 0)
+            Check 'run_033: failures.txt keeps the two stacks apart' ([regex]::Matches($report, '(?m)^    Stack: .*\(34 steps\)\r?$').Count -eq 2)
+            $json = Get-Content -LiteralPath (Join-Path $result.Run.Directory 'summary.json') -Raw | ConvertFrom-Json
+            Check 'run_033: summary.json has the real counts and the groups' ($json.totals.CRASH -eq 68 -and $json.totals.FAIL -eq 13 -and $json.groups.Count -eq 8 -and
+                $json.groups[0].count -eq 68 -and -not $json.groups[0].confirmed -and $json.groups[1].confirmed)
+        }
+    }
+    $result = Invoke-ScriptedRun @(New-GateSteps)
+    $lines = Get-OutputLines $result.Output
+    Check "run_033, redirected: short plain text ($($lines.Count) lines)" ($lines.Count -le 35 -and -not $result.Output.Contains([char]27) -and -not $result.Output.Contains("`b"))
+    Check 'run_033, redirected: no line twice' (@($lines | Where-Object { $_ -and $_ -notlike 'Stage: *' } | Group-Object | Where-Object Count -gt 1).Count -eq 0)
+    Check 'run_033, redirected: nothing of a crash report or a counterproof' ($result.Output -cnotmatch 'crash report|registers|backtrace|exception:|scripted (windows|linux)|FAIL ')
+    $shown = Get-OutputLines (Invoke-ScriptedRun @(New-GateSteps) -ShowFailures).Output
+    Check '-ShowFailures lists each failed step once, after the summary' (@($shown -clike 'CRASH  *').Count -eq 68 -and @($shown -clike 'FAIL  *').Count -eq 13 -and
+        [Array]::IndexOf($shown, 'Failures:') -gt [Array]::IndexOf($shown, 'Full log: validation.log'))
+    $result = Invoke-ScriptedRun @(New-GateSteps -Clean) @(100, 30)
+    $clean = Get-FakeScreen $result.Output 100 30
+    Check "a gate that passes ends in $($clean.Rows.Count) lines" ($result.Code -eq 0 -and $clean.Rows.Count -le 12 -and $clean.Rows[0] -eq 'SSF2T VALIDATION PASSED' -and
+        $clean.Rows -ccontains 'Windows: PASSED' -and $clean.Rows -ccontains 'Linux: PASSED')
+    Write-Host "run_033 again: at most $longest lines stay on a terminal, $($lines.Count) when redirected; all passing: $($clean.Rows.Count)"
+
+    # ---- What is one failure and what is not ----
+    function Get-Groups([object[]]$Steps) { return @(Get-ValidationGroups (Invoke-ScriptedRun $Steps).Run) }
+    $violation = -1073741819
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a' 'CRASH' (New-CrashReport 'a.exe' 0x1000) $violation), (New-ScriptedStep 'windows/a_--defect=x' 'CRASH' (New-CrashReport 'a.exe' 0x1000) $violation)))
+    Check 'the same stack at other load addresses is one confirmed failure' ($groups.Count -eq 1 -and $groups[0].Confirmed -and $groups[0].Text -eq 'invalid memory access in a.exe+0x00001000')
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a' 'CRASH' (New-CrashReport 'a.exe' 0x1000) $violation), (New-ScriptedStep 'windows/a_--defect=x' 'CRASH' (New-CrashReport 'a.exe' 0x5000) $violation)))
+    Check 'one exit code at two places is two failures' ($groups.Count -eq 2)
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a' 'CRASH' (New-CrashReport 'a.exe' 0x1000 '0x00000006') $violation), (New-ScriptedStep 'windows/a_--defect=x' 'CRASH' (New-CrashReport 'a.exe' 0x1000 '0x00000010') $violation)))
+    Check 'two guest addresses are two failures' ($groups.Count -eq 2)
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a' 'CRASH' @('starting') $violation), (New-ScriptedStep 'windows/b' 'CRASH' @('starting') $violation)))
+    Check 'one exit code in two suites is two failures' ($groups.Count -eq 2)
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a_base013' 'CRASH' @('step 7') $violation), (New-ScriptedStep 'windows/a_tu023' 'CRASH' @('step 7') $violation)))
+    Check 'crashes without a report are only alike' ($groups.Count -eq 1 -and -not $groups[0].Confirmed)
+    $groups = @(Get-Groups @((New-ScriptedStep 'windows/a_base013' 'FAIL' @() 1 'exit code 1 (0x00000001)'), (New-ScriptedStep 'windows/a_tu023' 'FAIL' @() 1 'exit code 1 (0x00000001)')))
+    Check 'an exit code alone groups nothing' ($groups.Count -eq 2)
+    $groups = @(Get-Groups @(New-ScriptedStep 'windows/a_base013_x' 'FAIL' @('  FAIL an expected one', '  caught it', 'the defect went unnoticed') 1))
+    Check "a counterproof that fails is named by its verdict ($($groups[0].Text))" ($groups[0].Text -eq 'the defect went unnoticed')
+    $thrower = Join-Path $Work 'thrower.ps1'
+    Set-Content -LiteralPath $thrower -Value '$ErrorActionPreference = "Stop"', 'Get-Content -LiteralPath C:\no\such\file.txt'
+    $step = New-ValidationStep -Id 'thrower' -Name 'thrower' -File $Pwsh -Arguments @('-NoProfile', '-NonInteractive', '-File', $thrower)
+    $null = Invoke-FakeRun @($step)
+    Check "an uncaught PowerShell error is named by its message ($($step.Diagnosis.Text))" ($step.Diagnosis.Text -match '^Cannot find path .*file\.txt.* does not exist')
+    $console = [Console]::Out
+    [Console]::SetOut([IO.StringWriter]::new())
+    try {
+        $run = New-Validation (Join-Path $Work 'scripted') 'synthetic' 'symbols' 1
+        $run.Symbolizer = { param($platform, $module, $offsets) $names = @{}; foreach ($offset in $offsets) { $names[$offset] = "__imp__guest_sub_$([long]$offset % 0x100000)(PPCContext&)" }; $names }
+        $steps = @((New-ScriptedStep 'windows/a' 'CRASH' (New-CrashReport 'a.exe' 0x101000)), (New-ScriptedStep 'linux/a' 'CRASH' (New-CrashReport 'a' 0x201000 -Exception 'SIGSEGV (0xb)')))
+        foreach ($step in $steps) {
+            Add-ValidationStep $run $step
+            Open-ValidationStepLog $run $step
+            foreach ($line in $step.Data.Output) { Add-ValidationLine $run $step $line }
+            Complete-ValidationStep $run $step 'CRASH'
+        }
+        $null = Complete-Validation $run
+    } finally { [Console]::SetOut($console) }
+    $groups = @(Get-ValidationGroups $run)
+    Check "function names join the platforms ($($groups[0].Text))" ($groups.Count -eq 1 -and $groups[0].Confirmed -and $groups[0].Text -eq 'invalid memory access in guest_sub_4096')
+
+    # ---- Logs are text ----
+    $capture = Join-Path $Work 'capture'
+    New-Item -ItemType Directory -Path $capture | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $capture 'dirty.err'), [byte[]](@([Text.Encoding]::UTF8.GetBytes("exceção ✖`nread of 0x00000006")) + 0, 0xE9, 0x8C, 7, 10 + @([Text.Encoding]::ASCII.GetBytes("next`n"))))
+    [IO.File]::WriteAllText((Join-Path $capture 'dirty.out'), "plain`n")
+    $console = [Console]::Out
+    [Console]::SetOut([IO.StringWriter]::new())
+    try {
+        $run = New-Validation (Join-Path $Work 'scripted') 'synthetic' 'capture' 1
+        $step = New-ScriptedStep 'linux/dirty'
+        Add-ValidationStep $run $step
+        $step.RemoteId = 'dirty'
+        Open-ValidationStepLog $run $step
+        Import-ValidationCapture $run $step $capture
+        Complete-ValidationStep $run $step 'CRASH' '' 139
+        $null = Complete-Validation $run
+    } finally { [Console]::SetOut($console) }
+    foreach ($file in $step.Log, (Join-Path $run.Directory 'validation.log')) {
+        $bytes = [IO.File]::ReadAllBytes($file)
+        Check "$(Split-Path $file -Leaf) holds text only" (@($bytes | Where-Object { $_ -lt 32 -and $_ -notin 9, 10, 13 }).Count -eq 0 -and $script:ValidationStrictUtf8.GetString($bytes).Contains('exceção ✖'))
+    }
+    $text = Get-Content -LiteralPath $step.Log -Raw
+    Check 'bytes that are not text stay visible beside the text' ($text.Contains('read of 0x00000006\x00\xE9\x8C\x07') -and $text.Contains('[stderr] next'))
+    Check 'the log says where the raw bytes are' ($text.Contains('the raw output is capture\dirty.err') -and (Get-Item -LiteralPath (Join-Path $capture 'dirty.err')).Length -gt 0)
+
+    # ---- Root cause of blocked steps and of a runner that reports nothing ----
+    $broken = New-FakeStep 'windows/build' "'lld-link: error: undefined symbol: synthetic'; [Console]::Error.WriteLine('Unknown step id: synthetic_id'); exit 2"
+    $blockedSteps = foreach ($id in 'windows/one', 'windows/two') {
+        New-FakeStep $id 'exit 0' @{ Precheck = { @{ Status = 'BLOCKED'; Detail = 'windows/build is FAIL: exit code 2' } } }
+    }
+    $result = Invoke-FakeRun (@($broken) + $blockedSteps)
+    $summary = Get-Summary $result
+    Check 'the terminal gives the build error and how many steps it blocked, once' ($result.Output -match '- build: lld-link: error: undefined symbol: synthetic \(2 blocked\)' -and
+        [regex]::Matches($result.Output, 'undefined symbol').Count -eq 1 -and $result.Output -notmatch '(?m)^- (one|two)')
+    $prepare = New-FakeStep 'linux/prepare' "'ERROR: no compiler'; exit 1" @{ Platform = 'Linux' }
+    $gate = New-FakeStep 'linux/gate' "'never'" @{ Needs = 'linux/prepare'; Platform = 'Linux' }
+    $remote = @('one', 'two', 'three' | ForEach-Object { New-ValidationStep -Id "linux/$_" -Name $_ -Platform 'Linux' -External -Needs 'linux/gate' })
+    $early = Invoke-FakeRun (@($prepare, $gate) + $remote)
+    Check 'suites of a Linux gate that never started are blocked by what stopped it' (@($remote | Where-Object Status -ne 'BLOCKED').Count -eq 0 -and
+        $early.Output -match '- prepare: ERROR: no compiler \(4 blocked\)' -and $early.Output -match 'Linux: FAILED')
+    Check 'the root cause names the failed build and how many steps it blocked' ($summary.Contains('windows/build FAIL: 2 steps BLOCKED'))
+    Check 'the root cause shows the build error' ($summary.Contains('undefined symbol: synthetic'))
+    Check 'the root cause comes before the failed steps' ($summary.IndexOf('ROOT CAUSE') -lt $summary.IndexOf("`nFAILED"))
+    Check 'stderr explains a runner that reported nothing' (
+        (Get-ValidationFailureCause 'no step result' $broken.Log) -eq 'no step result: Unknown step id: synthetic_id')
+    Check 'without stderr the summary is unchanged' ((Get-ValidationFailureCause 'no step result' $blockedSteps[0].Log) -eq 'no step result')
+
+    # ---- What test.ps1 sends to the Linux gate after a failed Windows build ----
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'test.ps1'), [ref]$null, [ref]$null)
+    $wanted = $ast.FindAll({ param($node)
+            ($node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Get-LinuxSteps', 'Invoke-LinuxGate') -or
+            ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$LinuxPeerSteps') }, $true)
+    $sent = & {
+        foreach ($part in $wanted) { . ([scriptblock]::Create($part.Extent.Text)) }
+        function Get-BuildBlock([string]$Target) { @{ Status = 'BLOCKED' } }
+        function ConvertTo-WslPath($Distro, [string]$Path) { $Path }
+        $LinuxWork = @{ Distro = 'synthetic'; Work = '/work'; Build = '/build' }
+        $BuildDir = $Work
+        $JobCount = 1
+        $script:Run = New-Validation (Join-Path $Work 'runs') 'synthetic' 'synthetic gate ids' 1 6>$null
+        $build = New-FakeStep 'windows/build' 'exit 1'
+        $remote = @('wire_vectors', 'wire_peer', 'wire_worker_peer' |
+                ForEach-Object { New-ValidationStep -Id "linux/$_" -Name $_ -Platform 'Linux' -External -Data @{ LinuxId = $_ } })
+        foreach ($step in @($build) + $remote) { Add-ValidationStep $script:Run $step }
+        $build.Status = 'FAIL'
+        $gate = @{ Arguments = @() }
+        $console = [Console]::Out
+        [Console]::SetOut([IO.StringWriter]::new())
+        try { Invoke-LinuxGate $gate } finally { [Console]::SetOut($console) }
+        @{ Only = $gate.Arguments[[Array]::IndexOf($gate.Arguments, '--only') + 1]; Peers = @($remote | Where-Object Status -eq 'BLOCKED') }
+    }
+    Check "no Windows vectors: the peer steps are not sent ($($sent.Only))" ($sent.Only -eq 'wire_vectors')
+    Check 'no Windows vectors: the peer steps are BLOCKED' ($sent.Peers.Count -eq 2 -and $sent.Peers[0].Detail -match 'windows/build is FAIL')
+
+    # ---- Ctrl+C: real console events, each run in a hidden console of its own ----
+    $press = Join-Path $Work 'press.ps1'
+    Set-Content -LiteralPath $press -Value @'
+param([int]$Target, [int]$Presses)
+Add-Type -Namespace Ssf2t -Name Press -MemberDefinition @"
+[DllImport("kernel32.dll")] public static extern bool FreeConsole();
+[DllImport("kernel32.dll")] public static extern bool AttachConsole(uint id);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);
+[DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint type, uint group);
+"@
+$null = [Ssf2t.Press]::FreeConsole()
+if (-not [Ssf2t.Press]::AttachConsole($Target)) { exit 1 }
+$null = [Ssf2t.Press]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+for ($i = 0; $i -lt $Presses; $i++) {
+    if (-not [Ssf2t.Press]::GenerateConsoleCtrlEvent(0, 0)) { exit 1 }
+    Start-Sleep -Milliseconds 300
+}
+exit 0
+'@
+    # The run section of test.ps1 itself, over a synthetic plan.
+    $harness = Join-Path $Work 'harness.ps1'
+    Set-Content -LiteralPath $harness -Value @'
+param([string]$Tools, [string]$Dir, [string]$Case, [string]$Distro, [int]$Sleeper)
+$ErrorActionPreference = 'Stop'
+# A parent may have started this with Ctrl+C switched off.
+Add-Type -Namespace Ssf2t -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool add);'
+$null = [Ssf2t.Console]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
+. (Join-Path $Tools '_validation.ps1')
+$text = Get-Content -LiteralPath (Join-Path $Tools 'test.ps1') -Raw
+$ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+foreach ($part in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -in '$SnapshotMutated', '$RestoreMutated' }, $true)) {
+    . ([scriptblock]::Create($part.Extent.Text))
+}
+$pw = (Get-Process -Id $PID).Path
+function New-Child([string]$Id, [string]$Code, [hashtable]$Extra = @{}) {
+    New-ValidationStep -Id $Id -Name "fake $Id" -File $pw -Arguments @('-NoProfile', '-NonInteractive', '-Command', $Code) @Extra
+}
+function Get-LeftOutReason($Step) { '-Filter' }
+$Root = $Dir; $Lobby = Join-Path $Dir 'lobby'; $BuildDir = Join-Path $Dir 'build'; $CommandLine = "harness $Case"; $JobCount = 2
+$ShowVerbose = $false; $ShowFailures = $true; $FailFast = $false; $ResolveSymbols = $null; $ParityFooter = $null; $Config = 'Release'
+$Node = $null; $IncludeLinux = $true; $SkipLinux = $false; $Platform = 'All'
+$Plan = [Collections.Generic.List[object]]::new()
+$ready = Join-Path $Dir 'ready'
+switch ($Case) {
+    'build' {
+        $Plan.Add((New-Child 'windows/early_bad' "'FAIL: early'; exit 1"))
+        $Plan.Add((New-Child 'windows/ok' "'fine'"))
+        $Plan.Add((New-Child 'windows/build' "`$g = Start-Process -FilePath '$pw' -ArgumentList '-NoProfile','-Command','Start-Sleep 60' -NoNewWindow -PassThru; Set-Content -LiteralPath '$Dir\pids' -Value `$PID, `$g.Id; Start-Sleep 60"))
+        $Plan.Add((New-Child 'windows/mutations' "Set-Content -LiteralPath '$Dir\victim.txt' -Value mutated; Set-Content -LiteralPath '$Dir\mutated' -Value x; Start-Sleep 60" @{ OnStart = $SnapshotMutated; OnStop = $RestoreMutated; Data = @{} }))
+        $Plan.Add((New-Child 'windows/suite' "'never'" @{ Needs = 'windows/build' }))
+    }
+    'linux' {
+        $Plan.Add((New-ValidationStep -Id 'linux/prepare' -Name 'prepare' -Platform 'Linux' -File 'wsl.exe' -Distro $Distro `
+                    -Arguments @('-d', $Distro, '--exec', 'bash', '-c', "sleep $Sleeper & echo ready; wait") -OnLine { param($line) if ($line -eq 'ready') { Set-Content -LiteralPath $ready -Value x } }))
+        $Plan.Add((New-Child 'linux/gate' "'never'" @{ Needs = 'linux/prepare'; Platform = 'Linux' }))
+        $Plan.Add((New-ValidationStep -Id 'linux/remote' -Name 'remote' -Platform 'Linux' -External -Needs 'linux/gate'))
+    }
+    'block' { $Plan.Add((New-ValidationStep -Id 'windows/block' -Name 'block' -Run { Set-Content -LiteralPath $ready -Value x; Start-Sleep 30 })) }
+    default {
+        $Plan.Add((New-Child 'windows/ok' $(if ($Case -eq 'failed') { 'exit 1' } else { "'fine'" })))
+        if ($Case -eq 'partial') { $Plan.Add((New-Child 'windows/left_out' "'never'")) }
+        # The footer is written with the reports, after the last step: it holds them until the Ctrl+C is there.
+        if ($Case -eq 'report') { $ParityFooter = { Set-Content -LiteralPath $ready -Value x; for ($i = 0; $i -lt 600 -and -not [Ssf2tValidationInterrupt]::Requested; $i++) { Start-Sleep -Milliseconds 100 } } }
+    }
+}
+$selected = [Collections.Generic.HashSet[string]]::new([string[]]@($Plan | ForEach-Object Id | Where-Object { $_ -ne 'windows/left_out' }))
+Start-ValidationInterrupt
+. ([scriptblock]::Create($text.Substring($text.IndexOf('# ---- Run ---'))))
+'@
+    function Start-Hidden([string]$File, [string[]]$Arguments, [switch]$Terminal) {
+        $info = [Diagnostics.ProcessStartInfo]::new($File)
+        foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.Environment['SSF2T_PROGRESS'] = if ($Terminal) { '1' } else { '0' }
+        $process = [Diagnostics.Process]::Start($info)
+        return @{ Process = $process; Out = $process.StandardOutput.ReadToEndAsync(); Err = $process.StandardError.ReadToEndAsync() }
+    }
+    function Start-Case([string]$Name, [string]$Case, [string[]]$Ready, [int]$Presses = 1, [switch]$Direct, [switch]$Terminal, [int]$Sleeper = 0) {
+        $dir = Join-Path $Work "ctrl-$Name"
+        New-Item -ItemType Directory -Force -Path (Join-Path $dir 'lobby\test') | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir 'lobby\test\mutations.mjs') -Value "{ file: 'victim.txt' }"
+        Set-Content -LiteralPath (Join-Path $dir 'victim.txt') -Value 'original'
+        $arguments = @($harness, '-Tools', $PSScriptRoot, '-Dir', $dir, '-Case', $Case, '-Distro', "$distro", '-Sleeper', "$Sleeper")
+        $arguments = if ($Direct) { @('-NoProfile', '-NonInteractive', '-Command', "& $(@($arguments | ForEach-Object { if ($_ -like '-*') { $_ } else { "'$_'" } }) -join ' '); exit `$LASTEXITCODE") }
+        else { @('-NoProfile', '-NonInteractive', '-File') + $arguments }
+        $case_ = Start-Hidden $Pwsh $arguments -Terminal:$Terminal
+        $case_ += @{ Name = $Name; Dir = $dir; Ready = @($Ready | ForEach-Object { Join-Path $dir $_ }); Presses = $Presses; Sender = $null }
+        return $case_
+    }
+    $distro = if ($env:SSF2T_WSL_DISTRO) { $env:SSF2T_WSL_DISTRO } else { 'UbuntuBuild' }
+    $env:WSL_UTF8 = '1'
+    $hasWsl = (Get-Command wsl.exe -ErrorAction SilentlyContinue) -and @(& wsl.exe --list --quiet 2>$null | ForEach-Object { ("$_" -replace "`0", '').Trim() }) -contains $distro
+    $sleeper = 50000 + (Get-Random -Maximum 9999)
+    $cases = @(
+        Start-Case 'passed' 'passed' @() 0
+        Start-Case 'failed' 'failed' @() 0
+        Start-Case 'partial' 'partial' @() 0
+        Start-Case 'build' 'build' @('pids', 'mutated')
+        Start-Case 'direct' 'build' @('pids', 'mutated') -Direct
+        Start-Case 'terminal' 'build' @('pids', 'mutated') -Terminal
+        Start-Case 'report' 'report' @('ready')
+        Start-Case 'pressed-thrice' 'block' @('ready') 3
+        if ($hasWsl) { Start-Case 'linux' 'linux' @('ready') -Sleeper $sleeper }
+    )
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    $waiting = [Collections.Generic.List[object]]::new()
+    foreach ($case_ in $cases) { if ($case_.Presses) { $waiting.Add($case_) } }
+    while ($waiting.Count -and $limit.Elapsed.TotalSeconds -lt 60) {
+        foreach ($case_ in $waiting.ToArray()) {
+            if (@($case_.Ready | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -and -not $case_.Process.HasExited) { continue }
+            $case_.Sender = Start-Hidden $Pwsh @('-NoProfile', '-NonInteractive', '-File', $press, "$($case_.Process.Id)", "$($case_.Presses)")
+            $null = $waiting.Remove($case_)
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    foreach ($case_ in $cases) {
+        if (-not $case_.Process.WaitForExit(60000)) { $case_.Process.Kill($true) }
+        $name = $case_.Name
+        $code = $case_.Process.ExitCode
+        $output = $case_.Out.Result + $case_.Err.Result
+        $run = Join-Path $case_.Dir 'build\logs\validation\run_001'
+        $json = if (Test-Path -LiteralPath "$run\summary.json") { Get-Content -LiteralPath "$run\summary.json" -Raw | ConvertFrom-Json }
+        $head = if (Test-Path -LiteralPath "$run\summary.txt") { Get-Content -LiteralPath "$run\summary.txt" -TotalCount 1 }
+        $state, $expected = switch ($name) { 'passed' { 'PASSED', 0 } 'failed' { 'FAILED', 1 } 'partial' { 'PARTIAL', 2 } default { 'INTERRUPTED', 1 } }
+        Write-Host "Ctrl+C case ${name}: exit $code, $($json.result)"
+        Check "${name}: the parent sees exit code $expected (saw $code) $(if ($code -ne $expected) { $output })" ($code -eq $expected)
+        Check "${name}: terminal, summary.txt and summary.json say $state" ($output.Contains("SSF2T VALIDATION $state") -and $head -eq "SSF2T HD Remix - Validation $state" -and $json.result -eq $state)
+        Check "${name}: every step has a status" ($json -and @($json.steps | Where-Object { -not $_.status }).Count -eq 0)
+        Check "${name}: latest holds this run" ((Get-FileHash -LiteralPath "$run\summary.json").Hash -eq (Get-FileHash -LiteralPath (Join-Path $case_.Dir 'build\logs\validation\latest\summary.json')).Hash)
+        if ($state -ne 'INTERRUPTED') { continue }
+        Check "${name}: the Ctrl+C was delivered" ($case_.Sender -and $case_.Sender.Process.WaitForExit(30000) -and $case_.Sender.Process.ExitCode -eq 0)
+        Check "${name}: nothing says PASSED" (-not $output.Contains('VALIDATION PASSED'))
+        # What stays on a terminal is what follows the last redraw.
+        $stays = @($output.Substring($output.LastIndexOf("$([char]27)[?25h") + 1) -split "`n")
+        Check "${name}: the output stays short ($($stays.Count) lines)" ($stays.Count -le 45)
+        if ($name -eq 'pressed-thrice') { Check 'pressed-thrice: the third press stops a step that would not end' ($json.steps[0].status -eq 'NOT RUN') }
+        if ($name -in 'build', 'direct', 'terminal') {
+            $ids = @(Get-Content -LiteralPath (Join-Path $case_.Dir 'pids'))
+            Check "${name}: the step and what it started are gone" ($ids.Count -eq 2 -and -not (Get-Process -Id $ids -ErrorAction SilentlyContinue))
+            Check "${name}: the mutated source is restored" ((Get-Content -LiteralPath (Join-Path $case_.Dir 'victim.txt')) -eq 'original')
+            $by = @{}
+            foreach ($step in $json.steps) { $by[$step.id] = $step }
+            Check "${name}: finished steps keep their result, the rest are NOT RUN" ($by['windows/ok'].status -eq 'PASS' -and $by['windows/early_bad'].status -eq 'FAIL' -and
+                @('windows/build', 'windows/mutations', 'windows/suite' | Where-Object { $by[$_].status -ne 'NOT RUN' -or $by[$_].detail -notlike 'the run was interrupted*' }).Count -eq 0)
+            Check "${name}: failures.txt and the step logs are kept" ((Test-Path -LiteralPath "$run\failures.txt") -and (Test-Path -LiteralPath "$run\suites\windows-build.log"))
+        }
+        if ($name -eq 'terminal') { Check 'terminal: the cursor is shown again' ($output.LastIndexOf("$([char]27)[?25h") -gt $output.LastIndexOf("$([char]27)[?25l")) }
+        if ($name -eq 'linux') {
+            $alive = @(& wsl.exe -d $distro --exec bash -c "pgrep -f '^sleep $sleeper' || true") | Where-Object { $_ }
+            Check 'linux: no process is left in WSL' (-not $alive)
+            Check 'linux: the steps of the gate that never started are NOT RUN' (@($json.steps | Where-Object status -ne 'NOT RUN').Count -eq 0)
+        }
+    }
+    if (Get-Command powershell.exe -ErrorAction SilentlyContinue) {
+        $old = Start-Hidden 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test.ps1'), '-List')
+        $null = $old.Process.WaitForExit(60000)
+        Check "Windows PowerShell 5.1 refuses the gate with exit code 1 ($($old.Process.ExitCode))" ($old.Process.ExitCode -eq 1)
+    }
+
+    # ---- No window of its own ----
+    $visible = foreach ($script in Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' | Where-Object Name -match '^(test|_validation)') {
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$null)
+        $commands = $tree.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] -or $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $node -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+        foreach ($node in $commands) {
+            $code = if ($node -is [System.Management.Automation.Language.CommandAst]) { if ($node.GetCommandName() -ne 'Start-Process') { continue }; $node.Extent.Text }
+            else { [regex]::Match($node.Extent.Text, 'Start-Proc' + 'ess -[^;]+').Value }
+            if ($code -and $code -notmatch '-NoNewWindow|-WindowStyle Hidden') { "$($script.Name):$($node.Extent.StartLineNumber)" }
+        }
+    }
+    Check "no test script opens a console window: $($visible -join ', ')" (-not $visible)
 
     # ---- WSL ----
     $distro = if ($env:SSF2T_WSL_DISTRO) { $env:SSF2T_WSL_DISTRO } else { 'UbuntuBuild' }
@@ -337,6 +814,19 @@ chmod +x "$bin/node"
         } finally {
             & wsl.exe -d $distro --exec rm -rf $work
         }
+
+        # Every id test.ps1 can send must be one the real tools/test.sh accepts, with and without the Windows vectors.
+        $gateScript = "$linuxRoot/tools/test.sh"
+        $listed = @(& wsl.exe -d $distro --exec bash $gateScript --list 2>&1 | ForEach-Object { if ("$_" -match '^@@STEP ([^|]+)\|') { $Matches[1] } })
+        Check "test.sh lists its steps ($($listed.Count))" ($listed.Count -gt 0)
+        $named = @([regex]::Matches((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'test.ps1') -Raw), "'(?:linux/)?(wire_[a-z_]+)'") |
+                ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $unlisted = @($named | Where-Object { $_ -notin $listed })
+        Check "test.ps1 names only Linux steps that exist: $($unlisted -join ', ')" ($named.Count -gt 0 -and -not $unlisted.Count)
+        $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only ($listed -join ',') 2>&1 | ForEach-Object { "$_" })
+        Check "test.sh accepts every listed id without the Windows vectors: $($output -join ' ')" ($LASTEXITCODE -eq 0)
+        $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only "$($listed[0]),not_a_step" 2>&1 | ForEach-Object { "$_" })
+        Check 'test.sh rejects an unknown id and names it' ($LASTEXITCODE -eq 2 -and ($output -join ' ').Contains('Unknown step id: not_a_step'))
     }
 } finally {
     $env:SSF2T_PROGRESS = $savedProgress

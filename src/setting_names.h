@@ -80,17 +80,36 @@ inline constexpr auto kSettingAliases = std::to_array<SettingAlias>({
     {"local_player_4_name", "kernel.local_player_4_name"},
 
     {"gpu_plugin", ""},
+    {"ssf2t_cheat_unlock_hidden_characters", ""},
 });
+
+// The prefix this port's own settings had before the first release.
+inline constexpr std::string_view kOldPrefix = "hcu_";
+inline constexpr std::string_view kPrefix = "ssf2t_";
 
 inline std::span<const SettingAlias> SettingAliases() { return kSettingAliases; }
 
+// The name of the same setting with the current prefix. A name that was never one of them comes back unchanged.
+inline std::string CurrentPrefixName(std::string_view key) {
+  if (key.starts_with(kOldPrefix)) {
+    const std::string current = std::string(kPrefix) + std::string(key.substr(kOldPrefix.size()));
+    if (std::ranges::find(kSettingAliases, current, &SettingAlias::flat) != kSettingAliases.end()) {
+      return current;
+    }
+  }
+  return std::string(key);
+}
+
+inline bool HasOldPrefix(std::string_view key) { return CurrentPrefixName(key) != key; }
+
 // The current name of a stored one; names that are already current come back unchanged.
-inline std::string CanonicalSettingName(std::string_view key) {
+inline std::string CanonicalSettingName(std::string_view stored) {
+  const std::string key = CurrentPrefixName(stored);
   const auto found = std::ranges::find(kSettingAliases, key, &SettingAlias::flat);
   if (found != kSettingAliases.end()) {
     return std::string(found->name);
   }
-  return key.starts_with("keybind_") ? "hid." + std::string(key) : std::string(key);
+  return key.starts_with("keybind_") ? "hid." + key : key;
 }
 
 }  // namespace ssf2t

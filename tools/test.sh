@@ -14,6 +14,7 @@
 #   tools/test.sh --peer-vectors FILE     also check them, and the Worker, against vectors another platform printed
 #   tools/test.sh --check-environment     only check that this machine can run the gate (Ubuntu 20.04, glibc 2.31, tools)
 #   tools/test.sh --list                  print the step ids and names, run nothing
+#   tools/test.sh --check-ids --only ID,ID  only say whether every id is a step, run nothing
 #   tools/test.sh --filter PATTERN        only the steps whose id or name matches (repeatable; * and ? are wildcards),
 #                                         with what they need; --only ID,ID takes exact ids
 #   tools/test.sh --jobs N                steps run at once (default 1, at most UB_JOBS under ub-run)
@@ -23,7 +24,7 @@
 # The real game images in game/analysis are read in place (never copied). The patched ReXGlue runtime is built on the
 # first run (git and network needed once), as are Node.js and the AppImage runtime when the machine has none.
 set -uo pipefail
-[[ -z ${UB_RUN_ID:-} && " $* " != *" --check-environment "* && " $* " != *" --list "* && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project ssf2t --config test -- bash "$0" "$@"
+[[ -z ${UB_RUN_ID:-} && " $* " != *" --check-environment "* && " $* " != *" --list "* && " $* " != *" --check-ids "* && -x /opt/ubuntu-build/bin/ub-run ]] && exec /opt/ubuntu-build/bin/ub-run --project ssf2t --config test -- bash "$0" "$@"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${SSF2T_WORK:-${UB_WORK:-$HOME/ssf2t-linux-build}}"
@@ -33,6 +34,7 @@ PEER_VECTORS=""
 CHECK_ENVIRONMENT=0
 PREPARE=0
 LIST=0
+CHECK_IDS=0
 ONLY=""
 FILTERS=()
 JOBS=1
@@ -47,6 +49,7 @@ while [ $# -gt 0 ]; do
     --emit-vectors) [ $# -ge 2 ] || { echo "--emit-vectors needs a file" >&2; exit 2; }; EMIT_VECTORS="$(realpath -m "$2")"; shift ;;
     --peer-vectors) [ $# -ge 2 ] || { echo "--peer-vectors needs a file" >&2; exit 2; }; PEER_VECTORS="$(realpath "$2")"; shift ;;
     --list) LIST=1 ;;
+    --check-ids) CHECK_IDS=1 ;;
     --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
     --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
       if [ "$2" = issues-19-26 ]; then
@@ -57,6 +60,13 @@ while [ $# -gt 0 ]; do
         FILTERS+=(sound_voices audio_output audio_driver audio_worker xma_context evil_ryu_audio violent_ken_audio
           runtime_modules lifecycle
           title_thread_shutdown rexglue_runtime rexglue_stack guest_parity global_feature_parity)
+      elif [ "$2" = issue-23 ]; then
+        FILTERS+=(select_grid select_screen akuma_setting ultra_navigation ultra_portraits ultra_select_presentation
+          roster_cells secret_select local_join_select violent_ken fighter_identity versus_cpu
+          character_packages fight_area guest_parity global_feature_parity
+          launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
+      elif [ "$2" = launcher-lifecycle ]; then
+        FILTERS+=(launcher_lifecycle lifecycle relaunch log_filter launcher_quit)
       else
         FILTERS+=("$2")
       fi
@@ -288,7 +298,7 @@ environment_problems() {
   echo "$problems"
 }
 
-if [ "$LIST" = 0 ]; then  # --list runs nothing
+if [ "$LIST$CHECK_IDS" = 00 ]; then  # --list and --check-ids run nothing
 PROBLEMS="$(environment_problems)"
 if [ "$CHECK_ENVIRONMENT" = 1 ]; then
   [ -z "$PROBLEMS" ] && exit 0
@@ -384,6 +394,21 @@ SUITES=(
   "roster cells (Akuma and Ultra cells inside the native roster pass: lifetime, fade order, geometry, plan)|ssf2t_roster_cells_tests|$A_B13;$A_TU;$A_HOOK"
   "ultra endings (Evil Ryu and Violent Ken: package, text, routing, patches, guest switch)|ssf2t_ultra_ending_tests|$A_B13;$A_TU;$A_HOOK"
   "character packages (table, consumers, required sets, fixture validation)|ssf2t_character_packages_tests|$A_PKG;$A_B13;$A_TU"
+  "issue 23: the 7x3 Character Select grid (layout, approved picture, moves, offers, picture formats, both images)|ssf2t_select_grid_tests|$A_B13;$A_TU;$A_HOOK"
+  "issue 23 mutation: an Ultra column over player 2's portrait is caught|ssf2t_select_grid_ultra_over_p2_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: Akuma above the grid, over the map is caught|ssf2t_select_grid_akuma_over_map_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a fighter with two cells is caught|ssf2t_select_grid_duplicate_cell_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a fourth column out of place is caught|ssf2t_select_grid_fourth_column_shifted_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: player 1's portrait moved too far is caught|ssf2t_select_grid_p1_portrait_too_far_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a defect on the side of player 2 alone is caught|ssf2t_select_grid_p2_left_behind_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a cursor outside its cell is caught|ssf2t_select_grid_cursor_off_cell_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: Evil Ryu and Violent Ken swapped is caught|ssf2t_select_grid_ultra_cells_swapped_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a fighter no move reaches is caught|ssf2t_select_grid_fighter_unreachable_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: the old way in from the right side is caught|ssf2t_select_grid_old_side_route_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a cell that confirms another fighter is caught|ssf2t_select_grid_wrong_fighter_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: a closed cell that can be selected is caught|ssf2t_select_grid_closed_cell_selectable_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: Arcade left on its old 2x8 grid is caught|ssf2t_select_grid_arcade_left_out_mutant_tests|$A_B13;$A_TU"
+  "issue 23 mutation: Arcade's title over the third row is caught|ssf2t_select_grid_arcade_title_stays_mutant_tests|$A_B13;$A_TU"
   "violent ken audio (package, Ken event map, side routing, announcer)|ssf2t_violent_ken_audio_tests|$A_B13;$A_TU"
   "akuma setting|ssf2t_akuma_setting_tests|$A_SET;$A_B13;$A_TU"
   "fighter identity|ssf2t_fighter_identity_tests|$A_B13;$A_TU"
@@ -436,10 +461,14 @@ SUITES=(
   "active log|ssf2t_active_log_tests|$A_CORE"
   "log filter and session log|ssf2t_log_filter_tests|$A_CORE;$A_CRASH"
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
+  "launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)|ssf2t_launcher_lifecycle_tests|$A_CORE;$A_SET"
+  "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
+  "launcher lifecycle: a launcher that waits for the game is caught|ssf2t_launcher_lifecycle_tests --defect=waits-for-game|$A_CORE"
+  "launcher lifecycle: a game that ends early is caught, with its exit code|ssf2t_launcher_lifecycle_tests --defect=game-dies|$A_CORE"
   "physical heap stress|ssf2t_physical_heap_stress|$A_CORE"
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
   "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
-  "runtime modules (load, missing driver, memory)|ssf2t_runtime_modules_tests|$A_CORE"
+  "runtime modules (load, missing driver, memory, crash text)|ssf2t_runtime_modules_tests|$A_CORE"
   "issue 22: stereo output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests stereo|$A_CORE"
   "issue 22: 5.1 output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests surround|$A_CORE"
   "issue 22: the SDL3 driver plays without a sound card|ssf2t_audio_output_tests sdl3|$A_CORE;$A_HOOK"
@@ -457,7 +486,7 @@ SUITES=(
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
- graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch log_path log_filter
+ graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
@@ -722,15 +751,34 @@ for image in base013 tu023; do
     step "sound_voices_$image${defect:+_$defect}" "issue 22: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
       "~build_suites" ssf2t_sound_voices_tests suite_run ssf2t_sound_voices_tests "$image" ${defect:+"--defect=$defect"}
   done
+  for case in "|the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)" \
+    "quads-stay|a grid that does not open is caught" \
+    "p2-stays|a grid that opens on the side of player 1 alone is caught" \
+    "panels-last|side panels over the portraits is caught" \
+    "akuma-above-grid|a second Akuma above the grid is caught" \
+    "extras-beside|Evil Ryu and Violent Ken beside the grid is caught" \
+    "both-grids|the old grid drawn with the new one is caught" \
+    "sprites-stay|Arcade texts left in their old places is caught" \
+    "title-stays|Arcade's title over the third row is caught" \
+    "time-up-ryu|Classic Akuma locking as Ryu when the time ends is caught" \
+    "arcade-left-out|Arcade left out of the grid is caught" \
+    "arcade-rejected|the rejected Arcade screen is caught" \
+    "cursor-stays|cursors left in their old places is caught" \
+    "guest-moves|a pad that moves on the old grid is caught" \
+    "old-side-route|the old way to Evil Ryu, past Sagat is caught" \
+    "labels-stay|names and labels left behind their portraits is caught" \
+    "wrong-fighter|Violent Ken locking as another fighter is caught"; do
+    defect="${case%%|*}"
+    step "select_screen_$image${defect:+_$defect}" "issue 23: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
+      "~build_suites" ssf2t_select_screen_tests suite_run ssf2t_select_screen_tests "$image" ${defect:+"--defect=$defect"}
+  done
 done
 step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls
 step online_integration_tls "online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)" "$TLS_AREAS;$A_RELAY;$A_PM" 600 1 "~build_suites" ssf2t_online_integration_tests integration_tls
 step wire_vectors "wire vectors this Linux build produces" "$A_WIRE" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_vectors
 step wire_worker "Worker reads the vectors this Linux build produced" "$A_WIRE;$A_WORKER;$A_RELAY" 900 0 "wire_vectors" "" wire_worker
-if [ "$LIST" = 1 ] || [ -n "$PEER_VECTORS" ]; then
-  step wire_peer "Linux reads and reproduces the vectors the Windows build produced" "$A_WIRE;$A_NET;$A_RELAY;$A_CROSS" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_peer
-  step wire_worker_peer "Worker reads the vectors the Windows build produced" "$A_WIRE;$A_WORKER;$A_RELAY;$A_CROSS" 900 0 "" "" wire_worker_peer
-fi
+step wire_peer "Linux reads and reproduces the vectors the Windows build produced" "$A_WIRE;$A_NET;$A_RELAY;$A_CROSS" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_peer
+step wire_worker_peer "Worker reads the vectors the Windows build produced" "$A_WIRE;$A_WORKER;$A_RELAY;$A_CROSS" 900 0 "" "" wire_worker_peer
 step binaries "Linux binaries: GLIBC versions, RUNPATH, dependencies, local paths" "$A_GLIBC;$A_RPATH;$A_DEPS" 900 0 "~production,~build_suites" "" binaries_check
 step package_fixture "fixture AppDir staged by the packaging script's own staging function" "$A_PKG" 900 0 "" "" package_fixture
 step appdir_policy "release policy accepts the staged fixture AppDir (layout, licenses, README, desktop file, icons, AppRun, RUNPATH, glibc, no local paths)" "$A_PKG;$A_GLIBC;$A_RPATH" 900 0 "package_fixture" "" appdir_policy
@@ -755,6 +803,9 @@ matches() {  # id
   return 1
 }
 
+# Without the Windows vectors a run of its own has no peer steps; --only still knows them.
+offered() { [ "$LIST" = 1 ] || [ -n "$PEER_VECTORS" ] || [[ $1 != wire_peer && $1 != wire_worker_peer ]]; }
+
 declare -A WANTED=()
 want() {  # id and what it needs
   local need
@@ -766,20 +817,27 @@ want() {  # id and what it needs
 }
 PARTIAL=0
 if [ -n "$ONLY" ]; then
+  unknown=""
   for id in ${ONLY//,/ }; do
-    [ -n "${S_CMD[$id]:-}" ] || { echo "Unknown step id: $id" >&2; exit 2; }
-    want "$id"
+    if [ -n "${S_CMD[$id]:-}" ]; then want "$id"; else unknown+=" $id"; echo "Unknown step id: $id" >&2; fi
   done
+  [ -z "$unknown" ] || exit 2
 elif [ "${#FILTERS[@]}" -gt 0 ]; then
-  for id in "${STEP_IDS[@]}"; do if matches "$id"; then want "$id"; fi; done
+  for id in "${STEP_IDS[@]}"; do if offered "$id" && matches "$id"; then want "$id"; fi; done
   [ "${#WANTED[@]}" -gt 0 ] || { echo "No step matches the filter (--list shows the ids and names)" >&2; exit 2; }
 else
-  for id in "${STEP_IDS[@]}"; do WANTED[$id]=1; done
+  for id in "${STEP_IDS[@]}"; do if offered "$id"; then WANTED[$id]=1; fi; done
 fi
 SELECTED=()
 for id in "${STEP_IDS[@]}"; do
-  if [ -n "${WANTED[$id]:-}" ]; then SELECTED+=("$id"); else PARTIAL=1; fi
+  if [ -n "${WANTED[$id]:-}" ]; then SELECTED+=("$id"); elif offered "$id"; then PARTIAL=1; fi
 done
+
+if [ "$CHECK_IDS" = 1 ]; then
+  [ -n "$ONLY" ] || { echo "--check-ids needs --only" >&2; exit 2; }
+  echo "@@IDS ${#SELECTED[@]}"
+  exit 0
+fi
 
 if [ "$LIST" = 1 ]; then
   for id in "${SELECTED[@]}"; do echo "@@STEP $id|${S_NEEDS[$id]//\~/}|${S_AREAS[$id]}|${S_WHAT[$id]}"; done

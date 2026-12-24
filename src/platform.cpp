@@ -14,7 +14,6 @@
 #else
 #include <fstream>
 
-#include <spawn.h>
 #include <unistd.h>
 
 #include <SDL3/SDL.h>
@@ -27,8 +26,6 @@
 #include "active_log.h"
 #include "crash_report.h"
 #include "dpi.h"
-#include "relaunch_command.h"
-#include "session_log.h"
 #include "window_host.h"
 
 namespace ssf2t {
@@ -146,15 +143,6 @@ SDL_Window* LauncherWindow() {
 #endif
 
 }  // namespace
-
-std::string Utf8(const std::filesystem::path& path) {
-  const std::u8string s = path.u8string();
-  return std::string(s.begin(), s.end());
-}
-
-std::filesystem::path PathFromUtf8(const std::string& utf8) {
-  return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
-}
 
 const char* ArchitectureName() {
 #if defined(_M_ARM64)
@@ -359,30 +347,6 @@ void CheckWindowDisplay(void* native_window, int monitor) {
     REXLOG_WARN("Window opened on the display at ({}, {}), but monitor setting {} names ({}, {})",
                 actual.rcMonitor.left, actual.rcMonitor.top, monitor, expected.left, expected.top);
   }
-}
-
-bool RelaunchSelf(std::wstring_view extra_args) {
-  BeginSessionLogHandoff();
-  std::wstring command_line = GetCommandLineW();
-  command_line += L' ';
-  command_line += extra_args;
-  wchar_t exe[MAX_PATH];
-  if (!GetModuleFileNameW(nullptr, exe, MAX_PATH)) {
-    CancelSessionLogHandoff();
-    return false;
-  }
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(exe, command_line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup,
-                      &process)) {
-    REXLOG_ERROR("Relaunch failed ({})", GetLastError());
-    CancelSessionLogHandoff();
-    return false;
-  }
-  CloseHandle(process.hThread);
-  CloseHandle(process.hProcess);
-  return true;
 }
 
 #else
@@ -774,40 +738,6 @@ std::optional<PreShowResult> TakePreShowResult() {
 
 // ListMonitors is SDL's own display order here, so the monitor setting always names the right display.
 void CheckWindowDisplay(void*, int) {}
-
-bool RelaunchSelf(std::wstring_view extra_args) {
-  BeginSessionLogHandoff();
-  std::vector<std::string> args;
-  std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
-  for (std::string arg; std::getline(cmdline, arg, '\0');) {
-    args.push_back(arg);
-  }
-  std::string extra;
-  for (const wchar_t c : extra_args) {
-    extra += char(c);  // ASCII flags
-  }
-  std::error_code ec;
-  const std::string self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
-  std::optional<RelaunchCommand> command = MakeRelaunchCommand(std::move(args), std::getenv("APPIMAGE"), self, extra);
-  if (!command) {
-    REXLOG_ERROR("Relaunch failed: cannot read this process's command line");
-    CancelSessionLogHandoff();
-    return false;
-  }
-  std::vector<char*> argv;
-  for (std::string& arg : command->argv) {
-    argv.push_back(arg.data());
-  }
-  argv.push_back(nullptr);
-  pid_t pid = 0;
-  if (const int error = posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ);
-      error != 0) {
-    REXLOG_ERROR("Relaunch failed ({})", error);
-    CancelSessionLogHandoff();
-    return false;
-  }
-  return true;
-}
 
 #endif
 

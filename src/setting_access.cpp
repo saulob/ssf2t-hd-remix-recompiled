@@ -26,11 +26,14 @@ std::optional<std::string> NodeText(const toml::node& node) {
   return node.value_exact<std::string>();
 }
 
-void LoadTable(const toml::table& table, const std::string& prefix, rex::SettingLayer layer) {
+void LoadTable(const toml::table& table, const std::string& prefix, rex::SettingLayer layer, bool old_names) {
   for (const auto& [key, node] : table) {
     const std::string name = prefix + std::string(key.str());
+    if (!node.is_table() && HasOldPrefix(name) != old_names) {
+      continue;
+    }
     if (const toml::table* child = node.as_table()) {
-      LoadTable(*child, name + ".", layer);
+      LoadTable(*child, name + ".", layer, old_names);
       continue;
     }
     const std::optional<std::string> text = NodeText(node);
@@ -76,7 +79,10 @@ bool SetSettingText(std::string_view key, std::string_view text, rex::SettingLay
 
 bool LoadSettingsFile(const std::filesystem::path& file, rex::SettingLayer layer) {
   try {
-    LoadTable(toml::parse_file(Utf8(file)), {}, layer);
+    // A file can hold both names of a setting; the current one is written last and wins.
+    const toml::table table = toml::parse_file(Utf8(file));
+    LoadTable(table, {}, layer, true);
+    LoadTable(table, {}, layer, false);
     return true;
   } catch (const toml::parse_error& error) {
     REXLOG_ERROR("Cannot read {}: {}", Utf8(file.filename()), error.description());

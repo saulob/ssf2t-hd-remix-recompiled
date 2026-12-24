@@ -26,15 +26,6 @@
 
 namespace fs = std::filesystem;
 
-namespace ssf2t {
-
-std::string Utf8(const fs::path& path) {
-  const std::u8string text = path.u8string();
-  return std::string(text.begin(), text.end());
-}
-
-}  // namespace ssf2t
-
 namespace {
 
 // A mutant build runs these checks against a deliberately broken source, so they must catch it.

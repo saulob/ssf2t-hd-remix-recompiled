@@ -1,7 +1,7 @@
 #pragma once
 
 #include <algorithm>
-#include <cstdlib>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -58,14 +58,17 @@
 #include "input_summary.h"
 #include "internal_render_scale.h"
 #include "launcher.h"
+#include "launcher_session.h"
 #include "log_filter.h"
 #include "log_path.h"
 #include "modal_dialog.h"
 #include "overlay_rules.h"
 #include "platform.h"
+#include "relaunch.h"
 #include "session_log.h"
 #include "setting_access.h"
 #include "settings.h"
+#include "slow_step.h"
 #include "system_info.h"
 #include "trg/game_helpers.h"
 #include "user_data.h"
@@ -86,7 +89,9 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     if (app.Init(args)) {
       app.RunSession();
     }
-    return app.Shutdown();
+    const int code = app.Shutdown();
+    app.LogRestartEnd();
+    return code;
   }
 
  protected:
@@ -108,6 +113,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     // The session log is the port's own file, which can be handed to a restarted process and discarded.
     REX_TRY_VOID(REX_LOGGER().file.SetText(rex::SettingLayer::kRuntime, "false"));
     OpenSessionLog(port_folder);
+    REXLOG_INFO("Process {}", CurrentProcessId());
     InstallCrashReports();
     LogUserData();
 
@@ -196,7 +202,11 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     CloseTitleUi();
     listener_guard_ = {};
     DetachWindowHost();
-    REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
+    if (launcher_.choice() == LauncherChoice::kRestart) {
+      REXLOG_INFO("Restart: closing the launcher window");
+    } else {
+      REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
+    }
   }
 
   void OnRelease() override {
@@ -225,8 +235,6 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   rex::platform::CrashReporterOptions GetCrashOptions() override { return {.show_dialog = false}; }
 
  private:
-  enum class LauncherChoice { kNone, kPlay, kQuit };
-
   SuperStreetFighterApp(GuestVersion guest, const rex::CLIArgList& args)
       : TitleApp("ssf2t_hd_remix", GuestImage(guest)),
         guest_(guest),
@@ -236,9 +244,9 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   void RunSession() {
     if (show_launcher_) {
       OpenLauncher();
-      while (launcher_choice_ == LauncherChoice::kNone && RunFrame()) {
+      while (launcher_.open() && RunFrame()) {
       }
-      if (launcher_choice_ != LauncherChoice::kPlay) {
+      if (launcher_.choice() != LauncherChoice::kPlay) {
         return;
       }
       game_settings_.Apply();
@@ -246,7 +254,11 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     } else {
       ConfigureOnline(user_data_.root, guest_);
     }
-    if (StartTitle(game_data_root_, [this] { return LaunchTitle(); })) {
+    const bool started = [this] {
+      const SlowStep step("loading the game");
+      return static_cast<bool>(StartTitle(game_data_root_, [this] { return LaunchTitle(); }));
+    }();
+    if (started) {
       Run();
     }
   }
@@ -265,28 +277,44 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   static void OnWindowClose() {
     REXLOG_INFO("Window closing, hard-exiting process.");
     DiscardSessionLogBeforeHardExit();
-    PrepareHardExit();
-    std::_Exit(0);
+    HardExit(0);
+  }
+
+  static constexpr std::chrono::seconds kRestartShutdownLimit{5};
+
+  bool RestartForGame() {
+    restart_requested_ = std::chrono::steady_clock::now();
+    REXLOG_INFO("Restart: starting the game in a new process");
+    const std::optional<ProcessId> game = RelaunchSelf(L"--ssf2t_skip_launcher=true");
+    if (!game) {
+      REXLOG_ERROR("Restart: the game process was not started, the launcher stays open");
+      return false;
+    }
+    REXLOG_INFO("Restart: process {} started in {} ms", *game, MillisecondsSinceRestart());
+    LimitShutdown(kRestartShutdownLimit);
+    return true;
+  }
+
+  void LogRestartEnd() const {
+    if (launcher_.choice() == LauncherChoice::kRestart) {
+      REXLOG_INFO("Restart: launcher window destroyed, process {} ends {} ms after the request", CurrentProcessId(),
+                  MillisecondsSinceRestart());
+    }
+  }
+
+  long long MillisecondsSinceRestart() const {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - restart_requested_)
+        .count();
   }
 
   void OpenLauncher() {
     REXLOG_INFO("Launcher shown");
     LauncherCallbacks callbacks;
-    callbacks.play = [this] { launcher_choice_ = LauncherChoice::kPlay; };
+    callbacks.play = [this] { launcher_.Play(); };
     callbacks.window_changed = [this] { return game_settings_.WindowChanged() || game_settings_.RuntimeChanged(); };
     callbacks.guest_changed = [this] { return NeedsOtherGuest(CheckGameFiles(game_data_root_), guest_); };
-    callbacks.restart = [this] {
-      if (!RelaunchSelf(L"--ssf2t_skip_launcher=true")) {
-        return false;
-      }
-      GetUI().PostTask([] {
-        REXLOG_INFO("Restarted in a new window; hard-exiting this process.");
-        PrepareHardExit();
-        std::_Exit(0);
-      });
-      return true;
-    };
-    callbacks.quit = [this] { launcher_choice_ = LauncherChoice::kQuit; };
+    callbacks.restart = [this] { return launcher_.Restart([this] { return RestartForGame(); }); };
+    callbacks.quit = [this] { launcher_.Quit(); };
     callbacks.window_handle = [this] { return WindowNativeHandle(GetUI()); };
     callbacks.window_fullscreen = [this] { return GetUI().IsFullscreen(); };
     callbacks.set_window_fullscreen = [this](bool fullscreen) {
@@ -309,8 +337,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     const std::string message = DescribeLoadedVersionMismatch(guest_, loaded);
     REXLOG_ERROR("{}", message);
     rex::ShowMessageBox(rex::MessageType::kError, message);
-    PrepareHardExit();
-    std::_Exit(1);
+    HardExit(1);
   }
 
   static std::string LoadedExecutableVersion(rex::kernel::TitleRuntime& title) {
@@ -425,6 +452,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   }
 
   void LogIdentity() const {
+    const SlowStep step("checking the game files");
     const ApplicationIdentity identity{
         .product = "Super Street Fighter II Turbo HD Remix",
         .version = SSF2T_PORT_VERSION,
@@ -440,6 +468,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
 
   // Before the launcher: its Online page and the online service ask which fighters this install can offer.
   void SetUpCharacterPackages() {
+    const SlowStep step("checking the character packages");
     const std::filesystem::path packages = character::CharacterPackageFolder(rex::platform::GetExecutableFolder());
     character::SetEvilRyuPaletteDirectory(packages);
     character::SetEvilSpriteDirectory(packages);
@@ -501,7 +530,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   std::filesystem::path shipped_config_;
   GameSettings game_settings_;
   UserDataSelection user_data_;
-  LauncherChoice launcher_choice_ = LauncherChoice::kNone;
+  LauncherSession launcher_;
+  std::chrono::steady_clock::time_point restart_requested_;
   std::unique_ptr<AchievementToast> toast_;
   std::unique_ptr<AchievementsOverlay> achievements_;
   rex::ScopeGuard listener_guard_;
