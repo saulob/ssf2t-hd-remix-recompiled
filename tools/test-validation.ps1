@@ -751,6 +751,11 @@ exit (Complete-Validation $run)
         @('node_dumps', 'node_dump_counterproofs', 'crash_dump', 'crash_dump_handled_as_crash_mutant', 'crash_dump_file', 'dump_upload', 'dump_page', 'crash_report' |
                 Where-Object { $dumps.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($dumps.Ids | Where-Object { $_ -match '^windows/(netplay|select_grid|launcher_|node_reports|report_page)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $buyScreen = Invoke-Gate '-Filter', 'SSF2-28576Y', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-28576Y selects the report's steps and what they rest on alone ($($buyScreen.Ids.Count))" ($buyScreen.Code -eq 0 -and
+        @('ssf2_28576y_base013', 'ssf2_28576y_base013_menus', 'ssf2_28576y_tu023_refused-invite-stays', 'online_access_base013', 'game_license' |
+                Where-Object { $buyScreen.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($buyScreen.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_28576y_|online_access_|game_license)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

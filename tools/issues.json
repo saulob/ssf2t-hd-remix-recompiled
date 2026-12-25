@@ -115,6 +115,7 @@
     }
   ],
   "filters": {
+    "SSF2-28576Y": ["SSF2-28576Y", "online_access", "game_license"],
     "issues-19-26": [
       "online_access", "game_license", "player_match", "online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",

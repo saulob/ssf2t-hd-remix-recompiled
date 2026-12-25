@@ -10,11 +10,13 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <random>
 #include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include <rex/init.h>
 #include <rex/settings_registry.h>
 
 #include "game_license.h"
@@ -123,7 +125,7 @@ void TestNoSettingsFileCanLockTheGame(const fs::path& dir) {
 // 0.4.0 lost its whole settings file, the license with it, in a folder like these.
 void TestSettingsLoadFromAccentedFolders(const fs::path& dir) {
   std::printf("settings load from folders with accents\n");
-  for (const char8_t* leaf : {u8"Vers\u00E3o \u00C1rea", u8"\u30B2\u30FC\u30E0"}) {
+  for (const char8_t* leaf : {u8"Vers\u00E3o \u00C1rea", u8"\u30B2\u30FC\u30E0", u8"Jogos (x86) \u00C7\u00D1 \U0001F3AE"}) {
     const fs::path folder = dir / leaf;
     fs::create_directories(folder);
     const fs::path file = folder / "ssf2t_hd_remix.toml";
@@ -131,6 +133,31 @@ void TestSettingsLoadFromAccentedFolders(const fs::path& dir) {
     ClearLicense();
     CHECK(ssf2t::LoadSettingsFile(file, rex::SettingLayer::kTitle));
     CHECK(Effective() == "1");
+  }
+  ClearLicense();
+}
+
+void TestAnInstallInAnAccentedFolderKeepsItsLicense(const fs::path& dir) {
+  std::printf("an install in a folder with accents keeps its license\n");
+  const fs::path xex = Root() / "game/extracted/default.xex";
+  if (!fs::exists(xex)) {
+    std::printf("  game files not on this machine, skipped\n");
+    return;
+  }
+  const fs::path install = dir / u8"Instala\u00E7\u00E3o (x86) \u30B2\u30FC\u30E0 \U0001F3AE";
+  std::error_code ec;
+  fs::create_directories(install, ec);
+  CHECK(fs::copy_file(xex, install / "default.xex", ec));
+  std::ofstream(install / ssf2t::kAssetArchive, std::ios::binary).close();
+  fs::resize_file(install / ssf2t::kAssetArchive, ssf2t::kAssetArchiveSize, ec);
+  CHECK(!ec);
+  CHECK(ssf2t::CheckGameFiles(install).state == GameFiles::kReady);
+  for (const auto& [record, licensed] : {std::pair{std::optional<uint32_t>(), true},
+                                         std::pair{std::optional<uint32_t>(1u), true},
+                                         std::pair{std::optional<uint32_t>(0u), false}}) {
+    ClearLicense();
+    if (record) std::ofstream(install / ssf2t::kLicenseRecord, std::ios::binary) << "license_mask=" << *record << '\n';
+    CHECK(ssf2t::StartTitle(install, [] { return Effective(); }) == (licensed ? "1" : "0"));
   }
   ClearLicense();
 }
@@ -317,25 +344,31 @@ void TestBothGamesReadTheLicenseBit() {
 }  // namespace
 
 int main() {
-  ssf2t::test::HeadlessApp app("ssf2t_game_license_tests");
+  // The mutant builds of this suite run at the same time, so each process needs its own folder.
+  const std::string name = "ssf2t_game_license_tests_" + std::to_string(std::random_device{}());
+  const fs::path root = fs::temp_directory_path() / name;
+  ssf2t::test::HeadlessApp app(name.c_str());
   if (!app.Start()) {
     std::printf("the runtime's modules did not start\n");
     return 1;
   }
-  const fs::path dir = fs::temp_directory_path() / "ssf2t_game_license_tests" / "files";
+  const fs::path dir = root / "files";
   std::error_code ec;
   fs::create_directories(dir, ec);
   TestLicenseFollowsTheVerifiedFiles();
   TestTheLicenseRecordDecides();
   TestNoSettingsFileCanLockTheGame(dir);
   TestSettingsLoadFromAccentedFolders(dir);
+  TestAnInstallInAnAccentedFolderKeepsItsLicense(dir);
   TestLicenseIsAppliedBeforeEveryLaunch();
   TestRefusalsAreNamed();
   TestARetryAfterReconnectingIsAllowed();
   TestPurchaseScreenNeedsAMissingLicense();
   TestBothGamesReadTheLicenseBit();
   app.Shutdown();
-  fs::remove_all(dir, ec);
+  rex::Shutdown();  // closes the log file inside the folder
+  fs::remove_all(root, ec);
+  CHECK(!fs::exists(root));
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   if (kExpectFailure) std::printf("mutant build: the failures above are expected\n");
   return g_checks > 0 && (g_failures != 0) == kExpectFailure ? 0 : 1;

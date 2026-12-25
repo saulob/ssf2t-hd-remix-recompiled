@@ -1,6 +1,7 @@
-// Issues #19 and #26 on a recompiled image: the game's own menu flows and functions, with the port's hooks, against a
-// local service (SSF2T_LOBBY_TEST_URL) over loopback. Exits 77 without the service or the game files.
-// Run: ssf2t_online_access_tests base013|tu023 [--defect=license-from-settings-file|trial-always-full]
+// Issues #19 and #26 and bug report SSF2-28576Y on a recompiled image: the game's own menu flows and functions, with the
+// port's hooks, against a local service (SSF2T_LOBBY_TEST_URL) over loopback. Exits 77 without the service or the game
+// files.
+// Run: ssf2t_online_access_tests base013|tu023 [--report=SSF2-28576Y] [--defect=license-from-settings-file|trial-always-full]
 
 #include <algorithm>
 #include <atomic>
@@ -67,6 +68,8 @@ REX_EXTERN(base013_sub_839C2790);
 REX_EXTERN(base013_sub_839C2590);
 REX_EXTERN(base013_sub_839C2E38);
 REX_EXTERN(base013_sub_824206A8);
+REX_EXTERN(base013_sub_82420638);
+REX_EXTERN(base013_sub_823C6790);
 REX_EXTERN(tu023_sub_823C9CC0);
 REX_EXTERN(tu023_sub_823C9C60);
 REX_EXTERN(tu023_sub_823C73F0);
@@ -78,6 +81,8 @@ REX_EXTERN(tu023_sub_839C2EF0);
 REX_EXTERN(tu023_sub_839C2CF0);
 REX_EXTERN(tu023_sub_839C3598);
 REX_EXTERN(tu023_sub_82420E68);
+REX_EXTERN(tu023_sub_82420DF8);
+REX_EXTERN(tu023_sub_823C6DB8);
 
 namespace fs = std::filesystem;
 namespace online = ssf2t::online;
@@ -149,6 +154,7 @@ namespace {
 
 enum class Defect { kNone, kLicenseFromSettingsFile, kTrialAlwaysFull };
 Defect g_defect = Defect::kNone;
+bool g_report = false;
 
 int g_checks = 0;
 int g_failures = 0;
@@ -169,6 +175,16 @@ void Expect(bool ok, const char* what, int line) {
 constexpr char kLicensedRuns[] = "a licensed install runs as the full game";
 constexpr char kOnlineMatchReached[] = "Online Match reaches the Player Match";
 constexpr char kTrialStays[] = "an install that is not ready stays trial";
+constexpr char kNoPurchase[] = "a licensed install is never offered the purchase screen";
+constexpr char kBackLeaves[] = "A and B leave the purchase screen";
+constexpr char kPurchaseTrap[] = "the purchase screen cannot trap the player";
+constexpr char kRefusalOnce[] = "a refused Online Match shows one popup and returns to the menu";
+constexpr char kInviteTrap[] = "a refused invite shows one popup and is dropped";
+
+constexpr char kMainMenu[] = "gameflow_fsm_Main_Menu_control_i000";
+constexpr char kMultiplayerMenu[] = "multiplayer_game_fsm_MultiplayerGame_control_i000";
+constexpr char kPurchaseScreen[] = "upsell_fsm_Upsell_i000";
+constexpr char kPlayerMatchPush[] = "GameFlowPush(player_match_fsm)";
 
 struct Build {
   const char* mode;
@@ -187,19 +203,24 @@ struct Build {
   PPCFunc* decline_invite;
   PPCFunc* buy_full_version;
   uint32_t user_index;
+  uint32_t ui_input_pointer;
   uint32_t error_title;
   uint32_t error_message;
   uint32_t error_level;
   uint32_t net_manager;
+  PPCFunc* has_invite;
+  PPCFunc* get_error_level;
 };
 
 template <typename G>
 Build MakeBuild(ssf2t::GuestVersion guest, const char* service_guest, PPCFunc* is_full_version,
                 uint32_t license_cache, PPCFunc* sign_in, PPCFunc* zone, PPCFunc* input, PPCFunc* create,
-                PPCFunc* search, PPCFunc* leave, PPCFunc* destroy, PPCFunc* invite, PPCFunc* decline, PPCFunc* buy) {
+                PPCFunc* search, PPCFunc* leave, PPCFunc* destroy, PPCFunc* invite, PPCFunc* decline, PPCFunc* buy,
+                PPCFunc* has_invite, PPCFunc* error_level) {
   return {G::kName,   guest,  service_guest, is_full_version, license_cache,   sign_in,       zone,
           input,      create, search,        leave,           destroy,         invite,        decline,
-          buy,        G::kUserIndex, G::kErrorTitle, G::kErrorMessage, G::kErrorLevel, G::kNetManager};
+          buy,        G::kUserIndex, G::kUiInputPointer, G::kErrorTitle, G::kErrorMessage, G::kErrorLevel,
+          G::kNetManager, has_invite, error_level};
 }
 
 Build SelectBuild(const std::string& mode) {
@@ -207,12 +228,14 @@ Build SelectBuild(const std::string& mode) {
     return MakeBuild<ssf2t::TitleUpdate023PlayerMatch>(
         ssf2t::GuestVersion::kTitleUpdate023, online::kGuestTu023, tu023_sub_823C9C60, 0x83E38478, tu023_sub_823C73F0,
         tu023_sub_823C7100, tu023_sub_839C58E0, tu023_sub_839C2B40, tu023_sub_839C3260, tu023_sub_839C2EF0,
-        tu023_sub_839C2CF0, tu023_sub_839C3598, tu023_sub_82420E68, tu023_sub_823C9CC0);
+        tu023_sub_839C2CF0, tu023_sub_839C3598, tu023_sub_82420E68, tu023_sub_823C9CC0, tu023_sub_82420DF8,
+        tu023_sub_823C6DB8);
   }
   return MakeBuild<ssf2t::Base013PlayerMatch>(
       ssf2t::GuestVersion::kBase013, online::kGuestBase013, base013_sub_823C9668, 0x83E37F60, base013_sub_823C6DF8,
       base013_sub_823C6AD8, base013_sub_839C5180, base013_sub_839C23E0, base013_sub_839C2B00, base013_sub_839C2790,
-      base013_sub_839C2590, base013_sub_839C2E38, base013_sub_824206A8, base013_sub_823C96C8);
+      base013_sub_839C2590, base013_sub_839C2E38, base013_sub_824206A8, base013_sub_823C96C8, base013_sub_82420638,
+      base013_sub_823C6790);
 }
 
 double Now() {
@@ -464,6 +487,45 @@ void LinkFile(const fs::path& from, const fs::path& to) {
   if (ec) fs::copy_file(from, to);
 }
 
+// The menus as the player walks them: error popups, history, choices and the screens the flows push.
+struct Menus {
+  explicit Menus(std::map<std::string, std::string> flows) : documents(std::move(flows)), flow(documents) {
+    flow.engine_rules = true;
+  }
+
+  std::map<std::string, std::string> documents;
+  ssf2t::test::MenuFlow flow;
+  std::vector<std::string> screens;
+  std::string pressed;
+  bool leaving = false;
+  bool save_busy = false;
+
+  // A screen pops once per frame.
+  void Frames() {
+    for (int frame = 0; frame < 8; ++frame) flow.Settle();
+  }
+  void Send(const char* signal) {
+    flow.Send(signal);
+    Frames();
+  }
+  void Press(const char* button) {
+    pressed = button;
+    Frames();
+    pressed.clear();
+  }
+  void DismissPopup() {
+    Send("screen_transition_done");
+    Send("continue");
+    Send("outro_screen_transition_done");
+  }
+  bool Popup() const { return flow.document() == "error_message_fsm"; }
+  int Popups() const {
+    return int(std::count(flow.visited().begin(), flow.visited().end(), "error_message_fsm_PopUp_i000"));
+  }
+  int Matches() const { return int(std::count(flow.calls().begin(), flow.calls().end(), kPlayerMatchPush)); }
+  bool At(const char* state) const { return flow.state() == state; }
+};
+
 struct Harness {
   Build build;
   fs::path source;
@@ -478,6 +540,7 @@ struct Harness {
   PPCContext* ctx = nullptr;
   uint8_t* base = nullptr;
   bool invite_delivered = false;
+  bool healthy_walk_passed = false;
   netplay::UdpTransport dead_end;
 
   bool Update() const { return build.guest == ssf2t::GuestVersion::kTitleUpdate023; }
@@ -1148,12 +1211,253 @@ struct Harness {
     ssf2t::StoreBE32(base, build.user_index, 0);
   }
 
+  uint32_t InviteFlag() const { return build.net_manager + ssf2t::kAcceptedInviteOffset; }
+
+  std::unique_ptr<Menus> MainMenu() {
+    auto flows = documents;
+    flows.erase("player_match_fsm");
+    auto menus = std::make_unique<Menus>(std::move(flows));
+    Menus& m = *menus;
+    Natives(m.flow, m.save_busy);
+    auto& natives = m.flow.natives;
+    const auto level = [this] { return int(Call(build.get_error_level)); };
+    m.flow.numbers["GetErrorLevel"] = level;
+    // The game's HandleError drives the UI's screen manager, which needs a running title.
+    natives["HandleError"] = [this](const std::string&) {
+      TakePopup();
+      return false;
+    };
+    natives["HasAcceptedInvitationToGame"] = [this](const std::string&) { return Call(build.has_invite) != 0; };
+    natives["RequestOnlineSignIn"] = [this](const std::string& argument) {
+      return Call(build.request_online_sign_in, {uint32_t(std::atoi(argument.c_str()))}) != 0;
+    };
+    natives["BuyFullVersion"] = [this](const std::string&) {
+      Call(build.buy_full_version);
+      return false;
+    };
+    natives["IsNewlyPressedPF"] = [&m](const std::string& button) {
+      if (m.pressed.empty() || button != m.pressed + ",0") return false;
+      m.pressed.clear();
+      return true;
+    };
+    natives["ShouldExitToMainMenu"] = [&m](const std::string&) { return m.leaving; };
+    natives["ExitToMainMenu"] = [&m](const std::string& on) {
+      m.leaving = on == "true";
+      return false;
+    };
+    natives["UIScreen_Push"] = [&m](const std::string& screen) {
+      m.screens.push_back(screen);
+      return true;
+    };
+    natives["UIScreen_Pop"] = [&m](const std::string&) {
+      if (!m.screens.empty()) m.screens.pop_back();
+      return true;
+    };
+    natives["UIScreen_ClearStack"] = [&m](const std::string&) {
+      m.screens.clear();
+      return true;
+    };
+    natives["UIScreen_IsTop"] = [&m](const std::string& screen) {
+      return !m.screens.empty() && m.screens.back() == screen;
+    };
+    natives["UIScreen_IsOnStack"] = [&m](const std::string& screen) {
+      return std::ranges::find(m.screens, screen) != m.screens.end();
+    };
+    for (const char* no : {"GameFlowIsOnStack", "HasAcceptedTournamentInvitationToGame", "IsDebugBuild"}) {
+      natives[no] = [](const std::string&) { return false; };
+    }
+    TakePopup();
+    m.flow.Start("gameflow_fsm", "gameflow_fsm_Check_Trial_i000");
+    m.Frames();
+    return menus;
+  }
+
+  static bool AtMainMenu(const Menus& menus) { return menus.flow.document() == "gameflow_fsm" && menus.At(kMainMenu); }
+
+  static bool Healthy(const Menus& menus) {
+    if (!menus.flow.error().empty()) std::printf("  menu: %s\n", menus.flow.error().c_str());
+    return menus.flow.error().empty();
+  }
+
+  // Multiplayer then Online Match from the main menu; true when the Player Match screens are pushed with no popup.
+  static bool ReachesOnlineMatch(Menus& menus) {
+    const int before = menus.Matches();
+    menus.Send("accept_MultiplayerGame");
+    menus.flow.Send("accept_PlayerMatch");
+    CHECK(Healthy(menus));
+    return menus.Matches() == before + 1 && !menus.Popups();
+  }
+
+  void LicensedMenus() {
+    std::printf("licensed install, stale settings: Multiplayer, cancel, Online Match, Exit Game\n");
+    auto menus = MainMenu();
+    bool reached = AtMainMenu(*menus);
+    for (int visit = 0; visit < 3; ++visit) {
+      menus->Send("accept_MultiplayerGame");
+      menus->Send("go_back");
+      reached = reached && AtMainMenu(*menus);
+      const int before = menus->Matches();
+      menus->Send("accept_MultiplayerGame");
+      menus->flow.Send("accept_PlayerMatch");
+      reached = reached && menus->Matches() == before + 1 && !menus->Popups();
+      menus->leaving = true;
+      menus->Frames();
+      reached = reached && AtMainMenu(*menus);
+    }
+    EXPECT(reached, kOnlineMatchReached);
+    menus->Send("accept_ReturnToArcade");
+    menus->Send("outro_screen_transition_done");
+    const bool asked = menus->At("upsell_fsm_Confirm_Leaving_i000");
+    if (asked) menus->Send("accept_No");
+    EXPECT(asked && AtMainMenu(*menus) && !Offered(menus->flow), kNoPurchase);
+    CHECK(Healthy(*menus));
+  }
+
+  std::unique_ptr<Menus> PurchaseMenus() {
+    auto menus = MainMenu();
+    menus->Send("accept_UnlockFullGame");
+    menus->Send("outro_screen_transition_done");
+    CHECK(menus->At(kPurchaseScreen) && Healthy(*menus));
+    return menus;
+  }
+
+  void TrialPurchaseScreen(const fs::path& install) {
+    std::printf("trial: the purchase screen with online off, the service away and LIVE\n");
+    WriteBytes(install / ssf2t::kLicenseRecord, "license_mask=0\n");
+    CHECK(!StartsFull(install));
+    for (const bool online : {false, true}) {
+      SetOnline(online);
+      if (online) Cut(*guest);
+      for (const char* button : {"BUTTON2", "BUTTON1"}) {
+        auto menus = PurchaseMenus();
+        menus->Press(button);
+        EXPECT(AtMainMenu(*menus) && !menus->Popups(), kBackLeaves);
+      }
+      auto menus = PurchaseMenus();
+      menus->Press("BUTTON4");
+      const bool left = menus->flow.Called("BuyFullVersion()") && !menus->Popups() && AtMainMenu(*menus);
+      menus->Send("accept_MultiplayerGame");
+      menus->Send("go_back");
+      EXPECT(left && AtMainMenu(*menus), kPurchaseTrap);
+      CHECK(Healthy(*menus));
+    }
+    Restore(*guest);
+    auto menus = PurchaseMenus();
+    const int before = g_marketplace;
+    menus->Press("BUTTON4");
+    EXPECT(g_marketplace == before + 1 && !menus->Popups() && AtMainMenu(*menus), kPurchaseTrap);
+    fs::remove(install / ssf2t::kLicenseRecord);
+    CHECK(StartsFull(install));
+  }
+
+  void RefusedOnlineMatch() {
+    std::printf("licensed: Online Match refused with online off, the service away and a network error\n");
+    for (int refusal = 0; refusal < 3; ++refusal) {
+      SetOnline(refusal != 0);
+      if (refusal == 1) Cut(*guest);
+      if (refusal == 2) g_net_start_result = 1;
+      const std::string title = refusal == 0   ? ssf2t::Tr(ssf2t::kOnlineOffTitle)
+                                : refusal == 1 ? ssf2t::Tr(ssf2t::kOnlineUnavailableTitle)
+                                               : "";
+      auto menus = MainMenu();
+      menus->Send("accept_MultiplayerGame");
+      bool once = true;
+      for (int attempt = 1; attempt <= 2; ++attempt) {
+        menus->Send("accept_PlayerMatch");
+        once = once && menus->Popup() &&
+               (title.empty() || GuestText(build.error_title, ssf2t::kErrorTitleBytes) == title);
+        menus->DismissPopup();
+        once = once && !menus->Popup() && menus->Popups() == attempt && menus->At(kMultiplayerMenu);
+      }
+      menus->Send("go_back");
+      EXPECT(once && AtMainMenu(*menus) && !Offered(menus->flow), kRefusalOnce);
+      CHECK(Healthy(*menus));
+      SetOnline(true);
+      if (refusal == 1) Restore(*guest);
+      g_net_start_result = 0;
+      EXPECT(ReachesOnlineMatch(*MainMenu()), kOnlineMatchReached);
+    }
+  }
+
+  void RefusedInvite() {
+    std::printf("licensed: an accepted invite whose sign-in is refused\n");
+    for (const bool from_multiplayer : {false, true}) {
+      const auto invite = Invited();
+      EXPECT(invite.has_value(), "an invite arrives");
+      if (!invite) return;
+      Press(1);
+      const auto ad = guest->service->AcceptInvite(invite->id);
+      EXPECT(ad.has_value(), "the invite is accepted");
+      if (!ad) return;
+      auto menus = MainMenu();
+      if (from_multiplayer) menus->Send("accept_MultiplayerGame");
+      ssf2t::DeliverAcceptedInvite(*ad, ssf2t::InputSource::kController);
+      // What the game's invite handler does with the delivery.
+      CHECK(Call(build.invite_info, {1, Alloc(128)}) == 0);
+      ssf2t::StoreBE32(base, InviteFlag() + 8, 1);
+      ssf2t::StoreBE32(base, InviteFlag(), 1);
+      if (from_multiplayer) g_net_start_result = 1;
+      else Cut(*guest);
+      menus->Frames();
+      bool once = menus->Popup() && ssf2t::LoadBE32(base, InviteFlag()) == 0;
+      menus->DismissPopup();
+      once = once && !menus->Popup() && menus->Popups() == 1 &&
+             menus->At(from_multiplayer ? kMultiplayerMenu : kMainMenu);
+      if (!from_multiplayer) menus->Send("accept_MultiplayerGame");
+      menus->Send("go_back");
+      EXPECT(once && AtMainMenu(*menus), kInviteTrap);
+      CHECK(Healthy(*menus));
+
+      ssf2t::StoreBE32(base, InviteFlag(), 0);
+      ssf2t::StoreBE32(base, build.user_index, 0);
+      g_net_start_result = 0;
+      if (!from_multiplayer) Restore(*guest);
+      peer->service->CancelPlayerMatch();
+      CHECK(WaitFor([&] { return peer->snapshot().player_match.session.empty(); }));
+      ssf2t::EndMatchInput("test");
+      EXPECT(ReachesOnlineMatch(*MainMenu()), kOnlineMatchReached);
+    }
+  }
+
+  void WalkReport() {
+    const fs::path install = work / "licensed" / "plain";
+    if (!fs::exists(install)) MakeInstall(install);
+    fs::remove(install / ssf2t::kLicenseRecord);
+    const fs::path settings = work / "stale.toml";
+    WriteBytes(settings, "license_mask = 0\n");
+    ClearLicense();
+    ssf2t::LoadSettingsFile(settings, rex::SettingLayer::kTitle);
+    StartsFull(install);
+    SetOnline(true);
+    Restore(*guest);
+    LicensedMenus();
+    if (g_defect == Defect::kLicenseFromSettingsFile) return;
+    TrialPurchaseScreen(install);
+    RefusedOnlineMatch();
+    RefusedInvite();
+  }
+
+  // A counterproof first walks the healthy port, then the same walk with its defect.
+  void Report() {
+    CHECK(documents.count("error_message_fsm") && documents.count("upsell_fsm"));
+    CHECK(BecomeFriends(*guest, *peer));
+    // A pending invite makes the game's sign-in set the controller mask of the menus' input object.
+    if (!ssf2t::LoadBE32(base, build.ui_input_pointer)) ssf2t::StoreBE32(base, build.ui_input_pointer, Alloc(64));
+    const Defect defect = std::exchange(g_defect, Defect::kNone);
+    WalkReport();
+    g_defect = defect;
+    if (defect == Defect::kNone || g_failures) return;
+    healthy_walk_passed = true;
+    WalkReport();
+  }
+
   void Run(PPCContext& context, uint8_t* guest_base) {
     ctx = &context;
     base = guest_base;
     SetOnline(true);
     // The controller that drives the menus, as SetControllerMask leaves it.
     ssf2t::StoreBE32(base, build.user_index, 0);
+    if (g_report) return Report();
     LicensesAndInstalls();
     if (g_defect == Defect::kTrialAlwaysFull) return;
     CHECK(BecomeFriends(*guest, *peer));
@@ -1226,15 +1530,18 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode != "base013" && mode != "tu023") {
-    std::printf("usage: %s base013|tu023 [--defect=license-from-settings-file|trial-always-full]\n", argv[0]);
+    std::printf("usage: %s base013|tu023 [--report=SSF2-28576Y] [--defect=license-from-settings-file|trial-always-full]\n",
+                argv[0]);
     return 2;
   }
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
-    if (arg == "--defect=license-from-settings-file") g_defect = Defect::kLicenseFromSettingsFile;
+    if (arg == "--report=SSF2-28576Y") g_report = true;
+    else if (arg == "--defect=license-from-settings-file") g_defect = Defect::kLicenseFromSettingsFile;
     else if (arg == "--defect=trial-always-full") g_defect = Defect::kTrialAlwaysFull;
     else return 2;
   }
+  if (g_report && g_defect == Defect::kTrialAlwaysFull) return 2;
   const char* url = std::getenv("SSF2T_LOBBY_TEST_URL");
   if (!url || !*url) return NotRun("set SSF2T_LOBBY_TEST_URL to a local lobby server");
 
@@ -1252,7 +1559,7 @@ int main(int argc, char** argv) {
   if (!registry.Register(ssf2t::Settings())) return SetupFailed("port settings");
 
   const fs::path work = rex::platform::GetExecutableFolder() / "online-access-tmp" /
-                        (mode + "-" + std::to_string(int(g_defect)));
+                        (mode + "-" + std::to_string(int(g_defect)) + (g_report ? "-report" : ""));
   std::error_code ec;
   fs::remove_all(work, ec);
   fs::create_directories(work, ec);
@@ -1299,6 +1606,7 @@ int main(int argc, char** argv) {
     harness.pump.Add(harness.peer.get());
 
     if (!RunGuestThread(*runtime, entry)) return SetupFailed("guest thread");
+    const std::set<std::string> walked = g_failed;
     harness.pump.Remove(harness.guest.get());
     harness.pump.Remove(harness.peer.get());
     g_service = nullptr;
@@ -1316,7 +1624,13 @@ int main(int argc, char** argv) {
     std::printf("runtime shut down\n");
 
     std::printf("%s: %d checks, %d failures\n", mode.c_str(), g_checks, g_failures);
-    if (g_defect == Defect::kLicenseFromSettingsFile) {
+    if (g_report && g_defect != Defect::kNone) {
+      const std::set<std::string> expected = {kOnlineMatchReached, kNoPurchase};
+      const bool detected = harness.healthy_walk_passed && walked == expected;
+      std::printf("%s\n", detected ? "exactly the introduced defect is detected"
+                                   : "the introduced defect was not detected exactly");
+      result = detected ? 0 : 1;
+    } else if (g_defect == Defect::kLicenseFromSettingsFile) {
       const bool detected = g_failed.contains(kLicensedRuns) && g_failed.contains(kOnlineMatchReached);
       std::printf("%s\n", detected ? "the 0.4.0 defect is detected" : "the 0.4.0 defect went unnoticed");
       result = detected ? 0 : 1;

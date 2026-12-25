@@ -75,6 +75,7 @@ struct Base013PlayerMatch {
   static constexpr uint32_t kJoinLobbyFromInvite = 0x823C7AB0;
   static constexpr uint32_t kDeclineAcceptedInvite = 0x824206A8;
   static constexpr uint32_t kInviteConfirmSignInReturn = 0x823EC49C;
+  static constexpr uint32_t kPurchaseRefusalReturn = 0x823C9728;
   static constexpr uint32_t kLobbyFatalError = 0x82426B28;
   static constexpr uint32_t kLobbyPacket = 0x82428C20;
   static constexpr uint32_t kPlayerTableInsert = 0x824246D0;
@@ -153,6 +154,7 @@ struct TitleUpdate023PlayerMatch {
   static constexpr uint32_t kJoinLobbyFromInvite = 0x823C80A8;
   static constexpr uint32_t kDeclineAcceptedInvite = 0x82420E68;
   static constexpr uint32_t kInviteConfirmSignInReturn = 0x823ECB8C;
+  static constexpr uint32_t kPurchaseRefusalReturn = 0x823C9D20;
   static constexpr uint32_t kLobbyFatalError = 0x82427288;
   static constexpr uint32_t kLobbyPacket = 0x82429380;
   static constexpr uint32_t kPlayerTableInsert = 0x82424E30;

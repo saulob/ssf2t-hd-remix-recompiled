@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -67,6 +68,11 @@ class MenuFlow {
   explicit MenuFlow(const std::map<std::string, std::string>& documents) : documents_(documents) {}
 
   std::map<std::string, Native> natives;
+  std::map<std::string, std::function<int()>> numbers;
+  // Also takes the documents' global, choice and history transitions, as a walk through an error popup needs.
+  bool engine_rules = false;
+
+  std::string document() const { return stack_.empty() ? std::string() : stack_.back().document; }
 
   const std::vector<std::string>& visited() const { return visited_; }
   const std::vector<std::string>& calls() const { return calls_; }
@@ -98,6 +104,7 @@ class MenuFlow {
       Settle();
       return true;
     }
+    if (engine_rules) Settle();
     return false;
   }
 
@@ -118,6 +125,10 @@ class MenuFlow {
       }
       const State* state = Current();
       if (!state) return;
+      if (engine_rules && !state->choice.empty()) {
+        if (!Choose(*state)) return;
+        continue;
+      }
       bool moved = false;
       for (const Transition& transition : state->transitions) {
         if (transition.signal.find_first_of("(;") == std::string::npos) continue;
@@ -127,6 +138,7 @@ class MenuFlow {
         moved = true;
         break;
       }
+      if (!moved && engine_rules && pushed_.empty() && !popped_) moved = FollowGlobal();
       if (!moved && pushed_.empty() && !popped_) return;
     }
   }
@@ -137,15 +149,18 @@ class MenuFlow {
     std::string signal;
     std::string guard;
     std::string action;
+    std::set<std::string> inhibited;
   };
   struct State {
     std::string entry;
     std::string exit;
     std::vector<Transition> transitions;
+    std::string choice;
   };
   struct Frame {
     std::string document;
     std::string state;
+    std::string previous;
   };
 
   static std::string Trim(const std::string& text) {
@@ -176,13 +191,51 @@ class MenuFlow {
     if (!added) return cached->second;
     const auto found = documents_.find(document);
     if (found == documents_.end()) return cached->second;
-    static const std::regex state("<(State|EmptyNode) name=\"(\\w+)\"[^>]*>([\\s\\S]*?)</\\1>");
+    static const std::regex state("<(State|EmptyNode|ChoiceNode) name=\"(\\w+)\"[^>]*>([\\s\\S]*?)</\\1>");
+    static const std::regex history("<Transition action=\"fsm_goto_prev_state\">([\\s\\S]*?)</Transition>");
     for (std::sregex_iterator it(found->second.begin(), found->second.end(), state), end; it != end; ++it) {
       const std::string body = (*it)[3];
       const std::string before = body.substr(0, body.find("<Transition"));
-      cached->second[(*it)[2]] = {Element(before, "entry"), Element(before, "exit"), ReadTransitions(body)};
+      State& read = cached->second[(*it)[2]];
+      read = {Element(before, "entry"), Element(before, "exit"), ReadTransitions(body), Element(before, "choice")};
+      std::smatch back;
+      if (engine_rules && std::regex_search(body, back, history)) {
+        read.transitions.push_back({"", Element(back[1], "signal")});
+      }
     }
+    ReadGlobals(document, found->second);
     return cached->second;
+  }
+
+  void ReadGlobals(const std::string& document, const std::string& text) {
+    static const std::regex global("<GlobalTransition dst=\"(\\w+)\"[^>]*>([\\s\\S]*?)</GlobalTransition>");
+    static const std::regex inhibit("<Inhibit>\\s*(\\w+)\\s*</Inhibit>");
+    for (std::sregex_iterator it(text.begin(), text.end(), global), end; it != end; ++it) {
+      const std::string inner = (*it)[2];
+      Transition read{(*it)[1], Element(inner, "signal"), {}, Element(inner, "action")};
+      for (std::sregex_iterator by(inner.begin(), inner.end(), inhibit); by != end; ++by) read.inhibited.insert((*by)[1]);
+      globals_[document].push_back(std::move(read));
+    }
+  }
+
+  bool Choose(const State& node) {
+    const std::string taken = Condition(node.choice) ? "1" : "0";
+    for (const Transition& transition : node.transitions) {
+      if (transition.signal != taken) continue;
+      Follow(transition);
+      return true;
+    }
+    return false;
+  }
+
+  bool FollowGlobal() {
+    const std::string current = stack_.back().state;
+    for (const Transition& transition : globals_[stack_.back().document]) {
+      if (transition.to == current || transition.inhibited.count(current) || !Condition(transition.signal)) continue;
+      Follow(transition);
+      return true;
+    }
+    return false;
   }
 
   std::string Initial(const std::string& document) {
@@ -209,7 +262,11 @@ class MenuFlow {
   void Follow(const Transition& transition) {
     if (const State* left = Current()) Run(left->exit, false);
     if (!transition.action.empty()) Run(transition.action, false);
-    Enter(stack_.back().document, transition.to, false);
+    Frame& frame = stack_.back();
+    const std::string to = transition.to.empty() ? frame.previous : transition.to;
+    const State* leaving = Current();
+    if (leaving && leaving->choice.empty()) frame.previous = frame.state;
+    Enter(frame.document, to, false);
   }
 
   // The value a script gives as a condition: what it returns, else its last statement's.
@@ -323,6 +380,12 @@ class MenuFlow {
     }
     std::string left;
     const bool value = Primary(p, condition, live, left);
+    if (p.Peek() == "lt") {
+      p.Next();
+      std::string limit;
+      Primary(p, condition, live, limit);
+      return std::atoi(left.c_str()) < std::atoi(limit.c_str());
+    }
     if (p.Peek() != "eq" && p.Peek() != "ne") return value;
     const bool equal = p.Next() == "eq";
     std::string right;
@@ -353,6 +416,11 @@ class MenuFlow {
     calls_.push_back(name + "(" + argument + ")");
     if (name == "GameFlowPush") pushed_ = argument;
     if (name == "GameFlowPop") popped_ = true;
+    if (const auto number = numbers.find(name); number != numbers.end()) {
+      const int result = number->second();
+      text = std::to_string(result);
+      return result != 0;
+    }
     const auto native = natives.find(name);
     if (native != natives.end()) return native->second(argument);
     if (condition) Fail("unmodelled condition " + name);
@@ -365,6 +433,7 @@ class MenuFlow {
 
   const std::map<std::string, std::string>& documents_;
   std::map<std::string, std::map<std::string, State>> states_;
+  std::map<std::string, std::vector<Transition>> globals_;
   std::vector<Frame> stack_;
   std::vector<std::string> visited_;
   std::vector<std::string> calls_;

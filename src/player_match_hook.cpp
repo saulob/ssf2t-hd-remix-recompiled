@@ -189,6 +189,14 @@ void NoteInviteTeardownComplete() {
   if (completed) REXLOG_INFO("invite transition teardown complete generation={}", generation);
 }
 
+// Accepted after the one the game holds, which has not read it yet. The caller holds g_invite_mutex.
+bool NewerInviteWaiting() { return g_delivered_invite.has_value(); }
+
+void EndRefusedInviteInput() {
+  std::lock_guard<std::mutex> lock(g_invite_mutex);
+  if (!NewerInviteWaiting()) ssf2t::EndMatchInput("invite_refused");
+}
+
 bool OnlineErrorPopup(uint32_t code) {
   return code == ssf2t::kNetErrorCode || code == ssf2t::kPlayerLeftErrorCode || code == ssf2t::kNoConnectionErrorCode;
 }
@@ -271,7 +279,7 @@ struct PlayerMatchHooks {
   }
 
   static void RequestOnlineSignIn(PPCContext& ctx, uint8_t* base, PPCFunc* original, PPCFunc* set_error,
-                                  PPCFunc* refresh_local_users) {
+                                  PPCFunc* refresh_local_users, PPCFunc* decline_invite) {
     const int argument = ctx.r3.s32;
     const uint32_t caller = uint32_t(ctx.lr);
     const bool confirm = caller == G::kInviteConfirmSignInReturn;
@@ -325,6 +333,11 @@ struct PlayerMatchHooks {
                   ssf2t::OnlineRefusalReason(gate, g_gate_error),
                   ssf2t::online::ConnectionName(ssf2t::Online().snapshot().connection),
                   ssf2t::SettingText(ssf2t::kLicenseSetting), G::kName);
+      // The menus retry a pending invite every frame, which would reopen the refusal popup after each dismissal.
+      if (!confirm && AcceptedInviteFlag<G>(base)) {
+        DeclineAcceptedInvite(ctx, base, decline_invite);
+        EndRefusedInviteInput();
+      }
     }
   }
 
@@ -367,7 +380,7 @@ struct PlayerMatchHooks {
     uint32_t repeats = 0;
     {
       std::lock_guard<std::mutex> lock(g_invite_mutex);
-      consumed = declined ? g_invite.Cancel() : g_invite.Consume();
+      if (!NewerInviteWaiting()) consumed = declined ? g_invite.Cancel() : g_invite.Consume();
       generation = g_invite.generation();
       repeats = g_invite.repeats();
     }
@@ -446,6 +459,11 @@ struct PlayerMatchHooks {
     const uint32_t code = ctx.r3.u32;
     const int32_t level = ctx.r4.s32;
     const uint32_t caller = uint32_t(ctx.lr);
+    // No marketplace here, and the purchase state asks again every time this popup closes.
+    if (caller == G::kPurchaseRefusalReturn) {
+      REXLOG_INFO("player_match purchase popup skipped code={} guest={}", code, G::kName);
+      return;
+    }
     const bool shown = level > int32_t(LoadBE32(base, G::kErrorLevel));
     original(ctx, base);
     if (shown) g_gate_error = code;
@@ -737,7 +755,7 @@ REX_HOOK_RAW(base013_sub_839C38A0) { Base::GetXuid(ctx, base, __imp__base013_sub
 REX_HOOK_RAW(base013_sub_839C1E18) { Base::TitleXnAddr(ctx, base, __imp__base013_sub_839C1E18); }
 REX_HOOK_RAW(base013_sub_823C6DF8) {
   Base::RequestOnlineSignIn(ctx, base, __imp__base013_sub_823C6DF8, __imp__base013_sub_823EAEE8,
-                            __imp__base013_sub_8242B7E8);
+                            __imp__base013_sub_8242B7E8, __imp__base013_sub_824206A8);
 }
 REX_HOOK_RAW(base013_sub_839C3D70) { Base::ShowGameInviteUi(ctx, base, __imp__base013_sub_839C3D70); }
 REX_HOOK_RAW(base013_sub_839C2E38) { Base::InviteAcceptedInfo(ctx, base, __imp__base013_sub_839C2E38); }
@@ -810,7 +828,7 @@ REX_HOOK_RAW(tu023_sub_839C4000) { Update::GetXuid(ctx, base, __imp__tu023_sub_8
 REX_HOOK_RAW(tu023_sub_839C2578) { Update::TitleXnAddr(ctx, base, __imp__tu023_sub_839C2578); }
 REX_HOOK_RAW(tu023_sub_823C73F0) {
   Update::RequestOnlineSignIn(ctx, base, __imp__tu023_sub_823C73F0, __imp__tu023_sub_823EB5D8,
-                              __imp__tu023_sub_8242BF48);
+                              __imp__tu023_sub_8242BF48, __imp__tu023_sub_82420E68);
 }
 REX_HOOK_RAW(tu023_sub_839C44D0) { Update::ShowGameInviteUi(ctx, base, __imp__tu023_sub_839C44D0); }
 REX_HOOK_RAW(tu023_sub_839C3598) { Update::InviteAcceptedInfo(ctx, base, __imp__tu023_sub_839C3598); }

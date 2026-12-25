@@ -204,9 +204,9 @@ void TestLocalUsersAreRefreshedBeforeTheGate() {
   const size_t original = gate.find("original(ctx, base);");
   CHECK(live != std::string::npos && live < refresh && refresh < original);
   CHECK(Has(gate, "ctx.r3.u64 = uint64_t(int64_t(argument));"));
-  CHECK(Has(hook, "__imp__base013_sub_823EAEE8,\n                            __imp__base013_sub_8242B7E8);") ||
-        Has(hook, "__imp__base013_sub_823EAEE8,\r\n                            __imp__base013_sub_8242B7E8);"));
-  CHECK(Has(hook, "__imp__tu023_sub_8242BF48);"));
+  CHECK(Has(hook, "__imp__base013_sub_823EAEE8,\n                            __imp__base013_sub_8242B7E8,") ||
+        Has(hook, "__imp__base013_sub_823EAEE8,\r\n                            __imp__base013_sub_8242B7E8,"));
+  CHECK(Has(hook, "__imp__tu023_sub_8242BF48,"));
   CHECK(Has(hook, "player_match local users refreshed live_user="));
 }
 

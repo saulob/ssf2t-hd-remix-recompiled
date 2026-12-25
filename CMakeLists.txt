@@ -783,8 +783,11 @@ target_include_directories(ssf2t_player_match_tests PRIVATE src)
 target_compile_options(ssf2t_player_match_tests PRIVATE -Wall -Wextra)
 add_dependencies(ssf2t_runtime_tests ssf2t_player_match_tests)
 
+set(SSF2T_LICENSE_TEST_SOURCES src/path_text.cpp src/setting_access.cpp src/updater/third_party/miniz/miniz.c
+    src/game_files.cpp src/stfs.cpp src/localization/game_text.cpp src/localization/pt_br_game_text.cpp
+    src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
 add_executable(ssf2t_game_license_tests EXCLUDE_FROM_ALL tests/game_license_tests.cpp src/game_license.cpp
-    src/path_text.cpp src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+    ${SSF2T_LICENSE_TEST_SOURCES})
 target_include_directories(ssf2t_game_license_tests PRIVATE src)
 target_compile_definitions(ssf2t_game_license_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 ssf2t_link_test_runtime(ssf2t_game_license_tests)
@@ -823,7 +826,7 @@ foreach(_mutant fix_removed trial_unlocked record_ignored)
     set(_name ssf2t_game_license_${_mutant}_mutant_tests)
     set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_mutant}")
     add_executable(${_name} EXCLUDE_FROM_ALL tests/game_license_tests.cpp "${_dir}/game_license.cpp"
-        src/path_text.cpp src/setting_access.cpp src/updater/third_party/miniz/miniz.c)
+        ${SSF2T_LICENSE_TEST_SOURCES})
     target_include_directories(${_name} PRIVATE "${_dir}" src tests)
     target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_EXPECT_FAILURE)
     ssf2t_link_test_runtime(${_name})
@@ -936,6 +939,20 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_online_access_tests PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
     ssf2t_enable_thinlto(ssf2t_online_access_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
+
+    # Bug report SSF2-28576Y: the game's own menu engine on both recompiled images. The test includes player_match_hook.cpp.
+    add_executable(ssf2t_menu_engine_tests EXCLUDE_FROM_ALL tests/menu_engine_tests.cpp
+        src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
+        src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp src/player_match_net.cpp src/port_settings.cpp
+        src/relaunch.cpp src/session_log.cpp src/setting_access.cpp src/stfs.cpp src/updater/third_party/miniz/miniz.c
+        ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+    target_include_directories(ssf2t_menu_engine_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_menu_engine_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_menu_engine_tests)
+    target_link_libraries(ssf2t_menu_engine_tests PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
+    ssf2t_enable_thinlto(ssf2t_menu_engine_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_menu_engine_tests)
 
     # Issue #22: the game's own sound code on both recompiled images, heard on a device in memory.
     add_executable(ssf2t_sound_voices_tests EXCLUDE_FROM_ALL tests/sound_voices_tests.cpp src/guest_image.cpp

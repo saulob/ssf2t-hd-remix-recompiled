@@ -669,6 +669,36 @@ foreach ($image in 'base013', 'tu023') {
             })
     }
     foreach ($case in @(
+            @('', 'purchase screen, refusals and invites never trap the player'),
+            @('license-from-settings-file', 'the lost license of 0.4.0 is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_28576y_$image$(if ($defect) { "_$defect" })" -Name "SSF2-28576Y: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Direct / Relay', 'Online protocol', 'Settings' -Target 'ssf2t_online_access_tests' `
+                -SuiteArgs (@($image, '--report=SSF2-28576Y') + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) `
+                -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+                param($step)
+                if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+                & $SuiteReady $step
+            })
+    }
+    foreach ($case in @(
+            @('menus', "the game's own menus with every button, device, refusal and invite, 600 frames after each dialog"),
+            @('purchase-popup-returns', 'a purchase popup that returns is caught'),
+            @('popup-returns-later', 'a popup that returns many frames later is caught'),
+            @('back-ignored', 'a purchase screen that ignores B is caught'),
+            @('error-not-handled', 'an error popup left pending is caught'),
+            @('legitimate-error-suppressed', "one of the game's own errors kept from the player is caught"),
+            @('held-button-reopens', 'a held button that opens the dialog again is caught'),
+            @('refusal-outlives-reconnection', 'a refusal left over after the service is back is caught'),
+            @('cancel-blocks-retry', 'a cancelled attempt that blocks the next one is caught'),
+            @('refused-invite-stays', 'a refused invite that stays pending is caught'),
+            @('new-invite-dropped', 'a new invite lost with the refused one is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_28576y_${image}_$defect" -Name "SSF2-28576Y: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ -ne 'menus' } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
             @('', "issue 22: the game's sounds, heard (levels, sides, first plays, selection, music, stability)"),
             @('original', "issue 22: the game's own first-play defect is caught"),
             @('volume-before-voice', 'issue 22: a volume set before the voice exists is caught'),

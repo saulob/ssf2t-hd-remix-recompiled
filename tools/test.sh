@@ -846,6 +846,28 @@ for image in base013 tu023; do
       "$build_area;$A_PM;$A_NET;$A_RELAY;$A_SET" 600 1 "~build_suites" ssf2t_online_access_tests \
       with_lobby ssf2t_online_access_tests "$image" ${defect:+"--defect=$defect"}
   done
+  for case in "|purchase screen, refusals and invites never trap the player" \
+    "license-from-settings-file|the lost license of 0.4.0 is caught"; do
+    defect="${case%%|*}"
+    step "ssf2_28576y_$image${defect:+_$defect}" "SSF2-28576Y: ${case#*|} ($image)" \
+      "$build_area;$A_PM;$A_NET;$A_RELAY;$A_SET" 600 1 "~build_suites" ssf2t_online_access_tests \
+      with_lobby ssf2t_online_access_tests "$image" --report=SSF2-28576Y ${defect:+"--defect=$defect"}
+  done
+  for case in "menus|the game's own menus with every button, device, refusal and invite, 600 frames after each dialog" \
+    "purchase-popup-returns|a purchase popup that returns is caught" \
+    "popup-returns-later|a popup that returns many frames later is caught" \
+    "back-ignored|a purchase screen that ignores B is caught" \
+    "error-not-handled|an error popup left pending is caught" \
+    "legitimate-error-suppressed|one of the game's own errors kept from the player is caught" \
+    "held-button-reopens|a held button that opens the dialog again is caught" \
+    "refusal-outlives-reconnection|a refusal left over after the service is back is caught" \
+    "cancel-blocks-retry|a cancelled attempt that blocks the next one is caught" \
+    "refused-invite-stays|a refused invite that stays pending is caught" \
+    "new-invite-dropped|a new invite lost with the refused one is caught"; do
+    defect="${case%%|*}"
+    step "ssf2_28576y_${image}_$defect" "SSF2-28576Y: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" $([ "$defect" = menus ] || echo "--defect=$defect")
+  done
   for case in "|the game's sounds, heard (levels, sides, first plays, selection, music, stability)" \
     "original|the game's own first-play defect is caught" "volume-before-voice|a volume set before the voice exists is caught" \
     "selection-fades|selection sounds that lose volume round after round are caught" \
