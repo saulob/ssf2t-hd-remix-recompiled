@@ -577,6 +577,7 @@ SUITES=(
   "issue 22: channels on a real PulseAudio server with null outputs|ssf2t_audio_driver_tests pulse|$A_CORE;$A_PLAT"
   "issue 22 counterproof: channels without patch 0079 (scripted)|ssf2t_audio_driver_without_0079_tests scripted|$A_CORE;$A_HOOK"
   "issue 22 counterproof: PulseAudio stereo without patch 0079|ssf2t_audio_driver_without_0079_tests pulse|$A_CORE;$A_PLAT"
+  "SSF2-8DAU7J: the log has the audio output every time it opens|ssf2t_audio_driver_tests described|$A_CORE;$A_HOOK;$A_PLAT"
   "issue 22: XMA context, every order of title and decoder|ssf2t_xma_context_tests|$A_CORE;$A_HOOK"
   "issue 22 counterproof: XMA context without patch 0077|ssf2t_xma_context_without_0077_tests|$A_CORE;$A_HOOK"
   "issue 22: audio worker wakeups, recovery and stop without a device|ssf2t_audio_worker_tests|$A_CORE;$A_HOOK"
@@ -876,6 +877,32 @@ for image in base013 tu023; do
     [ "$image/$defect" != tu023/stage-frees-fighter ] || continue
     step "sound_voices_$image${defect:+_$defect}" "issue 22: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
       "~build_suites" ssf2t_sound_voices_tests suite_run ssf2t_sound_voices_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|the sounds of both fighters on both sides of the screen, heard (fights, crossings, every fighter, stability)" \
+    "surround|a 5.1 output has the fighters on its front left and right" \
+    "real|the game's own recordings from both sides" \
+    "guile|the Sonic Boom of both players from both sides" \
+    "left-dropped|a left side that is dropped is caught" \
+    "right-dropped|a right side that is dropped is caught" \
+    "sides-swapped|sides that are swapped are caught" \
+    "pan-inverted|a pan that is inverted is caught" \
+    "silent-on-left|a fighter who is silent on the left is caught" \
+    "silent-on-right|a fighter who is silent on the right is caught" \
+    "pan-from-player|a pan that follows the player and not the place is caught" \
+    "old-pan-after-crossing|the old side after a crossing is caught" \
+    "first-play-gain|a first play without its own sides is caught" \
+    "recreated-voice-without-pan|a voice made again without its sides is caught" \
+    "residual-gain|the sides of another sound left on a voice are caught" \
+    "fades-from-side-to-side|a sound that fades from side to side is caught" \
+    "output-left-dropped|an output without the left is caught" \
+    "output-right-dropped|an output without the right is caught" \
+    "wrong-matrix|an output with a wrong channel matrix is caught" \
+    "not-in-output|sounds that never reach the output are caught" \
+    "silent-after-recovery|silence after the device returns is caught"; do
+    what="${case%%|*}"
+    case "$what" in '' | surround | real | guile) option="$what" ;; *) option="--defect=$what" ;; esac
+    step "ssf2_8dau7j_$image${what:+_$what}" "SSF2-8DAU7J: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_character_pan_tests suite_run ssf2t_character_pan_tests "$image" ${option:+"$option"}
   done
   for case in "|the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)" \
     "quads-stay|a grid that does not open is caught" \

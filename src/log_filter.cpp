@@ -29,6 +29,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "Game license:",
     "online_match refused",
     "Graphics card:",
+    "Audio output:",
     "Internal render resolution:",
     "Language:",
     "DXGI adapter:",

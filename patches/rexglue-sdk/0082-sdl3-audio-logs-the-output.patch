@@ -1,0 +1,53 @@
+The log names the output the sound goes to, once each time the device opens.
+
+A report of sound missing on one side could not be told apart from a stereo mix on a surround device, a device that opens
+with fewer channels or a dead speaker, because nothing about the output was written. The line has the backend, the
+channels asked for and opened, the layout, rate and format of the device, and who mixes down. It comes again when a lost
+device is reopened. The device's name and identifier stay out of it. Shared.
+diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+--- a/src/apu/sdl3/sdl3_audio_driver.cpp
++++ b/src/apu/sdl3/sdl3_audio_driver.cpp
+@@ -37,5 +37,26 @@
+ }
+ 
++std::string_view LayoutName(int channels) {
++  constexpr std::array<std::string_view, 9> kNames = {"unknown", "mono", "stereo", "2.1", "quad",
++                                                      "4.1",     "5.1",  "6.1",    "7.1"};
++  return channels > 0 && channels < static_cast<int>(kNames.size()) ? kNames[channels] : "other";
++}
++
++// Neither the name nor the identifier of the device.
++std::string DescribeOutput(u32 requested, u32 opened, const SDL_AudioSpec* device) {
++  const char* backend = SDL_GetCurrentAudioDriver();
++  std::string text = std::format("Audio output: backend={} | requested={} | opened={}",
++                                 backend ? backend : "unknown", requested, opened);
++  if (!device) {
++    return text + " | device=unknown";
++  }
++  const bool by_system = device->channels < static_cast<int>(opened);
++  return text + std::format(" | device={} ({}) {} Hz {} | downmix={}", device->channels,
++                            LayoutName(device->channels), device->freq,
++                            SDL_GetAudioFormatName(device->format),
++                            opened < requested ? "runtime" : by_system ? "system" : "off");
++}
++
+ constexpr std::array<DriverRegistration, 1> kDrivers = {
+     DriverRegistration{DriverType::kAudio, "sdl3", {}, &CreateDriver}};
+ 
+@@ -73,5 +94,6 @@
+ }
+ 
+ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
++  const u32 requested = channels;
+   CloseDevice();
+   fill_ = std::move(fill);
+@@ -108,6 +130,9 @@
+     return Err<u32>(ErrorCategory::kPlatform,
+                     std::format("SDL_ResumeAudioStreamDevice() failed: {}", why));
+   }
++  const bool known =
++      SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, nullptr);
++  REXAPU_INFO("{}", DescribeOutput(requested, channels_, known ? &device : nullptr));
+   return channels_;
+ }
+ 

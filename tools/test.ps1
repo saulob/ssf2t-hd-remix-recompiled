@@ -394,6 +394,7 @@ $Suites = @(
     @('issue 22: wrong sides, levels, repeats and gaps are caught', 'audio_output mutations', 'Core runtime'),
     @('issue 22: channels of every SDL backend and output (scripted)', 'audio_driver scripted', 'Core runtime', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
     @('issue 22 counterproof: channels without patch 0079 (scripted)', 'audio_driver_without_0079 scripted', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-8DAU7J: the log has the audio output every time it opens', 'audio_driver described', 'Core runtime', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
     @('issue 22: XMA context, every order of title and decoder', 'xma_context', 'Core runtime', 'Hooks and patches'),
     @('issue 22 counterproof: XMA context without patch 0077', 'xma_context_without_0077', 'Core runtime', 'Hooks and patches'),
     @('issue 22: audio worker wakeups, recovery and stop without a device', 'audio_worker', 'Core runtime', 'Hooks and patches'),
@@ -709,6 +710,34 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/sound_voices_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_sound_voices_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'the sounds of both fighters on both sides of the screen, heard (fights, crossings, every fighter, stability)'),
+            @('surround', 'a 5.1 output has the fighters on its front left and right'),
+            @('real', 'the game''s own recordings from both sides'),
+            @('guile', 'the Sonic Boom of both players from both sides'),
+            @('left-dropped', 'a left side that is dropped is caught'),
+            @('right-dropped', 'a right side that is dropped is caught'),
+            @('sides-swapped', 'sides that are swapped are caught'),
+            @('pan-inverted', 'a pan that is inverted is caught'),
+            @('silent-on-left', 'a fighter who is silent on the left is caught'),
+            @('silent-on-right', 'a fighter who is silent on the right is caught'),
+            @('pan-from-player', 'a pan that follows the player and not the place is caught'),
+            @('old-pan-after-crossing', 'the old side after a crossing is caught'),
+            @('first-play-gain', 'a first play without its own sides is caught'),
+            @('recreated-voice-without-pan', 'a voice made again without its sides is caught'),
+            @('residual-gain', 'the sides of another sound left on a voice are caught'),
+            @('fades-from-side-to-side', 'a sound that fades from side to side is caught'),
+            @('output-left-dropped', 'an output without the left is caught'),
+            @('output-right-dropped', 'an output without the right is caught'),
+            @('wrong-matrix', 'an output with a wrong channel matrix is caught'),
+            @('not-in-output', 'sounds that never reach the output are caught'),
+            @('silent-after-recovery', 'silence after the device returns is caught'))) {
+        $what, $title = $case
+        $option = if ($what -in '', 'surround', 'real', 'guile') { $what } else { "--defect=$what" }
+        Add-Step (New-SuiteStep -Id "windows/ssf2_8dau7j_$image$(if ($what) { "_$what" })" -Name "SSF2-8DAU7J: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_character_pan_tests' `
+                -SuiteArgs (@($image) + @($option | Where-Object { $_ })) -Alone)
     }
     foreach ($case in @(
             @('', 'issue 23: the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)'),

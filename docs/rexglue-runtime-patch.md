@@ -68,12 +68,12 @@ tools/test-rexglue-stack.sh                  # the rules above, on a fixture SDK
 ## Patches
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` and `NNNN-name.linux.patch` on one. They are applied
-in number order with `git apply`, and the numbers have no gaps. There are 81: 78 apply on Windows and 59 on Linux.
+in number order with `git apply`, and the numbers have no gaps. There are 82: 79 apply on Windows and 60 on Linux.
 
 **0.10** is the number of the patch in this project's previous series, for ReXGlue 0.10.0; `new` patches have no counterpart
 there. The patches for 0.15 were taken from the series of the
 [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled), which carries the same changes on this release,
-except 0074 to 0080, which were written for this port. Setting a boolean setting to `false` restores the stock behaviour.
+except 0074 to 0082, which were written for this port. Setting a boolean setting to `false` restores the stock behaviour.
 
 | Patch | Name | Platform | 0.10 | Change |
 | --- | --- | --- | --- | --- |
@@ -158,6 +158,7 @@ except 0074 to 0080, which were written for this port. Setting a boolean setting
 | 0079 | sdl3-audio-reads-the-channels-of-the-output | both | new | A stereo output behind PulseAudio or PipeWire is opened with 2 channels, so it gets the same stereo fold and level as on Windows. A 5.1 output keeps its 6 channels on every backend. |
 | 0080 | crash-address-text-length | Linux | new | A crash report names the guest address and thread, without stack bytes after the text (libstdc++ 13). |
 | 0081 | sdl3-builds-the-2d-renderer | both | new | SDL3 is built with SDL_Renderer (Direct3D 11 on Windows, OpenGL and OpenGL ES 2 on Linux, software on both), which the launcher draws with. The stock SDL3 has no renderer at all. |
+| 0082 | sdl3-audio-logs-the-output | both | new | One log line each time the audio device opens: backend, channels asked for and opened, layout, rate and format of the device, and who mixes down. It has no device name. |
 
 ### Patches of the 0.10 series that were not carried over
 

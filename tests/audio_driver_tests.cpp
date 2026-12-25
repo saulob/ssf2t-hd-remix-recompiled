@@ -1,5 +1,6 @@
 // The runtime's SDL3 audio driver (src/apu/sdl3/sdl3_audio_driver.cpp): the channels it opens for each backend and output.
 //   ssf2t_audio_driver_tests scripted   SDL's answers for every backend, from a table
+//   ssf2t_audio_driver_tests described  the line the log gets about the output, every time it opens
 //   ssf2t_audio_driver_tests alsa       the real SDL on ALSA's null output, stereo and 5.1 (Linux)
 //   ssf2t_audio_driver_tests pulse      the real SDL on a private PulseAudio server with null outputs (Linux)
 // Nothing reaches a sound card.
@@ -54,6 +55,7 @@ struct ScriptedSdl {
   bool resumed = false;
 };
 ScriptedSdl* g_sdl = nullptr;
+std::vector<std::string> g_lines;  // what the driver writes to the log
 
 SDL_AudioStream* const kStream = reinterpret_cast<SDL_AudioStream*>(uintptr_t{0x10});
 constexpr SDL_AudioDeviceID kDevice = 7;
@@ -98,6 +100,8 @@ void TestDestroyAudioStream(SDL_AudioStream* stream) {
 #define SDL_DestroyAudioStream TestDestroyAudioStream
 #undef REX_DECLARE_MODULE
 #define REX_DECLARE_MODULE(name)
+#undef REXAPU_INFO
+#define REXAPU_INFO(...) g_lines.push_back(std::format(__VA_ARGS__))
 #include "apu/sdl3/sdl3_audio_driver.cpp"
 #undef SDL_GetCurrentAudioDriver
 #undef SDL_GetAudioDeviceFormat
@@ -161,6 +165,54 @@ int Scripted() {
     g_sdl = nullptr;
   }
   return ssf2t::test::Finish("audio driver, scripted", {"PulseAudio stereo", "PulseAudio mono", "PipeWire stereo"});
+}
+
+int Described() {
+  struct Line {
+    Output output;
+    int request;
+    std::string wanted;
+  };
+  const Line lines[] = {
+      {{"wasapi", 2, 2}, 6,
+       "backend=wasapi | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+      {{"wasapi", 1, 1}, 6,
+       "backend=wasapi | requested=6 | opened=2 | device=1 (mono) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+      {{"wasapi", 3, 3}, 6,
+       "backend=wasapi | requested=6 | opened=6 | device=3 (2.1) 48000 Hz SDL_AUDIO_F32LE | downmix=system"},
+      {{"wasapi", 4, 4}, 6,
+       "backend=wasapi | requested=6 | opened=6 | device=4 (quad) 48000 Hz SDL_AUDIO_F32LE | downmix=system"},
+      {{"wasapi", 6, 6}, 6,
+       "backend=wasapi | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+      {{"wasapi", 8, 8}, 6,
+       "backend=wasapi | requested=6 | opened=6 | device=8 (7.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+      {{"wasapi", 2, 2}, 2,
+       "backend=wasapi | requested=2 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+      {{"alsa", 2, 2}, 6,
+       "backend=alsa | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+      {{"pulseaudio", 2, std::nullopt}, 6,
+       "backend=pulseaudio | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+      {{"pipewire", 8, std::nullopt}, 6,
+       "backend=pipewire | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+      {{nullptr, std::nullopt, std::nullopt, false}, 6, "backend=unknown | requested=6 | opened=6 | device=unknown"},
+  };
+  for (const Line& line : lines) {
+    ScriptedSdl sdl;
+    sdl.output = line.output;
+    g_sdl = &sdl;
+    SDL3AudioDriver driver;
+    for (int opening = 0; opening < 2; ++opening) {
+      g_lines.clear();
+      (void)driver.OpenDevice(rex::u32(line.request), [](std::span<float>, rex::u32) {});
+      const std::string got = g_lines.empty() ? "nothing" : g_lines.front();
+      const bool right = g_lines.size() == 1 && got == "Audio output: " + line.wanted;
+      if (!right) std::printf("  %zu lines, the first: %s\n", g_lines.size(), got.c_str());
+      Check(right, line.wanted.c_str());
+    }
+    driver.CloseDevice();
+    g_sdl = nullptr;
+  }
+  return ssf2t::test::Finish("audio driver, described", {});
 }
 
 #if defined(__linux__)
@@ -309,10 +361,11 @@ int main(int argc, char** argv) {
   ssf2t::test::Watchdog watchdog(std::chrono::seconds(100));
   const std::string_view mode = argc == 2 ? argv[1] : "";
   if (mode == "scripted") return Scripted();
+  if (mode == "described") return Described();
 #if defined(__linux__)
   if (mode == "alsa") return Alsa();
   if (mode == "pulse") return Pulse();
 #endif
-  std::printf("usage: %s scripted|alsa|pulse\n", argv[0]);
+  std::printf("usage: %s scripted|described|alsa|pulse\n", argv[0]);
   return 2;
 }

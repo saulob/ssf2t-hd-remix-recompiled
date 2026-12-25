@@ -208,7 +208,7 @@ inline constexpr Feature kFeatures[] = {
      "SoundVoices::kSetSlotVolume,SoundVoices::kLoadStageSounds", "", "", "", "", "",
      "src/sound_voices.h,src/sound_voices_hook.cpp", "", "", "", "",
      "tests/sound_voices_tests.cpp,tests/audio_output_tests.cpp,tests/audio_driver_tests.cpp,"
-     "tests/audio_worker_tests.cpp,tests/xma_context_tests.cpp"},
+     "tests/audio_worker_tests.cpp,tests/xma_context_tests.cpp,tests/character_pan_tests.cpp"},
     {"Match end music fade",
      "MatchEndFade::kMusicVolume,MatchEndFade::kPlayMusic,MatchEndFade::kPlayByName,MatchEndFade::kStopMusic,"
      "MatchEndFade::kFadeOutCommand,MatchEndFade::kSoundQueue,MatchEndFade::kSetSlotVolume,MatchEndFade::kStopSlot,"

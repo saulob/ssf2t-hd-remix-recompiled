@@ -756,6 +756,11 @@ exit (Complete-Validation $run)
         @('ssf2_28576y_base013', 'ssf2_28576y_base013_menus', 'ssf2_28576y_tu023_refused-invite-stays', 'online_access_base013', 'game_license' |
                 Where-Object { $buyScreen.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($buyScreen.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_28576y_|online_access_|game_license)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $sides = Invoke-Gate '-Filter', 'SSF2-8DAU7J', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
+        @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |
+                Where-Object { $sides.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($sides.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_8dau7j_|audio_driver_described$|log_filter)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

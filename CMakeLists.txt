@@ -965,6 +965,18 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_sound_voices_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_sound_voices_tests)
 
+    # Bug report SSF2-8DAU7J: fights and sounds on both sides of the screen, from the fighter's place to the output.
+    add_executable(ssf2t_character_pan_tests EXCLUDE_FROM_ALL tests/character_pan_tests.cpp
+        src/character/evil_ryu_audio.cpp src/character/fighter_identity.cpp src/character/violent_ken_audio.cpp
+        src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_character_pan_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_character_pan_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_character_pan_tests)
+    target_link_libraries(ssf2t_character_pan_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_character_pan_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_character_pan_tests)
+
     # Issue #23: the game's own Character Select on both recompiled images, its drawing captured in memory.
     add_executable(ssf2t_select_screen_tests EXCLUDE_FROM_ALL tests/select_screen_tests.cpp
         src/character/akuma_portrait.cpp src/character/akuma_select.cpp src/character/evil_ryu_assets.cpp

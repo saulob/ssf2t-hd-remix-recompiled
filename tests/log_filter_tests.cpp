@@ -129,6 +129,7 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "gpu", "DXGI adapter: Test GPU (vendor 0x1002, device 0x1234)"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Vulkan device: Test GPU (type DiscreteGpu)"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "SDL video driver: windows"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "apu", "Audio output: backend=wasapi | requested=6 | opened=2"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Windows crash reporting enabled for current log."));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Execution complete: clean exit, uptime 00:00:12"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Window closing, shutting down..."));

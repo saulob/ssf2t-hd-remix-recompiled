@@ -39,6 +39,7 @@ class Archive {
   }
 
   bool real_music = false;
+  bool real_effects = false;
   int real_served = 0;
   int music_hz = 2250;  // of the next music that is loaded
   uint32_t music_seconds = 60;
@@ -46,17 +47,19 @@ class Archive {
   // Every tone has whole cycles in a period of 256 samples, so one never shows up in the level of another.
   static constexpr uint32_t kRate = 48000;
   static constexpr int EffectHz(uint32_t sound) { return sound & 1 ? 3000 : 1500; }
+  int (*effect_hz)(uint32_t sound) = EffectHz;
 
   std::vector<uint8_t> Read(std::string path) {
     std::ranges::replace(path, '\\', '/');
     int sound = -1;
-    if (std::sscanf(path.c_str(), "sound/SFX_%x", &sound) == 1) return MakeTone(EffectHz(uint32_t(sound)), kRate / 10);
-    if (real_music) {
+    const bool effect = std::sscanf(path.c_str(), "sound/SFX_%x", &sound) == 1;
+    if (effect && !real_effects) return MakeTone(effect_hz(uint32_t(sound)), kRate / 10);
+    if (effect || real_music) {
       std::vector<uint8_t> file = ReadReal(path);
       real_served += !file.empty();
       if (!file.empty()) return file;
     }
-    return MakeTone(music_hz, kRate * music_seconds);
+    return effect ? MakeTone(effect_hz(uint32_t(sound)), kRate / 10) : MakeTone(music_hz, kRate * music_seconds);
   }
 
  private:
@@ -124,13 +127,13 @@ inline constexpr double kRate = Archive::kRate;
 inline constexpr size_t kWindow = rex::apu::kAudioChannelSamples;
 inline constexpr double kWindowSeconds = double(kWindow) / kRate;
 
-// The level of a tone in every period, on the left.
-inline std::vector<double> Levels(const Pcm& pcm, int hz, size_t from = 0) {
+// The level of a tone in every period, on the left unless another channel is given.
+inline std::vector<double> Levels(const Pcm& pcm, int hz, size_t from = 0, uint32_t channel = 0) {
   std::vector<double> levels;
   for (size_t start = from; start + kWindow <= pcm.frames(); start += kWindow) {
     double sine = 0, cosine = 0;
     for (size_t i = 0; i < kWindow; ++i) {
-      const double angle = 2.0 * std::numbers::pi * hz * double(i) / kRate, sample = pcm.at(start + i, 0);
+      const double angle = 2.0 * std::numbers::pi * hz * double(i) / kRate, sample = pcm.at(start + i, channel);
       sine += sample * std::sin(angle), cosine += sample * std::cos(angle);
     }
     levels.push_back(2.0 * std::hypot(sine, cosine) / double(kWindow));
