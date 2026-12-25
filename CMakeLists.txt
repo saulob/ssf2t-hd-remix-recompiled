@@ -186,6 +186,7 @@ set(SSF2T_SOURCES
     src/aspect_render.cpp
     src/character/akuma.cpp
     src/character/akuma_bug_fixes.cpp
+    src/character/cpu_palette_hook.cpp
     src/character/akuma_select.cpp
     src/character/akuma_navigation.cpp
     src/character/select_activity.cpp
@@ -633,6 +634,16 @@ target_compile_definitions(ssf2t_launcher_visual_tests PRIVATE SSF2T_SOURCE_DIR=
     SSF2T_TRG_PATCHED_DIR="${_trg_patched_dir}")
 add_dependencies(ssf2t_runtime_tests ssf2t_launcher_visual_tests)
 
+# Issue #20: the CPU Opponent Colors option in the settings file, the settings code and the launcher. Headless.
+add_executable(ssf2t_cpu_palette_setting_tests EXCLUDE_FROM_ALL tests/cpu_palette_setting_tests.cpp
+    src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+    src/localization/ui_text.cpp src/path_text.cpp src/port_settings.cpp src/setting_access.cpp src/settings.cpp)
+target_include_directories(ssf2t_cpu_palette_setting_tests PRIVATE src)
+target_compile_definitions(ssf2t_cpu_palette_setting_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+ssf2t_link_test_runtime(ssf2t_cpu_palette_setting_tests)
+target_link_libraries(ssf2t_cpu_palette_setting_tests PRIVATE trg::launcher)
+add_dependencies(ssf2t_runtime_tests ssf2t_cpu_palette_setting_tests)
+
 add_executable(ssf2t_fight_area_tests EXCLUDE_FROM_ALL tests/fight_area_tests.cpp)
 target_include_directories(ssf2t_fight_area_tests PRIVATE src)
 target_compile_definitions(ssf2t_fight_area_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -910,6 +921,21 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_akuma_combat_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_akuma_combat_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_akuma_combat_tests)
+
+    # Issue #20: the colors of the CPU's fighter on both recompiled images, down to the palettes the game draws with.
+    add_executable(ssf2t_cpu_palette_tests EXCLUDE_FROM_ALL tests/cpu_palette_tests.cpp
+        src/character/evil_ryu_actions.cpp src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp
+        src/character/evil_ryu_sprites.cpp src/character/fighter_identity.cpp src/character/ultra_hd_palette_hook.cpp
+        src/character/ultra_moves_hook.cpp src/character/ultra_navigation.cpp src/character/violent_ken_actions.cpp
+        src/character/violent_ken_data.cpp src/character/violent_ken_moves.cpp
+        src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_cpu_palette_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_cpu_palette_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_cpu_palette_tests)
+    target_link_libraries(ssf2t_cpu_palette_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_cpu_palette_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_cpu_palette_tests)
 endif()
 
 add_executable(ssf2t_audio_output_tests EXCLUDE_FROM_ALL tests/audio_output_tests.cpp)

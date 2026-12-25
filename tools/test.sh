@@ -435,6 +435,7 @@ SUITES=(
   "online menu|ssf2t_online_menu_tests|$A_PM"
   "player match lobby|ssf2t_player_match_lobby_tests|$A_PM;$A_FZ;$A_MULTI"
   "launcher settings|ssf2t_launcher_settings_tests|$A_SET"
+  "issue 20: CPU Opponent Colors in the launcher (options, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)|ssf2t_cpu_palette_setting_tests|$A_SET;$A_CTRL;$A_LOC"
   "keyboard remapping and hotkeys|ssf2t_keyboard_tests|$A_KEYS;$A_CTRL"
   "player names|ssf2t_player_name_tests|$A_SET"
   "launcher quit|ssf2t_launcher_quit_tests|$A_CTRL"
@@ -855,6 +856,38 @@ for image in base013 tu023; do
     defect="${case%%|*}"
     step "akuma_combat_$image${defect:+_$defect}" "issue 13: ${case#*|} ($image)" "$build_area;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_akuma_combat_tests suite_run ssf2t_akuma_combat_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|a CPU opponent's colors on the recompiled game (every fighter, option, side and mode, both screens, mirrors, rounds, rematches, rollback, Evil Ryu and Violent Ken)" \
+    "ignored|an option that never reaches the game is caught" \
+    "alternative|another color in place of the original one is caught" \
+    "human-changed|a change of the player's color is caught" \
+    "left-ignored|an option that only reaches player 2's side is caught" \
+    "two-humans|the option in a match of two players is caught" \
+    "online|the option in an online match is caught" \
+    "training|a change of the color picked in Training is caught" \
+    "demonstration|the option in the demonstration is caught" \
+    "every-frame|a color drawn again in every frame is caught" \
+    "between-rounds|a color that changes between rounds is caught" \
+    "game-random|a color drawn with the game's own generator is caught" \
+    "mirror-same|equal colors in a mirror match are caught" \
+    "invalid-index|a color the fighter does not have is caught" \
+    "evil-ryu-lost|an Evil Ryu who looks like Ryu is caught" \
+    "violent-ken-lost|a Violent Ken who looks like Ken is caught" \
+    "versus-differs|another color on the VS screen is caught" \
+    "previous-kept|the color of the previous fight is caught" \
+    "remix-changed|a change of HD Remix Default is caught" \
+    "index-only|a color number that never reaches the palettes is caught" \
+    "combat-changed|a color that changes the fight is caught" \
+    "evil-ryu-classic-lost|an Evil Ryu in Ryu's Classic palette is caught" \
+    "violent-ken-classic-lost|a Violent Ken in Ken's Classic palette is caught" \
+    "classic-differs|a right HD palette with a wrong Classic one is caught" \
+    "overwritten|a palette overwritten after the choice is caught" \
+    "blanka-mapping|a Blanka without his green skin is caught" \
+    "akuma-mapping|a number that is not one of Akuma's is caught" \
+    "frame-not-begun|a drawing outside a frame of the game is caught"; do
+    defect="${case%%|*}"
+    step "cpu_palette_$image${defect:+_$defect}" "issue 20: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
+      "~build_suites" ssf2t_cpu_palette_tests suite_run ssf2t_cpu_palette_tests "$image" ${defect:+"--defect=$defect"}
   done
   if [ "$AKUMA_MATRIX" = 1 ] || [[ $ONLY == *akuma_matrix* ]]; then
     for part in projectile moves; do

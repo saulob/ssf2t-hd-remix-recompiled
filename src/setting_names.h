@@ -39,6 +39,7 @@ inline constexpr auto kSettingAliases = std::to_array<SettingAlias>({
     {"ssf2t_infinite_time", "ssf2t.infinite_time"},
     {"ssf2t_enable_akuma", "ssf2t.enable_akuma"},
     {"ssf2t_akuma_bug_fixes", "ssf2t.akuma_bug_fixes"},
+    {"ssf2t_cpu_palette", "ssf2t.cpu_palette"},
     {"ssf2t_enable_ultra_fighters", "ssf2t.enable_ultra_fighters"},
     {"ssf2t_netplay_determinism_test", "ssf2t.netplay_determinism_test"},
     {"ssf2t_netplay_role", "ssf2t.netplay_role"},

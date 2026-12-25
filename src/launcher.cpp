@@ -32,6 +32,7 @@
 #include "bug_report_page.h"
 #include "character/akuma.h"
 #include "character/akuma_bug_fixes.h"
+#include "character/cpu_palette_row.h"
 #include "character/character_packages.h"
 #include "character/ultra_fighters.h"
 #include "dpi.h"
@@ -999,6 +1000,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
         notice && ui.settings().GetBool(character::kEnableUltraFightersSetting, character::kDefaultEnableUltraFighters)) {
       ui.Info(character::kEnableUltraFightersLabel, notice);
     }
+    character::CpuPaletteRow(ui);
     if (ui.settings().GetBool(kOnlineEnabledSetting, kDefaultOnlineEnabled)) {
       ui.Info(kInfiniteTimeLabel, kInfiniteTimeOnlineNotice);
     } else {

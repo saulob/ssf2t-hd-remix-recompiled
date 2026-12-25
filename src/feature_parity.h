@@ -71,6 +71,9 @@ inline constexpr Feature kFeatures[] = {
      "src/character/akuma_bug_fixes.cpp",
      "", "", "", "", "tests/akuma_bug_fixes_tests.cpp,tests/akuma_combat_tests.cpp",
      "kAkumaBugFixesLabel"},
+    {"CPU opponent colors", "CpuPalette::kMatchSetup", "CpuPalette::kMatchSetup", "kCpuPaletteSetting", "", "", "", "",
+     "src/character/cpu_palette_hook.cpp", "", "", "", "",
+     "tests/cpu_palette_tests.cpp,tests/cpu_palette_setting_tests.cpp", "kCpuPaletteLabel"},
     {"Ultra fighters (Evil Ryu and Violent Ken)",
      "Audio::kSoundFlags,Audio::kSoundQueue,Audio::kSoundQueueHead,Audio::kSoundQueueTail,"
      "Audio::kSoundSlots,Confirm::kOldVersionPrompt,Cursor::kArcadePositions,Cursor::kGridPositions,"

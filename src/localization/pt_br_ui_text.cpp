@@ -130,6 +130,11 @@ Enable Akuma	Ativar Akuma
 Unlocks the original Akuma on Character Select without the secret input sequence.	Libera o Akuma original na seleção de personagem sem precisar do comando secreto.
 Enable Evil Ryu and Violent Ken	Ativar Evil Ryu e Violent Ken
 Adds Evil Ryu and Violent Ken as selectable fighters. The original roster stays available.	Adiciona Evil Ryu e Violent Ken como lutadores selecionáveis. O elenco original continua disponível.
+CPU Opponent Colors	Cores dos adversários da CPU
+Changes the colors of CPU-controlled opponents in offline matches.	Muda as cores dos adversários controlados pela CPU em partidas offline.
+HD Remix Default	Padrão HD Remix
+Classic SFII Colors	Cores clássicas do SFII
+Random Colors	Cores aleatórias
 Akuma bug fixes	Correções do Akuma
 Experimental. Fixes HD Remix Akuma bugs documented by designer David Sirlin: red fireball startup, Dragon Punch startup, the Raging Demon escape after blockstun and the air fireball hit box behind the projectile. Classic Akuma and online matches stay original.	Experimental. Corrige bugs do Akuma do HD Remix documentados pelo designer David Sirlin: início da bola de fogo vermelha, início do Dragon Punch, a fuga do Raging Demon após bloquear e a área de acerto da bola de fogo aérea atrás do projétil. O Akuma do modo Classic e as partidas online continuam originais.
 Evil Ryu and Violent Ken are unavailable: required character files are missing or damaged. Reinstall this release.	Evil Ryu e Violent Ken estão indisponíveis: arquivos de personagem necessários estão ausentes ou danificados. Reinstale esta versão.

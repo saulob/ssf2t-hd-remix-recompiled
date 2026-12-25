@@ -598,6 +598,7 @@ void CheckSettings(const Context& context) {
   }
   std::string ui_text = PageBodies(ReadText(Root() / "src/launcher.cpp")) + ReadText(Root() / "src/online_page.cpp");
   if (Has(ui_text, "kPlayerNames")) ui_text += ReadText(Root() / "src/player_name_setting.h");
+  if (Has(ui_text, "CpuPaletteRow(ui)")) ui_text += ReadText(Root() / "src/character/cpu_palette_row.h");
   const auto applied = [&](const std::string& key) {
     return Has(src_text, "Settings()." + PortSettingFor(key) + ".Get()") || Has(src_text, "\"" + key + "\"");
   };

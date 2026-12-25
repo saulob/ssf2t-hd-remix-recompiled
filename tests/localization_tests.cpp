@@ -672,7 +672,8 @@ void TestWidgetTextHasRows() {
   Check(constants.count("kLanguageLabel") != 0 && constants.count("kEnableAkumaLabel") != 0,
         "the constants of the settings headers are found");
   int texts = 0;
-  for (const char* file : {"src/launcher.cpp", "src/online_page.cpp", "src/bug_report_page.cpp"}) {
+  for (const char* file : {"src/launcher.cpp", "src/online_page.cpp", "src/bug_report_page.cpp",
+                           "src/character/cpu_palette_row.h"}) {
     const std::string source = ReadText(file);
     const std::regex call(R"(\b(?:ui|launcher_)\s*(?:\.|->)\s*(\w+)\s*\()");
     for (std::sregex_iterator it(source.begin(), source.end(), call), end; it != end; ++it) {

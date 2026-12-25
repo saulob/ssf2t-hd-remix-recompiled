@@ -249,6 +249,7 @@ $Suites = @(
     @('player match lobby', 'player_match_lobby', 'Player Match', 'Frame Zero', 'Multiple fights / matches'),
     # Launcher, controls and display
     @('launcher settings', 'launcher_settings', 'Settings'),
+    @('issue 20: CPU Opponent Colors in the launcher (options, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)', 'cpu_palette_setting', 'Settings', 'Launcher controls', 'Localization pt-BR'),
     @('keyboard remapping and hotkeys', 'keyboard', 'Launcher controls', 'Local multiplayer', 'Overlays / hotkeys'),
     @('player names', 'player_name', 'Local multiplayer', 'Settings'),
     @('launcher quit', 'launcher_quit', 'Launcher controls'),
@@ -682,6 +683,40 @@ foreach ($image in 'base013', 'tu023') {
         $defect, $title = $case
         Add-Step (New-SuiteStep -Id "windows/akuma_combat_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches' -Target 'ssf2t_akuma_combat_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', 'issue 20: a CPU opponent''s colors on the recompiled game (every fighter, option, side and mode, both screens, mirrors, rounds, rematches, rollback, Evil Ryu and Violent Ken)'),
+            @('ignored', 'issue 20: an option that never reaches the game is caught'),
+            @('alternative', 'issue 20: another color in place of the original one is caught'),
+            @('human-changed', 'issue 20: a change of the player''s color is caught'),
+            @('left-ignored', 'issue 20: an option that only reaches player 2''s side is caught'),
+            @('two-humans', 'issue 20: the option in a match of two players is caught'),
+            @('online', 'issue 20: the option in an online match is caught'),
+            @('training', 'issue 20: a change of the color picked in Training is caught'),
+            @('demonstration', 'issue 20: the option in the demonstration is caught'),
+            @('every-frame', 'issue 20: a color drawn again in every frame is caught'),
+            @('between-rounds', 'issue 20: a color that changes between rounds is caught'),
+            @('game-random', 'issue 20: a color drawn with the game''s own generator is caught'),
+            @('mirror-same', 'issue 20: equal colors in a mirror match are caught'),
+            @('invalid-index', 'issue 20: a color the fighter does not have is caught'),
+            @('evil-ryu-lost', 'issue 20: an Evil Ryu who looks like Ryu is caught'),
+            @('violent-ken-lost', 'issue 20: a Violent Ken who looks like Ken is caught'),
+            @('versus-differs', 'issue 20: another color on the VS screen is caught'),
+            @('previous-kept', 'issue 20: the color of the previous fight is caught'),
+            @('remix-changed', 'issue 20: a change of HD Remix Default is caught'),
+            @('index-only', 'issue 20: a color number that never reaches the palettes is caught'),
+            @('combat-changed', 'issue 20: a color that changes the fight is caught'),
+            @('evil-ryu-classic-lost', 'issue 20: an Evil Ryu in Ryu''s Classic palette is caught'),
+            @('violent-ken-classic-lost', 'issue 20: a Violent Ken in Ken''s Classic palette is caught'),
+            @('classic-differs', 'issue 20: a right HD palette with a wrong Classic one is caught'),
+            @('overwritten', 'issue 20: a palette overwritten after the choice is caught'),
+            @('blanka-mapping', 'issue 20: a Blanka without his green skin is caught'),
+            @('akuma-mapping', 'issue 20: a number that is not one of Akuma''s is caught'),
+            @('frame-not-begun', 'issue 20: a drawing outside a frame of the game is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/cpu_palette_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Local multiplayer', 'Rollback' -Target 'ssf2t_cpu_palette_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
     if ($AkumaMatrix) {

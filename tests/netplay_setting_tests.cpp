@@ -165,7 +165,8 @@ void TestNetplayRoleNeedsDeveloperControls() {
   }
   CHECK(!NetplayTestRole(kNetplayRoleOff) && !NetplayTestRole("") && !NetplayTestRole("other"));
   CHECK(ReadSource("netplay_hook.cpp").find("if (!ssf2t::NetplayTestRole(role)) return false;") != std::string::npos);
-  for (const char* source : {"character/akuma_bug_fixes.cpp", "character/ultra_fighters.cpp", "character/versus_cpu_hook.cpp"}) {
+  for (const char* source : {"character/akuma_bug_fixes.cpp", "character/cpu_palette_hook.cpp", "character/ultra_fighters.cpp",
+                              "character/versus_cpu_hook.cpp"}) {
     const std::string text = ReadSource(source);
     CHECK(text.find("NetplayTestRole(Settings().netplay_role.Get())") != std::string::npos ||
           text.find("NetplayTestRole(ssf2t::Settings().netplay_role.Get())") != std::string::npos);

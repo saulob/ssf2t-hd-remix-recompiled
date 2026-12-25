@@ -22,8 +22,15 @@ struct TitleUpdate023Palette {
   static constexpr uint32_t kPaletteRamPointer = 0x83E0A200;
 };
 
-constexpr uint32_t kColourOffset = 0x3B1;
 constexpr std::array<uint32_t, 2> kPaletteRamPage = {0x20, 0x200};
+
+// The guest loads the palettes before it starts the fighters, so UltraIdentityOnSide cannot tell yet.
+FighterIdentity IdentityWhileLoading(const uint8_t* base, uint32_t block, int side) {
+  const uint32_t fighter = block + netplay::kFighterOffsets[side];
+  const int guest = int(int8_t(*GuestHost(base, fighter + netplay::kCharacterOffset)));
+  const bool hidden = *GuestHost(base, fighter + netplay::kHiddenCharacterOffset) != 0;
+  return ResolveFighterIdentity(guest, hidden, UltraFightersEnabled(), RequestedIdentity(side)).identity;
+}
 
 // Runs after the guest copies each fighter's colour into palette RAM and replaces Evil Ryu's body pens.
 template <typename G, typename P>
@@ -34,8 +41,9 @@ void ApplyEvilRyuPalette(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint32_t ram = LoadBE32(GuestHost(base, P::kPaletteRamPointer), 0) & ~0xFFu;
   if (block < 0x10000 || block >= 0xFFFF0000u || ram < 0x10000 || ram >= 0xFFFF0000u) return;
   for (int side = 0; side < 2; ++side) {
-    const bool evil = EvilRyuOnSide<G>(base, side);
-    const bool violent = ViolentKenOnSide<G>(base, side);
+    const FighterIdentity identity = IdentityWhileLoading(base, block, side);
+    const bool evil = identity == FighterIdentity::kEvilRyu;
+    const bool violent = identity == FighterIdentity::kViolentKen;
     if (!evil && !violent) continue;
     const EvilRyuPalette* palette = evil ? LoadedEvilRyuPalette() : LoadedViolentKenPalette();
     if (!palette) continue;

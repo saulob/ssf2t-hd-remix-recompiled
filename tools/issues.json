@@ -59,6 +59,16 @@
       ]
     },
     {
+      "number": 20,
+      "title": "CPU opponent colors",
+      "evidence": "suites annotated issue 20 play the three options on the recompiled game and in the launcher",
+      "tests": [
+        "cpu_palette_base013", "cpu_palette_tu023", "cpu_palette_setting", "evil_ryu_palette", "localization_source", "guest_parity_*",
+        "global_feature_parity_*"
+      ],
+      "counterproofs": ["cpu_palette_base013_*", "cpu_palette_tu023_*"]
+    },
+    {
       "number": 22,
       "title": "Audio mixing",
       "evidence": "commit e7b264b; suites annotated issue 22",
@@ -120,6 +130,7 @@
       "global_feature_parity", "platform_parity"
     ],
     "issue-13-matrix": ["akuma_matrix"],
+    "issue-20": ["cpu_palette", "evil_ryu_palette", "localization", "guest_parity", "global_feature_parity"],
     "launcher-lifecycle": ["launcher_lifecycle", "lifecycle", "relaunch", "log_filter", "launcher_quit"]
   }
 }

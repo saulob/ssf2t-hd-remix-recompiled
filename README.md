@@ -37,6 +37,7 @@
 - **Enable Akuma** (optional, off by default): Akuma is selectable on Character Select without the secret input.
 - **Evil Ryu and Violent Ken** (optional, off by default): two extra fighters with their own Character Select cells, moves, palettes, presentation and online compatibility. Turn them on in the launcher's Gameplay page; see [docs/ultra-fighters.md](docs/ultra-fighters.md).
 - **Akuma bug fixes** (optional, off by default, experimental): corrects HD Remix Akuma bugs documented by designer David Sirlin. See [Akuma bug fixes](#akuma-bug-fixes).
+- **CPU opponent colors** (optional): CPU opponents in offline matches keep the HD Remix colors, wear their classic SFII colors or get a random color in each fight. See [CPU opponent colors](#cpu-opponent-colors).
 - **Bug Report**: send a problem report with one of the newest logs from the launcher. The log is shown first with names, folders, network addresses and online identifiers removed; **My reports** shows each report's status and replies from the developer.
 - **Portable user data**: saves, settings and achievements are in a `user_data` folder beside the program.
 
@@ -89,13 +90,25 @@ Your choices are saved to `settings.toml` in the `user_data` folder next to the 
 - **Online**: Online play, then three tabs: **Settings** (Online name, Friend code, Connection test, Ping display, secret characters), **Friends** (friend requests and friends) and **Lobby** (Show me in Lobby and the players who chose to be listed)
 - **Display**: Display mode, Window size, Monitor, Aspect Ratio, VSync, Presentation (Letterbox or Stretch) and Fight Area (Original or Fill 16:9)
 - **Graphics**: Graphics card, Render resolution, Internal render resolution, Anti-aliasing, Multisampling, Texture filtering
-- **Gameplay**: Language, Skip intro (starts directly at the title screen, Press Start), frame rate and render resolution in the title, frame counter, Enable Akuma, Akuma bug fixes, Enable Evil Ryu and Violent Ken, Infinite Time and the Local Match player names
+- **Gameplay**: Language, Skip intro (starts directly at the title screen, Press Start), frame rate and render resolution in the title, frame counter, Enable Akuma, Akuma bug fixes, Enable Evil Ryu and Violent Ken, CPU Opponent Colors, Infinite Time and the Local Match player names
 - **Achievements**: unlocked achievements and gamerscore
 - **Controls**: keyboard on or off, every key remappable, and **Keyboard defaults** to restore the standard layout
 - **Bug Report**: describe a problem, preview the scrubbed log, send it, and follow **My reports**
 - **About**: GitHub Sponsors link, versions, folders (game, saves and settings, logs), **Show settings file**, **Detailed logging**, **Open logs folder** and **Reset all settings**
 
 During gameplay the mouse cursor follows the last input device: mouse activity shows it, keyboard or controller activity hides it, and mouse-driven overlays always show it.
+
+### CPU opponent colors
+
+**CPU Opponent Colors** is a Gameplay setting for the fighters the CPU plays in Arcade and in Local Match, in the HD Remix and Classic styles, on either side:
+
+| Option | What CPU opponents wear |
+| --- | --- |
+| HD Remix Default | The colors the game picks. Nothing changes. |
+| Classic SFII Colors | The fighter's original color: Ryu in white, Ken in red, Chun-Li in blue, Guile in green, Blanka with green skin. |
+| Random Colors | One of the fighter's own colors, drawn for each new fight and kept in all its rounds. |
+
+When you play the same fighter as the CPU, you keep your color and the CPU takes one that looks different. The option never changes a player's color, Training, matches of two players, online matches or the game's demonstration, and it has no effect on how the CPU fights. Evil Ryu and Violent Ken have one look each and keep it. The full table and the limits are in [docs/cpu-opponent-colors.md](docs/cpu-opponent-colors.md).
 
 ### Akuma bug fixes
 
@@ -184,6 +197,7 @@ Super Street Fighter II Turbo HD Remix Recompiled is maintained and developed in
 - Super Street Fighter II Turbo HD Remix is a game by its original rights holders. This is an unofficial fan-made PC port. It is not affiliated with or endorsed by them, and it contains none of their files.
 - [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) for the recompiler and runtime (BSD 3-Clause)
 - [TRG Launcher](https://github.com/TekRantGaming/trg-launcher), the launcher interface, pinned at v1.1.0 (revision b384a28), licensed under the MIT License
+- [HDRemixEnhanced](https://github.com/BTr-RJ/HDRemixEnhanced) by BTr-RJ (GPL-2.0), a fork of this port, whose offline opponent colors were the reference for **CPU Opponent Colors**
 - The licenses of the libraries the release includes are in the `licenses` folder of the ZIP
 
 ## AI disclosure
