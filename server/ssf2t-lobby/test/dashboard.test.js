@@ -31,7 +31,8 @@ const open = async (env, options = {}) => openDashboard({ summary: env.hub.metri
   history: env.hub.metricsHistory(30, 20), ...options });
 
 test('live cards say now and the accumulated cards say today', () => {
-  for (const label of ['Online now', 'In matches now', 'Advertised now', 'Direct now', 'Relay now', 'Pending now']) {
+  for (const label of ['Online now', 'In matches now', 'Advertised now', 'Direct now', 'Relay now', 'Pending now',
+    'Relay-capable now']) {
     assert.ok(ADMIN_HTML.includes(`>${label}<`), label);
   }
   for (const label of ['Peak online today', 'Sessions today', 'Matches advertised today', 'Matches started today',
@@ -45,7 +46,8 @@ test('live cards say now and the accumulated cards say today', () => {
 test('the sections follow the documented page order', () => {
   const order = ['Live now', 'Today', 'Selected range', 'Current matches', 'Last matches', 'Usage over time', 'Fights by day',
     'Matches by day', '<h2>Platform</h2>', '<h2>Transport</h2>', 'Fights by platform', 'Most played characters', 'Most wins',
-    'Most losses', 'Most played matchups', '<h2>Characters</h2>', 'Daily totals', 'Diagnostics'];
+    'Most losses', 'Most played matchups', '<h2>Characters</h2>', 'Service', 'Relay usage', 'Friends', 'Daily totals',
+    'Diagnostics'];
   let at = -1;
   for (const marker of order) {
     const next = ADMIN_HTML.indexOf(marker);
@@ -60,6 +62,44 @@ test('the live numbers are the current state', async () => {
   assert.equal(page.text('c-online'), '4');
   assert.equal(page.text('c-in-matches'), '2');
   assert.equal(page.text('c-relay'), '1');
+});
+
+test('WORKER-ADMIN: the service, live build and relay support are shown', async () => {
+  const { env } = scenario();
+  const page = await open(env);
+  const summary = env.hub.metricsSummary();
+  assert.equal(page.text('v-proto'), String(summary.proto));
+  assert.equal(page.text('v-backend'), summary.backend);
+  assert.equal(page.text('c-relay-capable'), String(summary.live.relay_capable));
+  assert.match(page.text('d-build'), /Now · players online/);
+});
+
+test('WORKER-ADMIN: relay usage and friend totals are shown for the selected range', async () => {
+  const { env } = scenario();
+  const history = env.hub.metricsHistory(30, 20);
+  history.dimensions.relay = [{ value: 'bytes', count: 3 * 1024 * 1024 }, { value: 'frames', count: 2048 }];
+  history.dimensions.activity = [{ value: 'friend_requests', count: 5 }, { value: 'friendships', count: 4 },
+    { value: 'invites_accepted', count: 2 }, { value: 'invites_sent', count: 3 }];
+  const page = await open(env, { history });
+  assert.equal(page.text('u-frames'), '2,048');
+  assert.equal(page.text('u-bytes'), '3.0 MB');
+  assert.equal(page.text('u-average'), '1.5 KB');
+  assert.match(page.text('relay-note'), /^Last 30 days\./);
+  assert.deepEqual(['f-requests', 'f-friendships', 'f-invites', 'f-accepted'].map((id) => page.text(id)), ['5', '4', '3', '2']);
+  assert.match(page.text('friends-note'), /never who/);
+});
+
+test('WORKER-ADMIN: a range with no relay or friend activity says so', async () => {
+  const { env } = scenario();
+  const history = env.hub.metricsHistory(30, 20);
+  history.dimensions.relay = [];
+  history.dimensions.activity = [];
+  const page = await open(env, { history });
+  assert.equal(page.text('u-frames'), '0');
+  assert.equal(page.text('u-bytes'), '0 B');
+  assert.equal(page.text('u-average'), '–');
+  assert.match(page.text('relay-note'), /^No data yet/);
+  assert.match(page.text('friends-note'), /^No data yet/);
 });
 
 test('today shows accumulated matches, fights and the average over matches started', async () => {

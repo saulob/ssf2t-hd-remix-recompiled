@@ -140,8 +140,10 @@ set(SSF2T_NETPLAY_SOURCES
 # Online play: the lobby client, identity and signalling. No game runtime needed; the tests build it as it is.
 set(SSF2T_ONLINE_SOURCES
     src/bug_report.cpp
+    src/crash_dump_file.cpp
     src/log_scrubber.cpp
     src/report_history.cpp
+    src/report_tracker.cpp
     src/netplay/online_game_socket.cpp
     src/netplay/relay_frame.cpp
     src/netplay/udp_transport.cpp
@@ -171,6 +173,7 @@ set(SSF2T_ONLINE_SOURCES
     src/localization/pt_br_game_text.cpp
     src/localization/pt_br_ui_text.cpp
     src/localization/ui_text.cpp
+    src/log_path.cpp
 )
 set(SSF2T_ONLINE_LIBS)
 if(WIN32)
@@ -267,7 +270,6 @@ set(SSF2T_SOURCES
     src/launcher_journal.cpp
     src/game_license.cpp
     src/log_filter.cpp
-    src/log_path.cpp
     src/match_end_fade_hook.cpp
     src/modal_dialog.cpp
     src/netplay_hook.cpp
@@ -313,6 +315,7 @@ set(SSF2T_SOURCES
 )
 if(WIN32)
     list(APPEND SSF2T_SOURCES src/clipboard_win32.cpp)
+    list(APPEND SSF2T_SOURCES src/crash_dump_writer.cpp)
 else()
     list(APPEND SSF2T_SOURCES src/clipboard_sdl.cpp)
 endif()
@@ -406,6 +409,13 @@ function(ssf2t_enable_thinlto target)
     target_link_options(${target} PRIVATE "$<${_lto}:${_link}>")
 endfunction()
 ssf2t_enable_thinlto(ssf2t_hd_remix)
+# A crash dump of a release needs that build's PDB; tools/package-release.ps1 keeps it outside the ZIP. /debug turns off
+# the two /opt defaults, and /pdbaltpath keeps the build folder out of the executable.
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+    target_compile_options(ssf2t_hd_remix PRIVATE "$<$<CONFIG:Release>:-gline-tables-only;-gcodeview>")
+    target_link_options(ssf2t_hd_remix PRIVATE
+        "$<$<CONFIG:Release>:-Wl,/debug;-Wl,/opt:ref;-Wl,/opt:icf;-Wl,/pdbaltpath:ssf2t_hd_remix.pdb>")
+endif()
 
 # tools/test.sh: every production source of the program, compiled and linked without the recompiled game images (their
 # symbols stay unresolved). Nothing runs it; it exists so the compile, the glibc versions and the library dependencies
@@ -1335,6 +1345,232 @@ ssf2t_picker_mutant(opened_twice file_picker file_picker.cpp "if (active()) retu
     waiting "a second request while the picker is open is ignored" "leaving the system dialog closes it"
     "closing the launcher closes the system dialog")
 
+# My reports and the Bug Report page against a scripted service. Everything they share is built once; a mutant compiles only
+# its suite and the one changed source, which then takes the place of the library's own.
+add_library(ssf2t_report_service STATIC EXCLUDE_FROM_ALL ${SSF2T_ONLINE_SOURCES} src/path_text.cpp)
+target_include_directories(ssf2t_report_service PUBLIC src tests)
+target_link_libraries(ssf2t_report_service PUBLIC ${SSF2T_ONLINE_LIBS})
+
+function(ssf2t_add_report_suite name suite)
+    set(_sources "tests/${suite}_tests.cpp" ${ARGN})
+    if(suite MATCHES "^(report_tracker|dump_upload)$")
+        list(APPEND _sources tests/legacy_report_history/legacy_report_history.cpp)
+    elseif(NOT "${ARGN}" MATCHES "bug_report_page")
+        list(APPEND _sources src/bug_report_page.cpp)
+    endif()
+    add_executable(${name} EXCLUDE_FROM_ALL ${_sources})
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE ssf2t_report_service)
+    if(suite MATCHES "_page$")
+        target_link_libraries(${name} PRIVATE trg::launcher)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+
+ssf2t_add_report_suite(ssf2t_report_tracker_tests report_tracker)
+ssf2t_add_report_suite(ssf2t_report_page_tests report_page)
+
+# Only `scenario` runs: the unchanged suite must pass it first, then exactly the checks named after it must fail.
+function(ssf2t_report_mutant mutant suite source old new scenario)
+    set(_changed "${CMAKE_CURRENT_BINARY_DIR}/mutants/report_${mutant}/${source}")
+    ssf2t_mutant_source("report_${mutant}" "${source}" "${old}" "${new}")
+    set(_name ssf2t_${suite}_${mutant}_mutant_tests)
+    ssf2t_add_report_suite(${_name} ${suite} "${_changed}")
+    string(JOIN "|" _expected ${ARGN})
+    target_compile_definitions(${_name} PRIVATE "SSF2T_SCENARIO=\"${scenario}\"" "SSF2T_EXPECTED_CHECKS=\"${_expected}\""
+        "SSF2T_HEALTHY_SUITE=\"$<TARGET_FILE:ssf2t_${suite}_tests>\"")
+    add_dependencies(${_name} ssf2t_${suite}_tests)
+endfunction()
+
+ssf2t_report_mutant(request_invisible report_tracker report_history.cpp
+    "if (report.status != kAwaitingPlayerTest) return PlayerTest::kNone;"
+    "if (!report.status.empty()) return PlayerTest::kNone;"
+    "test request" "an open test request asks the player")
+ssf2t_report_mutant(reply_unmarked report_tracker report_history.cpp
+    "found->message_unseen = !status.player_message.empty();"
+    "found->message_unseen = false;"
+    "new reply" "a new message is an unseen reply")
+ssf2t_report_mutant(opening_marks_all report_tracker report_history.cpp
+    "  found->message_unseen = false;"
+    "  for (TrackedReport& each : reports_) each.unseen = each.message_unseen = false;"
+    "opening" "opening a report leaves the others unseen")
+ssf2t_report_mutant(status_as_reply report_tracker report_history.cpp
+    "if (found->player_message != status.player_message) found->message_unseen = !status.player_message.empty();"
+    "if (found->status != status.status) found->message_unseen = true;"
+    "status change" "a status change alone is no reply")
+ssf2t_report_mutant(old_file_dropped report_tracker report_history.cpp
+    "if (IsTicket(report.ticket) && IsReceipt(report.receipt))"
+    "if (IsTicket(report.ticket) && IsReceipt(report.receipt) && entry.Find(\"removed\"))"
+    "0.4.0 file" "every report of a 0.4.0 file is kept")
+ssf2t_report_mutant(old_launcher_loses report_tracker report_history.cpp
+    "return status == kAwaitingPlayerTest ? \"investigating\" : status;"
+    "return status;"
+    "0.4.0 launcher" "the 0.4.0 launcher keeps a report that waits for a test")
+ssf2t_report_mutant(answer_forgotten report_tracker report_history.cpp
+    "AppendField(out, \"test_feedback\", report.test_feedback);"
+    "AppendField(out, \"test_feedback\", std::string());"
+    "restart" "the answer survives a restart")
+ssf2t_report_mutant(failure_as_removed report_tracker online/incident_client.cpp
+    "if (!session.Open(config.connect_timeout_ms, nullptr)) return check;"
+    "if (!session.Open(config.connect_timeout_ms, nullptr)) return {.reached = true, .asked = {reports[0].ticket}};"
+    "failure" "a failed check removes nothing" "a failed check the player asked for is named")
+ssf2t_report_mutant(crash_of_another_log report_tracker bug_report.cpp
+    "EndsInCrashReport(candidate.path, candidate.bytes)"
+    "EndsInCrashReport(candidates.back().path, candidates.back().bytes)"
+    "crash label" "a crash is named on its own log only")
+ssf2t_report_mutant(asks_every_frame report_tracker report_tracker.cpp
+    "if (!last_check_ || std::chrono::steady_clock::now() - *last_check_ >= kFreshCheck) Refresh(service);"
+    "if (kFreshCheck.count() > 0) Refresh(service);"
+    "asked once" "an open page asks once")
+ssf2t_report_mutant(check_blocks report_tracker report_tracker.cpp
+    "  std::thread([check = check_, service, reports = std::move(reports)] {"
+    "  struct Now {
+    explicit Now(const std::function<void()>& run) { run(); }
+    void detach() {}
+  };
+  Now([check = check_, service, reports = std::move(reports)] {"
+    "waiting" "a check does not hold the launcher up")
+ssf2t_report_mutant(answers_twice report_tracker report_tracker.cpp
+    "if (feedback_ || PlayerTestOf(report)"
+    "if (PlayerTestOf(report)"
+    "second press" "a second press sends nothing")
+ssf2t_report_mutant(question_hidden report_page bug_report_page.cpp
+    "if (!report.removed) DrawPlayerTest(ui, report, context);"
+    "if (report.removed) DrawPlayerTest(ui, report, context);"
+    "test request" "the open report asks for the answer")
+ssf2t_report_mutant(row_unmarked report_page bug_report_page.cpp
+    "if (report.message_unseen) NewReplyMarker(ui);"
+    "if (report.removed) NewReplyMarker(ui);"
+    "opening one" "each unread reply is marked on its row" "the other reply stays marked")
+ssf2t_report_mutant(sent_by_itself report_page bug_report_page.cpp
+    "  if (my_reports_.TakeNewReportRequest()) {"
+    "  if (my_reports_.TakeNewReportRequest()) {
+    Send(context);"
+    "new report" "nothing goes out before Send")
+ssf2t_report_mutant(old_service_blocks report_page bug_report_page.cpp
+    "  if (!logs_.ready()) {"
+    "  if (!logs_.ready() || my_reports_.tracker().ServiceTakesNoReports()) {"
+    "old service" "an old service leaves the page usable")
+
+# Crash dumps: what a crash writes, which dump belongs to which log, its upload and the page. A mutant first requires the
+# unchanged suite to pass its scenario, then fails exactly the checks named after it.
+function(ssf2t_add_crash_suite name suite)
+    set(_sources src/crash_dump_file.cpp src/log_path.cpp)
+    if(suite STREQUAL "crash_dump")
+        list(APPEND _sources src/crash_report.cpp)
+        if(WIN32)
+            list(APPEND _sources src/crash_dump_writer.cpp)
+        endif()
+    endif()
+    foreach(_changed IN LISTS ARGN)
+        get_filename_component(_file "${_changed}" NAME)
+        list(REMOVE_ITEM _sources "src/${_file}")
+    endforeach()
+    add_executable(${name} EXCLUDE_FROM_ALL "tests/${suite}_tests.cpp" ${_sources} ${ARGN})
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${name} PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}" SSF2T_BUILD_CONFIG="RelWithDebInfo")
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE dbghelp shell32 advapi32)
+    else()
+        target_link_libraries(${name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+
+ssf2t_add_crash_suite(ssf2t_crash_dump_tests crash_dump)
+ssf2t_add_crash_suite(ssf2t_crash_dump_file_tests crash_dump_file)
+ssf2t_add_report_suite(ssf2t_dump_upload_tests dump_upload)
+ssf2t_add_report_suite(ssf2t_dump_page_tests dump_page)
+
+function(ssf2t_dump_mutant mutant suite source old new scenario)
+    set(_changed "${CMAKE_CURRENT_BINARY_DIR}/mutants/dump_${mutant}/${source}")
+    ssf2t_mutant_source("dump_${mutant}" "${source}" "${old}" "${new}")
+    set(_name ssf2t_${suite}_${mutant}_mutant_tests)
+    if(suite MATCHES "^crash_dump")
+        ssf2t_add_crash_suite(${_name} ${suite} "${_changed}")
+    else()
+        ssf2t_add_report_suite(${_name} ${suite} "${_changed}")
+    endif()
+    string(JOIN "|" _expected ${ARGN})
+    target_compile_definitions(${_name} PRIVATE "SSF2T_SCENARIO=\"${scenario}\"" "SSF2T_EXPECTED_CHECKS=\"${_expected}\""
+        "SSF2T_HEALTHY_SUITE=\"$<TARGET_FILE:ssf2t_${suite}_tests>\"")
+    add_dependencies(${_name} ssf2t_${suite}_tests)
+endfunction()
+
+if(WIN32)
+    ssf2t_dump_mutant(generation_off crash_dump crash_report.cpp "WriteDump();" "if (false) WriteDump();" "access violation"
+        "access violation: one dump is written" "access violation: the log names its dump")
+    ssf2t_dump_mutant(report_lost crash_dump crash_report.cpp
+        "AppendToLog(g_report_buffer, FormatCrashReport(" "static_cast<void>(FormatCrashReport(" "access violation"
+        "access violation: the crash report is written once" "access violation: the dump names the thread that crashed"
+        "the crash report keeps its facts")
+    ssf2t_dump_mutant(written_twice crash_dump crash_dump_writer.cpp
+        "  WriteDumpFile(g_job);" "  WriteDumpFile(g_job);\n  WriteDumpFile(g_job);" "access violation"
+        "access violation: one dump is written")
+    ssf2t_dump_mutant(failure_hides_report crash_dump crash_report.cpp
+        "    WriteReport(info);" "    WriteDump();\n    if (!g_dump.written) return true;\n    WriteReport(info);" "failing writer"
+        "a failed dump leaves the crash report whole")
+    ssf2t_dump_mutant(partial_left crash_dump crash_dump_writer.cpp "    DeleteFileW(g_partial_path);" "" "failing writer"
+        "a failed dump leaves no file")
+    ssf2t_dump_mutant(handled_as_crash crash_dump crash_report.cpp
+        "SetUnhandledExceptionFilter(&HandleUnhandledException);" "AddVectoredExceptionHandler(1, &HandleUnhandledException);"
+        "no crash" "handled: no report and no dump")
+else()
+    ssf2t_dump_mutant(report_lost crash_dump crash_report.cpp
+        "    WriteReport(signal, info, context);" "    if (false) WriteReport(signal, info, context);" "access violation"
+        "access-violation: the crash report is written once" "access-violation: it keeps its facts")
+endif()
+ssf2t_dump_mutant(format_ignored crash_dump_file crash_dump_file.cpp "!header.starts_with(kSignature) ||"
+    "(false && !header.starts_with(kSignature)) ||" "damaged"
+    "another format with the extension of a dump is refused")
+ssf2t_dump_mutant(other_session crash_dump_file crash_dump_file.cpp
+    "return DumpProblem::kNotThisLog;" "return DumpProblem::kNone;" "other sessions"
+    "a dump of another crash is refused" "a dump of another log is refused" "a dump of another program is refused")
+ssf2t_dump_mutant(cut_short_accepted crash_dump_file crash_dump_file.cpp
+    "if (bytes > 0 && uint64_t(start) + bytes > size) return DumpProblem::kIncomplete;" "" "damaged"
+    "a dump cut short is refused, whatever size its log names")
+ssf2t_dump_mutant(limit_ignored crash_dump_file crash_dump_file.cpp
+    "return size > kMostDumpBytes ? DumpProblem::kTooLarge : DumpProblem::kNone;" "return DumpProblem::kNone;" "too large"
+    "a dump over the limit is refused")
+ssf2t_dump_mutant(keeps_oldest crash_dump_file crash_dump_file.cpp "a.session > b.session" "a.session < b.session" "tidying"
+    "the ten newest dumps stay" "older dumps are removed")
+ssf2t_dump_mutant(sent_without_choice dump_upload bug_report.cpp
+    "if (include_dump) package.crash_dump = log.dump;" "package.crash_dump = log.dump;" "log only"
+    "the preview says the dump stays out" "without the player's choice nothing of the dump leaves the PC"
+    "My reports says nothing of a dump that was not chosen")
+ssf2t_dump_mutant(sent_again dump_upload online/incident_client.cpp
+    "const uint64_t left = dump.bytes - uint64_t(begun->dump_stored);" "const uint64_t left = dump.bytes;\n  in.seekg(0);"
+    "lost connection" "an upload goes on after a lost connection" "what arrived is not sent again" "the report is not filed again")
+ssf2t_dump_mutant(altered dump_upload online/incident_client.cpp
+    "    if (!session.SendBinary(" "    part.back() ^= 1;\n    if (!session.SendBinary(" "whole upload"
+    "the service holds the file as it is")
+ssf2t_dump_mutant(receipt_dropped dump_upload online/incident_client.cpp
+    "EncodeIncidentDump(seq, claim)" "EncodeIncidentDump(seq, {claim.ticket, std::string(64, '0')})" "whole upload"
+    "the dump arrives" "the service holds the file as it is" "My reports says it was sent" "the state survives a restart")
+ssf2t_dump_mutant(incomplete_as_sent dump_upload online/incident_client.cpp
+    "return stop ? DumpStep::kStop : AfterRefusal(code);" "return DumpStep::kDone;" "incomplete"
+    "an incomplete dump is never shown as sent")
+ssf2t_dump_mutant(refusal_loses_report dump_upload online/incident_client.cpp
+    "receipt.dump = DumpDelivery::kNotTaken;" "return NotSent(BugReportOutcome::kServiceError);" "refused dump"
+    "the report stands when its dump is refused")
+ssf2t_dump_mutant(answer_sends_dump dump_upload report_tracker.cpp
+    "  feedback_->result = result;"
+    "  feedback_->result = result;\n  if (upload_ && upload_ended_) StartUpload(upload_->claim, upload_->dump, service);" "feedback"
+    "an answer sends no dump")
+ssf2t_dump_mutant(chosen_by_default dump_page bug_report_page.cpp
+    "  if (!changed) return;" "  if (!changed) return;\n  if (!logs_.logs().empty()) included_crash_ = logs_.chosen().dump.crash;" "offer"
+    "the dump is offered, not chosen" "without the player's choice only the log goes out")
+ssf2t_dump_mutant(choice_restored dump_page bug_report_page.cpp
+    "LeaveDumpOut();" "ForgetPreview();" "another log" "coming back does not choose it again"
+    "reopening the page does not choose it again")
+ssf2t_dump_mutant(choice_kept_for_session dump_page bug_report_page.cpp
+    " && dump.crash == included_crash_;" ";" "new session" "the choice does not pass to another session")
+ssf2t_dump_mutant(choice_kept_after_report dump_page bug_report_page.cpp
+    "    if (result_->dump == DumpDelivery::kPending) tracker.UploadDump("
+    "    [[maybe_unused]] std::string included_crash_;\n    if (result_->dump == DumpDelivery::kPending) tracker.UploadDump(" "chosen"
+    "the next report starts without the dump")
+
 add_executable(ssf2t_log_path_tests EXCLUDE_FROM_ALL tests/log_path_tests.cpp src/log_path.cpp)
 target_include_directories(ssf2t_log_path_tests PRIVATE src)
 add_dependencies(ssf2t_runtime_tests ssf2t_log_path_tests)
@@ -1348,7 +1584,8 @@ add_executable(ssf2t_diagnostics_tests EXCLUDE_FROM_ALL tests/diagnostics_tests.
 target_include_directories(ssf2t_diagnostics_tests PRIVATE src)
 add_dependencies(ssf2t_runtime_tests ssf2t_diagnostics_tests)
 
-add_executable(ssf2t_crash_report_tests EXCLUDE_FROM_ALL tests/crash_report_tests.cpp src/crash_report.cpp)
+add_executable(ssf2t_crash_report_tests EXCLUDE_FROM_ALL tests/crash_report_tests.cpp src/crash_dump_writer.cpp
+    src/crash_report.cpp)
 target_include_directories(ssf2t_crash_report_tests PRIVATE src)
 target_compile_definitions(ssf2t_crash_report_tests PRIVATE
     SSF2T_PORT_VERSION="${PROJECT_VERSION}"
@@ -1371,6 +1608,7 @@ add_dependencies(ssf2t_runtime_tests ssf2t_active_log_tests)
 add_executable(ssf2t_log_filter_tests EXCLUDE_FROM_ALL
     tests/log_filter_tests.cpp
     src/active_log.cpp
+    src/crash_dump_writer.cpp
     src/crash_report.cpp
     src/log_filter.cpp
     src/log_path.cpp

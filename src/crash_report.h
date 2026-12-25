@@ -5,9 +5,9 @@
 
 namespace ssf2t {
 
-// An unhandled exception on Windows, or a fatal signal on Linux, appends one CRASH REPORT block to the
-// current run's log; no other file or minidump is written. Linux signals are reported under the
-// matching Windows exception code, with the signal number beside it.
+// An unhandled exception or abort() on Windows, or a fatal signal on Linux, appends one CRASH REPORT block to
+// the current run's log. Windows then writes a minidump beside that log and names it in the line after the
+// block. Linux signals are reported under the matching Windows exception code, with the signal number beside it.
 
 struct CrashLogTime {
   int year = 0;
@@ -83,8 +83,8 @@ const char* ExceptionCodeName(uint32_t code);
 // number of characters written.
 size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size);
 
-// Caches `utf8_log_file` as the target of crash reports and installs the unhandled exception filter
-// (Windows) or the fatal signal handlers (Linux) once. An empty path disables crash reporting.
+// Caches `utf8_log_file` as the target of crash reports and installs the unhandled exception filter and
+// abort handler (Windows) or the fatal signal handlers (Linux) once. An empty path disables crash reporting.
 void InstallCrashReporting(const char* utf8_log_file);
 
 // True once the crash handlers are installed.
@@ -92,8 +92,7 @@ bool CrashReportingInstalled();
 
 namespace crash_detail {
 
-// Recursion and double-fault guard of the crash writer: the first caller enters, later callers
-// fail and let the unhandled exception terminate the process.
+// Only the first caller enters: one crash is reported per process.
 bool EnterCrashWrite();
 bool CrashWriteActive();
 void ResetCrashWrite();

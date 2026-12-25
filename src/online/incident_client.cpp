@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <fstream>
 #include <thread>
 
 namespace ssf2t::online {
@@ -9,6 +10,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr auto kPollInterval = std::chrono::milliseconds(5);
+constexpr int kDumpAttempts = 3;
+constexpr auto kDumpRetryPause = std::chrono::milliseconds(250);
+// The slowest upload worth waiting for, in bytes per millisecond.
+constexpr uint64_t kSlowestUpload = 16;
 
 void Say(const IncidentServiceConfig& config, const std::string& line) {
   if (config.log) config.log(line);
@@ -18,6 +23,38 @@ BugReportReceipt NotSent(BugReportOutcome outcome) {
   BugReportReceipt receipt;
   receipt.outcome = outcome;
   return receipt;
+}
+
+enum class DumpStep { kDone, kRetry, kStop };
+
+DumpStep AfterRefusal(const std::string& code) {
+  return code == "not_found" || code == "bad_request" || code == "too_large" || code == "limit" ? DumpStep::kStop : DumpStep::kRetry;
+}
+
+DumpStep SendDumpOnce(const IncidentServiceConfig& config, const IncidentClaim& claim, const CrashDump& dump,
+                      const std::atomic<bool>& stop) {
+  if (RecheckCrashDump(dump) != DumpProblem::kNone) return DumpStep::kStop;
+  IncidentSession session(config.open_channel, config.url);
+  if (!session.Open(config.connect_timeout_ms, nullptr)) return DumpStep::kRetry;
+  std::string code;
+  const auto begun = session.Call([&](int seq) { return EncodeIncidentDump(seq, claim); }, config.call_timeout_ms, &code);
+  if (!begun) return AfterRefusal(code);
+  if (begun->dump_bytes != int64_t(dump.bytes) || begun->dump_stored < 0 || begun->dump_stored > begun->dump_bytes) return DumpStep::kStop;
+  if (begun->dump_complete) return DumpStep::kDone;
+  std::ifstream in(dump.file, std::ios::binary);
+  in.seekg(std::streamoff(begun->dump_stored));
+  const uint64_t left = dump.bytes - uint64_t(begun->dump_stored);
+  std::string part;
+  for (uint64_t sent = 0; sent < left; sent += part.size()) {
+    if (stop) return DumpStep::kStop;
+    part.resize(size_t(std::min<uint64_t>(kDumpChunkBytes, left - sent)));
+    if (!in.read(part.data(), std::streamsize(part.size()))) return DumpStep::kStop;
+    if (!session.SendBinary(IncidentDumpFrame(part), config.call_timeout_ms)) return DumpStep::kRetry;
+  }
+  if (RecheckCrashDump(dump) != DumpProblem::kNone) return DumpStep::kStop;
+  const int timeout_ms = config.call_timeout_ms + int(left / kSlowestUpload);
+  if (session.Call([&](int seq) { return EncodeIncidentDumpEnd(seq, claim); }, timeout_ms, &code, nullptr, &stop)) return DumpStep::kDone;
+  return stop ? DumpStep::kStop : AfterRefusal(code);
 }
 
 }  // namespace
@@ -48,7 +85,8 @@ bool IncidentSession::Open(int timeout_ms, std::string* why) {
   return false;
 }
 
-std::optional<ServerMessage> IncidentSession::Call(const std::function<std::string(int)>& encode, int timeout_ms, std::string* code) {
+std::optional<ServerMessage> IncidentSession::Call(const std::function<std::string(int)>& encode, int timeout_ms, std::string* code,
+                                                   std::optional<std::string>* detail, const std::atomic<bool>* stop) {
   if (!channel_) {
     if (code) *code = "link_lost";
     return std::nullopt;
@@ -57,7 +95,7 @@ std::optional<ServerMessage> IncidentSession::Call(const std::function<std::stri
   channel_->Send(encode(seq));
   const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
   ChannelEvent event;
-  while (Clock::now() < deadline) {
+  while (Clock::now() < deadline && !(stop && *stop)) {
     while (channel_->Poll(event)) {
       if (event.kind == ChannelEvent::Kind::kClosed) {
         if (code) *code = "link_lost";
@@ -68,6 +106,7 @@ std::optional<ServerMessage> IncidentSession::Call(const std::function<std::stri
       if (!message || message->kind != ServerMessage::Kind::kResponse || message->seq != seq) continue;
       if (message->code != "ok") {
         if (code) *code = message->code;
+        if (detail) *detail = message->detail;
         return std::nullopt;
       }
       return message;
@@ -76,6 +115,19 @@ std::optional<ServerMessage> IncidentSession::Call(const std::function<std::stri
   }
   if (code) *code = "timeout";
   return std::nullopt;
+}
+
+bool IncidentSession::SendBinary(std::vector<uint8_t> bytes, int timeout_ms) {
+  const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+  ChannelEvent event;
+  while (channel_ && Clock::now() < deadline) {
+    if (channel_->SendBinary(std::move(bytes))) return true;
+    while (channel_->Poll(event)) {
+      if (event.kind == ChannelEvent::Kind::kClosed) return false;
+    }
+    std::this_thread::sleep_for(kPollInterval);
+  }
+  return false;
 }
 
 void IncidentSession::Close() {
@@ -115,9 +167,22 @@ BugReportReceipt FileBugReport(const IncidentServiceConfig& config, const Identi
     Say(config, "Bug report: the service takes no reports");
     return NotSent(BugReportOutcome::kNotSupported);
   }
+  DumpDelivery delivery = package.dump_left_out ? DumpDelivery::kLeftOut : DumpDelivery::kNone;
+  std::optional<IncidentDump> announced;
+  if (package.crash_dump) {
+    const CrashDump& dump = *package.crash_dump;
+    if (!greeted->capabilities->crash_dumps) {
+      delivery = DumpDelivery::kNotTaken;
+    } else if (RecheckCrashDump(dump) != DumpProblem::kNone) {
+      delivery = DumpDelivery::kUnusable;
+    } else {
+      delivery = DumpDelivery::kPending;
+      announced = IncidentDump{CrashDumpName(dump.log), dump.bytes};
+    }
+  }
   const IncidentFields fields = BugReportRequestFields(package);
   const std::optional<ServerMessage> answer =
-      session.Call([&](int seq) { return EncodeIncidentFile(seq, fields); }, config.call_timeout_ms, &code);
+      session.Call([&](int seq) { return EncodeIncidentFile(seq, fields, announced); }, config.call_timeout_ms, &code);
   session.Close();
   if (!answer) {
     Say(config, "Bug report: not accepted (" + code + ")");
@@ -130,7 +195,21 @@ BugReportReceipt FileBugReport(const IncidentServiceConfig& config, const Identi
   receipt.ticket = answer->incident_ticket;
   receipt.credential = IsReceipt(answer->incident_receipt) ? answer->incident_receipt : std::string();
   receipt.submitted_at = answer->incident_submitted_at;
+  receipt.dump = delivery;
+  if (announced && (answer->dump_answer != "expected" || receipt.credential.empty())) receipt.dump = DumpDelivery::kNotTaken;
   return receipt;
+}
+
+DumpDelivery UploadCrashDump(const IncidentServiceConfig& config, const IncidentClaim& claim, const CrashDump& dump,
+                             const std::atomic<bool>& stop) {
+  DumpStep step = DumpStep::kRetry;
+  for (int attempt = 0; attempt < kDumpAttempts && step == DumpStep::kRetry && !stop; ++attempt) {
+    std::this_thread::sleep_for(kDumpRetryPause * attempt);
+    step = SendDumpOnce(config, claim, dump, stop);
+  }
+  const bool sent = step == DumpStep::kDone;
+  Say(config, "Bug report: crash dump of " + claim.ticket + (sent ? " uploaded" : " not uploaded"));
+  return sent ? DumpDelivery::kSent : DumpDelivery::kFailed;
 }
 
 StatusCheck FetchReportStatuses(const IncidentServiceConfig& config, const std::vector<TrackedReport>& reports) {
@@ -150,7 +229,10 @@ StatusCheck FetchReportStatuses(const IncidentServiceConfig& config, const std::
     return check;
   }
   check.reached = true;
-  if (answer->incident_statuses) check.statuses = *answer->incident_statuses;
+  if (answer->incident_statuses) {
+    check.statuses = *answer->incident_statuses;
+    for (const IncidentClaim& claim : claims) check.asked.push_back(claim.ticket);
+  }
   return check;
 }
 
@@ -169,6 +251,21 @@ SentReportRead FetchSentReport(const IncidentServiceConfig& config, const Tracke
   read.reached = true;
   if (answer->incident_report) read.package = SentReportOf(*answer->incident_report);
   return read;
+}
+
+FeedbackOutcome SendTestFeedback(const IncidentServiceConfig& config, const TrackedReport& report, const std::string& result) {
+  IncidentSession session(config.open_channel, config.url);
+  std::string code = "unreachable";
+  std::optional<std::string> detail;
+  std::optional<ServerMessage> answer;
+  if (session.Open(config.connect_timeout_ms, nullptr)) {
+    const IncidentFeedback feedback{{report.ticket, report.receipt}, report.status_updated_at, result, config.version, config.guest};
+    answer = session.Call([&](int seq) { return EncodeIncidentFeedback(seq, feedback); }, config.call_timeout_ms, &code, &detail);
+    session.Close();
+  }
+  if (answer) code = answer->code;
+  Say(config, "Bug report: answer to the test request of " + report.ticket + " (" + code + ")");
+  return FeedbackOutcomeOf(code, detail.has_value(), answer && answer->test_feedback == result);
 }
 
 }  // namespace ssf2t::online

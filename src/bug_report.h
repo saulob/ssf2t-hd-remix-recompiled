@@ -4,15 +4,19 @@
 // that package's fields, so what the player can read is what goes out.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "crash_dump_file.h"
 #include "log_scrubber.h"
 #include "online/protocol.h"
 #include "report_history.h"
@@ -38,6 +42,8 @@ struct GameLog {
   uintmax_t bytes = 0;
   LogActivity activity = LogActivity::kLauncher;
   LogRole role = LogRole::kNone;
+  bool crashed = false;  // the port wrote its crash report into this log
+  CrashDump dump = {};
 };
 
 // True for ssf2t_hd_remix_<3 to 9 digits>.log, the only names the port writes.
@@ -51,6 +57,40 @@ std::vector<GameLog> FindGameLogs(const std::filesystem::path& folder, const std
 // The log a report is most likely about: the newest gameplay session that is not the running one, else the newest log
 // that is not the running one, else the first.
 size_t DefaultGameLog(const std::vector<GameLog>& logs);
+
+// The logs the page offers and the one chosen. They are listed on a thread of their own: a folder can hold many.
+class LogChoice {
+ public:
+  LogChoice(std::filesystem::path folder, std::filesystem::path running_log)
+      : folder_(std::move(folder)), running_log_(std::move(running_log)) {}
+
+  // Lists the logs again. `newest` chooses the default log, else the chosen one stays while it exists.
+  void Scan(bool newest);
+  // Takes in a finished list. True when another log than before is chosen now.
+  bool Collect();
+  // False until the first list arrived.
+  bool ready() const { return ready_; }
+  bool scanning() const { return scan_ != nullptr; }
+  const std::vector<GameLog>& logs() const { return logs_; }
+  size_t selected() const { return selected_; }
+  const GameLog& chosen() const { return logs_[selected_]; }
+  void Choose(size_t index) { selected_ = index; }
+
+ private:
+  // Shared with the thread, which may outlive the launcher window.
+  struct Listing {
+    std::atomic<bool> done{false};
+    bool newest = false;
+    std::vector<GameLog> logs;
+  };
+
+  std::filesystem::path folder_;
+  std::filesystem::path running_log_;
+  std::shared_ptr<Listing> scan_;
+  std::vector<GameLog> logs_;
+  size_t selected_ = 0;
+  bool ready_ = false;
+};
 
 // English, for Tr; nullptr for kNone.
 const char* LogRoleText(LogRole role);
@@ -86,6 +126,10 @@ struct BugReportField {
 
 struct BugReportPackage {
   std::vector<BugReportField> fields;
+  // Only with the player's consent: sent as a file of its own, never part of `fields`.
+  std::optional<CrashDump> crash_dump;
+  // The log has a dump the player did not include.
+  bool dump_left_out = false;
   const std::string& Value(std::string_view key) const;
 };
 
@@ -102,7 +146,10 @@ struct BuildResult {
 // Scrubs the log's text and bounds it. Nothing when the log cannot be read or holds nothing, or when the description is
 // too short once private details are taken out of it.
 BuildResult BuildBugReport(std::string_view description, const GameLog& log, const ReportFacts& facts,
-                           const PrivateFacts& private_facts);
+                           const PrivateFacts& private_facts, bool include_dump = false);
+
+// English, for Tr: why a log's dump cannot be offered; nullptr for kNone.
+const char* DumpProblemText(DumpProblem problem);
 
 std::string BugReportPreviewText(const BugReportPackage& package);
 online::IncidentFields BugReportRequestFields(const BugReportPackage& package);
@@ -114,14 +161,30 @@ enum class BugReportOutcome { kSent, kRecentLimit, kDailyLimit, kUnreachable, kR
 // What a service answer code means for the page.
 BugReportOutcome BugReportOutcomeOf(const std::string& code);
 
+// kOldService: a service from before test requests. kGone: it no longer holds the report.
+enum class FeedbackOutcome { kSaved, kStale, kAlreadyAnswered, kGone, kOldService, kUnreachable, kFailed };
+// `confirmed`: the answer that was given is the one the service says it holds.
+FeedbackOutcome FeedbackOutcomeOf(const std::string& code, bool has_detail, bool confirmed);
+// Whether the newest statuses are needed to show what the service holds after such an outcome.
+bool RefreshAfterFeedback(FeedbackOutcome outcome);
+// English, for Tr; nullptr when the page already says it all.
+const char* FeedbackNoteText(FeedbackOutcome outcome);
+
 // English, for Tr; nullptr unless `outcome` is one of the two limits.
 const char* BugReportLimitTitle(BugReportOutcome outcome);
 
 bool IsTicket(std::string_view text);
 bool IsReceipt(std::string_view text);
 
+// What became of a report's crash dump. kNone: its log had none. kNotTaken: the service takes none, or none more today.
+// kUnusable: the file changed after the player chose it.
+enum class DumpDelivery { kNone, kLeftOut, kPending, kSent, kFailed, kNotTaken, kUnusable };
+// English, for Tr; nullptr for kNone.
+const char* DumpDeliveryText(DumpDelivery delivery);
+
 struct BugReportReceipt {
   BugReportOutcome outcome = BugReportOutcome::kServiceError;
+  DumpDelivery dump = DumpDelivery::kNone;
   std::string ticket;
   // Proves ownership of this one report. Never logged.
   std::string credential;

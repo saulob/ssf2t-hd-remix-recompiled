@@ -1,6 +1,6 @@
 // Single-log crash reporting: the CRASH REPORT block layout, the recursion guard, and a child
 // process that raises real Windows exceptions to prove the block lands in the current run's log
-// while no crash-*.txt or *.dmp appears. Run: ssf2t_crash_report_tests
+// and leaves no file but that log's own dump. Run: ssf2t_crash_report_tests
 
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -260,6 +261,15 @@ bool AnyFile(const std::filesystem::path& dir, const char* prefix, const char* e
   return false;
 }
 
+bool OnlyFiles(const std::filesystem::path& dir, const std::set<std::string>& names) {
+  std::set<std::string> found;
+  std::error_code ec;
+  for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(dir, ec)) {
+    found.insert(entry.path().filename().string());
+  }
+  return found == names;
+}
+
 // Runs this executable as the child mode; returns its exit code.
 DWORD RunChild(const std::wstring& arguments) {
   std::wstring command = L"\"" + SelfPath() + L"\" " + arguments;
@@ -338,7 +348,8 @@ void TestRealCrashAppendsToActiveLog() {
   CHECK(!Has(text, "parameter["));
   CHECK(ReadText(older) == "previous run\n");
   CHECK(!AnyFile(dir, "crash-", ".txt"));
-  CHECK(!AnyFile(dir, "", ".dmp"));
+  CHECK(Has(text, "Minidump: ssf2t_hd_remix_023.dmp ("));
+  CHECK(OnlyFiles(dir, {"ssf2t_hd_remix_022.log", "ssf2t_hd_remix_023.dmp", "ssf2t_hd_remix_023.log"}));
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
 }
@@ -356,8 +367,7 @@ void TestRealAccessViolationBlock() {
   CHECK(Has(text, "Exception parameters: 2"));
   CHECK(Has(text, "Memory access: write"));
   CHECK(Has(text, "Referenced address: 0x0000000000001234"));
-  CHECK(!AnyFile(dir, "crash-", ".txt"));
-  CHECK(!AnyFile(dir, "", ".dmp"));
+  CHECK(OnlyFiles(dir, {"run_av.dmp", "run_av.log"}));
   std::error_code ec;
   std::filesystem::remove_all(dir, ec);
 }

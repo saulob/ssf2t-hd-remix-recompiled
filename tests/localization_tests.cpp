@@ -733,7 +733,11 @@ void TestBugReportPageName() {
   for (const char* english : {"Size", "Last written", "View selected log", "Selected log", "My reports", "Refresh",
                               "View details", "Hide details", "What was sent", "Hide report", "Remove from this PC",
                               "Remove this report from this PC?", "Message from developer", "New reply",
-                              "A report has a new reply", "The developer replied to one of your reports."}) {
+                              "A report has a new reply", "The developer replied to one of your reports.",
+                              "Awaiting player test", "Did this fix the issue?", "Yes, fixed", "No, still happening",
+                              "Sending your answer...", "You confirmed that this issue is fixed",
+                              "You reported that the issue is still happening", "Send a new report", "Updated",
+                              "No longer available", "Crash detected", "Loading Bug Report..."}) {
     Check(std::string_view(ssf2t::Tr(english)) != english, std::string("'") + english + "' is translated");
   }
   Check(std::string_view(ssf2t::Tr("Message from developer")) == "Mensagem do desenvolvedor", "developer message label in pt-BR");

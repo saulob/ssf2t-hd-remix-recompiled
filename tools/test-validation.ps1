@@ -741,6 +741,16 @@ exit (Complete-Validation $run)
     Check 'the full gate holds every step of every issue' ($gate.Code -eq 0 -and @(@($picker.Ids) + $mixed.Ids + $both.Ids | Where-Object { $gate.Ids -notcontains $_ }).Count -eq 0)
     $old = Invoke-Gate '-Filter', 'issue-2', '-List', '-Platform', 'Windows'
     Check '-Filter issue-2 still selects its wider set' ($old.Code -eq 0 -and $old.Ids -contains 'windows/log_filter' -and $old.Ids -contains 'windows/platform_parity')
+    $reports = Invoke-Gate '-Filter', 'worker-admin', '-List', '-Platform', 'Windows'
+    Check "-Filter worker-admin selects the Worker, bug report and page steps alone ($($reports.Ids.Count))" ($reports.Code -eq 0 -and
+        @('worker_script', 'node_reports', 'node_report_counterproofs', 'report_tracker', 'report_page', 'report_page_sent_by_itself_mutant' |
+                Where-Object { $reports.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($reports.Ids | Where-Object { $_ -match '^windows/(netplay|select_grid|launcher_)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $dumps = Invoke-Gate '-Filter', 'minidump', '-List', '-Platform', 'Windows'
+    Check "-Filter minidump selects the crash dump steps and what they rest on alone ($($dumps.Ids.Count))" ($dumps.Code -eq 0 -and
+        @('node_dumps', 'node_dump_counterproofs', 'crash_dump', 'crash_dump_handled_as_crash_mutant', 'crash_dump_file', 'dump_upload', 'dump_page', 'crash_report' |
+                Where-Object { $dumps.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($dumps.Ids | Where-Object { $_ -match '^windows/(netplay|select_grid|launcher_|node_reports|report_page)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

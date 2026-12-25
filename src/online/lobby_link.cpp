@@ -75,16 +75,16 @@ void Run(std::shared_ptr<Shared> s, std::string url) {
   int64_t last_ping = now_ms();
   std::unique_lock<std::mutex> lock(s->mutex);
   while (!s->stop && reading) {
-    while (!s->outgoing.empty()) {
+    bool sent = true;
+    // A long upload pauses for the keep-alive, or the silence limit would end a link that is only busy.
+    while (sent && !s->outgoing.empty() && now_ms() - last_ping < kKeepaliveMs) {
       const Outgoing message = std::move(s->outgoing.front());
       s->outgoing.pop_front();
       if (message.binary) --s->queued_binary;
       lock.unlock();
-      const bool sent = message.binary ? socket->send_binary(reinterpret_cast<const uint8_t*>(message.data.data()),
-                                                             message.data.size())
-                                       : socket->send_text(message.data);
+      sent = message.binary ? socket->send_binary(reinterpret_cast<const uint8_t*>(message.data.data()), message.data.size())
+                            : socket->send_text(message.data);
       lock.lock();
-      if (!sent) break;
     }
     const int64_t now = now_ms();
     if (now - last_ping >= kKeepaliveMs) {
@@ -97,7 +97,7 @@ void Run(std::shared_ptr<Shared> s, std::string url) {
       reason = "timeout";
       break;
     }
-    s->wake.wait_for(lock, std::chrono::milliseconds(250));
+    if (!sent || s->outgoing.empty()) s->wake.wait_for(lock, std::chrono::milliseconds(250));
   }
   const bool stopped = s->stop;
   s->socket.reset();

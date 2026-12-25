@@ -92,6 +92,7 @@ struct ServiceCapabilities {
   bool secret_characters = false;  // the service negotiates secret characters (hello secret, secret.update)
   bool public_lobby = false;       // the service has the public Lobby (lobby.publish, lobby.list)
   bool bug_reports = false;        // the service takes problem reports (incident.file, incident.status, incident.read)
+  bool crash_dumps = false;        // a report may announce a crash dump and upload it (incident.dump, incident.dump_end)
 };
 
 // What the service says of one report its owner holds a receipt for.
@@ -101,6 +102,8 @@ struct IncidentStatus {
   int64_t updated_at = 0;
   std::string fixed_version;
   std::string player_message;
+  // "pending" while a test request waits for the player, then "fixed" or "not_fixed"; empty while none is open.
+  std::string test_feedback = {};
 };
 
 struct PeerInfo {
@@ -171,6 +174,12 @@ struct ServerMessage {
   int64_t incident_submitted_at = 0;                      // incident.file
   std::optional<std::vector<IncidentStatus>> incident_statuses;      // incident.status
   std::optional<std::map<std::string, std::string>> incident_report;  // incident.read: the stored report's text fields
+  std::string test_feedback;                                          // incident.feedback: the answer the service holds
+  std::string dump_answer;       // incident.file: "expected" or "refused" for an announced crash dump
+  int64_t dump_stored = 0;       // incident.dump: how many of the dump's first bytes the service holds
+  int64_t dump_bytes = 0;        // incident.dump
+  bool dump_complete = false;    // incident.dump
+  std::optional<std::string> detail;                                  // a refusal that names what was wrong
 };
 
 // Nothing for text that is not a known, well-formed server message.
@@ -207,9 +216,27 @@ struct IncidentClaim {
   std::string ticket;
   std::string receipt;
 };
-std::string EncodeIncidentFile(int seq, const IncidentFields& fields);
+// The crash dump that will follow a report as bytes of its own.
+struct IncidentDump {
+  std::string file;
+  uint64_t bytes = 0;
+};
+std::string EncodeIncidentFile(int seq, const IncidentFields& fields, const std::optional<IncidentDump>& dump = std::nullopt);
+// Starts or resumes the upload, and ends it. The bytes go between the two as binary messages.
+std::string EncodeIncidentDump(int seq, const IncidentClaim& claim);
+std::string EncodeIncidentDumpEnd(int seq, const IncidentClaim& claim);
+std::vector<uint8_t> IncidentDumpFrame(std::string_view bytes);
 std::string EncodeIncidentStatus(int seq, const std::vector<IncidentClaim>& claims);
 std::string EncodeIncidentRead(int seq, const IncidentClaim& claim);
+// The player's answer to the test request `revision` (the status_updated_at it came with).
+struct IncidentFeedback {
+  IncidentClaim claim;
+  int64_t revision = 0;
+  std::string result;  // fixed or not_fixed
+  std::string launcher_version;
+  std::string game_build;  // base013 or tu023
+};
+std::string EncodeIncidentFeedback(int seq, const IncidentFeedback& feedback);
 std::string EncodeFriendsList(int seq);
 std::string EncodeFriendsRequests(int seq);
 std::string EncodeFriendsAdd(int seq, const std::string& code);

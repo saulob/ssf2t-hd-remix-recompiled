@@ -6,12 +6,14 @@
 // The same class runs in the development server (local/server.js).
 import { PROTECTION, RateLimiter } from './abuse.js';
 import { SECRET_CHARACTER, SECRET_KEYS } from './characters.js';
-import { INCIDENT, INCIDENT_LIMITED, IncidentDesk, readClaims, readIncident, readReadClaim, ticketCode } from './incidents.js';
+import { DUMP_FRAME, INCIDENT, INCIDENT_LIMITED, IncidentDesk, readClaims, readFeedback, readIncident, readReadClaim,
+  sessionEndOf, startsLikeMinidump, ticketCode } from './incidents.js';
 import { Metrics, SAMPLE_MS, countryCode, platformCategory, sampleBucket, versionCategory } from './metrics.js';
 import { sha256Hex, toHex } from './sha256.js';
 import {
   BUCKETS, CAPABILITIES, LIMITS, ProtocolError, RELAY, compatibleGuests, fail, ipGroup, isLocalAddress,
-  effectiveSecret, normalizeFriendCode, normalizeSecret, parseEndpoint, parseFightEvent, parseHello, parseLobbyPublish,
+  PROTOCOL, WORKER_BUILD, effectiveSecret, normalizeFriendCode, normalizeSecret, parseEndpoint, parseFightEvent, parseHello,
+  parseLobbyPublish,
   parseLobbyRevision, parseRelayFrame, secretEstablishment, secretFromMask, secretMask,
 } from './protocol.js';
 
@@ -23,7 +25,8 @@ const QOS_DATA = /^(?:[0-9a-f]{2}){0,256}$/;
 const ROLES = ['host', 'join'];
 const GROWING_OPS = new Set(['hello', 'pm.host', 'pm.join', 'match.resume']);
 // A receipt is the proof of a report lookup, so these need no sign-in.
-const NO_SESSION_OPS = new Set(['hello', 'incident.status', 'incident.read']);
+const NO_SESSION_OPS = new Set(['hello', 'incident.status', 'incident.read', 'incident.feedback', 'incident.dump',
+  'incident.dump_end']);
 const INCIDENT_FRAME_START = '{"op":"incident.file"';
 const REJECT_CODES = new Set(['proto', 'bad_game', 'bad_guest', 'version_mismatch']);
 const MATCH_LIST_MAX = 50;
@@ -157,6 +160,8 @@ export class Hub {
       incidentLookupAll: new RateLimiter(PROTECTION.incidentLookupAll),
       incidentStatusAddress: new RateLimiter(PROTECTION.incidentStatusAddress),
       incidentReadAddress: new RateLimiter(PROTECTION.incidentReadAddress),
+      incidentFeedbackAddress: new RateLimiter(PROTECTION.incidentFeedbackAddress),
+      incidentDumpAddress: new RateLimiter(PROTECTION.incidentDumpAddress),
       rejects: new RateLimiter({ burst: 1, perSecond: 1000 / PROTECTION.rejectWindowMs }),
     };
     for (const statement of SCHEMA) host.sql.run(statement);
@@ -267,7 +272,7 @@ export class Hub {
         this.host.log(`hub: internal error in request ${seq}: ${error?.stack ?? error}`);
         conn.send(JSON.stringify({ re: seq, code: 'internal' }));
       } else {
-        conn.send(JSON.stringify({ re: seq, code: error.code }));
+        conn.send(JSON.stringify({ re: seq, code: error.code, ...error.body }));
       }
     } finally {
       this.current = null;
@@ -333,6 +338,8 @@ export class Hub {
         : row.created + LIMITS.matchMaxMs <= now ? 'expired' : null;
       if (reason) this.endMatch(row, reason);
     }
+    const abandoned = this.incidents.dumpDeadline();
+    if (abandoned !== null && abandoned <= now) this.incidents.trimDumps(now);
     this.runDeferred();
     this.index = null;
     this.track(() => this.metrics.flushDiagnostics());
@@ -350,7 +357,9 @@ export class Hub {
       times.push(row.created + LIMITS.matchMaxMs);
       for (const role of ROLES) if (row[`${role}_grace`] !== null) times.push(row[`${role}_grace`]);
     }
-    if (this.host.sockets().length || this.metrics.pending.size) times.push(sampleBucket(this.host.now()) + SAMPLE_MS);
+    const abandoned = this.incidents.dumpDeadline();
+    if (abandoned !== null) times.push(abandoned);
+    if (this.host.sockets().length || this.metrics.waiting()) times.push(sampleBucket(this.host.now()) + SAMPLE_MS);
     if (!times.length) return;
     const at = Math.min(...times);
     if (this.alarmAt !== null && this.alarmAt <= at) return;
@@ -369,6 +378,10 @@ export class Hub {
 
   diagnose(name, amount = 1) {
     if (this.metrics.diagnose(name, amount)) this.scheduleAlarm();
+  }
+
+  tally(dimension, value, amount = 1) {
+    if (this.metrics.tally(dimension, value, amount)) this.scheduleAlarm();
   }
 
   // One rejection per reason and address per window: a reconnect loop must not write on every turn.
@@ -412,6 +425,8 @@ export class Hub {
       in_matches: seated,
       advertised,
       connections: sockets.length,
+      relay_capable: [...players.values()].filter((att) => att.relay).length,
+      build: tally((att) => att.guest),
       matches: rows.length,
       direct: transport.get('direct') ?? 0,
       relay: transport.get('relay') ?? 0,
@@ -425,7 +440,7 @@ export class Hub {
   }
 
   metricsSummary() {
-    return this.metrics.summary(this.liveMetrics());
+    return { ...this.metrics.summary(this.liveMetrics()), proto: PROTOCOL, backend: WORKER_BUILD };
   }
 
   metricsHistory(days, recent) {
@@ -476,6 +491,14 @@ export class Hub {
     this.guards[guard].take(address, now);
   }
 
+  claimedDump(msg) {
+    const claim = readReadClaim(msg);
+    if (!claim || !this.incidents.claimed(claim)) fail('not_found');
+    const dump = this.incidents.dump(claim.ticket);
+    if (!dump) fail('bad_request', 'no crash dump is expected', { detail: 'no crash dump is expected' });
+    return { ticket: claim.ticket, dump };
+  }
+
   newTicket() {
     let ticket;
     do ticket = ticketCode(crypto.getRandomValues(new Uint8Array(6)));
@@ -489,7 +512,16 @@ export class Hub {
 
   incidentForAdmin(ticket) {
     const found = this.incidents.get(ticket);
-    return found ? { ...found, ...this.incidents.status(ticket) } : null;
+    if (!found) return null;
+    return { ...found, ...this.incidents.status(ticket), ...sessionEndOf(found.log_text), ...this.incidents.dumpSummary(ticket) };
+  }
+
+  incidentDump(ticket) {
+    return this.incidents.dumpContent(ticket);
+  }
+
+  deleteIncident(ticket) {
+    return this.incidents.remove(ticket);
   }
 
   setIncidentStatus(ticket, change) {
@@ -621,6 +653,7 @@ export class Hub {
     this.host.sql.run('INSERT OR IGNORE INTO friends (player, friend, since) VALUES (?, ?, ?)', a, b, now);
     this.host.sql.run('INSERT OR IGNORE INTO friends (player, friend, since) VALUES (?, ?, ?)', b, a, now);
     this.host.sql.run('DELETE FROM friend_requests WHERE (sender = ? AND target = ?) OR (sender = ? AND target = ?)', a, b, b, a);
+    this.tally('activity', 'friendships');
   }
 
   // Counted once the token matched, so nobody can lock out another player by guessing at the account.
@@ -871,6 +904,37 @@ export class Hub {
     }
   }
 
+  // One binary message: bytes of the crash dump this socket announced, else a relay frame.
+  binary(conn, bytes) {
+    if (bytes[0] === DUMP_FRAME.magic[0] && bytes[1] === DUMP_FRAME.magic[1]) this.dumpFrame(conn, bytes);
+    else this.relay(conn, bytes);
+  }
+
+  // The frame names no report: its bytes go only where this socket's own `incident.dump` proved they may.
+  dumpFrame(conn, bytes) {
+    const att = conn.attachment();
+    const up = att?.up;
+    if (up?.refused) return;
+    const data = bytes.subarray(DUMP_FRAME.headerBytes);
+    if (!up || bytes[2] !== DUMP_FRAME.version || bytes[3] !== DUMP_FRAME.chunk || data.length === 0 ||
+        data.length > INCIDENT.dumpChunkBytes || up.at + data.length > up.total) {
+      conn.close(1008, 'unexpected crash dump bytes');
+      return;
+    }
+    if (up.at === 0 && !startsLikeMinidump(data)) {
+      up.refused = 'invalid';
+    } else {
+      try {
+        if (this.incidents.appendDump(up.ticket, up.at, data)) up.at += data.length;
+        else up.refused = 'closed';
+      } catch (error) {
+        up.refused = 'storage';
+        this.host.log(`crash dump bytes not stored: ${error?.message ?? error}`);
+      }
+    }
+    conn.setAttachment(att);
+  }
+
   // ---- relay ----
   // One binary frame: forwarded unchanged to the other socket of the sender's own current match, never anywhere the
   // frame could name.
@@ -906,6 +970,8 @@ export class Hub {
       this.endRelay(this.matchRow(route.match), 'peer_unavailable');
       return;
     }
+    this.tally('relay', 'frames');
+    this.tally('relay', 'bytes', frame.length);
     route.forwards += 1;
     if (route.forwards <= RELAY.loggedForwards) {
       const direction = route.role === 'host' ? 'host_to_join' : 'join_to_host';
@@ -1081,6 +1147,7 @@ const HANDLERS = {
     if (outgoing >= LIMITS.pendingOut || incoming >= LIMITS.pendingIn) fail('limit', 'too many pending requests');
     this.requireFriendRoom(att.player, target.player);
     this.host.sql.run('INSERT INTO friend_requests (sender, target, ms) VALUES (?, ?, ?)', att.player, target.player, this.host.now());
+    this.tally('activity', 'friend_requests');
     this.notifyPlayer(target.player, { ev: 'friend.request', player: att.player, name: att.name });
     return { ...result, state: 'pending' };
   },
@@ -1141,7 +1208,7 @@ const HANDLERS = {
   // A report from the launcher's Bug Report page; only the /admin dashboard reads it back (incidents.js).
   'incident.file'(att, msg) {
     this.limitIncidentAttempt(att);
-    const { incident, code, detail } = readIncident(msg);
+    const { incident, dump, code, detail } = readIncident(msg);
     if (!incident) fail(code, detail);
     const now = this.host.now();
     const address = ipGroup(att.ip);
@@ -1151,16 +1218,41 @@ const HANDLERS = {
       if (limited) return { limited };
       const ticket = this.newTicket();
       const receipt = this.randomHex(32);
-      this.incidents.file(incident, ticket, att.player, address, now);
+      const expected = dump && this.incidents.takesDump() ? dump : null;
+      this.incidents.file(incident, ticket, att.player, address, now, expected);
       this.incidents.track(ticket, receipt, now);
-      return { ticket, receipt };
+      return { ticket, receipt, expected };
     });
     if (filed.limited) {
       this.diagnose(INCIDENT_LIMITED[filed.limited]);
       fail(filed.limited, 'report limit');
     }
     this.diagnose('incident_filed');
-    return { ticket: filed.ticket, receipt: filed.receipt, submitted_at: now };
+    if (dump && !filed.expected) this.diagnose('incident_dump_limited');
+    if (filed.expected) this.scheduleAlarm();
+    return { ticket: filed.ticket, receipt: filed.receipt, submitted_at: now,
+      ...(dump && { dump: filed.expected ? 'expected' : 'refused' }) };
+  },
+
+  // Starts or resumes the upload of the dump a report announced: the receipt proves the report is the caller's, and the
+  // bytes follow as binary messages on this socket, from the first one not stored yet.
+  'incident.dump'(att, msg) {
+    this.limitIncidentLookup(att, 'incidentDumpAddress');
+    const { ticket, dump } = this.claimedDump(msg);
+    const stored = dump.complete ? dump.bytes : this.incidents.dumpStored(ticket);
+    att.up = dump.complete ? null : { ticket, at: stored, total: dump.bytes };
+    return { stored, bytes: dump.bytes, complete: Boolean(dump.complete) };
+  },
+
+  'incident.dump_end'(att, msg) {
+    const { ticket, dump } = this.claimedDump(msg);
+    const refused = att.up?.ticket === ticket ? att.up.refused : null;
+    att.up = null;
+    const outcome = refused === 'invalid' ? refused : this.incidents.finishDump(ticket);
+    if (outcome === 'invalid') fail('bad_request', 'not a minidump', { detail: 'not a minidump' });
+    if (outcome === 'incomplete') fail('dump_incomplete', 'bytes are missing', { stored: this.incidents.dumpStored(ticket) });
+    if (!dump.complete) this.diagnose('incident_dump_stored');
+    return { stored: dump.bytes, bytes: dump.bytes, complete: true };
   },
 
   // The launcher's My reports: what became of the reports it holds receipts for.
@@ -1178,6 +1270,16 @@ const HANDLERS = {
     const report = this.incidents.report(claim);
     if (!report) fail('not_found');
     return { report };
+  },
+
+  // The player's answer to a test request, proved by the report's receipt like the lookups.
+  'incident.feedback'(att, msg) {
+    this.limitIncidentLookup(att, 'incidentFeedbackAddress');
+    const { feedback, detail } = readFeedback(msg);
+    if (!feedback) fail('bad_request', detail, { detail });
+    const { code, state } = this.host.sql.transaction(() => this.incidents.answer(feedback, this.host.now()));
+    if (code) fail(code);
+    return state;
   },
 
   // Advertises (or keeps alive) the sender's Player Match to compatible online friends.
@@ -1255,6 +1357,9 @@ const HANDLERS = {
     const owner = this.presentSockets(row.owner)[0];
     const own = this.playerMatchOf(att.player);
     if (own) this.dropPlayerMatch(own, 'cancelled');
+    if (this.host.sql.get('SELECT 1 AS x FROM invites WHERE session = ? AND target = ?', row.id, att.player)) {
+      this.tally('activity', 'invites_accepted');
+    }
     this.dropPlayerMatch(row, 'started');
     const created = this.createMatch(owner, { conn, att });
     this.send(owner.conn, { ev: 'match.created', session: row.id, ...this.matchView(created, 'host') });
@@ -1282,6 +1387,7 @@ const HANDLERS = {
     this.host.sql.run('DELETE FROM invites WHERE session = ? AND target = ?', row.id, target);
     this.host.sql.run('INSERT INTO invites (id, session, sender, target, created) VALUES (?, ?, ?, ?, ?)', id, row.id,
       att.player, target, now);
+    this.tally('activity', 'invites_sent');
     this.scheduleAlarm();
     this.notifyPlayer(target, { ev: 'invite', invite: { id, ...this.playerMatchView(row), expires: now + LIMITS.inviteMs } });
     return { invite: id, session: row.id };

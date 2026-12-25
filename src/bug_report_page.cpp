@@ -33,7 +33,6 @@ constexpr float kMessagePadding = 12.0f, kMessageBar = 4.0f, kMessageRounding = 
 constexpr float kMessageTint = 0.12f, kMessageBorderQuiet = 0.45f, kBadgePadding = 8.0f;
 constexpr float kMarkerDot = 3.5f, kMarkerGap = 6.0f;
 constexpr float kAlertTint = 0.16f, kAlertFlashTint = 0.5f, kAlertFlashSeconds = 0.9f;
-constexpr auto kFreshCheck = std::chrono::seconds(30);
 constexpr char kDot[] = " \xC2\xB7 ";
 
 constexpr char kPrivacyHeadline[] = "No personal user data is intentionally included.";
@@ -41,6 +40,12 @@ constexpr char kPrivacyNote[] =
     "Before anything is sent, the launcher takes addresses, user and computer names, private folders, passwords, "
     "online secrets and other players' details out of the selected log. Automatic filtering cannot promise to catch "
     "everything, so open the preview if you want to check what goes out.";
+constexpr char kDumpPurpose[] =
+    "A crash dump records what each thread of the game was doing when it crashed, which helps the developer find the "
+    "cause. It is sent only if you turn this on, and only with this report.";
+constexpr char kDumpPrivacy[] =
+    "It is a technical file that the privacy filter cannot check. It leaves out the game's full memory, your files and "
+    "folder names in module paths, but it could still hold small pieces of private data. Only the developer can download it.";
 
 int KeepDescriptionShort(ImGuiInputTextCallbackData* data) {
   const size_t keep = BytesOfCharacters(std::string_view(data->Buf, size_t(data->BufTextLen)), kMostDescriptionCharacters);
@@ -68,6 +73,21 @@ void AccentText(trg::Ui& ui, const char* text) {
   ImGui::PopStyleColor();
 }
 
+// The session's role, and beside it the crash its own log recorded.
+void LogStatusLine(trg::Ui& ui, const GameLog& log) {
+  const char* role = LogRoleText(log.role);
+  if (!role && !log.crashed) return;
+  ImGui::PushFont(nullptr, trg::layout::kTextHelp);
+  if (role) AccentText(ui, role);
+  if (log.crashed) {
+    if (role) ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
+    ImGui::TextUnformatted(Tr("Crash detected"));
+    ImGui::PopStyleColor();
+  }
+  ImGui::PopFont();
+}
+
 std::string GuestLabel(const std::string& guest) {
   return guest == online::kGuestTu023 ? "Title Update 0.0.2.3" : guest == online::kGuestBase013 ? "Original 0.0.1.3" : guest;
 }
@@ -82,8 +102,12 @@ void HelpLine(const ImVec4& color, const std::string& text, bool wrap = false) {
   ImGui::PopFont();
 }
 
+// "New reply" has its own marker under this line.
 std::string StatusText(const TrackedReport& report) {
-  return ReportStatusLine(report) + (report.unseen ? kDot + std::string(Tr("Updated")) : std::string());
+  const char* note = report.removed ? "No longer available"
+                     : report.unseen && !report.message_unseen ? "Updated"
+                                                               : nullptr;
+  return ReportStatusLine(report) + (note ? kDot + std::string(Tr(note)) : std::string());
 }
 
 ImU32 Tint(const ImVec4& color, float alpha) {
@@ -159,7 +183,7 @@ void Fact(trg::Ui& ui, const char* label, const std::string& value, bool emphasi
   ImGui::PopStyleColor();
 }
 
-void DrawFacts(trg::Ui& ui, const TrackedReport& report) {
+void DrawFacts(trg::Ui& ui, const TrackedReport& report, bool uploading) {
   const float scale = ui.scale();
   const float labels =
       std::clamp(ImGui::GetContentRegionAvail().x * kFactLabelShare, kFactLabelMin * scale, kFactLabelMax * scale);
@@ -171,6 +195,7 @@ void DrawFacts(trg::Ui& ui, const TrackedReport& report) {
   Fact(ui, "Submitted", DateText(report.submitted_at));
   Fact(ui, "Description", report.description);
   Fact(ui, "Selected log", report.log_file);
+  if (const char* dump = ReportDumpText(report, uploading)) Fact(ui, "Crash dump", Tr(dump));
   Fact(ui, "Game image", GuestLabel(report.guest));
   Fact(ui, "Port version", report.launcher_version);
   Fact(ui, "Status", status ? Tr(status) : report.status);
@@ -252,6 +277,16 @@ void DrawDeveloperMessage(trg::Ui& ui, const std::string& message, bool fresh) {
                 text_width);
   ImGui::Dummy(ImVec2(width, end.y - origin.y));
 }
+
+void QuestionLabel(trg::Ui& ui, const char* text) {
+  ImGui::PushFont(ui.fonts().semibold, trg::layout::kTextLabel);
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextUnformatted(Tr(text));
+  ImGui::PopTextWrapPos();
+  ImGui::PopFont();
+}
+
+float ButtonWidth(const char* label) { return ImGui::CalcTextSize(Tr(label)).x + ImGui::GetStyle().FramePadding.x * 2.0f; }
 
 // Edited-in-place text that cannot change: ImGui never writes to a read-only buffer.
 void ReadOnlyBox(const char* id, std::string& text, float height) {
@@ -337,55 +372,15 @@ bool DrawLogFacts(trg::Ui& ui, const GameLog& log) {
 
 // ---- My reports ----
 
-MyReports::MyReports(std::filesystem::path history_file) : history_(std::move(history_file)) { history_.Load(); }
-
-void MyReports::Refresh(const BugReportContext& context, bool asked_by_player) {
-  Collect();
-  if (check_ || history_.reports().empty()) return;
-  check_ = std::make_shared<Check>();
-  last_check_ = std::chrono::steady_clock::now();
-  asked_by_player_ = asked_by_player;
-  std::thread([check = check_, service = context.service, reports = history_.reports()] {
-    check->result = online::FetchReportStatuses(service, reports);
-    check->done = true;
-  }).detach();
-}
-
-void MyReports::RefreshIfStale(const BugReportContext& context) {
-  if (!last_check_ || std::chrono::steady_clock::now() - *last_check_ >= kFreshCheck) Refresh(context);
-}
-
-void MyReports::Collect() {
-  if (reading_ && reading_->done) {
-    if (reading_->ticket == sent_ticket_) {
-      sent_failed_ = !reading_->result.reached;
-      sent_gone_ = reading_->result.reached && !reading_->result.package;
-      sent_text_ = reading_->result.package ? BugReportPreviewText(*reading_->result.package) : std::string();
-    }
-    reading_.reset();
+void MyReports::Poll() {
+  tracker_.Poll();
+  if (!reading_ || !reading_->done) return;
+  if (reading_->ticket == sent_ticket_) {
+    sent_failed_ = !reading_->result.reached;
+    sent_gone_ = reading_->result.reached && !reading_->result.package;
+    sent_text_ = reading_->result.package ? BugReportPreviewText(*reading_->result.package) : std::string();
   }
-  if (!check_ || !check_->done) return;
-  check_failed_ = asked_by_player_ && !check_->result.reached;
-  no_support_ = check_->result.reached && !check_->result.supported;
-  if (check_->result.reached && history_.Apply(check_->result.statuses)) SaveHistory();
-  check_.reset();
-}
-
-void MyReports::SaveHistory() { history_.Save(); }
-
-bool MyReports::Remember(const BugReportPackage& package, const BugReportReceipt& receipt) {
-  if (receipt.credential.empty()) return false;
-  return history_.Add(TrackedReportOf(package, receipt));
-}
-
-bool MyReports::HasUpdates() {
-  Collect();
-  return history_.HasUnseen() || history_.HasUnseenMessage();
-}
-
-bool MyReports::HasNewReply() {
-  Collect();
-  return history_.HasUnseenMessage();
+  reading_.reset();
 }
 
 void MyReports::ForgetSentReport() {
@@ -395,28 +390,22 @@ void MyReports::ForgetSentReport() {
   sent_failed_ = false;
 }
 
-void MyReports::Collapse() {
-  open_ticket_.clear();
-  fresh_reply_.clear();
+void MyReports::Toggle(const std::string& ticket) {
+  tracker_.Toggle(ticket);
+  bring_detail_into_view_ = !tracker_.opened().empty();
   ForgetSentReport();
 }
 
-void MyReports::Open(const std::string& ticket) {
-  if (open_ticket_ == ticket) {
-    Collapse();
-    return;
-  }
-  open_ticket_ = ticket;
-  fresh_reply_.clear();
+void MyReports::ShowUpdate() {
+  const std::string before = tracker_.opened();
+  if (!tracker_.ShowUpdate()) return;
   bring_detail_into_view_ = true;
-  ForgetSentReport();
+  if (tracker_.opened() != before) ForgetSentReport();
 }
 
 void MyReports::ReadSentReport(const TrackedReport& report, const BugReportContext& context) {
+  ForgetSentReport();
   sent_ticket_ = report.ticket;
-  sent_text_.clear();
-  sent_gone_ = false;
-  sent_failed_ = false;
   reading_ = std::make_shared<Read>();
   reading_->ticket = report.ticket;
   std::thread([read = reading_, service = context.service, report] {
@@ -426,9 +415,10 @@ void MyReports::ReadSentReport(const TrackedReport& report, const BugReportConte
 }
 
 void MyReports::Draw(trg::Ui& ui, const BugReportContext& context) {
-  Collect();
+  Poll();
+  tracker_.RefreshIfWanted(context.service);
   DrawHeader(ui, context);
-  if (history_.reports().empty()) {
+  if (tracker_.history().reports().empty()) {
     ui.Paragraph("No reports sent from this PC");
     return;
   }
@@ -439,7 +429,7 @@ void MyReports::Draw(trg::Ui& ui, const BugReportContext& context) {
 void MyReports::DrawHeader(trg::Ui& ui, const BugReportContext& context) {
   ui.EndRows();
   const float scale = ui.scale();
-  const bool any = !history_.reports().empty();
+  const bool any = !tracker_.history().reports().empty();
   ImGui::Dummy(ImVec2(0, trg::layout::kSectionGap * scale));
   ImGui::AlignTextToFramePadding();
   ImGui::PushFont(ui.fonts().semibold, trg::layout::kTextSection);
@@ -447,42 +437,41 @@ void MyReports::DrawHeader(trg::Ui& ui, const BugReportContext& context) {
   const float title_width = ImGui::CalcTextSize(title).x;
   ImGui::TextUnformatted(title);
   ImGui::PopFont();
-  if (std::exchange(bring_into_view_, false)) ImGui::SetScrollHereY(0.0f);
   if (any) {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float width = std::max(ImGui::CalcTextSize(Tr("Refresh")).x, ImGui::CalcTextSize(Tr("Checking...")).x) +
                         style.FramePadding.x * 2 + kRefreshPadding * scale;
     const float room = ImGui::GetContentRegionAvail().x;
     if (room >= title_width + style.ItemSpacing.x + width) ImGui::SameLine(ImGui::GetCursorPosX() + room - width);
-    ImGui::BeginDisabled(check_ != nullptr);
-    if (ImGui::Button(Tr(check_ ? "Checking..." : "Refresh"), ImVec2(width, 0))) Refresh(context, true);
+    const bool checking = tracker_.Checking();
+    ImGui::BeginDisabled(checking);
+    if (ImGui::Button(Tr(checking ? "Checking..." : "Refresh"), ImVec2(width, 0))) tracker_.Refresh(context.service, true);
     ImGui::EndDisabled();
   }
   ui.Help("Only reports sent from this PC are listed here.");
-  if (check_failed_) HelpLine(ui.theme().warn_dot, Tr("Could not check for updates. The last known status is shown."));
-  if (no_support_) HelpLine(ui.theme().warn_dot, Tr("The online service cannot update report statuses yet."));
+  if (tracker_.CheckFailed()) HelpLine(ui.theme().warn_dot, Tr("Could not check for updates. The last known status is shown."));
+  if (tracker_.ServiceTakesNoReports()) HelpLine(ui.theme().warn_dot, Tr("The online service cannot update report statuses yet."));
 }
 
 void MyReports::DrawReports(trg::Ui& ui, const BugReportContext& context) {
-  const std::vector<TrackedReport>& reports = history_.reports();
+  const std::vector<TrackedReport>& reports = tracker_.history().reports();
   std::string toggled, removed;
   for (size_t i = 0; i < reports.size(); ++i) {
-    if (reports[i].ticket == open_ticket_) {
+    if (reports[i].ticket == tracker_.opened()) {
       DrawDetails(ui, reports[i], i, context, toggled, removed);
     } else {
       DrawRow(ui, reports[i], i, toggled);
     }
   }
-  if (!toggled.empty()) Open(toggled);
+  if (!toggled.empty()) Toggle(toggled);
   if (removed.empty()) return;
-  if (removed == open_ticket_) Collapse();
-  history_.Remove(removed);
-  SaveHistory();
+  if (removed == tracker_.opened()) ForgetSentReport();
+  tracker_.Remove(removed);
 }
 
 void MyReports::DrawRow(trg::Ui& ui, const TrackedReport& report, size_t index, std::string& toggled) {
   ui.RowLeft(report.ticket.c_str(), ReportPreview(report.description).c_str());
-  HelpLine(ui.theme().accent, StatusText(report));
+  HelpLine(report.removed ? ui.theme().dim : ui.theme().accent, StatusText(report));
   if (report.message_unseen) NewReplyMarker(ui);
   HelpLine(ui.theme().dim, DateText(report.submitted_at));
   ui.RowControl();
@@ -495,8 +484,7 @@ void MyReports::DrawRow(trg::Ui& ui, const TrackedReport& report, size_t index, 
 void MyReports::DrawDetails(trg::Ui& ui, const TrackedReport& report, size_t index, const BugReportContext& context,
                             std::string& toggled, std::string& removed) {
   ui.EndRows();
-  if (report.message_unseen) fresh_reply_ = report.ticket;
-  if (history_.MarkSeen(report.ticket)) SaveHistory();
+  tracker_.Viewed(report.ticket);
   const float scale = ui.scale();
   const float pad = kCardPadding * scale;
   ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -517,11 +505,16 @@ void MyReports::DrawDetails(trg::Ui& ui, const TrackedReport& report, size_t ind
 
   DrawCardSummary(ui, report, toggled);
   ImGui::Dummy(ImVec2(0, kDetailGap * scale));
-  if (!report.player_message.empty()) {
-    DrawDeveloperMessage(ui, report.player_message, fresh_reply_ == report.ticket);
+  if (report.removed) {
+    HelpLine(ui.theme().warn_dot, Tr("This report was removed from the online service. The last known status is shown."), true);
     ImGui::Dummy(ImVec2(0, kDetailGap * scale));
   }
-  DrawFacts(ui, report);
+  if (!report.player_message.empty()) {
+    DrawDeveloperMessage(ui, report.player_message, tracker_.FreshReply(report.ticket));
+    ImGui::Dummy(ImVec2(0, kDetailGap * scale));
+  }
+  if (!report.removed) DrawPlayerTest(ui, report, context);
+  DrawFacts(ui, report, tracker_.UploadingDump(report.ticket));
   ImGui::Dummy(ImVec2(0, kDetailGap * scale));
   DrawActions(ui, report, context, removed);
   if (sent_ticket_ == report.ticket) DrawSentReport(ui);
@@ -535,6 +528,31 @@ void MyReports::DrawDetails(trg::Ui& ui, const TrackedReport& report, size_t ind
   DrawCardFrame(ui, origin, ImVec2(origin.x + width, bottom));
   layers.Merge(draw);
   ImGui::PopID();
+}
+
+void MyReports::DrawPlayerTest(trg::Ui& ui, const TrackedReport& report, const BugReportContext& context) {
+  const PlayerTest state = PlayerTestOf(report);
+  if (state == PlayerTest::kNone) return;
+  if (state == PlayerTest::kConfirmedFixed) {
+    HelpLine(ui.theme().accent, Tr("You confirmed that this issue is fixed"), true);
+  } else if (state == PlayerTest::kStillHappening) {
+    QuestionLabel(ui, "You reported that the issue is still happening");
+    HelpLine(ui.theme().dim,
+             Tr("Send a new report with the log of a session where it happened, so the developer gets fresh details."), true);
+    if (ImGui::Button(Tr("Send a new report"))) new_report_requested_ = true;
+  } else {
+    const float no = ButtonWidth("No, still happening");
+    QuestionLabel(ui, "Did this fix the issue?");
+    ImGui::BeginDisabled(tracker_.Answering());
+    if (ImGui::Button(Tr("Yes, fixed"))) tracker_.Answer(report, kTestFixed, context.service);
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < no) ImGui::NewLine();
+    if (ImGui::Button(Tr("No, still happening"))) tracker_.Answer(report, kTestNotFixed, context.service);
+    ImGui::EndDisabled();
+    if (tracker_.Answering(report.ticket)) HelpLine(ui.theme().dim, Tr("Sending your answer..."));
+  }
+  if (const char* note = tracker_.AnswerNote(report.ticket)) HelpLine(ui.theme().warn_dot, Tr(note), true);
+  ImGui::Dummy(ImVec2(0, kDetailGap * ui.scale()));
 }
 
 void MyReports::DrawActions(trg::Ui& ui, const TrackedReport& report, const BugReportContext& context,
@@ -590,32 +608,50 @@ bool MyReports::ConfirmRemoval(trg::Ui& ui) {
 // ---- The page ----
 
 BugReportPage::BugReportPage(Places places)
-    : places_(std::move(places)), my_reports_(places_.user_dir / kReportHistoryFile) {}
+    : places_(std::move(places)),
+      logs_(places_.logs_dir, places_.running_log),
+      my_reports_(places_.user_dir / kReportHistoryFile) {}
+
+void BugReportPage::Poll() {
+  CollectDelivery();
+  my_reports_.Poll();
+}
 
 void BugReportPage::Draw(trg::Ui& ui, const BugReportContext& context) {
-  if (!logs_found_) FindLogs();
-  CollectDelivery();
-  if (ImGui::GetFrameCount() != std::exchange(last_drawn_frame_, ImGui::GetFrameCount()) + 1) my_reports_.RefreshIfStale(context);
-  const bool sending = delivery_ != nullptr;
-  if (CheckDraft(description_, !logs_.empty()) != problem_) problem_ = DraftProblem::kNone;
+  CollectLogs();
+  Poll();
+  if (ImGui::GetFrameCount() != std::exchange(last_drawn_frame_, ImGui::GetFrameCount()) + 1) {
+    if (!included_crash_.empty()) LeaveDumpOut();
+    my_reports_.tracker().RefreshIfStale(context.service);
+  }
+  if (!logs_.ready()) {
+    logs_.Scan(true);
+    ui.StatusCard(trg::Status::kBusy, "Loading Bug Report...", "Looking for the game logs.");
+    return;
+  }
+  const bool sending = delivery_ != nullptr || my_reports_.tracker().UploadingDump();
+  if (CheckDraft(description_, !logs_.logs().empty()) != problem_) problem_ = DraftProblem::kNone;
   KeepClearOfScrollbar(std::floor(trg::layout::kContentPadding * ui.scale()));
   AccentText(ui, kPrivacyHeadline);
   ui.Paragraph(kPrivacyNote);
   if (ServiceTakesNoReports(context)) {
     WarningText(ui, "The online service you use cannot take reports yet, so this version cannot send one.");
   }
-  if (my_reports_.HasUpdates()) {
-    const bool reply = my_reports_.HasNewReply();
+  if (my_reports_.tracker().HasUpdates()) {
+    const bool reply = my_reports_.tracker().HasNewReply();
     if (ui.ButtonRow(reply ? "A report has a new reply" : "A report has an update",
                      reply ? "The developer replied to one of your reports." : "Its status changed since you last looked.",
                      "Show")) {
-      my_reports_.BringIntoView();
+      my_reports_.ShowUpdate();
     }
   }
+  form_top_ = ImGui::GetCursorPosY();
+  if (std::exchange(bring_form_into_view_, false)) ImGui::SetScrollY(form_top_);
   ui.Heading("1. Report the problem");
   DrawDescription(ui, sending);
   ui.Heading("2. Choose one game log");
   DrawLogs(ui, sending);
+  DrawCrashDump(ui, context, sending);
   ui.Heading("3. Preview what will be sent");
   DrawPreview(ui, context, sending);
   ui.Heading("4. Send");
@@ -623,23 +659,36 @@ void BugReportPage::Draw(trg::Ui& ui, const BugReportContext& context) {
   ui.EndRows();
   my_reports_.Draw(ui, context);
   ui.EndRows();
+  // A new report about the same problem starts from the form with the logs as they are now; the text typed so far stays.
+  if (my_reports_.TakeNewReportRequest()) {
+    bring_form_into_view_ = true;
+    logs_.Scan(true);
+  }
 }
 
 bool BugReportPage::ServiceTakesNoReports(const BugReportContext& context) const {
-  return service_takes_no_reports_ || context.service_takes_reports == false || my_reports_.ServiceTakesNoReports();
+  return service_takes_no_reports_ || context.service_takes_reports == false || my_reports_.tracker().ServiceTakesNoReports();
 }
 
-void BugReportPage::FindLogs() {
-  logs_ = FindGameLogs(places_.logs_dir, places_.running_log);
-  logs_found_ = true;
-  selected_ = DefaultGameLog(logs_);
+// A preview of another log no longer says what goes out; a read failure stays on the page.
+void BugReportPage::CollectLogs() {
+  const bool changed = logs_.Collect();
+  if (!included_crash_.empty() && (logs_.logs().empty() || !IncludesDump())) LeaveDumpOut();
+  if (!changed) return;
+  previewed_.reset();
+  preview_text_.clear();
 }
 
 void BugReportPage::CollectDelivery() {
   if (!delivery_ || !delivery_->done) return;
   result_ = delivery_->receipt;
   if (result_->outcome == BugReportOutcome::kNotSupported) service_takes_no_reports_ = true;
-  if (result_->outcome == BugReportOutcome::kSent) sent_report_remembered_ = my_reports_.Remember(*delivery_->package, *result_);
+  if (result_->outcome == BugReportOutcome::kSent) {
+    ReportTracker& tracker = my_reports_.tracker();
+    sent_report_remembered_ = tracker.Remember(*delivery_->package, *result_);
+    if (result_->dump == DumpDelivery::kPending) tracker.UploadDump(*result_, *delivery_->package->crash_dump, delivery_->service);
+    included_crash_.clear();
+  }
   delivery_.reset();
   bring_result_into_view_ = true;
   if (result_->outcome == BugReportOutcome::kSent) {
@@ -654,8 +703,13 @@ void BugReportPage::ForgetPreview() {
   build_failure_ = BuildFailure::kNone;
 }
 
+void BugReportPage::LeaveDumpOut() {
+  included_crash_.clear();
+  ForgetPreview();
+}
+
 bool BugReportPage::AcceptDraft() {
-  problem_ = CheckDraft(description_, !logs_.empty());
+  problem_ = CheckDraft(description_, !logs_.logs().empty());
   problem_time_ = ImGui::GetTime();
   bring_problem_into_view_ = problem_ != DraftProblem::kNone;
   return problem_ == DraftProblem::kNone;
@@ -665,11 +719,11 @@ std::shared_ptr<const BugReportPackage> BugReportPage::Build(const BugReportCont
   build_failure_ = BuildFailure::kNone;
   const PrivateFacts private_facts = GatherPrivateFacts(places_.install_folders, places_.user_dir, context.online_name,
                                                         context.local_player_names);
-  BuildResult built = BuildBugReport(description_, logs_[selected_], context.facts, private_facts);
+  BuildResult built = BuildBugReport(description_, logs_.chosen(), context.facts, private_facts, IncludesDump());
   if (!built.package) {
     build_failure_ = built.failure;
     bring_problem_into_view_ = true;
-    if (built.failure == BuildFailure::kLogUnreadable) FindLogs();
+    if (built.failure == BuildFailure::kLogUnreadable) logs_.Scan(true);
     return nullptr;
   }
   return std::make_shared<const BugReportPackage>(std::move(*built.package));
@@ -692,6 +746,7 @@ void BugReportPage::Send(const BugReportContext& context) {
   result_.reset();
   delivery_ = std::make_shared<Delivery>();
   delivery_->package = package;
+  delivery_->service = context.service;
   bring_result_into_view_ = true;
   std::thread([delivery = delivery_, package = std::move(package), service = context.service, user_dir = places_.user_dir] {
     const online::Identity identity = online::LoadOrCreateIdentity(user_dir);
@@ -728,7 +783,8 @@ void BugReportPage::DrawDescription(trg::Ui& ui, bool sending) {
 }
 
 void BugReportPage::DrawLogs(trg::Ui& ui, bool sending) {
-  if (logs_.empty()) {
+  const std::vector<GameLog>& logs = logs_.logs();
+  if (logs.empty()) {
     ui.Paragraph(
         "No game log is available yet, so a report cannot be sent. Start the game once and try again. With Detailed "
         "logging off on the About page, only sessions that crashed keep a log.");
@@ -739,22 +795,17 @@ void BugReportPage::DrawLogs(trg::Ui& ui, bool sending) {
     return;
   }
   ui.Help("The newest logs of the game, most recent first. Only the one you choose is sent.");
-  for (size_t i = 0; i < logs_.size(); ++i) {
-    const std::string details = LogDetails(logs_[i]);
-    const char* role = LogRoleText(logs_[i].role);
-    ui.RowLeft(logs_[i].name.c_str(), details.c_str());
-    if (role) {
-      ImGui::PushFont(nullptr, trg::layout::kTextHelp);
-      AccentText(ui, role);
-      ImGui::PopFont();
-    }
+  for (size_t i = 0; i < logs.size(); ++i) {
+    const std::string details = LogDetails(logs[i]);
+    ui.RowLeft(logs[i].name.c_str(), details.c_str());
+    LogStatusLine(ui, logs[i]);
     ui.RowControl();
     ImGui::PushID(int(i));
     ImGui::BeginDisabled(sending);
     ImGui::AlignTextToFramePadding();
-    if (ImGui::RadioButton(Tr("Send this log"), selected_ == i) && selected_ != i) {
-      selected_ = i;
-      ForgetPreview();
+    if (ImGui::RadioButton(Tr("Send this log"), logs_.selected() == i) && logs_.selected() != i) {
+      logs_.Choose(i);
+      LeaveDumpOut();
     }
     ImGui::EndDisabled();
     ImGui::PopID();
@@ -764,8 +815,39 @@ void BugReportPage::DrawLogs(trg::Ui& ui, bool sending) {
     if (std::exchange(bring_problem_into_view_, false)) ImGui::SetScrollHereY();
     WarningText(ui, "That log could not be read. Choose another one and try again.");
   }
-  const GameLog& log = logs_[selected_];
+  const GameLog& log = logs_.chosen();
   if (DrawLogFacts(ui, log)) trg::OpenUrl(Utf8(log.path));
+}
+
+bool BugReportPage::IncludesDump() const {
+  const CrashDump& dump = logs_.chosen().dump;
+  return dump.usable() && !included_crash_.empty() && dump.crash == included_crash_;
+}
+
+void BugReportPage::DrawCrashDump(trg::Ui& ui, const BugReportContext& context, bool sending) {
+  if (logs_.logs().empty()) return;
+  const GameLog& log = logs_.chosen();
+  if (!log.crashed && log.dump.problem == DumpProblem::kNoCrash) return;
+  ui.Spacer(4);
+  if (!log.dump.usable()) {
+    ui.Help(DumpProblemText(log.dump.problem));
+    return;
+  }
+  const bool taken = context.service_takes_dumps != false;
+  bool include = taken && IncludesDump();
+  ImGui::BeginDisabled(sending || !taken);
+  if (ImGui::Checkbox(Tr("Include the crash dump"), &include)) {
+    included_crash_ = include ? log.dump.crash : std::string();
+    ForgetPreview();
+  }
+  ImGui::EndDisabled();
+  HelpLine(ui.theme().dim, log.dump.name + kDot + LogSizeText(log.dump.bytes), true);
+  if (!taken) {
+    WarningText(ui, "The online service cannot take crash dumps yet, so only the log is sent.");
+    return;
+  }
+  ui.Help(kDumpPurpose);
+  ui.Help(kDumpPrivacy);
 }
 
 void BugReportPage::DrawPreview(trg::Ui& ui, const BugReportContext& context, bool sending) {
@@ -781,15 +863,35 @@ void BugReportPage::DrawPreview(trg::Ui& ui, const BugReportContext& context, bo
 void BugReportPage::DrawSend(trg::Ui& ui, const BugReportContext& context, bool sending) {
   ImGui::BeginDisabled(sending || ServiceTakesNoReports(context));
   const bool clicked = ui.ButtonRow("Send report", "Sends the selected log after the privacy filter is applied.",
-                                    sending ? "Sending..." : "Send report", true);
+                                    delivery_ ? "Sending..." : "Send report", true);
   ImGui::EndDisabled();
   if (clicked) Send(context);
   ui.EndRows();
-  DrawResult(ui);
+  DrawResult(ui, context);
   if (std::exchange(bring_result_into_view_, false)) ImGui::SetScrollHereY(1.0f);
 }
 
-void BugReportPage::DrawResult(trg::Ui& ui) {
+void BugReportPage::DrawDumpResult(trg::Ui& ui, const BugReportContext& context) {
+  ReportTracker& tracker = my_reports_.tracker();
+  const DumpDelivery uploaded = tracker.DumpUploadOf(result_->ticket);
+  const DumpDelivery delivery = uploaded == DumpDelivery::kNone ? result_->dump : uploaded;
+  switch (delivery) {
+    case DumpDelivery::kNone:
+      return;
+    case DumpDelivery::kLeftOut:
+    case DumpDelivery::kSent:
+      ui.Help(DumpDeliveryText(delivery));
+      return;
+    case DumpDelivery::kPending:
+      HelpLine(ui.theme().accent, Tr(DumpDeliveryText(delivery)), true);
+      return;
+    default:
+      WarningText(ui, DumpDeliveryText(delivery));
+  }
+  if (delivery == DumpDelivery::kFailed && ImGui::Button(Tr("Retry crash dump upload"))) tracker.RetryDump(context.service);
+}
+
+void BugReportPage::DrawResult(trg::Ui& ui, const BugReportContext& context) {
   if (delivery_) {
     ui.Spacer(4);
     ui.StatusCard(trg::Status::kBusy, "Sending your report...", "This takes a few seconds.");
@@ -806,6 +908,7 @@ void BugReportPage::DrawResult(trg::Ui& ui) {
         ImGui::SetClipboardText(result_->ticket.c_str());
         ui.SetStatus("Report ID copied.");
       }
+      DrawDumpResult(ui, context);
       if (!sent_report_remembered_) ui.Help("The report was sent, but it could not be added to My reports on this PC.");
       break;
     }

@@ -22,6 +22,8 @@ export function sqliteStore(file = ':memory:') {
     },
     run: (query, ...args) => {
       prepare(query).run(...args);
+      // Node 22's node:sqlite keeps the column list a statement had before a schema change.
+      if (/^\s*(ALTER|CREATE|DROP)\b/i.test(query)) cache.clear();
     },
     transaction: (work) => {
       db.exec('BEGIN');

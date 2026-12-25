@@ -16,6 +16,30 @@ The character packages of Evil Ryu and Violent Ken come from `assets\characters`
 
 `trg-updater.exe` in the ZIP is not the CMake build: `tools\build-updater.ps1` compiles the same `src\updater` sources with MSYS2 CLANG64 (`C:\msys64`, package `mingw-w64-clang-x86_64-toolchain`), with the toolchain and flags of the Dragon's Crown Pro PC update helper: static libc++, only Windows system DLLs and the Windows UCRT. Its debug information goes to `dist\SSF2THDRemix-v<version>-windows-x64-symbols\trg-updater.debug`, outside the ZIP; the executable keeps a `.gnu_debuglink` to it. `tools\test.ps1 -Config Release -BuildDir build-release` runs the helper tests against it as well.
 
+The same symbols folder receives `ssf2t_hd_remix.exe` and its `ssf2t_hd_remix.pdb`. Both are needed to read a player's crash dump and
+cannot be rebuilt later, so keep the folder privately for every published version. It is never zipped or published.
+
+## Reading a crash dump
+
+A Windows crash dump (`ssf2t_hd_remix_<number>.dmp`) is a small minidump: exception, threads, stacks and modules, no heap. It can hold
+personal details of the player, so keep it private and never commit it (`*.dmp` is ignored by Git).
+
+1. Download the dump and the log of the report from the dashboard. The log's `CRASH REPORT` names the port version, the
+   exception, the module and its offset, and `Minidump:` names the file and the crash id. The dump's comment repeats the version, the crash id
+   and the log's name.
+2. Take the symbols folder of that exact version. A dump matches an executable by the time stamp and image size of the
+   module, and a PDB by its GUID and age; a rebuild of the same source does not match.
+3. In WinDbg: `.sympath+ <symbols folder>`, `.exepath+ <symbols folder>`, open the dump, then `.ecxr`, `kb`, `~*kb` and
+   `lmv m ssf2t_hd_remix`. `.reload /f` followed by `!sym noisy` shows why a symbol file is refused. LLDB opens it with
+   `lldb -c <file>.dmp <symbols folder>\ssf2t_hd_remix.exe`.
+4. An offset from the text report alone (`ssf2t_hd_remix.exe+0x1234`) resolves with
+   `llvm-symbolizer --relative-address --obj=<symbols folder>\ssf2t_hd_remix.exe 0x1234`.
+
+Functions and lines are available, local variables are not. The ReXGlue modules (`rex*.dll`) and the graphics driver have no
+symbols here: their frames show as module and offset, which compare with the same file of the SDK used for that version. A
+RelWithDebInfo build has its own `ssf2t_hd_remix.pdb` in its build folder. On Linux there is no dump: resolve the addresses of
+the log's crash section with the `.debug` file of the Linux symbols folder and `llvm-symbolizer`.
+
 `tools\test-release-check.ps1` (part of `tools\test.ps1`) runs the scanner against staged folders that each add one forbidden item.
 
 ## Release notes

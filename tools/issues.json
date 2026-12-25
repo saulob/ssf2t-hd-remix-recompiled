@@ -153,6 +153,14 @@
       "launcher_lifecycle", "launcher_quit", "launcher_gamepad", "launcher_visual", "display scaling", "window_placement",
       "cpu_palette_setting", "match_end_fade_setting", "achievement_metadata", "platform_parity",
       "global_feature_parity"
+    ],
+    "minidump": [
+      "node_dumps", "node_dump_counterproofs", "crash_dump", "dump_upload", "dump_page", "crash_report", "log_path", "log_filter",
+      "*/lifecycle", "log_scrubber", "bug_report", "localization", "release_check", "policy_self_test", "platform_parity", "global_feature_parity"
+    ],
+    "worker-admin": [
+      "node_reports", "node_report_counterproofs", "node_dashboard", "node_abuse", "worker_script", "bug_report",
+      "log_scrubber", "report_tracker", "report_page", "localization", "global_feature_parity"
     ]
   }
 }

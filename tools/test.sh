@@ -428,6 +428,45 @@ SUITES=(
   "friend code field|ssf2t_friend_field_tests|$A_NET"
   "bug report: log privacy scrubber|ssf2t_log_scrubber_tests|$A_NET;$A_DATA"
   "bug report: logs, preview, tickets, My reports, service calls|ssf2t_bug_report_tests|$A_NET;$A_DATA;$A_SET"
+  "bug report feedback: My reports, answers, 0.4.0 files, logs (scripted service)|ssf2t_report_tracker_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback: the page with keyboard and controller, both languages, every scale|ssf2t_report_page_tests|$A_CTRL;$A_DATA;$A_NET;$A_LOC"
+  "bug report feedback counterproof: an open test request that is not shown is caught|ssf2t_report_tracker_request_invisible_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a new message without its mark is caught|ssf2t_report_tracker_reply_unmarked_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: opening one report marking every report as read is caught|ssf2t_report_tracker_opening_marks_all_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a status change taken for a message is caught|ssf2t_report_tracker_status_as_reply_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: reports of 0.4.0 lost on loading is caught|ssf2t_report_tracker_old_file_dropped_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a file on which 0.4.0 loses a report is caught|ssf2t_report_tracker_old_launcher_loses_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: an answer lost after a restart is caught|ssf2t_report_tracker_answer_forgotten_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a network failure taken for a removed report is caught|ssf2t_report_tracker_failure_as_removed_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a crash named on another session's log is caught|ssf2t_report_tracker_crash_of_another_log_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a request on every frame is caught|ssf2t_report_tracker_asks_every_frame_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a check that blocks the launcher is caught|ssf2t_report_tracker_check_blocks_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: an answer sent twice is caught|ssf2t_report_tracker_answers_twice_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a page without the test question is caught|ssf2t_report_page_question_hidden_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a row without New reply is caught|ssf2t_report_page_row_unmarked_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: a report sent without Send is caught|ssf2t_report_page_sent_by_itself_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "bug report feedback counterproof: an old service that keeps the page from opening is caught|ssf2t_report_page_old_service_blocks_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump: the text report for every kind of crash and no dump file, in child processes|ssf2t_crash_dump_tests|$A_CORE;$A_CRASH"
+  "crash dump: names, format, sessions, folder and the newest kept|ssf2t_crash_dump_file_tests|$A_CORE;$A_DATA"
+  "crash dump: upload, resume, failures and older services (scripted service)|ssf2t_dump_upload_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump: the choice on the Bug Report page with keyboard and controller, both languages, every scale|ssf2t_dump_page_tests|$A_CTRL;$A_DATA;$A_NET;$A_LOC"
+  "crash dump counterproof: a crash without its text report is caught|ssf2t_crash_dump_report_lost_mutant_tests|$A_CORE;$A_CRASH"
+  "crash dump counterproof: a file that is no minidump is caught|ssf2t_crash_dump_file_format_ignored_mutant_tests|$A_CORE;$A_DATA"
+  "crash dump counterproof: the dump of another session is caught|ssf2t_crash_dump_file_other_session_mutant_tests|$A_CORE;$A_DATA"
+  "crash dump counterproof: a dump that was cut short is caught|ssf2t_crash_dump_file_cut_short_accepted_mutant_tests|$A_CORE;$A_DATA"
+  "crash dump counterproof: a dump over the size limit is caught|ssf2t_crash_dump_file_limit_ignored_mutant_tests|$A_CORE;$A_DATA"
+  "crash dump counterproof: a cleanup that keeps the oldest dumps is caught|ssf2t_crash_dump_file_keeps_oldest_mutant_tests|$A_CORE;$A_DATA"
+  "crash dump counterproof: a dump sent without the player's choice is caught|ssf2t_dump_upload_sent_without_choice_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a dump sent twice is caught|ssf2t_dump_upload_sent_again_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: an upload that changes the file is caught|ssf2t_dump_upload_altered_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: an upload without its receipt is caught|ssf2t_dump_upload_receipt_dropped_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: an unfinished upload shown as sent is caught|ssf2t_dump_upload_incomplete_as_sent_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a refused dump that loses the report is caught|ssf2t_dump_upload_refusal_loses_report_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: an answer to the developer that sends the dump again is caught|ssf2t_dump_upload_answer_sends_dump_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a dump chosen by default is caught|ssf2t_dump_page_chosen_by_default_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a choice restored from the settings is caught|ssf2t_dump_page_choice_restored_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a choice kept for another session is caught|ssf2t_dump_page_choice_kept_for_session_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "crash dump counterproof: a choice kept after the report is sent is caught|ssf2t_dump_page_choice_kept_after_report_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "online setting|ssf2t_online_setting_tests|$A_SET"
   "player match|ssf2t_player_match_tests|$A_PM;$A_B13;$A_TU"
   "guest ui|ssf2t_guest_ui_tests|$A_PM"
@@ -544,7 +583,7 @@ SUITES=(
   "issue 22 counterproof: audio worker without patch 0078|ssf2t_audio_worker_without_0078_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
-ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
+ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker
@@ -775,6 +814,10 @@ step node_recent "recent matches (Worker, Node)" "$A_RECENT;$A_WORKER" 900 0 "" 
 step node_abuse "abuse protection (Worker, Node)" "$A_ABUSE;$A_WORKER" 900 0 "" "" in_lobby --test test/abuse.test.js
 step node_analytics "character and matchup analytics (Worker, Node)" "$A_CHARS;$A_MATCHUPS;$A_WORKER" 900 0 "" "" in_lobby --test test/analytics.test.js
 step node_dashboard "dashboard (page and admin API, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby --test test/dashboard.test.js test/admin.test.js
+step node_reports "bug reports (protocol, answers, admin Bugs page, migrations, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/incidents.test.js test/report_feedback.test.js test/admin_bugs.test.js test/report_scope.test.js
+step node_report_counterproofs "bug report counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/report_counterproofs.mjs
+step node_dumps "crash dumps (upload, limits, storage, migrations, admin download, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/dumps.test.js
+step node_dump_counterproofs "crash dump counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/dump_counterproofs.mjs
 step mutations_node "fight telemetry mutations (Worker and dashboard)" "$A_FIGHT;$A_WORKER;$A_DASH;$A_RECENT" 1800 1 "" "" in_lobby test/mutations.mjs node
 
 ALL_SUITE_IDS=()

@@ -19,6 +19,8 @@ export const PROTECTION = {
   incidentLookupAll: { burst: 200, perSecond: 2 },
   incidentStatusAddress: { burst: 20, perSecond: 1 / 15 },
   incidentReadAddress: { burst: 10, perSecond: 1 / 30 },
+  incidentFeedbackAddress: { burst: 10, perSecond: 1 / 30 },
+  incidentDumpAddress: { burst: 12, perSecond: 1 / 20 },
   trackedKeys: 4096,
 };
 

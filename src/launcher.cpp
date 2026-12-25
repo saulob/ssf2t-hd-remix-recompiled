@@ -237,6 +237,7 @@ class LauncherDialog final : public LauncherView {
     PollUpdate();
     PollOnline();
     picker_.Poll();
+    bug_report_page_->Poll();
     CheckSentReports();
     TrackPlacement();
     if (starting_ && SecondsNow() - play_started_ >= kPlayFeedbackSeconds) {
@@ -347,6 +348,7 @@ class LauncherDialog final : public LauncherView {
 
   void Finish(std::function<void()> action) {
     done_ = true;
+    bug_report_page_->Poll();
     ReleaseUpdater();
     if (!skip_finish_save_) {
       SavePlacement(placement_.Flush());
@@ -416,6 +418,7 @@ class LauncherDialog final : public LauncherView {
     const online::ServiceCapabilities capabilities = Online().Capabilities();
     if (capabilities.announced) {
       context.service_takes_reports = capabilities.bug_reports;
+      context.service_takes_dumps = capabilities.crash_dumps;
     }
     return context;
   }

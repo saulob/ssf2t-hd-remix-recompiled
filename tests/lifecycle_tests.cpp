@@ -136,13 +136,22 @@ void TestSessionLogFinalizationWiring() {
   CHECK(Has(session, "std::filesystem::remove("));
 }
 
-void TestNoSeparateCrashArtifacts() {
-  std::printf("no separate crash text or minidump is written\n");
+void TestOneDumpWriter() {
+  std::printf("no separate crash text is written, and one source alone writes a small minidump on Windows\n");
   for (const char* source : {"platform.cpp", "crash_report.cpp", "ssf2t_hd_remix_app.h"}) {
     const std::string text = ReadSource(source);
     CHECK(!Has(text, "MiniDump"));
     CHECK(!Has(text, "crash-"));
     CHECK(!Has(text, ".dmp"));
+  }
+  CHECK(Count(ReadSource("ssf2t_hd_remix_app.h"), "TidyCrashDumps(ActiveLogFile().parent_path());") == 1);
+
+  const std::string writer = ReadSource("crash_dump_writer.cpp");
+  CHECK(Has(writer, "#if defined(_WIN32)"));
+  CHECK(Has(writer, "MiniDumpFilterMemory") && Has(writer, "MiniDumpFilterModulePaths"));
+  for (const char* memory : {"MiniDumpWithFullMemory |", "MiniDumpWithFullMemory)", "MiniDumpWithDataSegs", "MiniDumpWithPrivateReadWriteMemory",
+                             "MiniDumpWithIndirectlyReferencedMemory", "MiniDumpWithProcessThreadData", "MiniDumpWithHandleData"}) {
+    CHECK(!Has(writer, memory));
   }
 }
 
@@ -235,7 +244,7 @@ int main() {
   TestNormalExitKeepsTeardown();
   TestCrashReportsInstalled();
   TestSessionLogFinalizationWiring();
-  TestNoSeparateCrashArtifacts();
+  TestOneDumpWriter();
   TestIntentionalExitsWriteNoCrashBlock();
   TestOnlyPlayStartsTheGame();
   TestRestartEndsTheLauncher();

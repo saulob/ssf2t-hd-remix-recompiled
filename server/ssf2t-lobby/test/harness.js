@@ -77,6 +77,12 @@ export class Client {
     return this.inbox.splice(before);
   }
 
+  binaryFrame(bytes) {
+    const before = this.inbox.length;
+    this.hub.binary(this.conn, bytes);
+    return this.inbox.splice(before);
+  }
+
   call(op, body = {}) {
     return this.raw(JSON.stringify({ op, seq: ++this.seq, ...body }));
   }

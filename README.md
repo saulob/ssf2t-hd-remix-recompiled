@@ -39,7 +39,7 @@
 - **Akuma bug fixes** (optional, off by default, experimental): corrects HD Remix Akuma bugs documented by designer David Sirlin. See [Akuma bug fixes](#akuma-bug-fixes).
 - **CPU opponent colors** (optional): CPU opponents in offline matches keep the HD Remix colors, wear their classic SFII colors or get a random color in each fight. See [CPU opponent colors](#cpu-opponent-colors).
 - **Match end music fade**: the stage music fades out when a match ends, instead of stopping at once. On by default; see [Match end music fade](#match-end-music-fade).
-- **Bug Report**: send a problem report with one of the newest logs from the launcher. The log is shown first with names, folders, network addresses and online identifiers removed; **My reports** shows each report's status and replies from the developer.
+- **Bug Report**: send a problem report with one of the newest logs from the launcher. The log is shown first with names, folders, network addresses and online identifiers removed; after a crash on Windows a small crash dump can be added if you choose to; **My reports** shows each report's status, replies from the developer and, when a fix is ready to try, asks whether it worked.
 - **Portable user data**: saves, settings and achievements are in a `user_data` folder beside the program.
 
 The game runs at its original speed of 60 updates per second.
@@ -94,7 +94,7 @@ Your choices are saved to `settings.toml` in the `user_data` folder next to the 
 - **Gameplay**: Language, Skip intro (starts directly at the title screen, Press Start), frame rate and render resolution in the title, frame counter, Enable Akuma, Akuma bug fixes, Enable Evil Ryu and Violent Ken, CPU Opponent Colors, Match End Music Fade, Infinite Time and the Local Match player names
 - **Achievements**: unlocked achievements and gamerscore
 - **Controls**: keyboard on or off, every key remappable, and **Keyboard defaults** to restore the standard layout
-- **Bug Report**: describe a problem, preview the scrubbed log, send it, and follow **My reports**
+- **Bug Report**: describe a problem, preview the scrubbed log, choose whether to add the crash dump, send it, and follow **My reports**
 - **About**: GitHub Sponsors link, versions, folders (game, saves and settings, logs), **Show settings file**, **Detailed logging**, **Open logs folder** and **Reset all settings**
 
 During gameplay the mouse cursor follows the last input device: mouse activity shows it, keyboard or controller activity hides it, and mouse-driven overlays always show it.
@@ -173,7 +173,7 @@ Direct UDP is always tried first (STUN and UDP hole punching). If it cannot be e
 ## Reporting problems
 
 The launcher's **Bug Report** page sends a report with a log you choose; the log is previewed with personal details removed before anything is sent, and **My reports** shows the ticket, its status and any reply. You can also open an [issue](https://github.com/saulob/ssf2t-hd-remix-recompiled/issues).
-If the game does not start or crashes, please open an [issue](https://github.com/saulob/ssf2t-hd-remix-recompiled/issues). Attach the newest `ssf2t_hd_remix_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened. The launcher and the game write to the same log for one application session. For an online problem, also say whether you were using Direct or Relay (the log lists `transport selected=`), and run the Connection test first. After a crash on Windows the log ends with a `CRASH REPORT` section; no separate crash file or minidump is written. For a non-crash problem, turn Detailed logging on in the launcher's About page, reproduce it, and send the newest log.
+If the game does not start or crashes, please open an [issue](https://github.com/saulob/ssf2t-hd-remix-recompiled/issues). Attach the newest `ssf2t_hd_remix_*.log` file from the `logs` folder next to the program, and say what you were doing when the problem happened. The launcher and the game write to the same log for one application session. For an online problem, also say whether you were using Direct or Relay (the log lists `transport selected=`), and run the Connection test first. After a crash the log ends with a `CRASH REPORT` section, and on Windows a small crash dump with the log's name (`ssf2t_hd_remix_*.dmp`) is written beside it. It never leaves your PC by itself. A crash dump cannot be cleaned of personal details the way the log is, so do not attach it to a public issue: send it from the Bug Report page instead. For a non-crash problem, turn Detailed logging on in the launcher's About page, reproduce it, and send the newest log.
 
 ## Building it yourself
 

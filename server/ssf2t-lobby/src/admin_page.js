@@ -7,15 +7,29 @@ export const ADMIN_HTML = String.raw`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<title>SSF2T Online Metrics</title>
+<title>SSF2T Online Admin</title>
+<link rel="icon" type="image/svg+xml" href="/admin/icon.svg">
 <link rel="stylesheet" href="/admin/app.css">
 </head>
 <body>
-<header class="top">
-  <h1>Super Street Fighter II Turbo HD Remix · Online Metrics</h1>
+<header id="top" class="top">
+  <div class="top-bar">
+    <div class="brand">
+      <img class="logo" src="/admin/icon.svg" alt="" width="40" height="40">
+      <h1>Super Street Fighter II Turbo HD Remix · Online Admin</h1>
+    </div>
+    <div id="session" class="session" hidden>
+      <button id="menu-button" type="button" class="icon-button" aria-label="Dashboard session menu" aria-haspopup="true" aria-expanded="false" aria-controls="session-menu"><span class="bars" aria-hidden="true"></span></button>
+      <div id="session-menu" class="menu" role="menu" aria-label="Dashboard session" hidden>
+        <p class="menu-title">Dashboard session</p>
+        <p id="session-state" class="muted"></p>
+        <button id="signout" type="button" role="menuitem" class="quiet">Sign out</button>
+      </div>
+    </div>
+  </div>
   <p class="muted">Dashboard: anonymous aggregate statistics of the online service, days in America/Sao_Paulo. Bugs: reports players sent from the launcher.</p>
 </header>
-<main>
+<main id="main">
   <form id="login" class="panel login" autocomplete="off">
     <label for="token">Dashboard token</label>
     <input id="token" type="password" autocomplete="off" spellcheck="false" required>
@@ -26,8 +40,7 @@ export const ADMIN_HTML = String.raw`<!doctype html>
   <section id="dash" hidden>
     <nav class="tabs" role="tablist" aria-label="Admin sections">
       <button id="tab-dashboard" type="button" role="tab" aria-selected="true" aria-controls="view-dashboard">Dashboard</button>
-      <button id="tab-bugs" type="button" role="tab" aria-selected="false" aria-controls="view-bugs">Bugs</button>
-      <button id="signout" type="button" class="quiet">Sign out</button>
+      <button id="tab-bugs" type="button" role="tab" aria-selected="false" aria-controls="view-bugs">Bugs <span id="bug-new-count" class="tab-count" title="Reports with status New">–</span></button>
     </nav>
     <div id="view-dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
     <div class="toolbar">
@@ -44,39 +57,40 @@ export const ADMIN_HTML = String.raw`<!doctype html>
     <h2 class="section">Live now</h2>
     <p class="muted">Current state only: these change as players come and go and are not totals.</p>
     <div class="cards">
-      <div class="card"><span class="label">Online now</span><span id="c-online" class="value">–</span></div>
-      <div class="card"><span class="label">In matches now</span><span id="c-in-matches" class="value">–</span></div>
-      <div class="card"><span class="label">Advertised now</span><span id="c-advertised" class="value">–</span></div>
-      <div class="card"><span class="label">Direct now</span><span id="c-direct" class="value">–</span></div>
-      <div class="card"><span class="label">Relay now</span><span id="c-relay" class="value">–</span></div>
-      <div class="card"><span class="label">Pending now</span><span id="c-pending" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Players connected to the online service right now, counted once per account"><span class="label">Online now</span><span id="c-online" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Players currently holding a seat in an online match"><span class="label">In matches now</span><span id="c-in-matches" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Player Matches offered to friends right now"><span class="label">Advertised now</span><span id="c-advertised" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Running matches whose host chose a direct connection"><span class="label">Direct now</span><span id="c-direct" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Running matches whose fights go through the relay"><span class="label">Relay now</span><span id="c-relay" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Running matches whose host has not chosen a transport yet, or whose relay closed before the fight"><span class="label">Pending now</span><span id="c-pending" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Players online whose launcher can use the relay"><span class="label">Relay-capable now</span><span id="c-relay-capable" class="value">–</span></div>
     </div>
     <h2 class="section">Today</h2>
     <p id="today-line" class="muted"></p>
     <div class="cards">
-      <div class="card"><span class="label">Peak online today</span><span id="t-peak" class="value">–</span></div>
-      <div class="card"><span class="label">Sessions today</span><span id="t-sessions" class="value">–</span></div>
-      <div class="card"><span class="label">Matches advertised today</span><span id="t-advertised" class="value">–</span></div>
-      <div class="card"><span class="label">Matches started today</span><span id="t-matches" class="value">–</span></div>
-      <div class="card"><span class="label">Fights started today</span><span id="t-fights" class="value">–</span></div>
-      <div class="card"><span class="label">Fights completed today</span><span id="t-completed" class="value">–</span></div>
-      <div class="card"><span class="label">Direct matches today</span><span id="t-direct-matches" class="value">–</span></div>
-      <div class="card"><span class="label">Relay matches today</span><span id="t-relay-matches" class="value">–</span></div>
-      <div class="card"><span class="label">Direct fights today</span><span id="t-direct-fights" class="value">–</span></div>
-      <div class="card"><span class="label">Relay fights today</span><span id="t-relay-fights" class="value">–</span></div>
-      <div class="card"><span class="label">Avg fights per match today</span><span id="t-avg" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Highest number of players online at the same time today"><span class="label">Peak online today</span><span id="t-peak" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Online sessions started today, with reconnects inside the 10-minute deduplication window not counted again"><span class="label">Sessions today</span><span id="t-sessions" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Player Matches offered today"><span class="label">Matches advertised today</span><span id="t-advertised" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Matches started today: two players paired"><span class="label">Matches started today</span><span id="t-matches" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Fights started today, reported by clients of v0.3.1 and later"><span class="label">Fights started today</span><span id="t-fights" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Fights that reached a result today"><span class="label">Fights completed today</span><span id="t-completed" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Matches started today with a direct connection"><span class="label">Direct matches today</span><span id="t-direct-matches" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Matches started today through the relay"><span class="label">Relay matches today</span><span id="t-relay-matches" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Fights started today over a direct connection"><span class="label">Direct fights today</span><span id="t-direct-fights" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Fights started today through the relay"><span class="label">Relay fights today</span><span id="t-relay-fights" class="value">–</span></div>
+      <div class="card" tabindex="0" data-help="Fights started today divided by matches started today"><span class="label">Avg fights per match today</span><span id="t-avg" class="value">–</span></div>
     </div>
     <div class="panel">
       <h2 id="range-title">Selected range</h2>
       <div class="cards compact">
-        <div class="card"><span class="label">Sessions</span><span id="r-sessions" class="value">–</span></div>
-        <div class="card"><span class="label">Matches advertised</span><span id="r-advertised" class="value">–</span></div>
-        <div class="card"><span class="label">Matches started</span><span id="r-matches" class="value">–</span></div>
-        <div class="card"><span class="label">Fights started</span><span id="r-fights" class="value">–</span></div>
-        <div class="card"><span class="label">Fights completed</span><span id="r-completed" class="value">–</span></div>
+        <div class="card"><span class="label">Sessions</span><span id="r-sessions" class="value">–</span><span id="r-sessions-delta" class="delta"></span></div>
+        <div class="card"><span class="label">Matches advertised</span><span id="r-advertised" class="value">–</span><span id="r-advertised-delta" class="delta"></span></div>
+        <div class="card"><span class="label">Matches started</span><span id="r-matches" class="value">–</span><span id="r-matches-delta" class="delta"></span></div>
+        <div class="card"><span class="label">Fights started</span><span id="r-fights" class="value">–</span><span id="r-fights-delta" class="delta"></span></div>
+        <div class="card"><span class="label">Fights completed</span><span id="r-completed" class="value">–</span><span id="r-completed-delta" class="delta"></span></div>
         <div class="card"><span class="label">Avg fights per match</span><span id="r-avg" class="value">–</span></div>
-        <div class="card"><span class="label">Direct matches</span><span id="r-direct-matches" class="value">–</span></div>
-        <div class="card"><span class="label">Relay matches</span><span id="r-relay-matches" class="value">–</span></div>
+        <div class="card"><span class="label">Direct matches</span><span id="r-direct-matches" class="value">–</span><span id="r-direct-matches-delta" class="delta"></span></div>
+        <div class="card"><span class="label">Relay matches</span><span id="r-relay-matches" class="value">–</span><span id="r-relay-matches-delta" class="delta"></span></div>
         <div class="card"><span class="label">Direct fights</span><span id="r-direct-fights" class="value">–</span></div>
         <div class="card"><span class="label">Relay fights</span><span id="r-relay-fights" class="value">–</span></div>
         <div class="card"><span class="label">Character picks</span><span id="r-picks" class="value">–</span></div>
@@ -84,6 +98,11 @@ export const ADMIN_HTML = String.raw`<!doctype html>
         <div class="card"><span class="label">Character losses</span><span id="r-losses" class="value">–</span></div>
         <div class="card"><span class="label">Draws</span><span id="r-draws" class="value">–</span></div>
       </div>
+    </div>
+    <h2 class="section">Period comparison</h2>
+    <div class="panel">
+      <p id="compare-note" class="muted"></p>
+      <div class="scroll"><table id="compare"></table></div>
     </div>
     <div class="panel">
       <h2>Current matches</h2>
@@ -124,6 +143,7 @@ export const ADMIN_HTML = String.raw`<!doctype html>
       <div class="panel"><h2>Platform</h2><div id="d-platform"></div></div>
       <div class="panel"><h2>Port version</h2><div id="d-version"></div></div>
       <div class="panel"><h2>Country</h2><div id="d-country"></div></div>
+      <div class="panel"><h2>Game build</h2><div id="d-build"></div></div>
       <div class="panel"><h2>Transport</h2><div id="d-transport"></div></div>
     </div>
     <div class="grid">
@@ -165,6 +185,34 @@ export const ADMIN_HTML = String.raw`<!doctype html>
         <div class="card"><span class="label">Matches with Akuma</span><span id="s-matches-akuma" class="value">–</span></div>
         <div class="card"><span class="label">Matches with Evil Ryu</span><span id="s-matches-evil-ryu" class="value">–</span></div>
         <div class="card"><span class="label">Matches with Violent Ken</span><span id="s-matches-violent-ken" class="value">–</span></div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="panel">
+        <h2>Service</h2>
+        <div class="cards compact">
+          <div class="card"><span class="label">Online protocol</span><span id="v-proto" class="value">–</span></div>
+          <div class="card"><span class="label">Backend version</span><span id="v-backend" class="value">–</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Relay usage</h2>
+        <p id="relay-note" class="muted"></p>
+        <div class="cards compact">
+          <div class="card"><span class="label">Frames forwarded</span><span id="u-frames" class="value">–</span></div>
+          <div class="card"><span class="label">Payload forwarded</span><span id="u-bytes" class="value">–</span></div>
+          <div class="card"><span class="label">Average frame</span><span id="u-average" class="value">–</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Friends</h2>
+        <p id="friends-note" class="muted"></p>
+        <div class="cards compact">
+          <div class="card"><span class="label">Friend requests</span><span id="f-requests" class="value">–</span></div>
+          <div class="card"><span class="label">New friendships</span><span id="f-friendships" class="value">–</span></div>
+          <div class="card"><span class="label">Invitations sent</span><span id="f-invites" class="value">–</span></div>
+          <div class="card"><span class="label">Invitations accepted</span><span id="f-accepted" class="value">–</span></div>
+        </div>
       </div>
     </div>
     <div class="panel">
@@ -209,78 +257,116 @@ export const ADMIN_HTML = String.raw`<!doctype html>
           transport, and again if its relay closes before the fight. The Transport panel counts the choices made per day.</li>
         <li>Current matches are read from the live service and shown with a short id only; none is stored for this page.</li>
         <li>Country comes from Cloudflare and is stored only as a daily count. Unknown: Cloudflare did not say.</li>
-        <li>Nothing here stores names, Friend Codes, addresses, relay tokens or gameplay.</li>
+        <li>Period comparison sets the selected range (including today so far) against the same number of days before it.
+          No percentage is shown when the earlier period has nothing to compare with.</li>
+        <li>The statistics store no names, Friend Codes, addresses, relay tokens or gameplay. Bug Reports hold what a
+          player chose to send, and a report is removed once the newest 500 no longer include it.</li>
       </ul>
     </div>
     </div>
     <div id="view-bugs" role="tabpanel" aria-labelledby="tab-bugs" hidden>
-    <div class="panel">
-      <p class="muted">Reports players sent from the launcher, newest first. The log of a report is stored as the player previewed it and is shown and downloaded exactly as stored. No account or address is kept with a report, and the newest 500 are kept.</p>
-      <div class="toolbar">
-        <label for="bug-version">Port version</label>
-        <select id="bug-version"></select>
-        <label for="bug-build">Game image</label>
-        <select id="bug-build"></select>
-        <label for="bug-status-filter">Status</label>
-        <select id="bug-status-filter">
+      <div class="panel">
+        <p class="muted">Reports players sent from the launcher, newest first. The log of a report is stored as the player previewed it and is shown and downloaded exactly as stored. No account or address is kept with a report, and the newest 500 are kept.</p>
+        <div class="bug-filters" role="group" aria-label="Report filters">
+          <div class="field"><label for="bug-version">Launcher version</label><select id="bug-version"></select></div>
+          <div class="field"><label for="bug-build">Game build</label><select id="bug-build"></select></div>
+          <div class="field"><label for="bug-day">Date</label><input id="bug-day" type="date"></div>
+          <div class="field"><label for="bug-status-filter">Status</label>
+          <select id="bug-status-filter">
             <option value="">All statuses</option>
-            <option value="new">Open</option>
+            <option value="new">New</option>
             <option value="investigating">Investigating</option>
+            <option value="awaiting_player_test">Awaiting player test</option>
             <option value="fixed">Fixed</option>
             <option value="cannot_reproduce">Cannot reproduce</option>
             <option value="duplicate">Duplicate</option>
             <option value="not_a_bug">Not a bug</option>
             <option value="closed">Closed</option>
-        </select>
-        <button id="bug-refresh" type="button">Refresh reports</button>
-        <span id="bug-count" class="muted" role="status"></span>
+          </select></div>
+          <div class="field"><label for="bug-feedback-filter">Player feedback</label>
+          <select id="bug-feedback-filter">
+            <option value="">All</option>
+            <option value="pending">Awaiting response</option>
+            <option value="fixed">Player confirmed fixed</option>
+            <option value="not_fixed">Still happening</option>
+          </select></div>
+          <div class="bug-filter-actions">
+            <button id="bug-refresh" type="button">Refresh</button>
+            <span id="bug-count" class="bug-count" role="status"></span>
+          </div>
+        </div>
+        <p id="bug-list-note" class="bug-list-note" role="status"></p>
+        <p id="bug-empty" class="empty" hidden></p>
+        <div id="bug-list-scroll" class="scroll bug-list" tabindex="0" role="region" aria-label="Bug reports"><table id="bug-list"></table></div>
       </div>
-      <p id="bug-empty" class="empty" hidden>No bug reports yet.</p>
-      <div id="bug-list-wrap" class="scroll bug-list"><table id="bug-list"></table></div>
-    </div>
-    <div id="bug-detail" class="panel bug-detail" hidden>
-      <div class="toolbar bug-header">
-        <h2 id="bug-title"></h2>
-        <button id="bug-download" type="button">Download log</button>
-        <button id="bug-copy" type="button" class="quiet">Copy log</button>
-        <span id="bug-note" class="muted" role="status"></span>
-        <button id="bug-close" type="button" class="quiet bug-close">Close report</button>
-      </div>
-      <p id="bug-text" class="bug-text"></p>
-      <dl id="bug-facts" class="bug-facts"></dl>
-      <h3>Report status</h3>
-      <div class="bug-status-form">
-        <label for="bug-status">Status</label>
-        <select id="bug-status">
-            <option value="new">Open</option>
+      <div id="bug-detail" class="panel bug-detail" hidden>
+        <a id="bug-back" class="back-link" href="#bug-list-scroll">Back to report list</a>
+        <div class="toolbar bug-header">
+          <h2 id="bug-title" tabindex="-1"></h2>
+          <button id="bug-download" type="button">Download log</button>
+          <button id="bug-download-dump" type="button" hidden>Download minidump</button>
+          <button id="bug-copy" type="button" class="quiet">Copy log</button>
+          <span id="bug-note" class="muted" role="status"></span>
+          <button id="bug-close" type="button" class="quiet bug-close">Close report</button>
+        </div>
+        <p id="bug-text" class="bug-text"></p>
+        <dl id="bug-facts" class="bug-facts"></dl>
+        <h3>Report status</h3>
+        <div class="bug-status-form">
+          <label for="bug-status">Status</label>
+          <select id="bug-status">
+            <option value="new">New</option>
             <option value="investigating">Investigating</option>
+            <option value="awaiting_player_test">Awaiting player test</option>
             <option value="fixed">Fixed</option>
             <option value="cannot_reproduce">Cannot reproduce</option>
             <option value="duplicate">Duplicate</option>
             <option value="not_a_bug">Not a bug</option>
             <option value="closed">Closed</option>
-        </select>
-        <p id="bug-status-meaning" class="muted"></p>
-        <div id="bug-fixed-field" class="bug-status-field" hidden>
-          <label for="bug-fixed">Fixed in version</label>
-          <input id="bug-fixed" type="text" maxlength="32" autocomplete="off" placeholder="0.4.1">
+          </select>
+          <p id="bug-status-meaning" class="muted"></p>
+          <div id="bug-feedback" class="bug-feedback" hidden>
+            <h3>Player feedback</h3>
+            <p id="bug-feedback-state" class="bug-feedback-state"></p>
+            <dl id="bug-feedback-facts" class="bug-facts"></dl>
+          </div>
+          <div id="bug-fixed-field" class="bug-status-field" hidden>
+            <label for="bug-fixed">Fixed in version</label>
+            <input id="bug-fixed" type="text" maxlength="32" autocomplete="off" placeholder="0.4.1">
+          </div>
+          <div class="bug-status-field">
+            <label for="bug-message">Message to player</label>
+            <textarea id="bug-message" rows="3" maxlength="500"></textarea>
+          </div>
+          <div class="toolbar">
+            <button id="bug-status-save" type="button">Save status</button>
+            <span id="bug-status-note" class="muted" role="status"></span>
+          </div>
         </div>
-        <div class="bug-status-field">
-          <label for="bug-message">Message to player</label>
-          <textarea id="bug-message" rows="3" maxlength="500"></textarea>
-        </div>
-        <div class="toolbar">
-          <button id="bug-status-save" type="button">Save status</button>
-          <span id="bug-status-note" class="muted" role="status"></span>
+        <h3 id="bug-log-name"></h3>
+        <p class="muted bug-snapshot">This is the sanitized log snapshot captured when the report was sent. Previous report IDs may appear if they were already present in the selected log.</p>
+        <pre id="bug-log" class="bug-log" tabindex="0"></pre>
+        <a id="bug-back-end" class="back-link bug-back-end" href="#bug-list-scroll">Back to report list</a>
+        <div class="bug-danger">
+          <h3>Delete report</h3>
+          <p class="muted">Permanently removes this report, its log, its crash dump and the status its player sees. Meant for test and unwanted reports.</p>
+          <button id="bug-delete" type="button" class="danger">Delete report</button>
         </div>
       </div>
-      <h3 id="bug-log-name"></h3>
-      <p class="muted bug-snapshot">This is the sanitized log snapshot captured when the report was sent.</p>
-      <pre id="bug-log" class="bug-log" tabindex="0"></pre>
-    </div>
     </div>
   </section>
 </main>
+<div id="delete-backdrop" class="backdrop" hidden>
+  <div id="delete-dialog" class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-title" aria-describedby="delete-text">
+    <h2 id="delete-title"></h2>
+    <p id="delete-text">This removes the stored report, log and crash dump and cannot be undone.</p>
+    <p id="delete-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button id="delete-cancel" type="button" class="quiet">Cancel</button>
+      <button id="delete-confirm" type="button" class="danger">Delete report</button>
+    </div>
+  </div>
+</div>
 <div id="tip" class="tip" hidden></div>
 <script src="/admin/app.js"></script>
 </body>
@@ -302,6 +388,9 @@ export const ADMIN_CSS = String.raw`:root {
   --series-3: #1baf7a;
   --series-4: #8a5cd6;
   --error: #b42318;
+  --tone-warn: #b7791f;
+  --tone-wait: #7a5af5;
+  --row-hover: #f0efeb;
 }
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
@@ -319,6 +408,9 @@ export const ADMIN_CSS = String.raw`:root {
     --series-3: #199e70;
     --series-4: #a07be0;
     --error: #f97066;
+    --tone-warn: #d69e2e;
+    --tone-wait: #a593f8;
+    --row-hover: #222220;
   }
 }
 :root[data-theme="dark"] {
@@ -336,8 +428,12 @@ export const ADMIN_CSS = String.raw`:root {
   --series-2: #d95926;
   --series-3: #199e70;
   --error: #f97066;
+  --tone-warn: #d69e2e;
+  --tone-wait: #a593f8;
+  --row-hover: #222220;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -346,8 +442,25 @@ body {
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 .top, main { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+.top.wide, main.wide { max-width: 1480px; }
 .top { padding-top: 24px; }
-h1 { font-size: 22px; margin: 0 0 4px; }
+.top-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+h1 { font-size: 22px; margin: 0 0 4px; min-width: 0; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; margin: 0 0 4px; }
+.brand h1 { margin: 0; }
+.logo { flex: none; }
+.session { position: relative; flex: none; }
+.icon-button { padding: 8px 10px; background: transparent; color: var(--text-secondary); border-color: var(--border); line-height: 0; }
+.icon-button[aria-expanded="true"] { color: var(--text-primary); border-color: var(--accent); }
+.bars, .bars::before, .bars::after { display: block; width: 18px; height: 2px; border-radius: 1px; background: currentColor; }
+.bars { position: relative; }
+.bars::before, .bars::after { content: ""; position: absolute; left: 0; }
+.bars::before { top: -6px; }
+.bars::after { top: 6px; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 260px; padding: 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+.menu-title { margin: 0 0 4px; font-weight: 600; }
+.menu .muted { margin: 0 0 12px; }
+.menu button { width: 100%; }
 h2 { font-size: 15px; margin: 0 0 8px; }
 .muted { color: var(--text-muted); margin: 0 0 12px; font-size: 13px; }
 .panel {
@@ -360,7 +473,7 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 }
 .login { max-width: 420px; display: grid; gap: 10px; }
 .check { display: flex; gap: 8px; align-items: center; color: var(--text-secondary); }
-input[type="password"], select {
+input[type="password"], input[type="date"], select {
   font: inherit;
   padding: 8px 10px;
   border: 1px solid var(--border);
@@ -369,7 +482,7 @@ input[type="password"], select {
   color: var(--text-primary);
   width: 100%;
 }
-select { width: auto; }
+select, input[type="date"] { width: auto; }
 button {
   font: inherit;
   padding: 8px 14px;
@@ -384,6 +497,8 @@ button.quiet { background: transparent; color: var(--text-secondary); border-col
 .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 16px; }
 .toolbar #status { flex: 1; margin: 0; }
 h2.section { font-size: 17px; margin: 18px 0 2px; }
+.up { color: var(--series-3); }
+.down { color: var(--error); }
 .inline { display: flex; gap: 8px; align-items: center; margin: 0 0 8px; color: var(--text-secondary); font-size: 13px; }
 .cards.compact { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); margin: 0; }
 .cards.compact .card { padding: 10px 12px; }
@@ -397,8 +512,11 @@ h2.section { font-size: 17px; margin: 18px 0 2px; }
   display: flex;
   flex-direction: column;
 }
+.card[data-help] { cursor: help; }
+.card[data-help]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card .label { color: var(--text-secondary); font-size: 13px; }
-.card .value { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.card .value { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.card .delta { color: var(--text-muted); font-size: 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .grid .panel { margin: 0 0 16px; }
 .chart svg { display: block; width: 100%; height: auto; }
@@ -450,20 +568,73 @@ details summary { cursor: pointer; font-weight: 600; }
 .tabs button[role="tab"] { background: transparent; color: var(--text-secondary); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 14px; cursor: pointer; }
 .tabs button[role="tab"]:hover { color: var(--text-primary); }
 .tabs button[role="tab"][aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
-.tabs .quiet { margin-left: auto; margin-bottom: 4px; }
+.tab-count { display: inline-block; min-width: 2.2em; margin-left: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.tab-count.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.bug-feedback { margin: 0 0 24px; }
+.bug-feedback-state { margin: 0 0 8px; font-weight: 600; }
+.bug-feedback .bug-facts { margin: 0; }
+.bug-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin: 0 0 12px; padding: 12px; background: var(--surface-0); border: 1px solid var(--border); border-radius: 8px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.field select, .field input { padding: 6px 8px; min-width: 8.5em; max-width: 100%; }
+.bug-filter-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.bug-filter-actions button { padding: 6px 14px; }
+.bug-count { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bug-list-note { margin: 0 0 8px; font-size: 13px; color: var(--text-secondary); }
+.bug-list-note:empty { display: none; }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border: 1px solid var(--border); font-size: 12px; line-height: 18px; white-space: nowrap; color: var(--text-primary); }
+.badge::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.dump-badge { margin-right: 8px; border-radius: 4px; }
+.dump-badge.stored::before { background: var(--tone-warn); }
+.status-badge { border-radius: 4px; background: var(--surface-0); }
+.status-badge.new { border-color: var(--accent); font-weight: 600; }
+.status-badge.new::before { background: var(--accent); }
+.status-badge.investigating::before { background: var(--tone-warn); }
+.status-badge.awaiting_player_test::before { background: var(--tone-wait); }
+.status-badge.fixed::before { background: var(--series-3); }
+.status-badge.cannot_reproduce, .status-badge.duplicate, .status-badge.not_a_bug, .status-badge.closed { color: var(--text-secondary); }
+.feedback-badge { border-radius: 999px; }
+.feedback-badge.pending::before { background: var(--tone-wait); }
+.feedback-badge.fixed { border-color: var(--series-3); font-weight: 600; }
+.feedback-badge.fixed::before { background: var(--series-3); }
+.feedback-badge.not_fixed { border-color: var(--error); font-weight: 600; }
+.feedback-badge.not_fixed::before { background: var(--error); }
 .bug-detail h2 { margin: 0; }
-.bug-list { max-height: 340px; overflow-y: auto; }
-#bug-list td.bug-summary { max-width: 340px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-#bug-list tr.selected td { background: var(--surface-0); }
-#bug-list button.ticket { background: transparent; color: var(--text-primary); border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
-.bug-detail { margin-top: 16px; }
+.bug-list { max-height: max(260px, calc(100vh - 220px)); overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+.bug-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#bug-list th, #bug-list td { padding: 7px 10px; text-align: left; vertical-align: top; }
+#bug-list tr:last-child td { border-bottom: 0; }
+#bug-list thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-1); box-shadow: inset 0 -1px 0 var(--border); font-size: 12px; }
+#bug-list td.col-id, #bug-list td.col-status, #bug-list td.col-feedback, #bug-list td.col-submitted, #bug-list td.col-launcher { width: 1%; }
+#bug-list td.col-build, #bug-list td.col-os { white-space: normal; overflow-wrap: anywhere; }
+#bug-list td.col-build { min-width: 8em; max-width: 13em; }
+#bug-list td.col-os { min-width: 7em; max-width: 11em; }
+#bug-list td.col-submitted { color: var(--text-secondary); }
+#bug-list td.bug-summary { white-space: normal; overflow-wrap: anywhere; width: 100%; min-width: 16em; color: var(--text-secondary); }
+@media (max-width: 1000px) {
+  #bug-list .col-os { display: none; }
+}
+@media (max-width: 760px) {
+  #bug-list .col-launcher { display: none; }
+  #bug-list td.bug-summary { min-width: 12em; }
+}
+#bug-list tbody tr:hover td { background: var(--row-hover); }
+#bug-list tr.selected td { background: var(--grid); }
+#bug-list tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+button.ticket { padding: 0; background: transparent; border: 0; border-radius: 2px; color: var(--accent); font-weight: 600; text-decoration: none; font-variant-numeric: tabular-nums; }
+button.ticket:hover { text-decoration: underline; }
+button.ticket:focus-visible, .back-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.back-link { display: inline-block; margin: 0 0 12px; color: var(--accent); font-size: 13px; font-weight: 600; text-decoration: none; }
+.back-link::before { content: "\2190\00a0"; }
+.back-link:hover { text-decoration: underline; }
+.bug-back-end { margin: 16px 0 0; }
+#bug-title:focus { outline: none; }
+.bug-detail { margin-top: 16px; scroll-margin-top: 12px; }
 .bug-header { margin-bottom: 20px; }
 .bug-close { margin-left: auto; }
 .bug-detail h3 { font-size: 14px; margin: 0 0 4px; }
 .bug-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 24px; }
 .bug-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 24px; font-size: 13px; }
-.bug-facts dt { color: var(--text-secondary); }
-.bug-facts dd { margin: 0; overflow-wrap: anywhere; }
 .bug-snapshot { margin-bottom: 8px; }
 .bug-status-form { margin: 0 0 24px; }
 .bug-status-form > .muted { margin: 4px 0 12px; }
@@ -472,6 +643,17 @@ details summary { cursor: pointer; font-weight: 600; }
 .bug-status-field[hidden] { display: none; }
 .bug-status-field input { max-width: 200px; }
 .bug-status-field textarea { max-width: 640px; font: inherit; }
+.bug-facts dt { color: var(--text-secondary); }
+.bug-facts dd { margin: 0; overflow-wrap: anywhere; }
+.bug-danger { margin: 28px 0 0; padding: 16px 0 0; border-top: 1px solid var(--border); }
+.bug-danger .muted { margin: 0 0 10px; }
+button.danger { background: var(--error); border-color: var(--error); color: #fff; }
+.backdrop { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .5); }
+.dialog { width: 100%; max-width: 420px; padding: 20px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+.dialog h2 { font-size: 17px; margin: 0 0 8px; overflow-wrap: anywhere; }
+.dialog p { margin: 0 0 12px; color: var(--text-secondary); }
+.dialog p.error { margin: 0 0 12px; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .bug-log { max-height: 480px; overflow: auto; margin: 0; padding: 10px; background: var(--surface-0); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre; }
 .tip {
   position: fixed;
@@ -484,16 +666,22 @@ details summary { cursor: pointer; font-weight: 600; }
   font-size: 12px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
   z-index: 10;
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
 }
 `;
 
 export const ADMIN_JS = String.raw`(function () {
   'use strict';
   var KEY = 'ssf2t-dashboard-token';
+  var VIEW_KEY = 'ssf2t-dashboard-tab';
   var ZONE = 'America/Sao_Paulo';
   var SVG = 'http://www.w3.org/2000/svg';
   var token = '';
+  var kept = false;
+  var menuOpen = false;
+  var deleteTicket = '';
+  var deleting = false;
   var timer = null;
   var $ = function (id) { return document.getElementById(id); };
   var regionNames = null;
@@ -511,7 +699,8 @@ export const ADMIN_JS = String.raw`(function () {
     hello_accepted: 'Sign-ins accepted',
     hello_reconnect_deduped: 'Reconnects not counted as new sessions',
     pm_host_accepted: 'Player Matches advertised',
-    incident_filed: 'Bug reports accepted'
+    incident_filed: 'Bug reports accepted',
+    incident_dump_stored: 'Crash dumps stored'
   };
   var ABUSE = {
     ws_upgrade_limited: 'WebSocket upgrades refused at the edge',
@@ -526,7 +715,9 @@ export const ADMIN_JS = String.raw`(function () {
     lobby_list_limited: 'Lobby reads refused',
     incident_limited: 'Bug reports refused: too many',
     incident_hourly_limited: 'Bug reports refused: hourly limit',
-    incident_daily_limited: 'Bug reports refused: daily limit'
+    incident_daily_limited: 'Bug reports refused: daily limit',
+    incident_lookup_limited: 'Bug report lookups and answers refused: too many',
+    incident_dump_limited: 'Crash dumps refused: daily limit (the report was kept)'
   };
   var STATES = { in_game: 'In game', connecting: 'Connecting' };
   var BUILDS = { base013: 'Original · 0.0.1.3', tu023: 'Title Update #1 · 0.0.2.3' };
@@ -561,11 +752,16 @@ export const ADMIN_JS = String.raw`(function () {
     ['s-matches-violent-ken', 'secret_match', 'violent_ken']
   ];
 
-  function storedToken() {
-    try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; }
+  function readStored(key) {
+    try { return sessionStorage.getItem(key) || ''; } catch (e) { return ''; }
+  }
+  function writeStored(key, value) {
+    try { if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key); } catch (e) { /* storage blocked */ }
   }
   function storeToken(value) {
-    try { if (value) sessionStorage.setItem(KEY, value); else sessionStorage.removeItem(KEY); } catch (e) { /* storage blocked */ }
+    writeStored(KEY, value);
+    kept = Boolean(value) && readStored(KEY) === value;
+    if (!kept) writeStored(VIEW_KEY, '');
   }
 
   function el(tag, cls, text) {
@@ -589,14 +785,20 @@ export const ADMIN_JS = String.raw`(function () {
 
   function AuthError() {}
 
-  function api(path) {
-    return fetch(path, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' })
+  function request(path, body, method) {
+    return fetch(path, { method: method || (body ? 'POST' : 'GET'), body: body, headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' })
       .then(function (r) {
         if (r.status === 401) throw new AuthError();
-        if (r.status === 503) throw new Error('The dashboard token is not configured on the service.');
-        if (!r.ok) throw new Error('The service answered ' + r.status + '.');
-        return r.json();
+        if (!r.ok) {
+          var failure = new Error(r.status === 503 ? 'The dashboard token is not configured on the service.' : 'The service answered ' + r.status + '.');
+          failure.status = r.status;
+          throw failure;
+        }
+        return r;
       });
+  }
+  function api(path) {
+    return request(path).then(function (r) { return r.json(); });
   }
 
   var tip = $('tip');
@@ -614,6 +816,17 @@ export const ADMIN_JS = String.raw`(function () {
     tip.style.top = Math.max(8, y) + 'px';
   }
   function hideTip() { tip.hidden = true; }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.card[data-help]'), function (card) {
+    var help = card.getAttribute('data-help');
+    card.addEventListener('mousemove', function (event) { showTip(event, [help]); });
+    card.addEventListener('mouseleave', hideTip);
+    card.addEventListener('focus', function () {
+      var box = card.getBoundingClientRect();
+      showTip({ clientX: box.left, clientY: box.bottom - 14 }, [help]);
+    });
+    card.addEventListener('blur', hideTip);
+  });
 
   function niceMax(v) {
     if (v <= 4) return 4;
@@ -899,16 +1112,20 @@ export const ADMIN_JS = String.raw`(function () {
   function rows(node, title, items, name) {
     var box = el('div', 'dist');
     box.appendChild(el('h3', '', title));
-    if (!items.length) box.appendChild(el('p', 'empty', 'None'));
     var total = items.reduce(function (a, b) { return a + b.count; }, 0);
-    var top = items.length ? items[0].count : 1;
+    if (!(total > 0)) {
+      box.appendChild(el('p', 'empty', 'No data yet'));
+      node.appendChild(box);
+      return;
+    }
+    var top = Math.max.apply(null, items.map(function (i) { return i.count; }));
     items.slice(0, 12).forEach(function (item) {
       var row = el('div', 'row');
       var label = name ? name(item.value) : item.value;
       row.appendChild(el('span', 'name', label)).title = label;
       var track = el('span', 'track');
       var fill = el('span', 'fill');
-      fill.style.width = Math.max(2, 100 * item.count / top) + '%';
+      fill.style.width = (item.count > 0 ? Math.max(2, 100 * item.count / top) : 0) + '%';
       track.appendChild(fill);
       row.appendChild(track);
       row.appendChild(el('span', 'count', fmt(item.count) + ' · ' + Math.round(100 * item.count / total) + '%'));
@@ -931,6 +1148,63 @@ export const ADMIN_JS = String.raw`(function () {
     var name = function (v) { return TRANSPORTS[v] || v; };
     rows(node, 'Now · matches', live, name);
     rows(node, 'Chosen · last ' + days + ' days', range, name);
+  }
+
+  function table(node, head, body, rowClass, columns) {
+    clear(node);
+    var thead = el('thead');
+    var tr = el('tr');
+    head.forEach(function (h, i) { tr.appendChild(el('th', columns ? columns[i] : '', h)); });
+    thead.appendChild(tr);
+    node.appendChild(thead);
+    var tbody = el('tbody');
+    body.forEach(function (cells, i) {
+      var row = el('tr', rowClass ? rowClass(i) : '');
+      cells.forEach(function (c, i) {
+        var td = typeof c === 'string' ? el('td', '', c) : c;
+        if (columns && columns[i]) td.className = td.className ? td.className + ' ' + columns[i] : columns[i];
+        row.appendChild(td);
+      });
+      tbody.appendChild(row);
+    });
+    node.appendChild(tbody);
+    return tbody;
+  }
+
+  function changeCell(c) {
+    var td = el('td');
+    if (c.change === null) { td.textContent = c.current > 0 ? 'new' : '-'; return td; }
+    var diff = c.current - c.previous;
+    td.className = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
+    td.textContent = (diff > 0 ? '+' : '') + fmt(diff) + ' (' + (c.change > 0 ? '+' : '') + c.change + '%)';
+    return td;
+  }
+
+  var COMPARE = [['sessions', 'Sessions'], ['advertised', 'Matches advertised'], ['matches_started', 'Matches started'],
+    ['fights_started', 'Fights started'], ['fights_completed', 'Fights completed'], ['direct_matches', 'Direct matches'],
+    ['relay_matches', 'Relay matches'], ['peak_online', 'Peak online'], ['peak_in_matches', 'Peak in matches']];
+  var DELTAS = { 'r-sessions': 'sessions', 'r-advertised': 'advertised', 'r-matches': 'matches_started', 'r-fights': 'fights_started',
+    'r-completed': 'fights_completed', 'r-direct-matches': 'direct_matches', 'r-relay-matches': 'relay_matches' };
+
+  function shiftDay(day, offset) {
+    var date = new Date(day + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  }
+
+  function comparison(history) {
+    $('compare-note').textContent = history.first + ' to ' + history.last + ' compared with ' + shiftDay(history.first, -history.days) +
+      ' to ' + shiftDay(history.first, -1) + '.';
+    table($('compare'), ['Metric', 'This period', 'Previous period', 'Change'], COMPARE.map(function (m) {
+      var c = history.comparison[m[0]];
+      return [m[1], fmt(c.current), fmt(c.previous), changeCell(c)];
+    }));
+    Object.keys(DELTAS).forEach(function (id) { $(id + '-delta').textContent = deltaText(history.comparison[DELTAS[id]]); });
+  }
+
+  function deltaText(c) {
+    if (c.change === null) return 'Previous period ' + fmt(c.previous);
+    return 'Previous period ' + fmt(c.previous) + ' · ' + (c.change > 0 ? '+' : '') + c.change + '%';
   }
 
   function dailyTable(daily) {
@@ -1021,6 +1295,43 @@ export const ADMIN_JS = String.raw`(function () {
     node.appendChild(table);
   }
 
+  function bytesText(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return fmt(n) + ' B';
+    var units = ['KB', 'MB', 'GB'];
+    var v = n / 1024;
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return v.toFixed(1) + ' ' + units[i];
+  }
+  function tallied(history, dimension, value) {
+    return (history.dimensions[dimension] || []).reduce(function (a, i) { return i.value === value ? a + i.count : a; }, 0);
+  }
+  function service(summary) {
+    $('v-proto').textContent = summary.proto ? String(summary.proto) : '–';
+    $('v-backend').textContent = summary.backend || '–';
+    var build = $('d-build');
+    clear(build);
+    rows(build, 'Now · players online', summary.live.build || [], buildText);
+  }
+  function relayUsage(history) {
+    var frames = tallied(history, 'relay', 'frames');
+    var bytes = tallied(history, 'relay', 'bytes');
+    $('u-frames').textContent = fmt(frames);
+    $('u-bytes').textContent = bytesText(bytes);
+    $('u-average').textContent = frames > 0 ? bytesText(bytes / frames) : '–';
+    $('relay-note').textContent = frames > 0
+      ? 'Last ' + history.days + ' days. What the relay forwarded; direct traffic is not visible to the service.'
+      : 'No data yet: the relay has not forwarded anything in the last ' + history.days + ' days.';
+  }
+  function friends(history) {
+    var counts = ['friend_requests', 'friendships', 'invites_sent', 'invites_accepted'].map(function (name) {
+      return tallied(history, 'activity', name);
+    });
+    ['f-requests', 'f-friendships', 'f-invites', 'f-accepted'].forEach(function (id, i) { $(id).textContent = fmt(counts[i]); });
+    $('friends-note').textContent = counts.some(Boolean) ? 'Last ' + history.days + ' days. Counts only, never who.'
+      : 'No data yet: no friend requests or invitations in the last ' + history.days + ' days.';
+  }
   function protection(history) {
     counters('protection', history, PROTECTION, 'Normal activity the protections let through or merged', 'No protection activity',
       function (name) { return name in PROTECTION; });
@@ -1038,6 +1349,7 @@ export const ADMIN_JS = String.raw`(function () {
     $('c-direct').textContent = fmt(summary.live.direct);
     $('c-relay').textContent = fmt(summary.live.relay);
     $('c-pending').textContent = fmt(summary.live.pending);
+    $('c-relay-capable').textContent = fmt(summary.live.relay_capable);
     var t = summary.today;
     $('t-peak').textContent = fmt(t.peak_online);
     $('t-sessions').textContent = fmt(t.sessions);
@@ -1069,6 +1381,7 @@ export const ADMIN_JS = String.raw`(function () {
     $('r-wins').textContent = fmt(r.character_wins);
     $('r-losses').textContent = fmt(r.character_losses);
     $('r-draws').textContent = fmt(r.character_draws);
+    comparison(history);
     matchesTable(summary.live);
     recentTable(history.recent);
     usageChart($('usage'), history);
@@ -1092,6 +1405,9 @@ export const ADMIN_JS = String.raw`(function () {
     matchupPanel(history.matchups);
     characterTable(history.characters);
     secretPanel(history);
+    service(summary);
+    relayUsage(history);
+    friends(history);
     dailyTable(history.daily);
     rejects(history);
     protection(history);
@@ -1106,10 +1422,16 @@ export const ADMIN_JS = String.raw`(function () {
   var bugTicket = '';
   var bugLoadingTicket = '';
   var bugLogText = '';
+  var bugOrigin = null;
+  var bugRowNodes = {};
+  var bugSaving = false;
+  var view = 'dashboard';
   var stampLabel = new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  var bugDayLabel = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
   var BUG_STATUSES = {
-    new: ['Open', 'The report has not been reviewed yet.'],
+    new: ['New', 'The report has not been reviewed yet.'],
     investigating: ['Investigating', 'The report is being investigated.'],
+    awaiting_player_test: ['Awaiting player test', 'The player is asked in the launcher whether a possible fix solved the issue. Write the test instructions as the message; saving a new message asks again. The answer never changes the status.'],
     fixed: ['Fixed', 'The problem has been corrected.'],
     cannot_reproduce: ['Cannot reproduce', 'The problem could not be reproduced with the available information.'],
     duplicate: ['Duplicate', 'The same problem is already tracked by another report.'],
@@ -1117,10 +1439,7 @@ export const ADMIN_JS = String.raw`(function () {
     closed: ['Closed', 'The report was intentionally finished without a specific fix or another more precise status. It does not mean Fixed.']
   };
 
-  function bugStatusLabel(status) { return BUG_STATUSES[status] ? BUG_STATUSES[status][0] : status; }
-  function bugBuildLabel(guest) { return BUILDS[guest] || guest; }
-
-  function bugOptions(id, key, label) {
+  function bugOptions(id, key, name) {
     var select = $(id);
     var chosen = select.value;
     var seen = {};
@@ -1130,7 +1449,7 @@ export const ADMIN_JS = String.raw`(function () {
     all.value = '';
     select.appendChild(all);
     Object.keys(seen).sort().forEach(function (value) {
-      var option = el('option', '', label ? label(value) : value);
+      var option = el('option', '', name ? name(value) : value);
       option.value = value;
       select.appendChild(option);
     });
@@ -1140,10 +1459,45 @@ export const ADMIN_JS = String.raw`(function () {
   function bugShown() {
     var version = $('bug-version').value;
     var build = $('bug-build').value;
+    var day = $('bug-day').value;
     var status = $('bug-status-filter').value;
+    var feedback = $('bug-feedback-filter').value;
     return bugReports.filter(function (r) {
-      return (!version || r.launcher_version === version) && (!build || r.guest === build) && (!status || r.status === status);
+      return (!version || r.launcher_version === version) && (!build || r.guest === build) &&
+        (!day || bugDayLabel.format(r.ms) === day) && (!status || r.status === status) &&
+        (!feedback || r.player_feedback === feedback);
     });
+  }
+
+  function showNewCount() {
+    var count = bugReports.filter(function (r) { return r.status === 'new'; }).length;
+    var badge = $('bug-new-count');
+    badge.textContent = fmt(count);
+    badge.className = count > 0 ? 'tab-count active' : 'tab-count';
+    badge.title = count + ' ' + (count === 1 ? 'report' : 'reports') + ' with status New';
+  }
+
+  var FEEDBACK_LABELS = { pending: 'Awaiting response', fixed: 'Player confirmed fixed', not_fixed: 'Still happening' };
+
+  function feedbackBadge(feedback) {
+    return FEEDBACK_LABELS[feedback] ? el('span', 'badge feedback-badge ' + feedback, FEEDBACK_LABELS[feedback]) : null;
+  }
+
+  // The state is the Worker's (player_feedback); the last answer is shown as stored, with the request it answered.
+  function bugFeedbackFacts(r) {
+    var label = FEEDBACK_LABELS[r.player_feedback];
+    var last = r.player_feedback_last;
+    var list = $('bug-feedback-facts');
+    clear(list);
+    $('bug-feedback').hidden = !label && !last;
+    $('bug-feedback-state').textContent = label || 'No test request open';
+    if (label) bugFact(list, 'Test request', stampLabel.format(r.status_updated_at) + ' (revision ' + r.status_updated_at + ')');
+    if (!last) return;
+    bugFact(list, last.current ? 'Response' : 'Last response (earlier request)', FEEDBACK_LABELS[last.result]);
+    if (!last.current) bugFact(list, 'Answered revision', String(last.revision));
+    bugFact(list, 'Response time', stampLabel.format(last.at) + ' (Sao Paulo)');
+    bugFact(list, 'Launcher version', last.launcher_version);
+    bugFact(list, 'Game build', last.game_build && buildText(last.game_build));
   }
 
   function bugFact(list, name, value) {
@@ -1159,10 +1513,22 @@ export const ADMIN_JS = String.raw`(function () {
 
   function bugStatusForm(r) {
     $('bug-status').value = r.status;
-    $('bug-fixed').value = r.fixed_version || '';
-    $('bug-message').value = r.player_message || '';
+    $('bug-fixed').value = r.fixed_version;
+    $('bug-message').value = r.player_message;
     $('bug-status-note').textContent = '';
     showBugStatusMeaning();
+    bugFeedbackFacts(r);
+  }
+
+  function bugEndLabel(r) {
+    return r.session_end === 'crash' ? 'Crash: ' + r.session_end_line : 'No crash report in the sent log';
+  }
+
+  function bugDumpLabel(r) {
+    var size = fmt(r.dump_bytes) + ' bytes';
+    if (r.dump_status === 'stored') return r.dump_file + ' (' + size + ')';
+    if (r.dump_status === 'uploading') return 'Upload not finished: ' + fmt(r.dump_stored_bytes) + ' of ' + size + ' (' + r.dump_file + ')';
+    return 'Not sent';
   }
 
   function bugDetail(r) {
@@ -1175,13 +1541,16 @@ export const ADMIN_JS = String.raw`(function () {
     clear(facts);
     bugFact(facts, 'Report ID', r.ticket);
     bugFact(facts, 'Submitted', stampLabel.format(r.ms) + ' (Sao Paulo)');
-    bugFact(facts, 'Port version', r.launcher_version);
-    bugFact(facts, 'Game image', bugBuildLabel(r.guest));
+    bugFact(facts, 'Launcher version', r.launcher_version);
+    bugFact(facts, 'Game build', buildText(r.guest));
     bugFact(facts, 'Platform', r.platform);
     bugFact(facts, 'Operating system', r.operating_system);
     bugFact(facts, 'Runtime', r.runtime);
     bugFact(facts, 'Original log file', r.log_file);
     bugFact(facts, 'Log clipped', r.log_clipped === 'yes' ? 'Yes, only its end was sent' : 'No');
+    bugFact(facts, 'Session end', bugEndLabel(r));
+    bugFact(facts, 'Crash dump', bugDumpLabel(r));
+    $('bug-download-dump').hidden = r.dump_status !== 'stored';
     $('bug-log-name').textContent = 'Sanitized log';
     $('bug-log').textContent = bugLogText;
     $('bug-note').textContent = '';
@@ -1190,10 +1559,19 @@ export const ADMIN_JS = String.raw`(function () {
     renderBugList();
   }
 
-  function openBugReport(ticket) {
+  function revealBugDetail() {
+    $('bug-detail').scrollIntoView({ block: 'start' });
+    $('bug-title').focus({ preventScroll: true });
+  }
+
+  function openBugReport(ticket, origin) {
     bugLoadingTicket = ticket;
     return api('/admin/api/incidents/' + encodeURIComponent(ticket)).then(function (report) {
-      if (report.ticket === bugLoadingTicket) bugDetail(report);
+      if (report.ticket !== bugLoadingTicket) return;
+      bugOrigin = origin || null;
+      bugDetail(report);
+      $('bug-back').href = $('bug-back-end').href = '#' + bugRowId(report.ticket);
+      revealBugDetail();
     }).catch(function (error) {
       if (error instanceof AuthError) { signOut('The token was not accepted.'); return; }
       if (ticket !== bugLoadingTicket) return;
@@ -1202,59 +1580,110 @@ export const ADMIN_JS = String.raw`(function () {
     });
   }
 
-  function closeBugReport() {
+  function forgetBugReport() {
     bugTicket = '';
     bugLoadingTicket = '';
     bugLogText = '';
+    bugOrigin = null;
     $('bug-detail').hidden = true;
+  }
+
+  function closeBugReport() {
+    forgetBugReport();
     renderBugList();
   }
 
-  function toggleBugReport(ticket) {
+  function toggleBugReport(ticket, origin) {
     if (ticket === bugTicket) closeBugReport();
-    else openBugReport(ticket);
+    else openBugReport(ticket, origin);
   }
 
-  function downloadBugLog() {
+  function bugRowId(ticket) { return 'report-' + ticket; }
+
+  function bugListPlace(ticket) {
+    var list = $('bug-list-scroll');
+    var row = bugRowNodes[ticket];
+    var rowTop = row ? row.getBoundingClientRect().top : 0;
+    return { ticket: ticket, pageX: window.scrollX, pageY: window.scrollY, listTop: list.scrollTop, listLeft: list.scrollLeft,
+      rowTop: rowTop, rowInList: rowTop - list.getBoundingClientRect().top, hadRow: Boolean(row) };
+  }
+
+  // The saved offsets come first; the row's anchor then corrects for rows added or removed above it since.
+  function restoreBugListPlace(place) {
+    var list = $('bug-list-scroll');
+    window.scrollTo(place.pageX, place.pageY);
+    list.scrollTop = place.listTop;
+    list.scrollLeft = place.listLeft;
+    var row = bugRowNodes[place.ticket];
+    if (!row || !place.hadRow) {
+      list.focus({ preventScroll: true });
+      return false;
+    }
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - place.rowInList;
+    var drift = row.getBoundingClientRect().top - place.rowTop;
+    if (drift) window.scrollTo(place.pageX, window.scrollY + drift);
+    var button = row.firstChild && row.firstChild.firstChild;
+    if (button) button.focus({ preventScroll: true });
+    return true;
+  }
+
+  function bugMissingNote(ticket) {
+    var stored = bugReports.some(function (r) { return r.ticket === ticket; });
+    return stored ? ticket + ' no longer matches the current filters.' : ticket + ' is no longer in the report list.';
+  }
+
+  function backToBugList(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    var origin = bugOrigin;
+    closeBugReport();
+    if (origin && !restoreBugListPlace(origin)) $('bug-list-note').textContent = bugMissingNote(origin.ticket);
+  }
+
+  function downloadBugFile(kind, extension, what) {
     var ticket = bugTicket;
     if (!ticket) return Promise.resolve();
-    return fetch('/admin/api/incidents/' + encodeURIComponent(ticket) + '/log', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', credentials: 'omit' }).then(function (r) {
-      if (r.status === 401) throw new AuthError();
-      if (!r.ok) throw new Error('log');
+    return request('/admin/api/incidents/' + encodeURIComponent(ticket) + '/' + kind).then(function (r) {
       var named = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
       return r.blob().then(function (blob) {
         var object = URL[OBJECT_MAKE](blob);
         var link = el('a');
         link.href = object;
-        link.download = named ? named[1] : ticket + '.log';
+        link.download = named ? named[1] : ticket + extension;
         link.click();
         setTimeout(function () { URL[OBJECT_DROP](object); }, 1000);
       });
     }).catch(function (error) {
       if (error instanceof AuthError) { signOut('The token was not accepted.'); return; }
-      $('bug-note').textContent = 'Could not download the log.';
+      $('bug-note').textContent = 'Could not download the ' + what + '.';
     });
   }
+
+  function downloadBugLog() { return downloadBugFile('log', '.log', 'log'); }
+  function downloadBugDump() { return downloadBugFile('dump', '.dmp', 'minidump'); }
 
   function copyBugLog() {
     if (!bugLogText) return Promise.resolve();
     var say = function (text) { $('bug-note').textContent = text; };
-    if (!navigator.clipboard || !navigator.clipboard.writeText) { say('Copying is not possible in this browser.'); return Promise.resolve(); }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { say('Copying is not available in this browser.'); return Promise.resolve(); }
     return navigator.clipboard.writeText(bugLogText).then(function () { say('Log copied.'); }, function () { say('Could not copy the log.'); });
+  }
+
+  function setBugSaving(busy) {
+    bugSaving = busy;
+    $('bug-status-save').disabled = busy;
   }
 
   function saveBugStatus() {
     var ticket = bugTicket;
-    if (!ticket) return Promise.resolve();
+    if (!ticket || bugSaving) return Promise.resolve();
+    setBugSaving(true);
     var status = $('bug-status').value;
     var change = { status: status, fixed_version: status === 'fixed' ? $('bug-fixed').value.trim() : '', player_message: $('bug-message').value };
-    return fetch('/admin/api/incidents/' + encodeURIComponent(ticket) + '/status', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(change), cache: 'no-store', credentials: 'omit' }).then(function (r) {
-      if (r.status === 401) throw new AuthError();
-      if (!r.ok) throw new Error('status');
+    return request('/admin/api/incidents/' + encodeURIComponent(ticket) + '/status', JSON.stringify(change)).then(function (r) {
       return r.json();
     }).then(function (saved) {
       bugReports.forEach(function (r) {
-        if (r.ticket === ticket) { r.status = saved.status; r.status_updated_at = saved.status_updated_at; }
+        if (r.ticket === ticket) { r.status = saved.status; r.status_updated_at = saved.status_updated_at; r.player_feedback = saved.player_feedback; }
       });
       renderBugList();
       if (ticket !== bugTicket) return;
@@ -1263,6 +1692,60 @@ export const ADMIN_JS = String.raw`(function () {
     }).catch(function (error) {
       if (error instanceof AuthError) { signOut('The token was not accepted.'); return; }
       if (ticket === bugTicket) $('bug-status-note').textContent = 'Could not save the status. Check the version and the message.';
+    }).then(function () { setBugSaving(false); });
+  }
+
+  var BUG_COLUMNS = ['Report ID', 'Status', 'Player feedback', 'Submitted', 'Launcher', 'Game build', 'Operating system', 'Description'];
+  var BUG_COLUMN_CLASSES = ['col-id', 'col-status', 'col-feedback', 'col-submitted', 'col-launcher', 'col-build', 'col-os', ''];
+
+  function removeBugReport(ticket) {
+    var origin = bugTicket === ticket ? bugOrigin : null;
+    bugReports = bugReports.filter(function (r) { return r.ticket !== ticket; });
+    if (bugTicket === ticket || bugLoadingTicket === ticket) forgetBugReport();
+    bugOptions('bug-version', 'launcher_version');
+    bugOptions('bug-build', 'guest', buildText);
+    renderBugList();
+    $('bug-count').textContent = ticket + ' deleted. ' + $('bug-count').textContent;
+    if (origin) restoreBugListPlace(origin);
+  }
+
+  function setDeleteBusy(busy) {
+    deleting = busy;
+    $('delete-cancel').disabled = busy;
+    $('delete-confirm').disabled = busy;
+  }
+
+  function openDelete() {
+    if (!bugTicket) return;
+    deleteTicket = bugTicket;
+    $('delete-title').textContent = 'Delete ' + deleteTicket + ' permanently?';
+    $('delete-error').textContent = '';
+    setDeleteBusy(false);
+    $('delete-backdrop').hidden = false;
+    $('delete-cancel').focus();
+  }
+
+  function closeDelete() {
+    if (deleting) return;
+    deleteTicket = '';
+    $('delete-backdrop').hidden = true;
+  }
+
+  function confirmDelete() {
+    var ticket = deleteTicket;
+    if (!ticket || deleting) return Promise.resolve();
+    setDeleteBusy(true);
+    var finish = function () {
+      setDeleteBusy(false);
+      deleteTicket = '';
+      $('delete-backdrop').hidden = true;
+      removeBugReport(ticket);
+    };
+    return request('/admin/api/incidents/' + encodeURIComponent(ticket), undefined, 'DELETE').then(finish, function (error) {
+      if (error instanceof AuthError) { setDeleteBusy(false); signOut('The token was not accepted.'); return; }
+      if (error && error.status === 404) { finish(); return; }
+      setDeleteBusy(false);
+      $('delete-error').textContent = 'Could not delete the report. Try again.';
     });
   }
 
@@ -1270,33 +1753,56 @@ export const ADMIN_JS = String.raw`(function () {
     var td = el('td');
     var button = el('button', 'ticket', r.ticket);
     button.type = 'button';
-    button.addEventListener('click', function () { toggleBugReport(r.ticket); });
+    button.addEventListener('click', function () { toggleBugReport(r.ticket, bugListPlace(r.ticket)); });
     td.appendChild(button);
     return td;
   }
 
+  function bugStatusCell(r) {
+    var td = el('td');
+    td.appendChild(el('span', 'badge status-badge ' + r.status, (BUG_STATUSES[r.status] || [r.status])[0]));
+    return td;
+  }
+
+  function bugSummaryCell(r) {
+    var td = el('td', 'bug-summary');
+    if (r.dump_status === 'none') { td.textContent = r.preview; return td; }
+    td.appendChild(el('span', 'badge dump-badge ' + r.dump_status, r.dump_status === 'stored' ? 'Dump' : 'Dump not finished'));
+    td.appendChild(el('span', '', r.preview));
+    return td;
+  }
+
+  function bugFeedbackCell(r) {
+    var badge = feedbackBadge(r.player_feedback);
+    if (!badge) return el('td', 'muted', '–');
+    var td = el('td');
+    td.appendChild(badge);
+    return td;
+  }
+
+  // Rebuilding the table must not move the list, so its scroll offsets are put back afterwards.
   function renderBugList() {
     var shown = bugShown();
-    var node = $('bug-list');
-    clear(node);
-    var head = el('tr');
-    ['Report ID', 'Submitted', 'Port', 'Game image', 'Platform', 'Operating system', 'Description', 'Status'].forEach(function (c) { head.appendChild(el('th', '', c)); });
-    node.appendChild(head);
-    shown.forEach(function (r) {
-      var tr = el('tr', r.ticket === bugTicket ? 'selected' : '');
-      tr.appendChild(bugTicketCell(r));
-      tr.appendChild(el('td', '', stampLabel.format(r.ms)));
-      tr.appendChild(el('td', '', r.launcher_version));
-      tr.appendChild(el('td', '', bugBuildLabel(r.guest)));
-      tr.appendChild(el('td', '', r.platform));
-      tr.appendChild(el('td', '', r.operating_system));
-      tr.appendChild(el('td', 'bug-summary', r.preview));
-      tr.appendChild(el('td', '', bugStatusLabel(r.status)));
-      node.appendChild(tr);
+    var list = $('bug-list-scroll');
+    var top = list.scrollTop;
+    var left = list.scrollLeft;
+    showNewCount();
+    $('bug-list-note').textContent = '';
+    var body = table($('bug-list'), BUG_COLUMNS, shown.map(function (r) {
+      return [bugTicketCell(r), bugStatusCell(r), bugFeedbackCell(r), stampLabel.format(r.ms), r.launcher_version, buildText(r.guest),
+        r.operating_system, bugSummaryCell(r)];
+    }), function (i) { return shown[i].ticket === bugTicket ? 'selected' : ''; }, BUG_COLUMN_CLASSES);
+    bugRowNodes = {};
+    shown.forEach(function (r, i) {
+      var row = body.children[i];
+      row.id = bugRowId(r.ticket);
+      bugRowNodes[r.ticket] = row;
     });
-    $('bug-empty').textContent = 'No bug reports yet.';
-    $('bug-empty').hidden = bugReports.length > 0;
-    $('bug-list-wrap').hidden = bugReports.length === 0;
+    list.scrollTop = top;
+    list.scrollLeft = left;
+    $('bug-empty').textContent = bugReports.length ? 'No reports match the current filters.' : 'No bug reports yet.';
+    $('bug-empty').hidden = shown.length > 0;
+    list.hidden = bugReports.length === 0;
     $('bug-count').textContent = !bugReports.length ? ''
       : shown.length === bugReports.length ? fmt(shown.length) + ' reports' : fmt(shown.length) + ' of ' + fmt(bugReports.length) + ' reports';
   }
@@ -1304,9 +1810,9 @@ export const ADMIN_JS = String.raw`(function () {
   function loadBugReports() {
     $('bug-count').textContent = 'Loading…';
     return api('/admin/api/incidents').then(function (r) {
-      bugReports = Array.isArray(r.incidents) ? r.incidents : [];
+      bugReports = r.incidents;
       bugOptions('bug-version', 'launcher_version');
-      bugOptions('bug-build', 'guest', bugBuildLabel);
+      bugOptions('bug-build', 'guest', buildText);
       renderBugList();
     }).catch(function (error) {
       if (error instanceof AuthError) { signOut('The token was not accepted.'); return; }
@@ -1314,15 +1820,13 @@ export const ADMIN_JS = String.raw`(function () {
     });
   }
 
-  var TAB_KEY = 'ssf2t-dashboard-tab';
-  var view = 'dashboard';
-  try { if (sessionStorage.getItem(TAB_KEY) === 'bugs') view = 'bugs'; } catch (e) { /* storage blocked */ }
-
   function showView(name) {
     view = name;
-    try { sessionStorage.setItem(TAB_KEY, name); } catch (e) { /* storage blocked */ }
+    if (kept) writeStored(VIEW_KEY, name === 'bugs' ? name : '');
     $('view-dashboard').hidden = name !== 'dashboard';
     $('view-bugs').hidden = name !== 'bugs';
+    $('top').className = name === 'bugs' ? 'top wide' : 'top';
+    $('main').className = name === 'bugs' ? 'wide' : '';
     $('tab-dashboard').setAttribute('aria-selected', String(name === 'dashboard'));
     $('tab-bugs').setAttribute('aria-selected', String(name === 'bugs'));
   }
@@ -1338,27 +1842,50 @@ export const ADMIN_JS = String.raw`(function () {
       });
   }
 
+  function setMenu(open) {
+    menuOpen = open;
+    $('session-menu').hidden = !open;
+    $('menu-button').setAttribute('aria-expanded', String(open));
+  }
+
+  function showSessionState() {
+    $('session-state').textContent = kept
+      ? 'Signed in. The token is kept for this tab only, until you sign out or close the tab.'
+      : 'Signed in. The token is held in memory only; reloading the page asks for it again.';
+  }
+
   function showDashboard() {
     $('login').hidden = true;
     $('dash').hidden = false;
-    showView(view);
-    if (view === 'bugs') loadBugReports();
-    else load();
+    $('session').hidden = false;
+    setMenu(false);
+    showSessionState();
     if (timer) clearInterval(timer);
     timer = setInterval(function () { if (!document.hidden && view === 'dashboard') load(); }, 60000);
+    if (view === 'bugs') loadBugReports();
+    else load();
   }
 
   function signOut(message) {
     token = '';
     storeToken('');
+    writeStored(VIEW_KEY, '');
     if (timer) clearInterval(timer);
     timer = null;
     bugReports = [];
-    bugTicket = '';
-    bugLogText = '';
-    $('bug-detail').hidden = true;
+    $('bug-new-count').textContent = '–';
+    $('bug-new-count').className = 'tab-count';
+    deleting = false;
+    deleteTicket = '';
+    $('delete-backdrop').hidden = true;
+    setBugSaving(false);
+    forgetBugReport();
+    showView('dashboard');
+    setMenu(false);
+    $('session').hidden = true;
     $('dash').hidden = true;
     $('login').hidden = false;
+    $('remember').checked = false;
     $('token').value = '';
     $('login-error').textContent = message || '';
     $('token').focus();
@@ -1373,23 +1900,51 @@ export const ADMIN_JS = String.raw`(function () {
     $('login-error').textContent = '';
     showDashboard();
   });
-  $('refresh').addEventListener('click', load);
-  $('range').addEventListener('change', load);
-  $('recent-limit').addEventListener('change', load);
-  $('signout').addEventListener('click', function () { signOut(''); });
   $('tab-dashboard').addEventListener('click', function () { showView('dashboard'); load(); });
   $('tab-bugs').addEventListener('click', function () { showView('bugs'); loadBugReports(); });
   $('bug-refresh').addEventListener('click', loadBugReports);
-  $('bug-version').addEventListener('change', renderBugList);
-  $('bug-build').addEventListener('change', renderBugList);
-  $('bug-status-filter').addEventListener('change', renderBugList);
+  $('bug-download').addEventListener('click', downloadBugLog);
+  $('bug-download-dump').addEventListener('click', downloadBugDump);
+  $('bug-copy').addEventListener('click', copyBugLog);
+  $('bug-close').addEventListener('click', backToBugList);
+  $('bug-back').addEventListener('click', backToBugList);
+  $('bug-back-end').addEventListener('click', backToBugList);
   $('bug-status').addEventListener('change', showBugStatusMeaning);
   $('bug-status-save').addEventListener('click', saveBugStatus);
-  $('bug-download').addEventListener('click', downloadBugLog);
-  $('bug-copy').addEventListener('click', copyBugLog);
-  $('bug-close').addEventListener('click', closeBugReport);
+  $('refresh').addEventListener('click', load);
+  $('range').addEventListener('change', load);
+  $('recent-limit').addEventListener('change', load);
+  ['bug-version', 'bug-build', 'bug-day', 'bug-status-filter', 'bug-feedback-filter'].forEach(function (id) { $(id).addEventListener('change', renderBugList); });
+  $('signout').addEventListener('click', function () { signOut(''); });
+  $('menu-button').addEventListener('click', function () {
+    setMenu(!menuOpen);
+    if (menuOpen) $('signout').focus();
+  });
+  $('bug-delete').addEventListener('click', openDelete);
+  $('delete-cancel').addEventListener('click', closeDelete);
+  $('delete-confirm').addEventListener('click', confirmDelete);
+  $('delete-backdrop').addEventListener('click', function (event) { if (event.target === $('delete-backdrop')) closeDelete(); });
+  document.addEventListener('click', function (event) {
+    if (menuOpen && !$('session').contains(event.target)) setMenu(false);
+  });
+  document.addEventListener('keydown', function (event) {
+    if (deleteTicket && event.key === 'Tab') {
+      event.preventDefault();
+      ($('delete-cancel') === document.activeElement ? $('delete-confirm') : $('delete-cancel')).focus();
+    } else if (event.key === 'Escape' && deleteTicket) {
+      closeDelete();
+    } else if (event.key === 'Escape' && menuOpen) {
+      setMenu(false);
+      $('menu-button').focus();
+    }
+  });
 
-  token = storedToken();
-  if (token) { $('remember').checked = true; showDashboard(); }
+  token = readStored(KEY);
+  if (token) {
+    kept = true;
+    $('remember').checked = true;
+    if (readStored(VIEW_KEY) === 'bugs') showView('bugs');
+    showDashboard();
+  }
 }());
 `;

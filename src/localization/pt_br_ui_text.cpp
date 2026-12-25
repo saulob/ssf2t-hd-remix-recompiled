@@ -718,6 +718,31 @@ Launcher only	Somente launcher
 Send this log	Enviar este log
 That log could not be read. Choose another one and try again.	Não foi possível ler esse log. Escolha outro e tente de novo.
 Selected log	Log selecionado
+Include the crash dump	Incluir o dump da falha
+A crash dump records what each thread of the game was doing when it crashed, which helps the developer find the cause. It is sent only if you turn this on, and only with this report.	Um dump da falha registra o que cada thread do jogo estava fazendo quando ele fechou, o que ajuda o desenvolvedor a encontrar a causa. Ele só é enviado se você marcar esta opção, e só com este relatório.
+It is a technical file that the privacy filter cannot check. It leaves out the game's full memory, your files and folder names in module paths, but it could still hold small pieces of private data. Only the developer can download it.	É um arquivo técnico que o filtro de privacidade não consegue verificar. Ele não inclui a memória completa do jogo, seus arquivos nem os nomes de pastas nos caminhos dos módulos, mas ainda pode conter pequenos trechos de dados privados. Só o desenvolvedor pode baixá-lo.
+The online service cannot take crash dumps yet, so only the log is sent.	O serviço online ainda não aceita dumps de falha, então só o log é enviado.
+No crash dump was written for this crash, so only the log is sent.	Nenhum dump foi gravado nesta falha, então só o log é enviado.
+Crash dumps exist only on Windows, so only the log is sent.	Dumps de falha existem só no Windows, então só o log é enviado.
+The crash dump of this session is no longer in the logs folder, so only the log is sent.	O dump da falha desta sessão não está mais na pasta de logs, então só o log é enviado.
+The crash dump beside this log is not the one this session wrote, so only the log is sent.	O dump ao lado deste log não é o que esta sessão gravou, então só o log é enviado.
+The crash dump of this session cannot be read, so only the log is sent.	Não é possível ler o dump da falha desta sessão, então só o log é enviado.
+The crash dump of this session is damaged or incomplete, so only the log is sent.	O dump da falha desta sessão está danificado ou incompleto, então só o log é enviado.
+The crash dump of this session is larger than 8 MB and cannot be sent, so only the log is.	O dump da falha desta sessão tem mais de 8 MB e não pode ser enviado, então só o log é enviado.
+Crash dump	Dump da falha
+sent as a file, not shown here	enviado como arquivo, não exibido aqui
+not included	não incluído
+The crash dump was not sent.	O dump da falha não foi enviado.
+The report was sent. Uploading the crash dump...	O relatório foi enviado. Enviando o dump da falha...
+The crash dump was sent with it.	O dump da falha foi enviado junto.
+The report was sent, but its crash dump could not be uploaded.	O relatório foi enviado, mas não foi possível enviar o dump da falha.
+The report was sent without the crash dump: the online service cannot take one now.	O relatório foi enviado sem o dump da falha: o serviço online não pode recebê-lo agora.
+The report was sent without the crash dump: the file changed or was removed.	O relatório foi enviado sem o dump da falha: o arquivo mudou ou foi removido.
+Retry crash dump upload	Tentar enviar o dump de novo
+Sent	Enviado
+Not sent	Não enviado
+Uploading...	Enviando...
+The upload did not finish	O envio não terminou
 Preview	Visualizar envio
 Shows exactly what will be sent, after the privacy filter.	Mostra exatamente o que será enviado, depois do filtro de privacidade.
 Open preview	Abrir visualização
@@ -776,8 +801,27 @@ Could not load the report. Try again in a moment.	Não foi possível carregar o 
 Remove from this PC	Remover deste PC
 Removes it from this list only. The report stays with the developer.	Remove apenas desta lista. O relatório continua com o desenvolvedor.
 Remove this report from this PC?	Remover este relatório deste PC?
-Open	Aberto
+New	Novo
 Investigating	Investigando
+Awaiting player test	Aguardando teste do jogador
+Did this fix the issue?	Isso resolveu o problema?
+Yes, fixed	Sim, resolvido
+No, still happening	Não, ainda acontece
+Sending your answer...	Enviando sua resposta...
+You confirmed that this issue is fixed	Você confirmou que este problema foi resolvido
+You reported that the issue is still happening	Você informou que o problema ainda acontece
+Send a new report	Enviar um novo relatório
+Send a new report with the log of a session where it happened, so the developer gets fresh details.	Envie um novo relatório com o log de uma sessão em que ele aconteceu, para o desenvolvedor receber detalhes atuais.
+The developer changed this request. Read the latest instructions and answer again.	O desenvolvedor alterou este pedido. Leia as instruções mais recentes e responda de novo.
+This request was already answered. The answer the developer received is shown.	Este pedido já foi respondido. A resposta que o desenvolvedor recebeu é mostrada.
+The online service cannot take answers yet. Try again later.	O serviço online ainda não aceita respostas. Tente de novo mais tarde.
+Could not reach the online service. Your answer was not confirmed; try again.	Não foi possível acessar o serviço online. Sua resposta não foi confirmada; tente de novo.
+Your answer could not be sent. Try again later.	Não foi possível enviar sua resposta. Tente de novo mais tarde.
+No longer available	Não está mais disponível
+This report was removed from the online service. The last known status is shown.	Este relatório foi removido do serviço online. O último status conhecido é mostrado.
+Loading Bug Report...	Carregando a página Relatar bug...
+Looking for the game logs.	Procurando os logs do jogo.
+Crash detected	Falha detectada
 Fixed	Corrigido
 Cannot reproduce	Não foi possível reproduzir
 Duplicate	Duplicado

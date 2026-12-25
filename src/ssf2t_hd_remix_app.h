@@ -47,6 +47,7 @@
 #include "character/violent_ken_audio.h"
 #include "character/ultra_ending.h"
 #include "character/violent_ken_data.h"
+#include "crash_dump_file.h"
 #include "diagnostics.h"
 #include "frame_counter.h"
 #include "invite_ui.h"
@@ -146,6 +147,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     ApplyDetailedLogging();
     InstallSessionLogCleanup();
     RemoveDiscardedSessionLogs();
+    TidyCrashDumps(ActiveLogFile().parent_path());
     LogIdentity();
     SetUpCharacterPackages();
 

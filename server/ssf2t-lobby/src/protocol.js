@@ -34,7 +34,7 @@ export const BUCKETS = {
   social: { burst: 10, perSecond: 1 },
 };
 
-export const WORKER_BUILD = '2026-11-07-bug-reports';
+export const WORKER_BUILD = '2026-12-25-crash-dumps';
 
 // Binary relay frames: magic "SR", version, type, token (u32), sequence (u32), payload length (u16), payload.
 export const RELAY = {
@@ -60,6 +60,7 @@ export const CAPABILITIES = {
   secret_characters: true,
   public_lobby: true,
   bug_reports: true,
+  crash_dumps: true,
 };
 
 export { SECRET_KEYS };
@@ -159,14 +160,16 @@ export function encodeRelayFrame(token, seq, payload) {
 const PLAYER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export class ProtocolError extends Error {
-  constructor(code, detail = '') {
+  constructor(code, detail = '', body = {}) {
     super(detail || code);
     this.code = code;
+    this.body = body;
   }
 }
 
-export const fail = (code, detail) => {
-  throw new ProtocolError(code, detail);
+// `body` goes back with the code; `detail` stays here.
+export const fail = (code, detail, body) => {
+  throw new ProtocolError(code, detail, body);
 };
 
 export const tokenHash = (token) => sha256Hex(`ssf2t-token:${token}`);

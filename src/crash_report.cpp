@@ -1,9 +1,14 @@
 #include "crash_report.h"
 
 #include <atomic>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+
+#include "crash_dump_file.h"
+#include "crash_dump_writer.h"
+#include "crash_text.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -42,7 +47,7 @@ namespace {
 constexpr size_t kReportBufferBytes = 16384;
 constexpr size_t kLogPathChars = 1024;
 constexpr int kSeparatorWidth = 60;
-constexpr char kHexDigits[] = "0123456789ABCDEF";
+constexpr uint32_t kAbortCode = 0x40000015u;
 constexpr const char* kProduct = "Super Street Fighter II Turbo HD Remix";
 constexpr const char* kBuildConfig = SSF2T_CRASH_BUILD_CONFIG;
 
@@ -92,6 +97,14 @@ char g_report_buffer[kReportBufferBytes];
 CrashReport g_report;
 volatile LONG g_filter_installed = 0;
 uint64_t g_process_start_tick = 0;
+constexpr DWORD kReportTimeoutMs = 65000;
+constexpr ULONG kCrashStackBytes = 64 * 1024;
+using AbortHandler = void (*)(int);
+AbortHandler g_previous_abort = SIG_DFL;
+HANDLE g_reported = nullptr;
+EXCEPTION_POINTERS* g_exception = nullptr;
+volatile DWORD g_reporting_thread = 0;
+CrashDumpResult g_dump;
 #endif
 
 #if defined(_WIN32)
@@ -101,80 +114,6 @@ using CrashGuard = volatile int;
 #endif
 
 CrashGuard g_crash_write = 0;
-
-class CrashWriter {
- public:
-  CrashWriter(char* buffer, size_t size) : buffer_(buffer), size_(size) {}
-
-  void Char(char value) {
-    if (used_ + 1 < size_) {
-      buffer_[used_] = value;
-      ++used_;
-    }
-  }
-
-  void Text(const char* text) {
-    while (*text != '\0') {
-      Char(*text++);
-    }
-  }
-
-  void Hex(uint64_t value, int digits) {
-    Char('0');
-    Char('x');
-    for (int digit = digits - 1; digit >= 0; --digit) {
-      Char(kHexDigits[(value >> (digit * 4)) & 0xF]);
-    }
-  }
-
-  void Dec(uint64_t value) {
-    char digits[20];
-    int count = 0;
-    do {
-      digits[count++] = char('0' + value % 10);
-      value /= 10;
-    } while (value != 0);
-    while (count > 0) {
-      Char(digits[--count]);
-    }
-  }
-
-  void DecPadded(uint64_t value, int width) {
-    char digits[20];
-    int count = 0;
-    do {
-      digits[count++] = char('0' + value % 10);
-      value /= 10;
-    } while (value != 0);
-    for (int pad = count; pad < width; ++pad) {
-      Char('0');
-    }
-    while (count > 0) {
-      Char(digits[--count]);
-    }
-  }
-
-  void Duration(uint64_t milliseconds) {
-    const uint64_t seconds = milliseconds / 1000;
-    DecPadded(seconds / 3600, 2);
-    Char(':');
-    DecPadded((seconds / 60) % 60, 2);
-    Char(':');
-    DecPadded(seconds % 60, 2);
-  }
-
-  size_t Finish() {
-    if (size_ > 0) {
-      buffer_[used_] = '\0';
-    }
-    return used_;
-  }
-
- private:
-  char* buffer_;
-  size_t size_;
-  size_t used_ = 0;
-};
 
 void Prefix(CrashWriter& writer, const CrashReport& report) {
   writer.Char('[');
@@ -295,6 +234,15 @@ void FillFrames(CrashReport& report) {
   }
 }
 
+// Windows does not call the top-level filter again for a fault raised inside it, so a report that faults must go on here.
+template <class Step>
+void Guarded(const Step& step) {
+  __try {
+    step();
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
 void FillReport(CrashReport& report, const EXCEPTION_POINTERS* info) {
   const EXCEPTION_RECORD& record = *info->ExceptionRecord;
   SYSTEMTIME now{};
@@ -316,23 +264,20 @@ void FillReport(CrashReport& report, const EXCEPTION_POINTERS* info) {
   report.game_version = kGameVersion;
   report.build_config = kBuildConfig;
   report.uptime_ms = g_process_start_tick != 0 ? GetTickCount64() - g_process_start_tick : 0;
-  FillModule(report.faulting_module, record.ExceptionAddress);
   FillContext(report, info->ContextRecord);
-  FillFrames(report);
-  if (const CrashGuestFunctionResolver resolver = g_guest_resolver.load(std::memory_order_acquire);
-      resolver != nullptr) {
-    resolver(report.address, &report.guest_function);
-  }
+  Guarded([&] { FillModule(report.faulting_module, record.ExceptionAddress); });
+  Guarded([&] { FillFrames(report); });
+  Guarded([&] {
+    CrashGuestRef guest;
+    const CrashGuestFunctionResolver resolver = g_guest_resolver.load(std::memory_order_acquire);
+    if (resolver == nullptr) return;
+    resolver(report.address, &guest);
+    report.guest_function = guest;
+  });
   FillRuntimeState(report);
 }
 
-void WriteReport(const EXCEPTION_POINTERS* info) {
-  g_report = CrashReport{};
-  FillReport(g_report, info);
-  const size_t length = FormatCrashReport(g_report, g_report_buffer, sizeof(g_report_buffer));
-  if (length == 0) {
-    return;
-  }
+void AppendToLog(const char* text, size_t length) {
   const HANDLE file = CreateFileW(g_log_path, FILE_APPEND_DATA,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -344,7 +289,7 @@ void WriteReport(const EXCEPTION_POINTERS* info) {
     const size_t remaining = length - offset;
     const DWORD chunk = static_cast<DWORD>(remaining < (1u << 20) ? remaining : (1u << 20));
     DWORD written = 0;
-    if (!WriteFile(file, g_report_buffer + offset, chunk, &written, nullptr) || written == 0) {
+    if (!WriteFile(file, text + offset, chunk, &written, nullptr) || written == 0) {
       break;
     }
     offset += written;
@@ -353,14 +298,82 @@ void WriteReport(const EXCEPTION_POINTERS* info) {
   CloseHandle(file);
 }
 
-LONG WINAPI HandleUnhandledException(EXCEPTION_POINTERS* info) {
-  if (!crash_detail::EnterCrashWrite()) {
-    return EXCEPTION_CONTINUE_SEARCH;
+void WriteReport(const EXCEPTION_POINTERS* info) {
+  g_report = CrashReport{};
+  Guarded([info] {
+    FillReport(g_report, info);
+    AppendToLog(g_report_buffer, FormatCrashReport(g_report, g_report_buffer, sizeof(g_report_buffer)));
+  });
+}
+
+void WriteDump() {
+  WriteCrashDump(g_log_path, g_exception, g_reporting_thread, g_dump);
+  CrashWriter writer(g_report_buffer, sizeof(g_report_buffer));
+  Prefix(writer, g_report);
+  writer.Text(kDumpLineStart);
+  if (g_dump.written) {
+    writer.Text(g_dump.name);
+    writer.Text(" (");
+    writer.Dec(g_dump.bytes);
+    writer.Text(kDumpLineBytes);
+    writer.Text(CrashId());
+    writer.Text(")\n");
+  } else {
+    writer.Text("not written, ");
+    writer.Text(g_dump.problem != nullptr ? g_dump.problem : "unknown");
+    writer.Text(" (error ");
+    writer.Hex(g_dump.error, 8);
+    writer.Text(")\n");
   }
+  AppendToLog(g_report_buffer, writer.Finish());
+}
+
+// False for a crash of the thread that is already reporting one.
+bool ReportCrash(EXCEPTION_POINTERS* info) {
+  const DWORD thread = GetCurrentThreadId();
+  if (!crash_detail::EnterCrashWrite()) {
+    if (thread == g_reporting_thread) {
+      SetEvent(g_reported);
+      return false;
+    }
+    // The process must outlive the report of the thread that crashed first.
+    WaitForSingleObject(g_reported, kReportTimeoutMs);
+    return true;
+  }
+  g_exception = info;
+  g_reporting_thread = thread;
   if (g_log_path[0] != L'\0') {
     WriteReport(info);
+    WriteDump();
   }
-  return EXCEPTION_EXECUTE_HANDLER;
+  SetEvent(g_reported);
+  return true;
+}
+
+LONG WINAPI HandleUnhandledException(EXCEPTION_POINTERS* info) {
+  return ReportCrash(info) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+}
+
+// abort(), std::terminate and an uncaught C++ exception. ReXGlue's own handler reports first; the process then ends as
+// abort() ends it.
+void HandleAbort(int signal) {
+  if (g_previous_abort != SIG_DFL && g_previous_abort != SIG_IGN && g_previous_abort != SIG_ERR) {
+    g_previous_abort(signal);
+  }
+  if (IsDebuggerPresent()) {
+    return;
+  }
+  CONTEXT context{};
+  RtlCaptureContext(&context);
+  EXCEPTION_RECORD record{};
+  record.ExceptionCode = kAbortCode;
+#if defined(_M_X64)
+  record.ExceptionAddress = reinterpret_cast<void*>(context.Rip);
+#elif defined(_M_ARM64)
+  record.ExceptionAddress = reinterpret_cast<void*>(context.Pc);
+#endif
+  EXCEPTION_POINTERS info{&record, &context};
+  ReportCrash(&info);
 }
 
 void CacheLogFile(const char* utf8_log_file) {
@@ -427,7 +440,7 @@ uint32_t CodeForSignal(int signal, int si_code) {
     case SIGFPE:
       return si_code == FPE_INTOVF ? 0xC0000095u : 0xC0000094u;
     default:
-      return 0x40000015u;
+      return kAbortCode;
   }
 }
 
@@ -584,7 +597,9 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
   Separator(writer, report);
 
   Prefix(writer, report);
-  writer.Text(report.signal_number != 0 ? "Linux fatal signal\n" : "Windows unhandled exception\n");
+  writer.Text(report.signal_number != 0    ? "Linux fatal signal\n"
+              : report.code == kAbortCode ? "Windows abort\n"
+                                          : "Windows unhandled exception\n");
   if (report.signal_number != 0) {
     Prefix(writer, report);
     writer.Text("Signal: ");
@@ -784,7 +799,12 @@ void InstallCrashReporting(const char* utf8_log_file) {
     g_process_start_tick = GetTickCount64();
   }
   if (InterlockedCompareExchange(&g_filter_installed, 1, 0) == 0) {
+    g_reported = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    PrepareCrashDumps();
+    ULONG stack_bytes = kCrashStackBytes;
+    SetThreadStackGuarantee(&stack_bytes);
     SetUnhandledExceptionFilter(&HandleUnhandledException);
+    g_previous_abort = std::signal(SIGABRT, &HandleAbort);
   }
 #else
   InstallPosixHandlers(utf8_log_file);

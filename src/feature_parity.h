@@ -288,9 +288,15 @@ inline constexpr Feature kFeatures[] = {
      "tests/online_service_tests.cpp,tests/online_protocol_tests.cpp,tests/online_identity_tests.cpp,"
      "tests/online_setting_tests.cpp,tests/friend_field_tests.cpp,tests/wire_parity_tests.cpp,"
      "tests/online_websocket_tls_tests.cpp,tests/clipboard_sdl_tests.cpp", "kOnlineNameLabel,kOnlineEnabledLabel,kOnlineLobbyLabel,Your friend code,Add a friend"},
+    {"Crash dumps", "", "", "", "", "", "", "", "src/crash_dump_file.cpp,src/crash_text.h",
+     "src/crash_dump_writer.cpp,src/crash_dump_writer.h", "",
+     "src/crash_dump_writer.cpp:WriteCrashDump", "",
+     "tests/crash_dump_tests.cpp,tests/crash_dump_file_tests.cpp,tests/dump_upload_tests.cpp,tests/dump_page_tests.cpp"},
     {"Bug reports", "", "", "", "", "", "", "",
-     "src/bug_report.cpp,src/bug_report_page.cpp,src/log_scrubber.cpp,src/report_history.cpp,src/online/incident_client.cpp",
-     "", "", "", "", "tests/bug_report_tests.cpp,tests/log_scrubber_tests.cpp"},
+     "src/bug_report.cpp,src/bug_report_page.cpp,src/log_scrubber.cpp,src/report_history.cpp,src/report_tracker.cpp,"
+     "src/online/incident_client.cpp",
+     "", "", "", "",
+     "tests/bug_report_tests.cpp,tests/log_scrubber_tests.cpp,tests/report_tracker_tests.cpp,tests/report_page_tests.cpp"},
     {"Ping display", "", "", "kOnlinePingSetting", "", "", "", "F3=src/ssf2t_hd_remix_app.h", "src/ping_display.cpp", "", "",
      "", "", "tests/online_setting_tests.cpp", "kOnlinePingLabel"},
     {"Connection Test", "", "", "", "kConnectionTestSetting", "", "", "",
@@ -414,6 +420,10 @@ inline constexpr Exception kExceptions[] = {
     {"Connection Test", "linux",
      "The note about Windows Firewall asking to allow network access has no counterpart: Linux does not prompt per program.",
      "src/connection_test_gate.h"},
+    {"Crash dumps", "linux",
+     "A minidump is written by Windows' dbghelp. Linux keeps the CRASH REPORT of the log, with its stack and module "
+     "offsets, and sends it with every Bug Report.",
+     "src/crash_dump_writer.cpp"},
 };
 
 // Source files with platform or build conditionals that belong to no feature's list above: what the conditional

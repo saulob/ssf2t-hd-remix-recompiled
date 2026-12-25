@@ -431,7 +431,7 @@ void TestHistoryIsBoundedAndRobust() {
 void TestStatusTextAndPreview() {
   localization::SetActiveLanguage("en-US");
   TrackedReport report = Tracked("SSF2-AAAAAA", 1);
-  CHECK(ReportStatusLine(report) == "Open");
+  CHECK(ReportStatusLine(report) == "New");
   report.status = "investigating";
   CHECK(ReportStatusLine(report) == "Investigating");
   report.status = "fixed";
@@ -817,7 +817,7 @@ void TestLauncherListsThePageAndKeepsReceiptsOutOfLogs() {
   CHECK(bug != std::string::npos && about != std::string::npos && bug < about);
   CHECK(Has(launcher, "bug_report_page_->HasReportUpdates()"));
   CHECK(Has(launcher, "void PageBugReport(trg::Ui& ui)"));
-  for (const char* file : {"src/bug_report_page.cpp", "src/online/incident_client.cpp", "src/report_history.cpp", "src/bug_report.cpp"}) {
+  for (const char* file : {"src/bug_report_page.cpp", "src/online/incident_client.cpp", "src/report_history.cpp", "src/report_tracker.cpp", "src/bug_report.cpp"}) {
     const std::string text = Source(file);
     CHECK(!Has(text, "REXLOG"));
   }
@@ -886,14 +886,16 @@ void TestDeveloperReplyIsProminent() {
   const size_t details = page.find("void MyReports::DrawDetails(");
   const std::string body = page.substr(details, page.find("\n}\n", details) - details);
   const size_t summary = body.find("DrawCardSummary(ui, report, toggled);");
-  const size_t message = body.find("DrawDeveloperMessage(ui, report.player_message, fresh_reply_ == report.ticket);");
-  const size_t facts = body.find("DrawFacts(ui, report);");
+  const size_t message = body.find("DrawDeveloperMessage(ui, report.player_message, tracker_.FreshReply(report.ticket));");
+  const size_t facts = body.find("DrawFacts(ui, report, tracker_.UploadingDump(report.ticket));");
   CHECK(summary != std::string::npos && message != std::string::npos && facts != std::string::npos);
   CHECK(summary < message && message < facts);
   CHECK(Has(body, "if (!report.player_message.empty()) {"));
-  const size_t remember = body.find("if (report.message_unseen) fresh_reply_ = report.ticket;");
-  const size_t mark = body.find("history_.MarkSeen(report.ticket)");
+  const std::string tracker = Source("src/report_tracker.cpp");
+  const size_t remember = tracker.find("report.message_unseen) fresh_reply_ = ticket;");
+  const size_t mark = tracker.find("history_.MarkSeen(ticket)");
   CHECK(remember != std::string::npos && mark != std::string::npos && remember < mark);
+  CHECK(Count(page, "tracker_.Viewed(") == 1 && Has(body, "tracker_.Viewed(report.ticket);"));
 
   const size_t panel = page.find("void DrawDeveloperMessage(");
   const std::string panel_body = page.substr(panel, page.find("\n}\n", panel) - panel);
@@ -907,11 +909,8 @@ void TestDeveloperReplyIsProminent() {
   const std::string row_body = page.substr(row, page.find("\n}\n", row) - row);
   CHECK(Has(row_body, "if (report.message_unseen) NewReplyMarker(ui);"));
 
-  CHECK(Has(page, "return history_.HasUnseen() || history_.HasUnseenMessage();"));
-  CHECK(Has(page, "bool MyReports::HasNewReply() {"));
   CHECK(Has(page, "ui.ButtonRow(reply ? \"A report has a new reply\" : \"A report has an update\""));
-  CHECK(Has(page, "void MyReports::Collapse() {\n  open_ticket_.clear();\n  fresh_reply_.clear();"));
-  CHECK(Has(Source("src/bug_report_page.h"), "bool HasReportUpdates() { return my_reports_.HasUpdates(); }"));
+  CHECK(Has(Source("src/bug_report_page.h"), "bool HasReportUpdates() { return my_reports_.tracker().HasUpdates(); }"));
   CHECK(Has(Source("src/launcher.cpp"), "[this] { return bug_report_page_->HasReportUpdates(); }"));
 
   const std::string history = Source("src/report_history.cpp");

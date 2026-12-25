@@ -116,6 +116,8 @@ Launcher options:
 - Achievements: unlocked achievements and gamerscore.
 - Bug Report: send a report with a log; the log is previewed with personal
   details removed first, and My reports shows its status and any reply.
+  After a crash the page can also send the crash dump, only if you turn that
+  on for that report.
 
 The game always runs at its original speed of 60 updates per second.
 
@@ -137,7 +139,10 @@ If the game does not start or crashes, please attach the newest file from the
 "logs" folder to a report at
 https://github.com/saulob/ssf2t-hd-remix-recompiled/issues
 The launcher and the game write to the same log for one session, and after a
-crash the log ends with a CRASH REPORT section. For other problems,
+crash the log ends with a CRASH REPORT section. A small crash dump (.dmp) is
+written beside that log. It never leaves your PC by itself and may hold
+personal details, so do not post it publicly: the Bug Report page can send it
+to the developer. For other problems,
 turn on Detailed logging on the About page, reproduce the problem and attach
 the newest log. "Open logs folder" on the same page opens the folder.
 

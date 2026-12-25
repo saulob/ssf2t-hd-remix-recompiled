@@ -241,6 +241,50 @@ $Suites = @(
     @('friend code field', 'friend_field', 'Online protocol'),
     @('bug report: log privacy scrubber', 'log_scrubber', 'Online protocol', 'Saves / user data'),
     @('bug report: logs, preview, tickets, My reports, service calls', 'bug_report', 'Online protocol', 'Saves / user data', 'Settings'),
+    @('bug report feedback: My reports, answers, 0.4.0 files, logs (scripted service)', 'report_tracker', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback: the page with keyboard and controller, both languages, every scale', 'report_page', 'Launcher controls', 'Saves / user data', 'Online protocol', 'Localization pt-BR'),
+    @('bug report feedback counterproof: an open test request that is not shown is caught', 'report_tracker_request_invisible_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a new message without its mark is caught', 'report_tracker_reply_unmarked_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: opening one report marking every report as read is caught', 'report_tracker_opening_marks_all_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a status change taken for a message is caught', 'report_tracker_status_as_reply_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: reports of 0.4.0 lost on loading is caught', 'report_tracker_old_file_dropped_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a file on which 0.4.0 loses a report is caught', 'report_tracker_old_launcher_loses_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: an answer lost after a restart is caught', 'report_tracker_answer_forgotten_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a network failure taken for a removed report is caught', 'report_tracker_failure_as_removed_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a crash named on another session''s log is caught', 'report_tracker_crash_of_another_log_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a request on every frame is caught', 'report_tracker_asks_every_frame_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a check that blocks the launcher is caught', 'report_tracker_check_blocks_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: an answer sent twice is caught', 'report_tracker_answers_twice_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a page without the test question is caught', 'report_page_question_hidden_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a row without New reply is caught', 'report_page_row_unmarked_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: a report sent without Send is caught', 'report_page_sent_by_itself_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('bug report feedback counterproof: an old service that keeps the page from opening is caught', 'report_page_old_service_blocks_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump: a minidump beside its log for every kind of crash, in child processes', 'crash_dump', 'Core runtime', 'Saves / user data'),
+    @('crash dump: names, format, sessions, folder and the newest kept', 'crash_dump_file', 'Core runtime', 'Saves / user data'),
+    @('crash dump: upload, resume, failures and older services (scripted service)', 'dump_upload', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump: the choice on the Bug Report page with keyboard and controller, both languages, every scale', 'dump_page', 'Launcher controls', 'Saves / user data', 'Online protocol', 'Localization pt-BR'),
+    @('crash dump counterproof: a crash that writes no dump is caught', 'crash_dump_generation_off_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a crash without its text report is caught', 'crash_dump_report_lost_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a second dump for one crash is caught', 'crash_dump_written_twice_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a failed dump that loses the text report is caught', 'crash_dump_failure_hides_report_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a failed dump that leaves its file behind is caught', 'crash_dump_partial_left_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a handled exception taken for a crash is caught', 'crash_dump_handled_as_crash_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a file that is no minidump is caught', 'crash_dump_file_format_ignored_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: the dump of another session is caught', 'crash_dump_file_other_session_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a dump that was cut short is caught', 'crash_dump_file_cut_short_accepted_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a dump over the size limit is caught', 'crash_dump_file_limit_ignored_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a cleanup that keeps the oldest dumps is caught', 'crash_dump_file_keeps_oldest_mutant', 'Core runtime', 'Saves / user data'),
+    @('crash dump counterproof: a dump sent without the player''s choice is caught', 'dump_upload_sent_without_choice_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a dump sent twice is caught', 'dump_upload_sent_again_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: an upload that changes the file is caught', 'dump_upload_altered_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: an upload without its receipt is caught', 'dump_upload_receipt_dropped_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: an unfinished upload shown as sent is caught', 'dump_upload_incomplete_as_sent_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a refused dump that loses the report is caught', 'dump_upload_refusal_loses_report_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: an answer to the developer that sends the dump again is caught', 'dump_upload_answer_sends_dump_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a dump chosen by default is caught', 'dump_page_chosen_by_default_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a choice restored from the settings is caught', 'dump_page_choice_restored_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a choice kept for another session is caught', 'dump_page_choice_kept_for_session_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('crash dump counterproof: a choice kept after the report is sent is caught', 'dump_page_choice_kept_after_report_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('online setting', 'online_setting', 'Settings'),
     @('player match', 'player_match', 'Player Match', 'Base013', 'TU023'),
     @('guest ui', 'guest_ui', 'Player Match'),
@@ -357,7 +401,7 @@ $Suites = @(
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
-    'achievement', 'achievement_metadata', 'update', 'crash_report', 'lifecycle', 'launcher_lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
+    'achievement', 'achievement_metadata', 'update', 'crash_report', 'crash_dump', 'lifecycle', 'launcher_lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
@@ -400,6 +444,7 @@ Add-ScriptStep 'windows/rexglue_runtime' 'ReXGlue SDK rules (version, mixed or i
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
+Add-ScriptStep 'windows/worker_script' 'Worker deploy script (stand-in commands, nothing deployed)' @('Worker') 'test-worker-script.ps1'
 
 function Add-NodeStep([string]$Id, [string]$Name, [string[]]$In, [string[]]$NodeArgs) {
     Add-Step (New-ValidationStep -Id $Id -Name $Name -Stage 'Scripts and Worker' -Areas $In -File $Node -Arguments $NodeArgs -Directory $Lobby `
@@ -412,6 +457,10 @@ Add-NodeStep 'windows/node_recent' 'recent matches (Worker, Node)' @('Recent mat
 Add-NodeStep 'windows/node_abuse' 'abuse protection (Worker, Node)' @('Abuse protection', 'Worker') @('--test', 'test/abuse.test.js')
 Add-NodeStep 'windows/node_analytics' 'character and matchup analytics (Worker, Node)' @('Character analytics', 'Matchup analytics', 'Worker') @('--test', 'test/analytics.test.js')
 Add-NodeStep 'windows/node_dashboard' 'dashboard (page and admin API, Node)' @('Dashboard', 'Worker') @('--test', 'test/dashboard.test.js', 'test/admin.test.js')
+Add-NodeStep 'windows/node_reports' 'bug reports (protocol, answers, admin Bugs page, migrations, Node)' @('Dashboard', 'Worker', 'Online protocol') @('--test', 'test/incidents.test.js', 'test/report_feedback.test.js', 'test/admin_bugs.test.js', 'test/report_scope.test.js')
+Add-NodeStep 'windows/node_report_counterproofs' 'bug report counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/report_counterproofs.mjs')
+Add-NodeStep 'windows/node_dumps' 'crash dumps (upload, limits, storage, migrations, admin download, Node)' @('Dashboard', 'Worker', 'Online protocol') @('--test', 'test/dumps.test.js')
+Add-NodeStep 'windows/node_dump_counterproofs' 'crash dump counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/dump_counterproofs.mjs')
 
 # mutations.mjs edits sources in place and restores them itself; a killed run cannot, so the runner does.
 $SnapshotMutated = {

@@ -1,8 +1,9 @@
 // The Worker's edge: the private dashboard under /admin (SSF2T_DASHBOARD_TOKEN as a Bearer header) and the country and
 // refused-upgrade count the lobby may use, which only the edge sets. No Cloudflare import, so Node runs it in the tests.
+import { ADMIN_ICON_SVG } from './admin_icon.js';
 import { ADMIN_CSS, ADMIN_HTML, ADMIN_JS } from './admin_page.js';
 import { HISTORY_MAX_DAYS, RECENT_MATCHES_DEFAULT, RECENT_MATCHES_MAX, countryCode } from './metrics.js';
-import { isTicket, logDownloadName, readStatusChange } from './incidents.js';
+import { dumpDownloadName, isTicket, logDownloadName, readStatusChange } from './incidents.js';
 import { sha256Hex } from './sha256.js';
 
 export const COUNTRY_HEADER = 'X-SSF2T-Edge-Country';
@@ -10,8 +11,9 @@ export const LIMITED_HEADER = 'X-SSF2T-Edge-Limited';
 const MAX_LIMITED_COUNT = 1_000_000;
 export const DEFAULT_HISTORY_DAYS = 30;
 const MIN_TOKEN_CHARS = 16;
-const MAX_STATUS_BODY_CHARS = 2048;
+const MAX_STATUS_BODY_CHARS = 8 * 1024;
 const INCIDENTS_PATH = '/admin/api/incidents';
+const METHODS = { incident: ['GET', 'DELETE'], incident_status: ['POST'] };
 
 const SECURITY_HEADERS = {
   'Cache-Control': 'no-store',
@@ -29,6 +31,7 @@ const ASSETS = {
   '/admin/': [ADMIN_HTML, 'text/html; charset=utf-8'],
   '/admin/app.css': [ADMIN_CSS, 'text/css; charset=utf-8'],
   '/admin/app.js': [ADMIN_JS, 'text/javascript; charset=utf-8'],
+  '/admin/icon.svg': [ADMIN_ICON_SVG, 'image/svg+xml; charset=utf-8'],
 };
 
 export const isAdminPath = (pathname) => pathname === '/admin' || pathname.startsWith('/admin/');
@@ -77,6 +80,7 @@ function adminApi(pathname) {
     const [ticket, rest, ...more] = pathname.slice(INCIDENTS_PATH.length + 1).split('/');
     if (more.length === 0 && rest === undefined) return { name: 'incident', ticket };
     if (more.length === 0 && rest === 'log') return { name: 'incident_log', ticket };
+    if (more.length === 0 && rest === 'dump') return { name: 'incident_dump', ticket };
     if (more.length === 0 && rest === 'status') return { name: 'incident_status', ticket };
   }
   return null;
@@ -97,13 +101,13 @@ async function saveIncidentStatus(request, ticket, metrics) {
   return saved ? json(saved) : json({ error: 'not_found' }, 404);
 }
 
-// metrics: { summary(), history(days, recent), incidents(), incident(ticket), setIncidentStatus(ticket, change) } as
-// promises, used only after the token matched.
+// metrics: { summary(), history(days, recent), incidents(), incident(ticket), incidentDump(ticket),
+// setIncidentStatus(ticket, change), deleteIncident(ticket) } as promises, used only after the token matched.
 export async function handleAdmin(request, env, metrics, log = () => {}) {
   const url = new URL(request.url);
   const api = adminApi(url.pathname);
-  const method = api?.name === 'incident_status' ? 'POST' : 'GET';
-  if (request.method !== method) return json({ error: 'method_not_allowed' }, 405, { Allow: method });
+  const methods = METHODS[api?.name] ?? ['GET'];
+  if (!methods.includes(request.method)) return json({ error: 'method_not_allowed' }, 405, { Allow: methods.join(', ') });
   const asset = ASSETS[url.pathname];
   if (asset) return reply(asset[0], 200, asset[1]);
   if (!api) return json({ error: 'not_found' }, 404);
@@ -127,9 +131,17 @@ export async function handleAdmin(request, env, metrics, log = () => {}) {
     if (api.name === 'history') return json(await metrics.history(days, recent));
     if (api.name === 'incidents') return json(await metrics.incidents());
     if (api.name === 'incident_status') return await saveIncidentStatus(request, api.ticket, metrics);
+    if (request.method === 'DELETE') {
+      return await metrics.deleteIncident(api.ticket) ? json({ deleted: api.ticket }) : json({ error: 'not_found' }, 404);
+    }
     const incident = await metrics.incident(api.ticket);
     if (!incident) return json({ error: 'not_found' }, 404);
     if (api.name === 'incident') return json(incident);
+    if (api.name === 'incident_dump') {
+      const dump = await metrics.incidentDump(api.ticket);
+      return dump ? reply(dump, 200, 'application/octet-stream',
+        { 'Content-Disposition': `attachment; filename="${dumpDownloadName(incident)}"` }) : json({ error: 'not_found' }, 404);
+    }
     return reply(incident.log_text, 200, 'text/plain; charset=utf-8',
       { 'Content-Disposition': `attachment; filename="${logDownloadName(incident)}"` });
   } catch (error) {
@@ -158,7 +170,8 @@ export function internalIncidentRoute(request) {
   if (pathname === '/incidents') return { kind: 'list' };
   const [ticket, rest, ...more] = pathname.startsWith('/incidents/') ? pathname.slice('/incidents/'.length).split('/') : [];
   if (!isTicket(ticket) || more.length > 0) return null;
-  if (rest === undefined) return { kind: 'one', ticket };
+  if (rest === undefined) return { kind: request.method === 'DELETE' ? 'delete' : 'one', ticket };
+  if (rest === 'dump' && request.method === 'GET') return { kind: 'dump', ticket };
   return rest === 'status' && request.method === 'POST' ? { kind: 'status', ticket } : null;
 }
 

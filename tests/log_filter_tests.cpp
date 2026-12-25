@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -184,20 +185,23 @@ void TestRuntimeWriteBeatsThePlayersFile(const std::filesystem::path& dir) {
   CHECK(!ssf2t::DetailedLoggingEnabled());
   CHECK(ssf2t::Settings().detailed_logging.Reset().has_value());
 
-  const std::regex write(R"((Settings\(\)|settings)\.\w+\.Set\(([^,)]*))");
-  int writes = 0;
+  const std::regex write(R"((?:Settings\(\)|settings)\.(\w+)\.Set\(([^,)]*))");
+  std::set<std::string> written;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(SSF2T_SRC_DIR)) {
     if (!entry.is_regular_file()) continue;
     const std::string text = ReadText(entry.path());
     for (std::sregex_iterator it(text.begin(), text.end(), write), end; it != end; ++it) {
-      ++writes;
+      written.insert((*it)[1].str());
       const std::string layer = (*it)[2].str();
       const bool named = layer.starts_with("rex::SettingLayer::") || layer == "layer" || layer == "kLayer";
       if (!named) std::printf("no setting layer: %s: %s\n", entry.path().filename().string().c_str(), it->str().c_str());
       CHECK(named);
     }
   }
-  CHECK(writes > 10);
+  for (const char* setting : {"detailed_logging", "fullscreen", "online_ping_display", "show_frame_counter", "skip_launcher", "title"}) {
+    if (!written.contains(setting)) std::printf("the scan missed the write of %s\n", setting);
+    CHECK(written.contains(setting));
+  }
 }
 
 void TestCrashReportIndependent() {
@@ -426,16 +430,18 @@ std::filesystem::path OnlyLog(const std::filesystem::path& dir) {
   return {};
 }
 
-int CountLogs(const std::filesystem::path& dir) {
+int CountFiles(const std::filesystem::path& dir, const char* extension) {
   int count = 0;
   std::error_code ec;
   for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(dir, ec)) {
-    if (entry.is_regular_file() && entry.path().extension() == ".log") {
+    if (entry.is_regular_file() && entry.path().extension() == extension) {
       ++count;
     }
   }
   return count;
 }
+
+int CountLogs(const std::filesystem::path& dir) { return CountFiles(dir, ".log"); }
 
 void TestInheritedSessionValidation(const std::filesystem::path& root) {
   std::printf("an inherited session log is accepted only from an allowed folder and name\n");
@@ -672,7 +678,7 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(text, "CRASH REPORT"));
   CHECK(Has(text, "Exception code: 0xC0000374 (STATUS_HEAP_CORRUPTION)"));
   CHECK(!AnyFile(crash, "crash-", ".txt"));
-  CHECK(!AnyFile(crash, "", ".dmp"));
+  CHECK(CountFiles(crash, ".dmp") == 1 && AnyFile(crash, log.stem().string().c_str(), ".dmp"));
 
   const std::filesystem::path on_off = root / "child_on_off";
   std::filesystem::create_directories(on_off);
@@ -716,7 +722,8 @@ void TestChildProcesses(const std::filesystem::path& root) {
   CHECK(Has(crash_transition_text, "Windows crash reporting enabled for current log."));
   CHECK(Has(crash_transition_text, "CRASH REPORT"));
   CHECK(!AnyFile(crash_transition, "crash-", ".txt"));
-  CHECK(!AnyFile(crash_transition, "", ".dmp"));
+  CHECK(CountFiles(crash_transition, ".dmp") == 1 &&
+        AnyFile(crash_transition, crash_transition_log.stem().string().c_str(), ".dmp"));
 
   const std::filesystem::path handoff = root / "child_handoff";
   std::filesystem::create_directories(handoff);

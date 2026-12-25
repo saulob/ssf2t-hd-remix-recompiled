@@ -10,11 +10,16 @@ export const SAMPLE_MS = 15 * 60 * 1000;
 export const SAMPLE_DAYS = 90;
 export const HISTORY_MAX_DAYS = 365;
 export const DIMENSIONS = ['platform', 'version', 'country', 'reject', 'transport', 'fight_transport', 'fight_guest',
-  'fight_platform', 'abuse', 'secret', 'secret_fight', 'secret_match'];
+  'fight_platform', 'abuse', 'secret', 'secret_fight', 'secret_match', 'relay', 'activity'];
+export const TALLIES = {
+  relay: new Set(['frames', 'bytes']),
+  activity: new Set(['friend_requests', 'friendships', 'invites_sent', 'invites_accepted']),
+};
 export const DIAGNOSTICS = new Set(['ws_upgrade_accepted', 'ws_upgrade_limited', 'ws_upgrade_ip_cap', 'hello_accepted',
   'hello_reconnect_deduped', 'hello_limited', 'pm_host_accepted', 'pm_host_limited', 'pm_join_limited', 'invite_limited',
   'match_resume_limited', 'relay_abuse_closed', 'fight_secret_rejected', 'lobby_list_limited',
-  'incident_filed', 'incident_limited', 'incident_hourly_limited', 'incident_daily_limited', 'incident_lookup_limited']);
+  'incident_filed', 'incident_limited', 'incident_hourly_limited', 'incident_daily_limited', 'incident_lookup_limited',
+  'incident_dump_stored', 'incident_dump_limited']);
 export const PLATFORMS = ['Windows', 'Linux', 'Steam Deck'];
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -91,25 +96,43 @@ export class Metrics {
     this.peaks = null;
     this.sample = null;
     this.pending = new Map();
+    this.tallies = new Map();
   }
 
   // Abuse diagnostics are counted in memory and written together by flushDiagnostics; true when this is the first
   // pending one.
   diagnose(name, amount = 1) {
     if (!DIAGNOSTICS.has(name)) throw new Error(`unknown diagnostic ${name}`);
-    const first = this.pending.size === 0;
+    const first = !this.waiting();
     this.pending.set(name, (this.pending.get(name) ?? 0) + amount);
     return first;
   }
 
+  // Kept in memory like the diagnostics, so a relayed frame writes nothing.
+  tally(dimension, value, amount = 1) {
+    if (!TALLIES[dimension]?.has(value)) throw new Error(`unknown tally ${dimension}/${value}`);
+    const first = !this.waiting();
+    const key = `${dimension}|${value}`;
+    this.tallies.set(key, (this.tallies.get(key) ?? 0) + amount);
+    return first;
+  }
+
+  waiting() { return this.pending.size + this.tallies.size > 0; }
+
   flushDiagnostics() {
-    if (!this.pending.size) return;
+    if (!this.waiting()) return;
     const day = metricsDay(this.now());
-    const counts = [...this.pending];
+    const diagnostics = [...this.pending];
+    const tallies = [...this.tallies].map(([key, count]) => [...key.split('|'), count]);
     this.pending.clear();
-    for (const [name, count] of counts) {
+    this.tallies.clear();
+    for (const [name, count] of diagnostics) {
       this.sql.run(`INSERT INTO metrics_daily_dimensions (day, dimension, value, count) VALUES (?, 'abuse', ?, ?)
         ON CONFLICT(day, dimension, value) DO UPDATE SET count = count + excluded.count`, day, name, count);
+    }
+    for (const [dimension, value, count] of tallies) {
+      this.sql.run(`INSERT INTO metrics_daily_dimensions (day, dimension, value, count) VALUES (?, ?, ?, ?)
+        ON CONFLICT(day, dimension, value) DO UPDATE SET count = count + excluded.count`, day, dimension, value, count);
     }
   }
 
@@ -262,6 +285,7 @@ export class Metrics {
       time_zone: METRICS_TIME_ZONE,
       day,
       live: { ...live, platform: sorted(live.platform), version: sorted(live.version), country: sorted(live.country),
+        build: sorted(live.build),
         transport: sorted(live.transport) },
       today: { ...today, peak_online: Math.max(today.peak_online, live.online),
         peak_in_matches: Math.max(today.peak_in_matches, live.in_matches), peak_advertised: Math.max(today.peak_advertised, live.advertised) },
@@ -321,8 +345,18 @@ export class Metrics {
     const since = Math.max(now - days * DAY_MS, now - SAMPLE_DAYS * DAY_MS);
     const samples = this.sql.all('SELECT bucket, online, in_matches, advertised FROM metrics_samples WHERE bucket >= ? ORDER BY bucket',
       sampleBucket(since));
+    const totals = totalsOf(daily, characters);
+    const previous = this.periodTotals(daysBefore(first, days), daysBefore(first, 1));
     return { generated: now, time_zone: METRICS_TIME_ZONE, days, first, last, sample_ms: SAMPLE_MS, daily, dimensions,
-      samples, totals: totalsOf(daily, characters), characters, matchups, recent: this.recent(first, recentLimit) };
+      samples, totals, characters, matchups, recent: this.recent(first, recentLimit),
+      comparison: compare({ ...totals, ...peaksOf(daily) }, previous) };
+  }
+
+  // The compared numbers of a range that is not listed day by day.
+  periodTotals(from, to) {
+    const days = this.sql.all(`SELECT day, ${DAILY_COLUMNS} FROM metrics_daily WHERE day >= ? AND day <= ?`, from, to);
+    const rows = [...days, ...this.transportCounts(from, to).values()];
+    return { ...sumOf(rows), ...peaksOf(days) };
   }
 }
 
@@ -345,8 +379,21 @@ const emptyDay = () => ({ sessions: 0, advertised: 0, matches_started: 0, incomp
 const SUMMED = ['sessions', 'advertised', 'matches_started', 'incompatible_rejects', 'fights_started', 'fights_completed',
   'fight_draws', 'direct_matches', 'relay_matches', 'direct_fights', 'relay_fights'];
 
+const PEAKS = ['peak_online', 'peak_in_matches', 'peak_advertised'];
+export const COMPARED = ['sessions', 'advertised', 'matches_started', 'fights_started', 'fights_completed', 'direct_matches',
+  'relay_matches', 'peak_online', 'peak_in_matches'];
+
+const sumOf = (rows) => Object.fromEntries(SUMMED.map((k) => [k, rows.reduce((sum, d) => sum + (d[k] ?? 0), 0)]));
+const peaksOf = (rows) => Object.fromEntries(PEAKS.map((k) => [k, rows.reduce((most, d) => Math.max(most, d[k] ?? 0), 0)]));
+
+// Relative change in percent; null when there was nothing before to compare with.
+export const percentChange = (current, previous) => (previous > 0 ? Math.round(1000 * (current - previous) / previous) / 10 : null);
+
+const compare = (current, previous) => Object.fromEntries(COMPARED.map((c) => [c, { current: current[c], previous: previous[c],
+  change: percentChange(current[c], previous[c]) }]));
+
 function totalsOf(daily, characters) {
-  const totals = Object.fromEntries(SUMMED.map((k) => [k, daily.reduce((sum, d) => sum + (d[k] ?? 0), 0)]));
+  const totals = sumOf(daily);
   for (const key of ['picks', 'wins', 'losses', 'draws']) {
     totals[`character_${key}`] = characters.reduce((sum, c) => sum + c[key], 0);
   }

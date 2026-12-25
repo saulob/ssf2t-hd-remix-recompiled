@@ -4,13 +4,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { COUNTRY_HEADER, handleAdmin, internalMetricsRoute, tokenMatches } from '../src/admin.js';
+import { ADMIN_ICON_SVG, APP_ICON_SVG } from '../src/admin_icon.js';
 import { ADMIN_CSS, ADMIN_HTML, ADMIN_JS } from '../src/admin_page.js';
-import { metricsDay } from '../src/metrics.js';
+import { TALLIES, metricsDay } from '../src/metrics.js';
+import { PROTOCOL, WORKER_BUILD, encodeRelayFrame } from '../src/protocol.js';
 import { befriend, identity, makeHub } from './harness.js';
 
 const TOKEN = 'dashboard-token-0123456789';
 const ENV = { SSF2T_DASHBOARD_TOKEN: TOKEN };
 const SRC = join(import.meta.dirname, '..', 'src');
+const REPO = join(import.meta.dirname, '..', '..', '..');
 
 const get = (path, headers = {}) => new Request(`https://ssf2t-lobby.example${path}`, { headers });
 const bearer = (token) => ({ Authorization: `Bearer ${token}` });
@@ -49,6 +52,95 @@ const dimension = (env, name) => Object.fromEntries(env.host.sql.all(
   'SELECT value, count FROM metrics_daily_dimensions WHERE day = ? AND dimension = ?', metricsDay(env.clock.now), name)
   .map((r) => [r.value, r.count]));
 
+const officialIcon = () => readFileSync(join(REPO, 'packaging', 'icons', 'app-icon.svg'), 'utf8').replaceAll('\r', '');
+const elements = (svg) => [...svg.matchAll(/<(svg|g|path|rect|circle)\b([^>]*?)\/?>/g)].map(([, tag, body]) =>
+  ({ tag, attrs: Object.fromEntries([...body.matchAll(/([\w:-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value])) }));
+
+test('WORKER-ADMIN: the icon is the one of the game executable', () => {
+  assert.equal(APP_ICON_SVG, officialIcon());
+  assert.match(readFileSync(join(REPO, 'packaging', 'windows', 'ssf2t_hd_remix.rc.in'), 'utf8'), /ICON "[^"]*app-icon\.ico"/);
+  const official = elements(APP_ICON_SVG);
+  const served = elements(ADMIN_ICON_SVG);
+  assert.ok(official.some((e) => e.tag === 'path'));
+  assert.deepEqual(served.map((e) => e.tag), official.map((e) => e.tag));
+  official.forEach(({ attrs: { style = '', ...kept } }, i) => {
+    const declared = Object.fromEntries(style.split(';').filter(Boolean).map((d) => d.split(':').map((part) => part.trim())));
+    assert.deepEqual(served[i].attrs, { ...kept, ...declared });
+  });
+});
+
+test('WORKER-ADMIN: the icon is served by the panel itself, within its content policy', async () => {
+  const env = makeHub();
+  const page = await handleAdmin(get('/admin'), ENV, source(env));
+  const icon = await handleAdmin(get('/admin/icon.svg'), ENV, source(env));
+  assert.equal(icon.status, 200);
+  assert.equal(icon.headers.get('Content-Type'), 'image/svg+xml; charset=utf-8');
+  assert.equal(icon.headers.get('X-Content-Type-Options'), 'nosniff');
+  assert.equal(icon.headers.get('Content-Security-Policy'), page.headers.get('Content-Security-Policy'));
+  assert.match(page.headers.get('Content-Security-Policy'), /default-src 'none';.*img-src 'self';/);
+  const svg = await icon.text();
+  assert.equal(svg, ADMIN_ICON_SVG);
+  assert.doesNotMatch(svg, /style=|<style|<script|<image|href="(?!#)| on\w+=/);
+  const html = await page.text();
+  assert.match(html, /<title>SSF2T Online Admin<\/title>\n<link rel="icon" type="image\/svg\+xml" href="\/admin\/icon\.svg">/);
+  assert.match(html, /<div class="brand">\s*<img class="logo" src="\/admin\/icon\.svg" alt="" width="40" height="40">\s*<h1>/);
+  assert.equal((await handleAdmin(get('/admin/api/summary'), ENV, source(env))).status, 401);
+});
+
+test('WORKER-ADMIN: the summary names the protocol and backend and counts live builds and relay support', async () => {
+  const env = makeHub();
+  for (const [n, guest, relay] of [[1, 'base013', true], [2, 'tu023', true], [3, 'tu023', false]]) {
+    env.connect(identity(n), { guest }).hello({ relay });
+  }
+  const summary = await summaryOf(env);
+  assert.equal(summary.proto, PROTOCOL);
+  assert.equal(summary.backend, WORKER_BUILD);
+  assert.equal(summary.live.relay_capable, 2);
+  assert.deepEqual(summary.live.build, [{ value: 'tu023', count: 2 }, { value: 'base013', count: 1 }]);
+});
+
+test('WORKER-ADMIN: friend and invitation numbers are totals written by the alarm', () => {
+  const env = makeHub();
+  const [a, b, c] = [1, 2, 3].map((n) => player(env, n));
+  a.call('friends.add', { code: b.who.player });
+  a.call('friends.add', { code: b.who.player });
+  b.call('friends.accept', { player: a.who.player });
+  c.call('friends.add', { code: a.who.player });
+  a.call('friends.add', { code: c.who.player });
+  const hosted = a.call('pm.host', {});
+  assert.equal(a.call('invite.send', { player: b.who.player }).code, 'ok');
+  assert.equal(b.call('pm.join', { session: hosted.session }).code, 'ok');
+  assert.deepEqual(dimension(env, 'activity'), {});
+  env.advance(16 * 60 * 1000);
+  assert.deepEqual(dimension(env, 'activity'), { friend_requests: 2, friendships: 2, invites_sent: 1, invites_accepted: 1 });
+  assert.deepEqual(Object.keys(dimension(env, 'activity')).filter((value) => !TALLIES.activity.has(value)), []);
+});
+
+test('WORKER-ADMIN: a match joined without an invitation is not an accepted invitation', () => {
+  const env = makeHub();
+  startMatch(env);
+  env.advance(16 * 60 * 1000);
+  assert.deepEqual(dimension(env, 'activity'), { friend_requests: 1, friendships: 1 });
+});
+
+test('WORKER-ADMIN: forwarded frames and payload are counted without a write per frame', () => {
+  const env = makeHub();
+  const { a, b, token } = startMatch(env);
+  const writes = [];
+  const run = env.host.sql.run;
+  env.host.sql.run = (query, ...args) => {
+    if (query.includes('metrics_daily_dimensions')) writes.push(args);
+    return run(query, ...args);
+  };
+  for (const [seq, size] of [[1, 3], [2, 5], [3, 8]]) a.relay(encodeRelayFrame(token, seq, new Uint8Array(size)));
+  assert.equal(b.binary.length, 3);
+  assert.deepEqual(writes, []);
+  b.failBinary = true;
+  a.relay(encodeRelayFrame(token, 4, new Uint8Array(100)));
+  env.advance(16 * 60 * 1000);
+  assert.deepEqual(dimension(env, 'relay'), { frames: 3, bytes: 16 });
+});
+
 test('GET /admin serves the dashboard page without a token', async () => {
   for (const path of ['/admin', '/admin/']) {
     const response = await handleAdmin(get(path), ENV, source(makeHub()));
@@ -56,8 +148,8 @@ test('GET /admin serves the dashboard page without a token', async () => {
     assert.equal(response.headers.get('Content-Type'), 'text/html; charset=utf-8');
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
     const html = await response.text();
-    assert.match(html, /<title>SSF2T Online Metrics<\/title>/);
-    assert.match(html, /Super Street Fighter II Turbo HD Remix · Online Metrics/);
+    assert.match(html, /<title>SSF2T Online Admin<\/title>/);
+    assert.match(html, /Super Street Fighter II Turbo HD Remix · Online Admin/);
     for (const label of ['Online now', 'In matches', 'Advertised', 'Direct', 'Relay', 'Pending', 'Current matches', 'Transport',
       'Daily totals', 'How to read this']) {
       assert.ok(html.includes(label), label);
@@ -114,9 +206,9 @@ test('an idle service reports zeros and an empty match list', async () => {
   const env = makeHub();
   const summary = await summaryOf(env);
   assert.equal(summary.day, metricsDay(env.clock.now));
-  assert.deepEqual({ ...summary.live, platform: 0, version: 0, country: 0, transport: 0 },
-    { online: 0, in_matches: 0, advertised: 0, connections: 0, matches: 0, direct: 0, relay: 0, pending: 0, list: [],
-      platform: 0, version: 0, country: 0, transport: 0 });
+  assert.deepEqual({ ...summary.live, platform: 0, version: 0, country: 0, transport: 0, build: 0 },
+    { online: 0, in_matches: 0, advertised: 0, connections: 0, relay_capable: 0, matches: 0, direct: 0, relay: 0, pending: 0,
+      list: [], platform: 0, version: 0, country: 0, transport: 0, build: 0 });
   assert.deepEqual(summary.live.platform, []);
   assert.equal(summary.today.sessions, 0);
   const history = await (await handleAdmin(get('/admin/api/history?days=7', bearer(TOKEN)), ENV, source(env))).json();

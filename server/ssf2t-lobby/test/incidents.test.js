@@ -67,7 +67,7 @@ test('the service announces bug_reports and the protocol number stays 3', () => 
   assert.equal(CAPABILITIES.bug_reports, true);
   assert.equal(CAPABILITIES.protocol_version, 3);
   assert.equal(PROTOCOL, 3);
-  assert.equal(WORKER_BUILD, '2026-11-07-bug-reports');
+  assert.equal(WORKER_BUILD, '2026-12-25-crash-dumps');
   const env = makeHub();
   const reply = env.connect(identity(1)).hello();
   assert.equal(reply.capabilities.bug_reports, true);
@@ -108,9 +108,10 @@ test('a valid report is stored and answered with a ticket, a receipt and the tim
   assert.match(reply.receipt, /^[0-9a-f]{64}$/);
   assert.equal(reply.submitted_at, env.clock.now);
   const stored = env.hub.incidentForAdmin(reply.ticket);
-  assert.deepEqual(Object.keys(stored).sort(), ['description', 'fixed_version', 'guest', 'launcher_version', 'log_clipped',
-    'log_file', 'log_text', 'ms', 'operating_system', 'platform', 'player_message', 'runtime', 'status', 'status_updated_at',
-    'ticket']);
+  assert.deepEqual(Object.keys(stored).sort(), ['description', 'dump_bytes', 'dump_file',
+    'dump_status', 'dump_stored_bytes', 'fixed_version', 'guest', 'launcher_version', 'log_clipped',
+    'log_file', 'log_text', 'ms', 'operating_system', 'platform', 'player_feedback', 'player_message', 'runtime', 'session_end',
+    'session_end_line', 'status', 'status_updated_at', 'ticket']);
   assert.equal(stored.description, report().description);
   assert.equal(stored.guest, 'tu023');
   assert.equal(stored.platform, 'Windows');
@@ -252,7 +253,7 @@ test('a status written by the administrator reaches the receipt holder only', as
     body: { status: 'fixed', fixed_version: '0.4.1', player_message: ' Update the port. ' } });
   assert.equal(saved.status, 200);
   const status = bare(env, 9).call('incident.status', { reports: [{ ticket: mine.ticket, receipt: mine.receipt }] });
-  assert.deepEqual(status.reports[0], { ticket: mine.ticket, status: 'fixed', status_updated_at: env.clock.now,
+  assert.deepEqual(status.reports[0], { ticket: mine.ticket, status: 'fixed', status_updated_at: env.clock.now + 1,
     fixed_version: '0.4.1', player_message: 'Update the port.' });
   const none = bare(env, 9).call('incident.status', { reports: [{ ticket: mine.ticket, receipt: 'f'.repeat(64) }] });
   assert.deepEqual(none.reports, []);
@@ -458,7 +459,7 @@ test('the page has Dashboard and Bugs tabs, Dashboard first and selected, and Bu
   assert.ok(at('id="tab-dashboard"') < at('id="tab-bugs"'));
   assert.match(ADMIN_HTML, /id="tab-dashboard"[^>]*aria-selected="true"/);
   assert.match(ADMIN_HTML, /id="tab-bugs"[^>]*aria-selected="false"/);
-  assert.match(ADMIN_HTML, /<button id="tab-dashboard"[^>]*>Dashboard<\/button>\s*<button id="tab-bugs"[^>]*>Bugs<\/button>/);
+  assert.match(ADMIN_HTML, /<button id="tab-dashboard"[^>]*>Dashboard<\/button>\s*<button id="tab-bugs"[^>]*>Bugs <span id="bug-new-count"[^>]*>–<\/span><\/button>/);
   assert.ok(at('id="tab-bugs"') < at('id="view-dashboard"'), 'the tabs come first');
   assert.match(ADMIN_HTML, /id="view-bugs"[^>]*hidden/);
   assert.match(ADMIN_HTML, /id="bug-detail"[^>]*hidden/);
@@ -467,7 +468,7 @@ test('the page has Dashboard and Bugs tabs, Dashboard first and selected, and Bu
   for (const id of ['c-online', 'range', 'refresh', 'chars', 'abuse', 'secret-line', 'daily']) assert.ok(at(`id="${id}"`) < bugs, id);
   for (const id of ['bug-list', 'bug-detail', 'bug-log', 'bug-status-save', 'bug-empty', 'bug-refresh']) assert.ok(at(`id="${id}"`) > bugs, id);
   assert.ok(at('class="panel notes"') < bugs);
-  assert.ok(at('id="signout"') < at('id="view-dashboard"'));
+  assert.ok(at('id="signout"') < at('id="main"'), 'Sign out is in the session menu of the header');
 });
 
 test('Dashboard is the default view, Bugs loads only when chosen and works with no reports', async () => {
@@ -525,7 +526,7 @@ test('saving a status keeps the Bugs tab selected', async () => {
   assert.equal(page.nodes.get('view-bugs').hidden, false);
   assert.equal(page.nodes.get('view-dashboard').hidden, true);
   assert.equal(page.text('bug-status-note'), 'Saved.');
-  assert.equal(page.rows('bug-list')[1][7], 'Fixed');
+  assert.equal(page.rows('bug-list')[1][1], 'Fixed');
 });
 
 test('the dashboard lists the reports and shows one with its log as text, never markup', async () => {
@@ -548,8 +549,8 @@ test('the dashboard lists the reports and shows one with its log as text, never 
   const rows = page.rows('bug-list');
   assert.equal(rows.length, 2);
   assert.equal(rows[1][0], ticket);
-  assert.equal(rows[1][7], 'Open');
-  assert.equal(rows[1][3], 'Title Update #1 · 0.0.2.3');
+  assert.equal(rows[1][1], 'New');
+  assert.equal(rows[1][5], 'Title Update #1 · 0.0.2.3');
   assert.equal(page.text('bug-count'), '1 reports');
   const button = page.nodes.get('bug-list').find((n) => n.tag === 'button')[0];
   button.listeners.click[0]();

@@ -61,6 +61,8 @@ int main() {
 
   std::ofstream(numbered / "ssf2t_hd_remix_009.log") << "nine";
   CHECK(ssf2t::NextLogFile(numbered, "ssf2t_hd_remix") == numbered / "ssf2t_hd_remix_010.log");
+  std::ofstream(numbered / "ssf2t_hd_remix_015_2.dmp") << "a crash whose log is gone";
+  CHECK(ssf2t::NextLogFile(numbered, "ssf2t_hd_remix") == numbered / "ssf2t_hd_remix_016.log");
   CHECK(ssf2t::NextLogFile(base / "missing" / "logs", "ssf2t_hd_remix") ==
         base / "missing" / "logs" / "ssf2t_hd_remix_001.log");
 

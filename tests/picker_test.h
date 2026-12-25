@@ -46,8 +46,33 @@ inline void RunScenario(const Scenario& scenario) {
   }
 }
 
+// An empty value removes the variable.
+inline void SetEnvironment(const char* name, const std::string& value) {
+#if defined(_WIN32)
+  _putenv_s(name, value.c_str());
+#else
+  if (value.empty()) unsetenv(name);
+  else setenv(name, value.c_str(), 1);
+#endif
+}
+
+#if defined(SSF2T_HEALTHY_SUITE)
+// The suite built from the unchanged sources must pass the scenario before a failure of the changed one means anything.
+inline bool HealthyPasses() {
+  SetEnvironment("SSF2T_RUN_SCENARIO", SSF2T_SCENARIO);
+  std::fflush(stdout);
+  const int status = std::system("\"" SSF2T_HEALTHY_SUITE "\"");
+  SetEnvironment("SSF2T_RUN_SCENARIO", "");
+  if (status != 0) std::printf("  the unchanged suite does not pass \"%s\" (%d)\n", SSF2T_SCENARIO, status);
+  return status == 0;
+}
+#else
+inline bool HealthyPasses() { return true; }
+#endif
+
 inline int Run(const char* suite, std::initializer_list<Scenario> scenarios) {
 #if defined(SSF2T_EXPECTED_CHECKS)
+  if (!HealthyPasses()) return 1;
   bool ran = false;
   for (const Scenario& scenario : scenarios) {
     if (std::strcmp(scenario.name, SSF2T_SCENARIO) != 0) continue;
@@ -71,19 +96,12 @@ inline int Run(const char* suite, std::initializer_list<Scenario> scenarios) {
   std::printf("%s counterproof (%s): the defect %s\n", suite, SSF2T_SCENARIO, caught ? "is caught" : "is NOT caught");
   return caught ? 0 : 1;
 #else
-  for (const Scenario& scenario : scenarios) RunScenario(scenario);
+  const char* only = std::getenv("SSF2T_RUN_SCENARIO");
+  for (const Scenario& scenario : scenarios) {
+    if (!only || std::strcmp(only, scenario.name) == 0) RunScenario(scenario);
+  }
   std::printf("%s: %d checks, %zu failed\n", suite, g_checks, g_failed.size());
-  return g_failed.empty() && !g_cleanup_threw ? 0 : 1;
-#endif
-}
-
-// An empty value removes the variable.
-inline void SetEnvironment(const char* name, const std::string& value) {
-#if defined(_WIN32)
-  _putenv_s(name, value.c_str());
-#else
-  if (value.empty()) unsetenv(name);
-  else setenv(name, value.c_str(), 1);
+  return g_checks > 0 && g_failed.empty() && !g_cleanup_threw ? 0 : 1;
 #endif
 }
 

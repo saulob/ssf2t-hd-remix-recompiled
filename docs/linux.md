@@ -10,7 +10,9 @@ on real Linux PCs or Steam Deck hardware. Reports are welcome.
 Every launcher setting works on Linux. **Graphics card** lists the Vulkan hardware devices (the dedicated GPU first). Until
 a card is chosen there, the runtime prefers the dedicated GPU, and the usual selection variables (`DRI_PRIME`,
 `MESA_VK_DEVICE_SELECT`, `VK_LOADER_DEVICE_SELECT`, `__NV_PRIME_RENDER_OFFLOAD`) take precedence when they are set. After a
-crash the log ends with a CRASH REPORT section, as on Windows.
+crash the log ends with a CRASH REPORT section, as on Windows. It holds the signal, the address, the registers and the call
+stack as text. The port writes no crash dump file on Linux and changes nothing about the system's core dumps; the Bug Report
+page sends the log and works the same otherwise.
 
 ## Requirements
 

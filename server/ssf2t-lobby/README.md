@@ -159,8 +159,8 @@ reads as "no Lobby" and stops asking. The protocol number stays 3 and no other o
 
 ### Bug reports (optional, protocol 3 unchanged)
 
-The launcher's Bug Report page files a problem report with three operations. Service `capabilities.bug_reports` is
-`true` (worker build `2026-11-07-bug-reports`); a client that sees no such capability sends no report, and a Worker that
+The launcher's Bug Report page files a problem report and follows it with six operations. Service `capabilities.bug_reports` is
+`true` (worker build `2026-12-25-crash-dumps`; the reports themselves came with `2026-11-07-bug-reports`); a client that sees no such capability sends no report, and a Worker that
 does not know the operations answers `bad_request`, which the client reads as "no reports" and stops asking.
 The protocol number stays 3 and no other operation changed.
 
@@ -170,22 +170,51 @@ The protocol number stays 3 and no other operation changed.
   `log_file` (`ssf2t_hd_remix_<3 to 10 digits>.log`), `log_clipped` (`yes` or `no`) and `log_text` (up to 64 KiB of UTF-8, never
   empty). Any other field, any missing field or any value out of range is refused (`bad_request`, or `too_large` for a
   size) and nothing is stored. The answer is `{ticket, receipt, submitted_at}`: a ticket `SSF2-XXXXXX` and a 256-bit random
-  receipt, shown once.
+  receipt, shown once. A report may announce the crash dump of its log with `dump_file` (the log's name with `.dmp`) and
+  `dump_bytes` (32 bytes to 8 MiB); the answer then also has `dump`: `expected`, or `refused` when the day's dumps are used up. The
+  report is stored either way.
 - `incident.status` takes `{reports: [{ticket, receipt}]}` (at most 30) and answers
-  `{reports: [{ticket, status, status_updated_at, fixed_version?, player_message?}]}` for the claims whose receipt matches.
+  `{reports: [{ticket, status, status_updated_at, fixed_version?, player_message?, test_feedback?, test_feedback_at?}]}` for the claims whose receipt matches.
   A wrong receipt and an unknown ticket give the same answer: the claim is left out.
 - `incident.read` takes `{ticket, receipt}` and answers the stored report (the same fields plus `submitted_at`) or
   `not_found`.
+- `incident.feedback` takes `{ticket, receipt, revision, result, launcher_version?, game_build?}`: the player's answer
+  (`fixed` or `not_fixed`) to the test request whose `status_updated_at` is `revision`. It answers `{ticket, revision,
+  test_feedback, test_feedback_at}`. The same answer again changes nothing; a different one is `already_answered`; a report that is
+  not awaiting a test, or awaits a newer one, is `stale_request`; a wrong receipt and an unknown ticket are both
+  `not_found`. A refused field is `bad_request` with `detail` naming it, never its value; a Worker without the operation sends
+  `bad_request` with no `detail`, which is how the client tells them apart.
 
-`incident.status` and `incident.read` need no `hello`: the receipt is the proof. Only `incident.file` may exceed the
+- `incident.dump` takes `{ticket, receipt}` and answers `{stored, bytes, complete}`: how much of the announced dump is
+  already here. The rest follows on the same socket as binary messages, in order: `0x44 0x49 0x01 0x01` and 1 to 65536 bytes.
+  Bytes a socket did not prove its receipt for close it with 1008.
+- `incident.dump_end` takes the same claim once the bytes are sent. A dump that is whole and has the structure of a minidump is
+  stored for good; missing bytes answer `dump_incomplete` with `stored`, and other files are `bad_request` with `detail`
+  `not a minidump` and are dropped. Both operations are safe to repeat. Service `capabilities.crash_dumps` is `true`; a client that does not see
+  it sends the report alone, and an older client is not affected.
+
+`status_updated_at` always moves forward when a status, version or message changes, so it is the revision of a test request.
+`test_feedback` (`pending`, `fixed` or `not_fixed`) is sent only while the status is `awaiting_player_test`. An answer
+never changes the status: only the developer marks a report Fixed.
+
+`incident.status`, `incident.read`, `incident.feedback`, `incident.dump` and `incident.dump_end` need no `hello`: the receipt is the proof. Only `incident.file` may exceed the
 usual 4096-character frame, up to 160 Ki characters; the frame must begin `{"op":"incident.file"`, which lets the object
-refuse every other large frame without parsing it. Statuses are `new` (shown as Open), `investigating`, `fixed`,
+refuse every other large frame without parsing it. Statuses are `new` (shown as New), `investigating`, `awaiting_player_test`, `fixed`,
 `cannot_reproduce`, `duplicate`, `not_a_bug` and `closed`.
 
 **Storage** (the Durable Object's SQLite, apart from every gameplay and metrics table): `incidents` (the report, newest 500
 kept), `incident_tracking` (ticket, a salted SHA-256 of the receipt, status, fixed version and message; newest 5000 kept) and
 `incident_quota` (two salted 128-bit hashes, one of the account and one of the address group, and the time; rows older than
-a day are deleted). A report row holds no account, address, token, hash of a token or Friend Code.
+a day are deleted). `incident_tracking` also holds the last answer: `feedback`, `feedback_revision`, `feedback_ms`,
+`feedback_launcher_version` and `feedback_game_build`. The object adds those columns with a default when it starts and they are missing,
+so earlier reports, receipts and statuses stay as they were and read as never answered. A report row holds no account, address, token, hash of a token or Friend Code.
+
+**Crash dumps** use two more tables, created when missing: `incident_dumps` (ticket, file name, size, whether it is whole, time)
+and `incident_dump_chunks` (the bytes, in pieces of up to 64 KiB). `incident_quota.dump` counts them.
+At most 100 dumps, 256 MiB together and 60 a day are kept; the oldest go first and their reports stay. An upload that is not
+finished 24 hours after its report is dropped, a dump goes with its report, and a restart of the object keeps what was stored
+so the client continues from there. Lists and the dashboard read only the first table. A full dump writes about 130 rows. No R2 or KV is used.
+256 MiB leaves most of the 1 GB a Durable Object has on the free plan (10 GB on the paid plan) to everything else.
 
 ### Fight telemetry (optional, protocol 3 unchanged)
 
@@ -240,9 +269,9 @@ None of this changes the protocol, the wire format or what a released client see
   An accepted report then needs the SQL quota: 2 per hour and 10 per day per player, 30 per day per address group and 300
   per day in all (answers `incident_hourly_limit`, `incident_daily_limit` and `limit`). Lookups have their own buckets:
   everyone (200 burst, 2 per s), `incident.status` per address (20 burst, one per 15 s) and `incident.read` per address
-  (10 burst, one per 30 s) (`limit`). A refused or invalid request writes nothing. Report text is never logged and never
+  (10 burst, one per 30 s), `incident.feedback` per address (10 burst, one per 30 s) and `incident.dump` per address (12 burst, one per 20 s) (`limit`). A refused or invalid request writes nothing. Report text is never logged and never
   reaches a metric; the diagnostics only count `incident_filed`, `incident_limited`, `incident_hourly_limited`,
-  `incident_daily_limited` and `incident_lookup_limited`.
+  `incident_daily_limited`, `incident_lookup_limited`, `incident_dump_stored` and `incident_dump_limited`. Dump bytes, tickets and receipts are never logged.
 - **Relay**: budgets are unchanged. A sender that keeps producing frames no client sends (malformed, bad token, not in
   a match, a seat that was taken, a relay that closed while both players are seated, before `hello`) is allowed 200
   of them, then 5 per second, and is then closed with code 1008. A peer that is away (grace, resuming) is not a fault.
@@ -252,13 +281,14 @@ None of this changes the protocol, the wire format or what a released client see
 - **Diagnostics**: counts of accepted and refused upgrades, sign-ins, advertisements, joins, invites and closed relays are
   kept in memory and written to `metrics_daily_dimensions` (`abuse`) at the 15-minute alarm, and shown on the dashboard.
   They hold counter names only, never an address, player, token or match, and a counter not yet written is lost if
-  the object is evicted.
+  the object is evicted. The relay (`relay`) and friend (`activity`) totals are counted and written the same way, so no
+  relayed frame writes anything.
 
 ## Admin dashboard
 
 `GET /admin` serves a static page (same shell as the Dragon's Crown Pro PC dashboard); its data comes from
 `/admin/api/summary` and `/admin/api/history?days=N&recent=M` (the last M closed matches, 1 to 50, default 20), which need `Authorization: Bearer <SSF2T_DASHBOARD_TOKEN>`
-(a Worker secret of 16 or more characters; without it the API answers 503). The page is read-only. It shows players
+(a Worker secret of 16 or more characters; without it the API answers 503). The Dashboard tab is read-only. It shows players
 online, players in matches, advertised matches, the running matches as Direct, Relay or Pending (the "now" cards),
 the accumulated numbers for today and for the selected range (matches, fights, Direct and Relay, character picks, wins and
 losses), a Secret characters section (rooms with Akuma, Evil Ryu or Violent Ken available, option and unsupported-peer
@@ -266,14 +296,36 @@ mismatches, fights and matches with each, mirrors and the cross pairings), the l
 match list is read live and shows a short id only; relay tokens, connection ids, friend codes and addresses never
 leave the hub.
 
+It also shows the online protocol and backend version, the players online per game image and those whose launcher can use
+the relay, and for the selected range the frames and payload the relay forwarded and the friend requests, new friendships and
+invitations sent and accepted. The favicon and header image are the executable's icon (`packaging/icons/app-icon.svg`),
+served by the Worker itself at `/admin/icon.svg`.
+
 After signing in, two tabs sit at the top, **Dashboard** (selected by default, the metrics above) and **Bugs**, and the same token
 authorizes both. Only the selected tab is shown, the choice survives a reload in the same browser tab, and Bugs is there even
 with no reports (it says "No bug reports yet."). Bugs lists the stored reports newest first (ticket, time,
 port version, game image, platform, operating system and the start of the description) with filters, then one report with
 its description, facts and sanitized log. **Download log** and **Copy log** give the log exactly as stored, and **Save status**
-sets the status, the fixed version and the message the player sees in My reports. The routes are
-`GET /admin/api/incidents`, `GET /admin/api/incidents/<ticket>`, `GET /admin/api/incidents/<ticket>/log` and
-`POST /admin/api/incidents/<ticket>/status` (body `{status, fixed_version?, player_message?}`), all answering 401 without the
+sets the status, the fixed version and the message the player sees in My reports. The number on the tab counts the reports whose
+status is New.
+
+- **To reply**, write the message and save; the status can stay as it is. The player sees New reply. An empty message removes it.
+- **To ask for a test**, set **Awaiting player test** and write the instructions as the message. Saving a changed message
+  asks again, and an earlier answer no longer counts for the new request.
+- **Player feedback**, beside Status, shows Awaiting response, Player confirmed fixed or Still happening for the open request. The
+  report also shows when the player answered, with which launcher version and game image, and says when the answer belongs to an earlier
+  request. No answer closes a report.
+- **Session end** says whether the report's own log ends in a crash, with the exception line.
+- **Crash dump** in the list marks a report that has one, and the report shows its name, its size and whether the upload is
+  finished. **Download minidump** appears only for a finished one and saves it as `<ticket>-<log name>.dmp`. A dump may hold personal
+  details of the player: keep it on a trusted PC and delete it when the problem is solved. See [docs/release.md](../../docs/release.md) for how to read one.
+- **Delete report** asks first, then removes the report, its log, crash dump, status, message, answer and receipt hash for good. The player's
+  launcher shows No longer available. There is no bulk delete.
+
+The routes are
+`GET /admin/api/incidents`, `GET /admin/api/incidents/<ticket>`, `GET /admin/api/incidents/<ticket>/log`,
+`GET /admin/api/incidents/<ticket>/dump` (the `.dmp`, `no-store`, 404 until it is whole),
+`DELETE /admin/api/incidents/<ticket>` and `POST /admin/api/incidents/<ticket>/status` (body `{status, fixed_version?, player_message?}`), all answering 401 without the
 token and 400 for a malformed ticket. They reach the Durable Object only through the Worker, after the token matched.
 
 ```
@@ -294,15 +346,20 @@ To point game instances at it, set `SSF2T_LOBBY=ws://127.0.0.1:8791/` in the env
 
 The local server files, reads and answers bug reports like the Worker (`test/incidents.test.js` covers the protocol, the storage,
 the limits and the admin routes, including a full-size report over a real WebSocket), so the launcher's Bug Report page can be
-tried against it without Cloudflare. The dashboard is not served by the local server; the admin routes are tested in-process.
+tried against it without Cloudflare. With `--test-admin` and a token of your own in `SSF2T_TEST_ADMIN_TOKEN` (16 or more
+characters) it also serves the dashboard at `/admin`, on this PC only, so the whole path from a report to the player's answer can be tried.
+`.\tools\test.ps1 -Filter worker-admin` runs every test of the reports, the admin page and the launcher's side; `-Filter minidump` runs those of the crash dumps.
 
 ## Deploy (manual; nothing in this repository deploys)
 
+```powershell
+cd server/ssf2t-lobby; npx wrangler whoami; cd ../..   # the account must be the one that owns the workers.dev subdomain
+.\tools\worker.ps1 -DryRun                            # wrangler deploy --dry-run: bundles, uploads nothing
+.\tools\worker.ps1                                    # wrangler deploy
 ```
-cd server/ssf2t-lobby
-npx wrangler whoami                 # the account must be the one that owns the workers.dev subdomain
-npx wrangler deploy
-```
+
+`tools\worker.ps1` checks that `wrangler.toml` names `ssf2t-lobby`, binds `SSF2TLobby` and has its entry file, and uses only a Wrangler already
+installed. It logs in nowhere, installs nothing and touches no secret. Deploy the Worker before releasing a launcher that uses it.
 
 The Durable Object class `SSF2TLobby` and its migration `v1` already exist; this change needs no new migration. The
 rate-limit binding `WS_UPGRADE_LIMITER` (namespace `2002`) is declared in `wrangler.toml` and created by the deploy. Do not

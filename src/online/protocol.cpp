@@ -49,6 +49,7 @@ std::string WithMatch(const char* op, int seq, const std::string& match, const s
 
 std::string StringOf(const json::Value* v) { return v && v->IsString() ? v->AsString() : std::string(); }
 bool BoolOf(const json::Value* v, bool fallback) { return v && v->IsBool() ? v->AsBool() : fallback; }
+int64_t Int64Of(const json::Value* v) { return v && v->IsNumber() ? v->AsInt64().value_or(0) : 0; }
 int IntOf(const json::Value* v) {
   const auto n = v && v->IsNumber() ? v->AsInt64() : std::nullopt;
   return n ? int(*n) : 0;
@@ -207,6 +208,7 @@ ServiceCapabilities ReadCapabilities(const json::Value& v) {
   caps.secret_characters = BoolOf(v.Find("secret_characters"), false);
   caps.public_lobby = BoolOf(v.Find("public_lobby"), false);
   caps.bug_reports = BoolOf(v.Find("bug_reports"), false);
+  caps.crash_dumps = BoolOf(v.Find("crash_dumps"), false);
   return caps;
 }
 
@@ -234,7 +236,8 @@ std::optional<std::vector<IncidentStatus>> ReadIncidentStatuses(const json::Valu
                              ? row.Find("status_updated_at")->AsInt64()
                              : std::nullopt;
     out.push_back({StringOf(row.Find("ticket")), StringOf(row.Find("status")), updated.value_or(0),
-                   StringOf(row.Find("fixed_version")), StringOf(row.Find("player_message"))});
+                   StringOf(row.Find("fixed_version")), StringOf(row.Find("player_message")),
+                   StringOf(row.Find("test_feedback"))});
     if (out.back().ticket.empty()) return std::nullopt;
   }
   return out;
@@ -277,6 +280,12 @@ std::optional<ServerMessage> DecodeServerMessage(std::string_view text) {
     if (const json::Value* at = root->Find("submitted_at"); at && at->IsNumber()) message.incident_submitted_at = at->AsInt64().value_or(0);
     message.incident_statuses = ReadIncidentStatuses(root->Find("reports"));
     message.incident_report = ReadIncidentReport(root->Find("report"));
+    message.test_feedback = StringOf(root->Find("test_feedback"));
+    message.dump_answer = StringOf(root->Find("dump"));
+    message.dump_stored = Int64Of(root->Find("stored"));
+    message.dump_bytes = Int64Of(root->Find("bytes"));
+    message.dump_complete = BoolOf(root->Find("complete"), false);
+    if (const json::Value* detail = root->Find("detail"); detail && detail->IsString()) message.detail = detail->AsString();
     if (const json::Value* rev = root->Find("rev"); rev && rev->IsNumber()) {
       if (const auto n = rev->AsInt64()) message.lobby_rev = *n;
     }
@@ -415,9 +424,10 @@ std::string EncodeLobbyPublish(int seq, bool visible) {
 
 std::string JsonQuote(std::string_view text) { return Quote(text); }
 
-std::string EncodeIncidentFile(int seq, const IncidentFields& fields) {
+std::string EncodeIncidentFile(int seq, const IncidentFields& fields, const std::optional<IncidentDump>& dump) {
   std::string body;
   for (const auto& [key, value] : fields) body += "," + Quote(key) + ":" + Quote(value);
+  if (dump) body += ",\"dump_file\":" + Quote(dump->file) + ",\"dump_bytes\":" + std::to_string(dump->bytes);
   return Envelope("incident.file", seq, body);
 }
 
@@ -433,8 +443,29 @@ std::string EncodeIncidentStatus(int seq, const std::vector<IncidentClaim>& clai
   return Envelope("incident.status", seq, ",\"reports\":[" + list + "]");
 }
 
-std::string EncodeIncidentRead(int seq, const IncidentClaim& claim) {
-  return Envelope("incident.read", seq, ",\"ticket\":" + Quote(claim.ticket) + ",\"receipt\":" + Quote(claim.receipt));
+namespace {
+std::string WithClaim(const char* op, int seq, const IncidentClaim& claim) {
+  return Envelope(op, seq, ",\"ticket\":" + Quote(claim.ticket) + ",\"receipt\":" + Quote(claim.receipt));
+}
+}  // namespace
+
+std::string EncodeIncidentRead(int seq, const IncidentClaim& claim) { return WithClaim("incident.read", seq, claim); }
+std::string EncodeIncidentDump(int seq, const IncidentClaim& claim) { return WithClaim("incident.dump", seq, claim); }
+std::string EncodeIncidentDumpEnd(int seq, const IncidentClaim& claim) { return WithClaim("incident.dump_end", seq, claim); }
+
+std::vector<uint8_t> IncidentDumpFrame(std::string_view bytes) {
+  // Matches DUMP_FRAME in server/ssf2t-lobby/src/incidents.js: "DI", version, type.
+  std::vector<uint8_t> frame = {0x44, 0x49, 1, 1};
+  frame.insert(frame.end(), bytes.begin(), bytes.end());
+  return frame;
+}
+
+std::string EncodeIncidentFeedback(int seq, const IncidentFeedback& feedback) {
+  return Envelope("incident.feedback", seq,
+                  ",\"ticket\":" + Quote(feedback.claim.ticket) + ",\"receipt\":" + Quote(feedback.claim.receipt) +
+                      ",\"revision\":" + std::to_string(feedback.revision) + ",\"result\":" + Quote(feedback.result) +
+                      ",\"launcher_version\":" + Quote(feedback.launcher_version) + ",\"game_build\":" +
+                      Quote(feedback.game_build));
 }
 
 std::string EncodeLobbyList(int seq, std::optional<int64_t> held_rev) {

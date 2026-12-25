@@ -1,16 +1,16 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "bug_report.h"
 #include "online/incident_client.h"
-#include "report_history.h"
+#include "report_tracker.h"
 #include "trg/launcher.h"
 
 namespace ssf2t {
@@ -23,39 +23,31 @@ struct BugReportContext {
   std::vector<std::string> local_player_names;
   // From the Online connection when it has announced the service's capabilities; empty before that.
   std::optional<bool> service_takes_reports;
+  std::optional<bool> service_takes_dumps;
 };
 
-// The My reports section: the list kept in the user folder and the status checks that update it.
+// The My reports section, drawn from a ReportTracker.
 class MyReports {
  public:
-  explicit MyReports(std::filesystem::path history_file);
+  explicit MyReports(std::filesystem::path history_file) : tracker_(std::move(history_file)) {}
 
   void Draw(trg::Ui& ui, const BugReportContext& context);
-  // Asks for the newest statuses unless a check is running. A failed check keeps the last known statuses.
-  void Refresh(const BugReportContext& context, bool asked_by_player = false);
-  void RefreshIfStale(const BugReportContext& context);
-  // False when the report could not be added to the saved history; the report itself was sent.
-  bool Remember(const BugReportPackage& package, const BugReportReceipt& receipt);
-  bool HasUpdates();
-  bool HasNewReply();
-  bool ServiceTakesNoReports() const { return no_support_; }
-  void BringIntoView() { bring_into_view_ = true; }
+  void Poll();
+  ReportTracker& tracker() { return tracker_; }
+  const ReportTracker& tracker() const { return tracker_; }
+  void ShowUpdate();
+  // "Send a new report" was pressed since the last call.
+  bool TakeNewReportRequest() { return std::exchange(new_report_requested_, false); }
 
  private:
-  struct Check {
-    std::atomic<bool> done{false};
-    online::StatusCheck result;
-  };
+  // Shared with the reading thread, which may outlive the launcher window.
   struct Read {
     std::atomic<bool> done{false};
     std::string ticket;
     online::SentReportRead result;
   };
 
-  void Collect();
-  void SaveHistory();
-  void Open(const std::string& ticket);
-  void Collapse();
+  void Toggle(const std::string& ticket);
   void ForgetSentReport();
   void ReadSentReport(const TrackedReport& report, const BugReportContext& context);
   void DrawHeader(trg::Ui& ui, const BugReportContext& context);
@@ -63,21 +55,14 @@ class MyReports {
   void DrawRow(trg::Ui& ui, const TrackedReport& report, size_t index, std::string& toggled);
   void DrawDetails(trg::Ui& ui, const TrackedReport& report, size_t index, const BugReportContext& context,
                    std::string& toggled, std::string& removed);
+  void DrawPlayerTest(trg::Ui& ui, const TrackedReport& report, const BugReportContext& context);
   void DrawActions(trg::Ui& ui, const TrackedReport& report, const BugReportContext& context, std::string& removed);
   void DrawSentReport(trg::Ui& ui);
   bool ConfirmRemoval(trg::Ui& ui);
 
-  ReportHistory history_;
-  std::shared_ptr<Check> check_;
-  std::optional<std::chrono::steady_clock::time_point> last_check_;
-  bool asked_by_player_ = false;
-  bool check_failed_ = false;
-  bool no_support_ = false;
-  bool bring_into_view_ = false;
+  ReportTracker tracker_;
   bool bring_detail_into_view_ = false;
-  std::string open_ticket_;
-  // The open report whose developer message was unread when it was opened; keeps its "New reply" cue until it closes.
-  std::string fresh_reply_;
+  bool new_report_requested_ = false;
   std::shared_ptr<Read> reading_;
   std::string sent_ticket_;
   std::string sent_text_;
@@ -99,8 +84,10 @@ class BugReportPage {
 
   void Draw(trg::Ui& ui, const BugReportContext& context);
   // Starts a status check of My reports and returns at once.
-  void CheckReports(const BugReportContext& context) { my_reports_.Refresh(context); }
-  bool HasReportUpdates() { return my_reports_.HasUpdates(); }
+  void CheckReports(const BugReportContext& context) { my_reports_.tracker().Refresh(context.service); }
+  bool HasReportUpdates() { return my_reports_.tracker().HasUpdates(); }
+  // Takes in finished work while another page is shown, so a sent report still reaches My reports.
+  void Poll();
 
  private:
   // Shared with the sending thread, which may outlive the launcher window.
@@ -108,27 +95,32 @@ class BugReportPage {
     std::atomic<bool> done{false};
     BugReportReceipt receipt;
     std::shared_ptr<const BugReportPackage> package;
+    online::IncidentServiceConfig service;
   };
 
   bool ServiceTakesNoReports(const BugReportContext& context) const;
-  void FindLogs();
   void CollectDelivery();
+  void CollectLogs();
   void ForgetPreview();
+  void LeaveDumpOut();
   bool AcceptDraft();
   std::shared_ptr<const BugReportPackage> Build(const BugReportContext& context);
   void TogglePreview(const BugReportContext& context);
   void Send(const BugReportContext& context);
   void DrawDescription(trg::Ui& ui, bool sending);
   void DrawLogs(trg::Ui& ui, bool sending);
+  void DrawCrashDump(trg::Ui& ui, const BugReportContext& context, bool sending);
   void DrawPreview(trg::Ui& ui, const BugReportContext& context, bool sending);
   void DrawSend(trg::Ui& ui, const BugReportContext& context, bool sending);
-  void DrawResult(trg::Ui& ui);
+  void DrawResult(trg::Ui& ui, const BugReportContext& context);
+  void DrawDumpResult(trg::Ui& ui, const BugReportContext& context);
+  bool IncludesDump() const;
 
   Places places_;
   char description_[kMostDescriptionCharacters * 4 + 1] = {};
-  std::vector<GameLog> logs_;
-  bool logs_found_ = false;
-  size_t selected_ = 0;
+  LogChoice logs_;
+  // The crash whose dump the player chose to include. Never set by the launcher, and dropped with the log or the report.
+  std::string included_crash_;
   DraftProblem problem_ = DraftProblem::kNone;
   bool bring_problem_into_view_ = false;
   double problem_time_ = 0.0;
@@ -141,6 +133,8 @@ class BugReportPage {
   bool sent_report_remembered_ = true;
   bool service_takes_no_reports_ = false;
   MyReports my_reports_;
+  float form_top_ = 0.0f;
+  bool bring_form_into_view_ = false;
   int last_drawn_frame_ = -2;
 };
 

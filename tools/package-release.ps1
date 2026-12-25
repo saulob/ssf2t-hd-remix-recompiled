@@ -9,7 +9,8 @@
   staging folder with check-release-folder.ps1, then writes dist\SSF2THDRemix-v<version>-windows-x64.zip and its
   .sha256 file. The ZIP is extracted again and checked, so the artifact itself is verified, not only the staging folder.
   The update helper, trg-updater.exe, is built with MSYS2 CLANG64 by build-updater.ps1; its debug information,
-  trg-updater.debug, goes to dist\SSF2THDRemix-v<version>-windows-x64-symbols\, which is not packaged.
+  trg-updater.debug, goes to dist\SSF2THDRemix-v<version>-windows-x64-symbols\, which is not packaged. The program and
+  its PDB go there too: a crash dump of this release can only be read with that exact pair.
   The ZIP holds one top-level folder named after it, written with PowerShell 7's .NET ZIP support.
   The version is the project VERSION in CMakeLists.txt.
 
@@ -130,14 +131,15 @@ foreach ($leaf in $ProgramFiles) {
 if ((Get-Item (Join-Path $ReleaseBuild 'ssf2t_hd_remix.exe')).Length -lt 1MB) { throw 'ssf2t_hd_remix.exe is implausibly small' }
 $Updater = Join-Path $UpdaterBuild 'trg-updater.exe'
 $UpdaterDebug = Join-Path $UpdaterBuild 'trg-updater.debug'
-foreach ($file in $Updater, $UpdaterDebug) {
+$ProgramPdb = Join-Path $ReleaseBuild 'ssf2t_hd_remix.pdb'
+foreach ($file in $Updater, $UpdaterDebug, $ProgramPdb) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file (run without -SkipBuild)" }
 }
 
 New-Item -ItemType Directory -Force $Dist | Out-Null
 foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
 New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), $Symbols | Out-Null
-Copy-Item -LiteralPath $UpdaterDebug $Symbols
+Copy-Item -LiteralPath $UpdaterDebug, $ProgramPdb, (Join-Path $ReleaseBuild 'ssf2t_hd_remix.exe') $Symbols
 
 foreach ($leaf in $ProgramFiles) { Copy-Item (Join-Path $ReleaseBuild $leaf) $Stage }
 Copy-Item -LiteralPath $Updater $Stage

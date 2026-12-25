@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 
 #include "localization/ui_text.h"
 
@@ -24,6 +25,9 @@ constexpr size_t kLogTailBytes = 256 * 1024;
 // The game process writes this when its guest memory is mapped; the launcher writes the other when it closes.
 constexpr std::string_view kGameplayMark = "Guest memory arena mapped";
 constexpr std::string_view kLauncherClosedMark = "Launcher closed";
+// The header of the block src/crash_report.cpp adds to the log of the session that crashed.
+constexpr std::string_view kCrashPrefix = "[error] [core] [t";
+constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
 constexpr char kDescriptionKey[] = "description";
 constexpr char kLogTextKey[] = "log_text";
@@ -67,6 +71,22 @@ Session ReadSession(const fs::path& file) {
   const auto holds = [&](std::string_view mark) { return head.find(mark) != std::string::npos; };
   if (holds(kGameplayMark)) return {LogActivity::kGameplay, false};
   return {LogActivity::kLauncher, holds(kLauncherClosedMark)};
+}
+
+bool HoldsCrashReport(std::string_view text) {
+  for (size_t at = text.find(kCrashHeader); at != std::string_view::npos; at = text.find(kCrashHeader, at + 1)) {
+    const size_t end = at + kCrashHeader.size();
+    if (end < text.size() && text[end] != '\n' && text[end] != '\r') continue;
+    size_t digits = at;
+    while (digits > 0 && text[digits - 1] >= '0' && text[digits - 1] <= '9') --digits;
+    if (digits < at && text.substr(0, digits).ends_with(kCrashPrefix)) return true;
+  }
+  return false;
+}
+
+bool EndsInCrashReport(const fs::path& file, uintmax_t bytes) {
+  const uintmax_t offset = bytes > kLogTailBytes ? bytes - kLogTailBytes : 0;
+  return HoldsCrashReport(ReadPart(file, offset, size_t(bytes - offset)));
 }
 
 std::time_t SystemTimeOf(fs::file_time_type written) {
@@ -157,7 +177,8 @@ std::vector<GameLog> FindGameLogs(const fs::path& folder, const fs::path& runnin
     // A session that ended without closing the launcher stays: that is what a launcher crash leaves.
     if (session.closed_in_launcher && !candidate.running) continue;
     logs.push_back({candidate.path, candidate.name, SystemTimeOf(candidate.written), candidate.bytes, session.activity,
-                    candidate.running ? LogRole::kCurrent : LogRole::kNone});
+                    candidate.running ? LogRole::kCurrent : LogRole::kNone, EndsInCrashReport(candidate.path, candidate.bytes),
+                    FindCrashDump(candidate.path)});
   }
   MarkRoles(logs);
   return logs;
@@ -170,6 +191,30 @@ size_t DefaultGameLog(const std::vector<GameLog>& logs) {
   if (played != logs.end()) return size_t(played - logs.begin());
   const auto earlier = std::find_if(logs.begin(), logs.end(), [](const GameLog& log) { return log.role != LogRole::kCurrent; });
   return earlier == logs.end() ? 0 : size_t(earlier - logs.begin());
+}
+
+void LogChoice::Scan(bool newest) {
+  if (scan_) {
+    scan_->newest = scan_->newest || newest;
+    return;
+  }
+  scan_ = std::make_shared<Listing>();
+  scan_->newest = newest || !ready_;
+  std::thread([scan = scan_, folder = folder_, running_log = running_log_] {
+    scan->logs = FindGameLogs(folder, running_log);
+    scan->done = true;
+  }).detach();
+}
+
+bool LogChoice::Collect() {
+  if (!scan_ || !scan_->done) return false;
+  const std::shared_ptr<Listing> scan = std::move(scan_);
+  const fs::path before = logs_.empty() ? fs::path() : chosen().path;
+  logs_ = std::move(scan->logs);
+  ready_ = true;
+  const auto kept = std::find_if(logs_.begin(), logs_.end(), [&](const GameLog& log) { return log.path == before; });
+  selected_ = !scan->newest && kept != logs_.end() ? size_t(kept - logs_.begin()) : DefaultGameLog(logs_);
+  return logs_.empty() || chosen().path != before;
 }
 
 const char* LogRoleText(LogRole role) {
@@ -245,7 +290,7 @@ std::string LastBytes(std::string_view text, size_t most) {
 }
 
 BuildResult BuildBugReport(std::string_view description, const GameLog& log, const ReportFacts& facts,
-                           const PrivateFacts& private_facts) {
+                           const PrivateFacts& private_facts, bool include_dump) {
   std::error_code ec;
   const uintmax_t size = fs::file_size(log.path, ec);
   if (ec || size == 0) return {std::nullopt, BuildFailure::kLogUnreadable};
@@ -277,7 +322,57 @@ BuildResult BuildBugReport(std::string_view description, const GameLog& log, con
                           std::move(text)};
   BugReportPackage package;
   for (size_t i = 0; i < std::size(kFieldNames); ++i) package.fields.push_back({kFieldNames[i].key, kFieldNames[i].label, std::move(values[i])});
+  if (log.dump.usable()) {
+    if (include_dump) package.crash_dump = log.dump;
+    package.dump_left_out = !include_dump;
+  }
   return {std::move(package), BuildFailure::kNone};
+}
+
+const char* DumpProblemText(DumpProblem problem) {
+  switch (problem) {
+    case DumpProblem::kNone:
+      break;
+    case DumpProblem::kNoCrash:
+#if defined(_WIN32)
+      return "No crash dump was written for this crash, so only the log is sent.";
+#else
+      return "Crash dumps exist only on Windows, so only the log is sent.";
+#endif
+    case DumpProblem::kMissing:
+      return "The crash dump of this session is no longer in the logs folder, so only the log is sent.";
+    case DumpProblem::kNotThisLog:
+    case DumpProblem::kChanged:
+      return "The crash dump beside this log is not the one this session wrote, so only the log is sent.";
+    case DumpProblem::kNotAFile:
+      return "The crash dump of this session cannot be read, so only the log is sent.";
+    case DumpProblem::kNotADump:
+    case DumpProblem::kIncomplete:
+      return "The crash dump of this session is damaged or incomplete, so only the log is sent.";
+    case DumpProblem::kTooLarge:
+      return "The crash dump of this session is larger than 8 MB and cannot be sent, so only the log is.";
+  }
+  return nullptr;
+}
+
+const char* DumpDeliveryText(DumpDelivery delivery) {
+  switch (delivery) {
+    case DumpDelivery::kNone:
+      break;
+    case DumpDelivery::kLeftOut:
+      return "The crash dump was not sent.";
+    case DumpDelivery::kPending:
+      return "The report was sent. Uploading the crash dump...";
+    case DumpDelivery::kSent:
+      return "The crash dump was sent with it.";
+    case DumpDelivery::kFailed:
+      return "The report was sent, but its crash dump could not be uploaded.";
+    case DumpDelivery::kNotTaken:
+      return "The report was sent without the crash dump: the online service cannot take one now.";
+    case DumpDelivery::kUnusable:
+      return "The report was sent without the crash dump: the file changed or was removed.";
+  }
+  return nullptr;
 }
 
 BugReportPackage SentReportOf(const std::map<std::string, std::string>& report) {
@@ -299,6 +394,13 @@ std::string BugReportPreviewText(const BugReportPackage& package) {
     } else {
       out += label + ": " + (field.value.empty() ? "-" : field.value) + "\n";
     }
+    if (field.key != "log_clipped") continue;
+    if (package.crash_dump) {
+      out += std::string(Tr("Crash dump")) + ": " + package.crash_dump->name + " (" + LogSizeText(package.crash_dump->bytes) +
+             ", " + Tr("sent as a file, not shown here") + ")\n";
+    } else if (package.dump_left_out) {
+      out += std::string(Tr("Crash dump")) + ": " + Tr("not included") + "\n";
+    }
   }
   return out;
 }
@@ -316,6 +418,41 @@ BugReportOutcome BugReportOutcomeOf(const std::string& code) {
   if (code == "bad_request" || code == "too_large") return BugReportOutcome::kRefused;
   if (code == "link_lost" || code == "unreachable" || code == "timeout") return BugReportOutcome::kUnreachable;
   return BugReportOutcome::kServiceError;
+}
+
+FeedbackOutcome FeedbackOutcomeOf(const std::string& code, bool has_detail, bool confirmed) {
+  if (code == "ok") return confirmed ? FeedbackOutcome::kSaved : FeedbackOutcome::kFailed;
+  if (code == "stale_request") return FeedbackOutcome::kStale;
+  if (code == "already_answered") return FeedbackOutcome::kAlreadyAnswered;
+  if (code == "not_found") return FeedbackOutcome::kGone;
+  // A service from before test requests refuses the operation itself and names no field; a newer one always names it.
+  if (code == "bad_request" && !has_detail) return FeedbackOutcome::kOldService;
+  if (code == "link_lost" || code == "unreachable" || code == "timeout") return FeedbackOutcome::kUnreachable;
+  return FeedbackOutcome::kFailed;
+}
+
+bool RefreshAfterFeedback(FeedbackOutcome outcome) {
+  return outcome == FeedbackOutcome::kStale || outcome == FeedbackOutcome::kAlreadyAnswered ||
+         outcome == FeedbackOutcome::kGone || outcome == FeedbackOutcome::kUnreachable;
+}
+
+const char* FeedbackNoteText(FeedbackOutcome outcome) {
+  switch (outcome) {
+    case FeedbackOutcome::kSaved:
+    case FeedbackOutcome::kGone:
+      return nullptr;
+    case FeedbackOutcome::kStale:
+      return "The developer changed this request. Read the latest instructions and answer again.";
+    case FeedbackOutcome::kAlreadyAnswered:
+      return "This request was already answered. The answer the developer received is shown.";
+    case FeedbackOutcome::kOldService:
+      return "The online service cannot take answers yet. Try again later.";
+    case FeedbackOutcome::kUnreachable:
+      return "Could not reach the online service. Your answer was not confirmed; try again.";
+    case FeedbackOutcome::kFailed:
+      break;
+  }
+  return "Your answer could not be sent. Try again later.";
 }
 
 const char* BugReportLimitTitle(BugReportOutcome outcome) {
@@ -336,6 +473,8 @@ TrackedReport TrackedReportOf(const BugReportPackage& package, const BugReportRe
   report.guest = package.Value("guest");
   report.platform = package.Value("platform");
   report.operating_system = package.Value("operating_system");
+  if (receipt.dump == DumpDelivery::kPending) report.crash_dump = kDumpPending;
+  if (receipt.dump == DumpDelivery::kNotTaken || receipt.dump == DumpDelivery::kUnusable) report.crash_dump = kDumpNotSent;
   return report;
 }
 

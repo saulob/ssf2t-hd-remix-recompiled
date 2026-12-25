@@ -56,7 +56,7 @@ test('the service announces secret characters and the protocol number stays 3', 
   assert.equal(CAPABILITIES.secret_characters, true);
   assert.equal(CAPABILITIES.protocol_version, 3);
   assert.equal(PROTOCOL, 3);
-  assert.equal(WORKER_BUILD, '2026-11-07-bug-reports');
+  assert.equal(WORKER_BUILD, '2026-12-25-crash-dumps');
 });
 
 test('hello stores the advertised capabilities and answers secret_characters', () => {

@@ -242,13 +242,14 @@ Match finds opponents: matches still start from Multiplayer > Online Match betwe
 
 ## Bug reports
 
-The launcher's **Bug Report** page sends a problem report to the developer: your description and one game log. Nothing is
-sent until you press **Send report**, and nothing about the log leaves your PC before you can read it.
+The launcher's **Bug Report** page sends a problem report to the developer: your description, one game log and, only if you
+choose it, the crash dump of that session. Nothing is sent until you press **Send report**, and nothing about the log
+leaves your PC before you can read it.
 
 - **What is sent.** Only these fields: your description (10 to 500 characters), the port version, the game image
   (`base013` or `tu023`), the platform, the operating system, the ReXGlue runtime version, the log's file name, whether
-  the log was shortened, and the log text after the privacy filter. No game files, saves, screenshots, settings or
-  account details are attached.
+  the log was shortened, and the log text after the privacy filter. With **Include the crash dump** on, also the dump's
+  file name, its size and the file. No game files, saves, screenshots, settings or account details are attached.
 - **When it is sent.** Only when you press **Send report**, over its own short connection to the online service. Online
   play does not have to be On. Opening the page, writing a description and choosing a log send nothing. When the launcher
   opens, when you open the page (at most every 30 seconds) and when you press **Refresh**, it asks the service about the
@@ -275,13 +276,47 @@ sent until you press **Send report**, and nothing about the log leaves your PC b
 - **My reports.** Lists the reports sent from this PC (the latest 30), with their last known status and date. **View
   details** shows the facts of a report and **What was sent** reads the stored report back from the service with its receipt.
   **Remove from this PC** only forgets it here. Reports sent from another PC or another user folder do not appear.
-- **Status.** The developer can mark a report **Open**, **Investigating**, **Fixed** (optionally with the version that fixes it),
+- **Status.** The developer can mark a report **New**, **Investigating**, **Awaiting player test**, **Fixed** (optionally with the version that fixes it),
   **Cannot reproduce**, **Duplicate**, **Not a bug** or **Closed**, and leave a short message. The launcher checks when it opens, when
   you open the page and when you press **Refresh**, marks a changed report **Updated** and puts a dot on the sidebar entry.
+- **Replies.** A new message marks its report **New reply**, and the page says "A report has a new reply" with a **Show**
+  button, which opens unread replies before other changes. Opening a report marks only that one as read. My reports is not a
+  chat: to add something, send a new report.
+- **Awaiting player test.** A possible fix is ready and the developer's message says how to try it. The report asks **Did this
+  fix the issue?** with **Yes, fixed** and **No, still happening**. The answer sends the report's ticket and receipt, the
+  request it belongs to, the result, the port version and the game image; no log and no other text. The first answer to a request is
+  final and does not close the report. If the developer changes the instructions, the report asks again. After **No, still
+  happening**, **Send a new report** returns to the form with the newest gameplay log chosen; nothing is sent until you
+  press **Send report**.
+- **Lost connection.** An answer counts only once the service confirms it. When the confirmation is lost, the page says so
+  and the next check brings back the answer the service stored.
+- **Removed reports.** A report the developer deleted shows **No longer available** with its last known status. A failed
+  check never does that: it keeps the last known status.
+- **Crashes.** A log whose session crashed says **Crash detected** in the list. The crash is described inside that same log, on
+  Windows and on Linux.
+- **Crash dump (Windows).** After a crash the port also writes a small dump beside the log, with the log's name and `.dmp`. The
+  page shows its name and size and offers **Include the crash dump**, which is off every time: choosing another log, leaving
+  the page, a new session, sending a report or opening the launcher again turns it off. Without it only the log is sent. The page offers a dump
+  only when its log names it, the dump names the same crash and log, and the file is whole and no larger than 8 MB; otherwise
+  it says why and the report goes without it.
+- **What a crash dump holds.** The exception, the registers and call stack of every thread, the list of loaded modules with
+  their versions, and the layout of the memory, without its contents. The heap, the game's memory, environment variables and the
+  folders of the modules are left out. It is a binary file the privacy filter cannot read or change, so nobody can promise
+  that a stack holds no personal detail: only the developer can open it, and it is deleted with its report.
+- **Uploading the dump.** The report is sent first and never waits for its dump. My reports then shows whether the dump is
+  uploading, was sent or was not sent. A lost connection continues where it stopped; when it fails for good, **Retry crash
+  dump upload** tries again until the launcher closes. Answering the developer never sends a dump.
+- **Dumps on this PC.** The launcher keeps the newest ten in the logs folder and removes older ones, and only files with its own
+  dump names. **Linux** has no dump: the crash section of the log carries the signal, registers and call stack, and the page works
+  the same without the option.
 - **Limits.** Two reports per hour and ten per day from one install, and fewer than that from one address and from everyone
   together; the page says which limit was reached.
 - **An older online service** answers a report with an error the page explains ("The online service cannot take reports
-  yet"); your description is kept, and Play, Friends, Lobby, Player Match and every Online Match work as before.
+  yet"); your description is kept. A service from before test requests refuses only the answer ("cannot take answers yet"), and one from before crash dumps
+  takes the report without its dump and the page says so. Play, Friends, Lobby, Player Match and every Online Match work as before.
+- **An older launcher.** v0.4.0 keeps its reports and receipts with the new service and with a `bug_reports.json` written by a
+  newer launcher; it shows a report that awaits a test with the last status it knows. The newer launcher finds the real
+  status again in `current_status`.
 
 Files: the receipts and the list are `bug_reports.json` in the user folder, written next to `online_identity.ini`. The
 service side is described in [server/ssf2t-lobby/README.md](../server/ssf2t-lobby/README.md).
