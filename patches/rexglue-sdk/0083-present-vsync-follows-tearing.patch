@@ -1,0 +1,202 @@
+Host presents follow the tearing setting, and vsync does not queue frames.
+
+gpu.vsync also paces the guest vblank, so it stays on for a title that runs at 60 Hz. The presenter
+read the same setting, which left no way to present at once: the D3D12 swap chain always presented
+with sync interval 1, and Vulkan preferred mailbox over immediate. A backend that is allowed to tear
+now presents without vsync, and the guest vblank keeps its rate.
+
+A D3D12 present with vsync uses sync interval 0 without tearing. The flip model still shows whole
+frames, and a new frame replaces one that was not shown yet. With interval 1, a title a little faster
+than the display fills the queue of the swap chain and stays behind by its length.
+
+One log line describes each D3D12 swap chain, as Vulkan already does. Shared.
+
+diff --git a/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h b/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
+index 3ee18d5..3a7fd98 100644
+--- a/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
++++ b/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
+@@ -17,6 +17,7 @@
+ #include "gpu/xenos/command_processor.h"
+ #include "gpu/xenos/d3d12/deferred_command_list.h"
+ #include "gpu/xenos/host/d3d12/d3d12_settings.h"
++#include "gpu/xenos/host/present_policy.h"
+ #include "gpu/xenos/xenos_graphics_driver_base.h"
+ 
+ namespace rex::gpu::d3d12 {
+@@ -33,6 +34,10 @@ class D3D12XenosGraphicsDriver : public XenosGraphicsDriverBase {
+ 
+   std::string_view GetName() const override { return "d3d12"; }
+ 
++  bool IsPresentVSyncEnabled() const override {
++    return PresentsWithVsync(IsVSyncEnabled(), d3d12_settings_.allow_tearing.Get());
++  }
++
+  protected:
+   void CreateProvider(bool with_presentation) override;
+   std::unique_ptr<CommandProcessor> CreateCommandProcessor() override;
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+index 7be2011..235ef70 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+@@ -177,6 +177,9 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+         return SurfacePaintConnectResult::kFailure;
+       }
+     }
++    REXUI_INFO("D3D12Presenter: Created {}x{} swap chain with {} buffers, vsync {}, tearing {}",
++               new_swap_chain_width, new_swap_chain_height, PaintContext::kSwapChainBufferCount,
++               GetPaintConnectionVsync(), paint_context_.swap_chain_allows_tearing);
+   }
+ 
+   ID3D12Device* device = provider_.GetDevice();
+diff --git a/src/gpu/xenos/host/present_policy.h b/src/gpu/xenos/host/present_policy.h
+index 8956e8c..c910d8d 100644
+--- a/src/gpu/xenos/host/present_policy.h
++++ b/src/gpu/xenos/host/present_policy.h
+@@ -38,11 +38,21 @@ struct PresentSync {
+ };
+ 
+ /**
+- * @return Sync interval 1 without tearing for vsync, otherwise interval 0 with tearing when the
+- * swap chain allows it.
++ * Sync interval 0 lets a new frame replace one the display has not shown yet instead of queueing
++ * behind it. The flip model still shows whole frames unless the present asks to tear.
++ *
++ * @return Interval 0, with tearing only without vsync and when the swap chain allows it.
+  */
+ constexpr PresentSync ChoosePresentSync(bool vsync, bool tearing_supported) {
+-  return vsync ? PresentSync{1, false} : PresentSync{0, tearing_supported};
++  return PresentSync{0, tearing_supported && !vsync};
++}
++
++/**
++ * Reports whether presents wait for the display. gpu.vsync also paces the guest vblank, so a backend
++ * that may tear presents at once without turning it off.
++ */
++constexpr bool PresentsWithVsync(bool vsync, bool may_tear) {
++  return vsync && !may_tear;
+ }
+ 
+ /** Reports whether a present with this sync choice waits for the vertical blank. */
+diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
+index 172b417..c95a6e1 100644
+--- a/src/gpu/xenos/host/presenter.cpp
++++ b/src/gpu/xenos/host/presenter.cpp
+@@ -165,7 +165,8 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+       SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
+     }
+     if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable &&
+-        IsPaintConnectionVsyncStale(surface_paint_connection_vsync_, driver_.IsVSyncEnabled())) {
++        IsPaintConnectionVsyncStale(surface_paint_connection_vsync_,
++                                    driver_.IsPresentVSyncEnabled())) {
+       surface_paint_connection_state_ = SurfacePaintConnectionState::kConnectedOutdated;
+     }
+     if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedOutdated) {
+@@ -594,7 +595,7 @@ void Presenter::UpdateSurfacePaintConnectionFromUIThread(bool* repaint_needed_ou
+     } else {
+       bool is_reconnect = IsConnectedSurfacePaintConnectionState(surface_paint_connection_state_);
+       bool is_vsync_implicit = false;
+-      surface_paint_connection_vsync_ = driver_.IsVSyncEnabled();
++      surface_paint_connection_vsync_ = driver_.IsPresentVSyncEnabled();
+       SurfacePaintConnectResult connect_result = ConnectOrReconnectPaintingToSurfaceFromUIThread(
+           *surface_, surface_width, surface_height,
+           surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable,
+@@ -709,7 +710,8 @@ bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
+ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
+   REX_ASSERT(!(execute_ui_drawers && !is_in_ui_thread_paint_));
+   REX_ASSERT(surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable);
+-  if (IsPaintConnectionVsyncStale(surface_paint_connection_vsync_, driver_.IsVSyncEnabled())) {
++  if (IsPaintConnectionVsyncStale(surface_paint_connection_vsync_,
++                                  driver_.IsPresentVSyncEnabled())) {
+     surface_paint_connection_state_ = SurfacePaintConnectionState::kConnectedOutdated;
+     return PaintResult::kNotPresentedConnectionOutdated;
+   }
+diff --git a/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h b/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
+index a2b16d7..7531821 100644
+--- a/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
++++ b/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
+@@ -15,6 +15,7 @@
+ #include <rex/settings_registry.h>
+ 
+ #include "gpu/xenos/command_processor.h"
++#include "gpu/xenos/host/present_policy.h"
+ #include "gpu/xenos/host/vulkan/vulkan_settings.h"
+ #include "gpu/xenos/xenos_graphics_driver_base.h"
+ 
+@@ -32,6 +33,11 @@ class VulkanXenosGraphicsDriver : public XenosGraphicsDriverBase {
+ 
+   std::string_view GetName() const override { return "vulkan"; }
+ 
++  bool IsPresentVSyncEnabled() const override {
++    return PresentsWithVsync(IsVSyncEnabled(),
++                             vulkan_settings_.allow_present_mode_immediate.Get());
++  }
++
+  protected:
+   void CreateProvider(bool with_presentation) override;
+ 
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.h b/src/gpu/xenos/xenos_graphics_driver_base.h
+index 4892b3e..eaaf5e6 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.h
++++ b/src/gpu/xenos/xenos_graphics_driver_base.h
+@@ -112,6 +112,13 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
+    */
+   bool IsVSyncEnabled() const;
+ 
++  /**
++   * Reports whether host presents wait for the display. The guest vblank follows gpu.vsync alone.
++   *
++   * @return False when gpu.vsync is off or the backend may tear.
++   */
++  virtual bool IsPresentVSyncEnabled() const { return IsVSyncEnabled(); }
++
+   /**
+    * Reads gpu.resolution_scale_x.
+    *
+diff --git a/tests/unit/gpu/present_policy_test.cpp b/tests/unit/gpu/present_policy_test.cpp
+index e6a39ee..1014c39 100644
+--- a/tests/unit/gpu/present_policy_test.cpp
++++ b/tests/unit/gpu/present_policy_test.cpp
+@@ -99,12 +99,12 @@ REX_TEST_CASE("A 4:3 present aspect pillarboxes a 16:9 output and none leaves it
+   CHECK(filled.width == 1920);
+ }
+ 
+-REX_TEST_CASE("Vsync presents with sync interval 1 and never tears", "[gpu][present]") {
++REX_TEST_CASE("Vsync never queues a present and never tears", "[gpu][present]") {
+   const PresentSync with_tearing = ChoosePresentSync(true, true);
+-  CHECK(with_tearing.sync_interval == 1);
++  CHECK(with_tearing.sync_interval == 0);
+   CHECK_FALSE(with_tearing.allow_tearing);
+   const PresentSync without_tearing = ChoosePresentSync(true, false);
+-  CHECK(without_tearing.sync_interval == 1);
++  CHECK(without_tearing.sync_interval == 0);
+   CHECK_FALSE(without_tearing.allow_tearing);
+ }
+ 
+@@ -147,10 +147,9 @@ REX_TEST_CASE("An overlay paint after the interval does not wait", "[gpu][presen
+ }
+ 
+ REX_TEST_CASE("Only a non zero sync interval makes the present vsync implicit", "[gpu][present]") {
+-  CHECK(IsVsyncImplicit(ChoosePresentSync(true, true)));
+-  CHECK(IsVsyncImplicit(ChoosePresentSync(true, false)));
+-  CHECK_FALSE(IsVsyncImplicit(ChoosePresentSync(false, true)));
+-  CHECK_FALSE(IsVsyncImplicit(ChoosePresentSync(false, false)));
++  CHECK(IsVsyncImplicit(PresentSync{1, false}));
++  CHECK_FALSE(IsVsyncImplicit(PresentSync{0, true}));
++  CHECK_FALSE(IsVsyncImplicit(PresentSync{0, false}));
+ }
+ 
+ REX_TEST_CASE("A paint connection is stale when the requested vsync differs", "[gpu][present]") {
+@@ -199,6 +198,13 @@ REX_TEST_CASE("A guest frame wakes the pacer before the interval ends", "[gpu][p
+   CHECK(std::chrono::steady_clock::now() - start < 5s);
+ }
+ 
++REX_TEST_CASE("A backend that may tear does not wait for the display", "[gpu][present]") {
++  CHECK(PresentsWithVsync(true, false));
++  CHECK_FALSE(PresentsWithVsync(true, true));
++  CHECK_FALSE(PresentsWithVsync(false, false));
++  CHECK_FALSE(PresentsWithVsync(false, true));
++}
++
+ REX_TEST_CASE("The pacer waits out the interval when no guest frame arrives", "[gpu][present]") {
+   OverlayPaintPacer pacer(50ms);
+   const auto start = std::chrono::steady_clock::now();

@@ -185,6 +185,13 @@ inline constexpr Feature kFeatures[] = {
      "src/graphics_adapters.cpp:ListGraphicsAdapters", "tests/graphics_adapter_tests.cpp", "Graphics card"},
     {"GPU wait CPU usage", "GpuFence::kPoll", "GpuFence::kPoll", "", "", "", "", "",
      "src/gpu_fence_wait.cpp,src/gpu_fence_wait.h", "", "", "", "", "tests/gpu_fence_wait_tests.cpp"},
+    {"Frame hand-over",
+     "SwapOrder::kSynchronize,SwapOrder::kFrameReturn,SwapOrder::kWait,SwapOrder::kResetBinMask,SwapOrder::kFlip,"
+     "SwapOrder::kFlipWithState",
+     "SwapOrder::kSynchronize,SwapOrder::kFlip,SwapOrder::kFlipWithState", "", "", "", "", "",
+     "src/swap_present_order.cpp,src/swap_present_order.h", "", "", "", "",
+     "tests/input_latency_tests.cpp,tests/input_source_latency_tests.cpp,tests/online_latency_tests.cpp,"
+     "tests/present_latency_tests.cpp"},
     {"Language", "", "", "kLanguageSetting", "", "", "", "", "src/language_setting.h", "", "", "", "",
      "tests/launcher_settings_tests.cpp", "kLanguageLabel"},
     {"Language: Português Brasil (game text, launcher and overlays)", "GameText::kTextTableRead,GameText::kTextTableReadReturn,GameText::kTextureParse,GameText::kPromptText,GameText::kLeaderboardError,GameText::kArcadeQuoteInit,GameText::kArcadeQuotePool",

@@ -317,6 +317,24 @@ $Suites = @(
     @('D3D12 async submission', 'd3d12_async_submission', 'Display / Graphics'),
     @('GPU register wake', 'gpu_register_wake', 'Display / Graphics'),
     @('GPU fence wait', 'gpu_fence_wait', 'Display / Graphics'),
+    @('SSF2-PNZSUH: the keyboard and the controllers are read without a delay (own players, one player, stalls, hotplug, focus)', 'input_source_latency', 'Core runtime', 'Local multiplayer'),
+    @('SSF2-PNZSUH: counterproof: a keyboard that is one read late is caught', 'input_source_latency --defect=keyboard-late', 'Core runtime', 'Local multiplayer'),
+    @('SSF2-PNZSUH: counterproof: controllers that are one read late are caught', 'input_source_latency --defect=controllers-late', 'Core runtime', 'Local multiplayer'),
+    @('SSF2-PNZSUH: counterproof: a second controller that is late is caught', 'input_source_latency --defect=second-controller-late', 'Core runtime', 'Local multiplayer'),
+    @('SSF2-PNZSUH: counterproof: a key that stays held without focus is caught', 'input_source_latency --defect=focus-loss-missed', 'Core runtime', 'Local multiplayer'),
+    @('SSF2-PNZSUH: a press waits the agreed frame online at every latency, and nothing stays after the fight', 'online_latency', 'Rollback'),
+    @('SSF2-PNZSUH: counterproof: players who see different fights are caught', 'online_latency --defect=peers-diverge', 'Rollback'),
+    @('SSF2-PNZSUH: counterproof: an online delay counted twice is caught', 'online_latency_delay_twice_mutant --expect=delay-twice', 'Rollback'),
+    @('SSF2-PNZSUH: counterproof: an online delay that grows with the fights is caught', 'online_latency_delay_grows_mutant --expect=delay-grows', 'Rollback'),
+    @('SSF2-PNZSUH: counterproof: a new press used by a replay is caught', 'online_latency_new_input_in_replay_mutant --expect=new-input-in-replay', 'Rollback'),
+    @('SSF2-PNZSUH: counterproof: a session that goes on after the fight is caught', 'online_latency_online_after_the_fight_mutant --expect=online-after-the-fight', 'Rollback'),
+    @('SSF2-PNZSUH: frames reach a simulated display without a queue at 50 to 240 Hz, VSync on and off, under load and stalls', 'present_latency', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: a queue that is one frame longer is caught', 'present_latency --defect=queue-one-more', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: a queue without a limit is caught', 'present_latency --defect=unbounded-queue', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: a second wait for the display is caught', 'present_latency --defect=waits-twice', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: a delay that follows the refresh rate is caught', 'present_latency --defect=refresh-decides', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: a presenter that never sleeps is caught', 'present_latency --defect=busy-loop', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: the present policy without patch 0083', 'present_latency_without_0083', 'Display / Graphics', 'Hooks and patches'),
     # Achievements, saves, updates and the runtime
     @('achievements', 'achievement', 'Achievements'),
     @('achievement metadata (real game files)', 'achievement_metadata', 'Achievements'),
@@ -403,7 +421,7 @@ $Suites = @(
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
     'achievement', 'achievement_metadata', 'update', 'crash_report', 'crash_dump', 'lifecycle', 'launcher_lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
-    'gpu_register_wake', 'gpu_fence_wait', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
+    'gpu_register_wake', 'gpu_fence_wait', 'input_source_latency', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
     'audio_driver', 'audio_worker', 'file_dialog', 'file_picker', 'launcher_host', 'launcher_process'
@@ -738,6 +756,27 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/ssf2_8dau7j_$image$(if ($what) { "_$what" })" -Name "SSF2-8DAU7J: $title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_character_pan_tests' `
                 -SuiteArgs (@($image) + @($option | Where-Object { $_ })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'pads, fights and the hand-over of a frame on the recompiled game (press to fighter, moves, startup, guards, swap)'),
+            @('late-one-frame', 'a pad read one frame late is caught'),
+            @('late-two-frames', 'a pad read two frames late is caught'),
+            @('previous-state', 'a read that returns the state before is caught'),
+            @('poll-after-use', 'a read behind the step that uses it is caught'),
+            @('time-lag', 'the game''s own time lag left on is caught'),
+            @('lost-press', 'a press of one frame that is lost is caught'),
+            @('late-release', 'a release that arrives late is caught'),
+            @('player-two-late', 'a delay of player 2 alone is caught'),
+            @('stale-after-stall', 'an old state after a slow frame is caught'),
+            @('motion-lost', 'a motion that loses a direction is caught'),
+            @('startup-changed', 'a move with another startup is caught'),
+            @('picture-held', 'a finished picture held for one more vblank is caught'),
+            @('waits-twice', 'a second wait for the vblank is caught'),
+            @('no-wait', 'a game that no longer waits for the vblank is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_pnzsuh_$image$(if ($defect) { "_$defect" })" -Name "SSF2-PNZSUH: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_input_latency_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
     foreach ($case in @(
             @('', 'issue 23: the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)'),

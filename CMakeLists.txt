@@ -293,6 +293,7 @@ set(SSF2T_SOURCES
     src/setting_access.cpp
     src/settings.cpp
     src/skip_intro_hook.cpp
+    src/swap_present_order.cpp
     src/sound_voices_hook.cpp
     src/stfs.cpp
     src/system_info.cpp
@@ -869,6 +870,41 @@ foreach(_variant none rollback_capped depth_ignored)
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
 
+# Bug report SSF2-PNZSUH: how long a press waits in an online fight, and again with one defect of the delay at a time.
+ssf2t_mutant_source(delay_twice netplay/session.cpp "rc.input_delay = input_delay;" "rc.input_delay = input_delay * 2;")
+ssf2t_mutant_source(delay_grows netplay/session.cpp "rc.input_delay = input_delay;"
+    "rc.input_delay = input_delay + fights_begun_;")
+ssf2t_mutant_source(online_after_the_fight netplay/session.cpp "void Session::EndFight(uint64_t) {"
+    "void Session::EndFight(uint64_t) { if (core_) return;")
+ssf2t_mutant_source(new_input_in_replay netplay/rollback_core.cpp "if (!sim_.Advance(inputs, true)"
+    "inputs[config_.local_player] = local_[Slot(local_next_ - 1)].value; if (!sim_.Advance(inputs, true)")
+foreach(_variant none delay_twice delay_grows online_after_the_fight new_input_in_replay)
+    set(_sources ${SSF2T_NETPLAY_SOURCES})
+    if(_variant STREQUAL "none")
+        set(_name ssf2t_online_latency_tests)
+    else()
+        set(_name ssf2t_online_latency_${_variant}_mutant_tests)
+        set(_mutated netplay/session.cpp)
+        if(_variant STREQUAL "new_input_in_replay")
+            set(_mutated netplay/rollback_core.cpp)
+        endif()
+        list(REMOVE_ITEM _sources "src/${_mutated}")
+        list(APPEND _sources "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_variant}/${_mutated}")
+    endif()
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/online_latency_tests.cpp ${_sources})
+    target_include_directories(${_name} PRIVATE src tests)
+    if(WIN32)
+        target_link_libraries(${_name} PRIVATE ws2_32)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# Bug report SSF2-PNZSUH: the keyboard and the controllers on the SDK's input system.
+add_executable(ssf2t_input_source_latency_tests EXCLUDE_FROM_ALL tests/input_source_latency_tests.cpp)
+target_include_directories(ssf2t_input_source_latency_tests PRIVATE src tests)
+ssf2t_link_test_runtime(ssf2t_input_source_latency_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_input_source_latency_tests)
+
 # Issue #23: the 7x3 Character Select grid, and again with one defect at a time. An optional last argument names a check
 # the defect must leave alone.
 add_executable(ssf2t_select_grid_tests EXCLUDE_FROM_ALL tests/select_grid_tests.cpp
@@ -976,6 +1012,16 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_character_pan_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_character_pan_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_character_pan_tests)
+
+    # Bug report SSF2-PNZSUH: pads, fights and swaps on both recompiled images. The test includes swap_present_order.cpp.
+    add_executable(ssf2t_input_latency_tests EXCLUDE_FROM_ALL tests/input_latency_tests.cpp src/guest_image.cpp)
+    target_include_directories(ssf2t_input_latency_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_input_latency_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_input_latency_tests)
+    target_link_libraries(ssf2t_input_latency_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_input_latency_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_input_latency_tests)
 
     # Issue #23: the game's own Character Select on both recompiled images, its drawing captured in memory.
     add_executable(ssf2t_select_screen_tests EXCLUDE_FROM_ALL tests/select_screen_tests.cpp
@@ -1085,6 +1131,8 @@ ssf2t_add_sdk_component_test(audio_worker 0078
         rex/kernel/title_runtime.h)
 ssf2t_add_sdk_component_test(audio_driver 0079
     FILES src/apu/sdl3/sdl3_audio_driver.cpp src/apu/sdl3/sdl3_audio_driver.h)
+# Bug report SSF2-PNZSUH: what the present policy of patch 0083 asks of the display, and again without the patch.
+ssf2t_add_sdk_component_test(present_latency 0083 FILES src/gpu/xenos/host/present_policy.h)
 
 add_executable(ssf2t_guest_ui_tests EXCLUDE_FROM_ALL tests/guest_ui_tests.cpp)
 target_include_directories(ssf2t_guest_ui_tests PRIVATE src)

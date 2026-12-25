@@ -761,6 +761,11 @@ exit (Complete-Validation $run)
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |
                 Where-Object { $sides.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($sides.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_8dau7j_|audio_driver_described$|log_filter)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $latency = Invoke-Gate '-Filter', 'SSF2-PNZSUH', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-PNZSUH selects the report's steps and what they rest on alone ($($latency.Ids.Count))" ($latency.Code -eq 0 -and
+        @('ssf2_pnzsuh_base013', 'ssf2_pnzsuh_tu023', 'ssf2_pnzsuh_tu023_waits-twice', 'input_source_latency', 'online_latency', 'online_latency_delay_twice_mutant_--expect=delay-twice',
+            'present_latency', 'present_latency_without_0083', 'gpu_fence_wait' | Where-Object { $latency.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($latency.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_pnzsuh_|input_source_latency|online_latency|present_latency|gpu_fence_wait)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

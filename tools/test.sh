@@ -498,6 +498,24 @@ SUITES=(
   "D3D12 async submission|ssf2t_d3d12_async_submission_tests|$A_DISP"
   "GPU register wake|ssf2t_gpu_register_wake_tests|$A_DISP"
   "GPU fence wait|ssf2t_gpu_fence_wait_tests|$A_DISP"
+  "SSF2-PNZSUH: the keyboard and the controllers are read without a delay (own players, one player, stalls, hotplug, focus)|ssf2t_input_source_latency_tests|$A_CORE;$A_KEYS"
+  "SSF2-PNZSUH: counterproof: a keyboard that is one read late is caught|ssf2t_input_source_latency_tests --defect=keyboard-late|$A_CORE;$A_KEYS"
+  "SSF2-PNZSUH: counterproof: controllers that are one read late are caught|ssf2t_input_source_latency_tests --defect=controllers-late|$A_CORE;$A_KEYS"
+  "SSF2-PNZSUH: counterproof: a second controller that is late is caught|ssf2t_input_source_latency_tests --defect=second-controller-late|$A_CORE;$A_KEYS"
+  "SSF2-PNZSUH: counterproof: a key that stays held without focus is caught|ssf2t_input_source_latency_tests --defect=focus-loss-missed|$A_CORE;$A_KEYS"
+  "SSF2-PNZSUH: a press waits the agreed frame online at every latency, and nothing stays after the fight|ssf2t_online_latency_tests|$A_RB"
+  "SSF2-PNZSUH: counterproof: players who see different fights are caught|ssf2t_online_latency_tests --defect=peers-diverge|$A_RB"
+  "SSF2-PNZSUH: counterproof: an online delay counted twice is caught|ssf2t_online_latency_delay_twice_mutant_tests --expect=delay-twice|$A_RB"
+  "SSF2-PNZSUH: counterproof: an online delay that grows with the fights is caught|ssf2t_online_latency_delay_grows_mutant_tests --expect=delay-grows|$A_RB"
+  "SSF2-PNZSUH: counterproof: a new press used by a replay is caught|ssf2t_online_latency_new_input_in_replay_mutant_tests --expect=new-input-in-replay|$A_RB"
+  "SSF2-PNZSUH: counterproof: a session that goes on after the fight is caught|ssf2t_online_latency_online_after_the_fight_mutant_tests --expect=online-after-the-fight|$A_RB"
+  "SSF2-PNZSUH: frames reach a simulated display without a queue at 50 to 240 Hz, VSync on and off, under load and stalls|ssf2t_present_latency_tests|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: a queue that is one frame longer is caught|ssf2t_present_latency_tests --defect=queue-one-more|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: a queue without a limit is caught|ssf2t_present_latency_tests --defect=unbounded-queue|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: a second wait for the display is caught|ssf2t_present_latency_tests --defect=waits-twice|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: a delay that follows the refresh rate is caught|ssf2t_present_latency_tests --defect=refresh-decides|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: a presenter that never sleeps is caught|ssf2t_present_latency_tests --defect=busy-loop|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: the present policy without patch 0083|ssf2t_present_latency_without_0083_tests|$A_DISP;$A_HOOK"
   "achievements|ssf2t_achievement_tests|$A_ACH"
   "achievement metadata (real game files)|ssf2t_achievement_metadata_tests|$A_ACH"
   "updater (release JSON, ZIP, staging, rollback, AppImage target)|ssf2t_update_tests|$A_UPD;$A_DATA"
@@ -585,7 +603,7 @@ SUITES=(
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
- physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
+ physical_heap_stress gpu_register_wake gpu_fence_wait input_source_latency d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker
  launcher_host launcher_process '
@@ -903,6 +921,25 @@ for image in base013 tu023; do
     case "$what" in '' | surround | real | guile) option="$what" ;; *) option="--defect=$what" ;; esac
     step "ssf2_8dau7j_$image${what:+_$what}" "SSF2-8DAU7J: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
       "~build_suites" ssf2t_character_pan_tests suite_run ssf2t_character_pan_tests "$image" ${option:+"$option"}
+  done
+  for case in "|pads, fights and the hand-over of a frame on the recompiled game (press to fighter, moves, startup, guards, swap)" \
+    "late-one-frame|a pad read one frame late is caught" \
+    "late-two-frames|a pad read two frames late is caught" \
+    "previous-state|a read that returns the state before is caught" \
+    "poll-after-use|a read behind the step that uses it is caught" \
+    "time-lag|the game's own time lag left on is caught" \
+    "lost-press|a press of one frame that is lost is caught" \
+    "late-release|a release that arrives late is caught" \
+    "player-two-late|a delay of player 2 alone is caught" \
+    "stale-after-stall|an old state after a slow frame is caught" \
+    "motion-lost|a motion that loses a direction is caught" \
+    "startup-changed|a move with another startup is caught" \
+    "picture-held|a finished picture held for one more vblank is caught" \
+    "waits-twice|a second wait for the vblank is caught" \
+    "no-wait|a game that no longer waits for the vblank is caught"; do
+    defect="${case%%|*}"
+    step "ssf2_pnzsuh_$image${defect:+_$defect}" "SSF2-PNZSUH: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 0 \
+      "~build_suites" ssf2t_input_latency_tests suite_run ssf2t_input_latency_tests "$image" ${defect:+"--defect=$defect"}
   done
   for case in "|the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)" \
     "quads-stay|a grid that does not open is caught" \
