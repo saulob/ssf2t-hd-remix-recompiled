@@ -16,14 +16,20 @@
 
 namespace ssf2t::test {
 
-inline std::array<char, 512> g_crash_scene{};
-inline size_t g_crash_scene_length = 0;
+struct CrashText {
+  std::array<char, 512> text{};
+  size_t length = 0;
 
-inline void SetCrashScene(std::string_view scene) {
-  g_crash_scene_length = std::min(scene.size(), g_crash_scene.size() - 1);
-  std::memcpy(g_crash_scene.data(), scene.data(), g_crash_scene_length);
-  g_crash_scene[g_crash_scene_length++] = '\n';
-}
+  void Set(std::string_view line) {
+    length = std::min(line.size(), text.size() - 1);
+    std::memcpy(text.data(), line.data(), length);
+    text[length++] = '\n';
+  }
+};
+inline CrashText g_crash_scene, g_crash_state;
+
+inline void SetCrashScene(std::string_view scene) { g_crash_scene.Set(scene); }
+inline void SetCrashState(std::string_view state) { g_crash_state.Set(state); }
 
 inline void WriteCrashScene() {
   constexpr std::string_view kTitle = "crashed in: ";
@@ -31,10 +37,12 @@ inline void WriteCrashScene() {
   const HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
   DWORD written = 0;
   WriteFile(out, kTitle.data(), DWORD(kTitle.size()), &written, nullptr);
-  WriteFile(out, g_crash_scene.data(), DWORD(g_crash_scene_length), &written, nullptr);
+  WriteFile(out, g_crash_scene.text.data(), DWORD(g_crash_scene.length), &written, nullptr);
+  WriteFile(out, g_crash_state.text.data(), DWORD(g_crash_state.length), &written, nullptr);
 #else
   [[maybe_unused]] ssize_t written = write(STDERR_FILENO, kTitle.data(), kTitle.size());
-  written = write(STDERR_FILENO, g_crash_scene.data(), g_crash_scene_length);
+  written = write(STDERR_FILENO, g_crash_scene.text.data(), g_crash_scene.length);
+  written = write(STDERR_FILENO, g_crash_state.text.data(), g_crash_state.length);
 #endif
 }
 

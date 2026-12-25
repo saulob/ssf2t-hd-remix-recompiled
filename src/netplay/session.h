@@ -34,7 +34,7 @@ struct SessionConfig {
   uint32_t session_id = 1;      // host: nonzero, identifies the match
   uint32_t nonce = 1;           // joiner: identifies this attempt
   uint32_t input_delay = 1;     // host: sent to the joiner
-  uint32_t max_rollback = 8;
+  uint32_t max_rollback = kMaxRollback;
   uint32_t checksum_interval = 30;
   uint64_t handshake_timeout_ms = 15000;
   uint64_t disconnect_timeout_ms = 5000;

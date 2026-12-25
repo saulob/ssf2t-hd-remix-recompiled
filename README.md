@@ -38,6 +38,7 @@
 - **Evil Ryu and Violent Ken** (optional, off by default): two extra fighters with their own Character Select cells, moves, palettes, presentation and online compatibility. Turn them on in the launcher's Gameplay page; see [docs/ultra-fighters.md](docs/ultra-fighters.md).
 - **Akuma bug fixes** (optional, off by default, experimental): corrects HD Remix Akuma bugs documented by designer David Sirlin. See [Akuma bug fixes](#akuma-bug-fixes).
 - **CPU opponent colors** (optional): CPU opponents in offline matches keep the HD Remix colors, wear their classic SFII colors or get a random color in each fight. See [CPU opponent colors](#cpu-opponent-colors).
+- **Match end music fade**: the stage music fades out when a match ends, instead of stopping at once. On by default; see [Match end music fade](#match-end-music-fade).
 - **Bug Report**: send a problem report with one of the newest logs from the launcher. The log is shown first with names, folders, network addresses and online identifiers removed; **My reports** shows each report's status and replies from the developer.
 - **Portable user data**: saves, settings and achievements are in a `user_data` folder beside the program.
 
@@ -90,7 +91,7 @@ Your choices are saved to `settings.toml` in the `user_data` folder next to the 
 - **Online**: Online play, then three tabs: **Settings** (Online name, Friend code, Connection test, Ping display, secret characters), **Friends** (friend requests and friends) and **Lobby** (Show me in Lobby and the players who chose to be listed)
 - **Display**: Display mode, Window size, Monitor, Aspect Ratio, VSync, Presentation (Letterbox or Stretch) and Fight Area (Original or Fill 16:9)
 - **Graphics**: Graphics card, Render resolution, Internal render resolution, Anti-aliasing, Multisampling, Texture filtering
-- **Gameplay**: Language, Skip intro (starts directly at the title screen, Press Start), frame rate and render resolution in the title, frame counter, Enable Akuma, Akuma bug fixes, Enable Evil Ryu and Violent Ken, CPU Opponent Colors, Infinite Time and the Local Match player names
+- **Gameplay**: Language, Skip intro (starts directly at the title screen, Press Start), frame rate and render resolution in the title, frame counter, Enable Akuma, Akuma bug fixes, Enable Evil Ryu and Violent Ken, CPU Opponent Colors, Match End Music Fade, Infinite Time and the Local Match player names
 - **Achievements**: unlocked achievements and gamerscore
 - **Controls**: keyboard on or off, every key remappable, and **Keyboard defaults** to restore the standard layout
 - **Bug Report**: describe a problem, preview the scrubbed log, send it, and follow **My reports**
@@ -109,6 +110,10 @@ During gameplay the mouse cursor follows the last input device: mouse activity s
 | Random Colors | One of the fighter's own colors, drawn for each new fight and kept in all its rounds. |
 
 When you play the same fighter as the CPU, you keep your color and the CPU takes one that looks different. The option never changes a player's color, Training, matches of two players, online matches or the game's demonstration, and it has no effect on how the CPU fights. Evil Ryu and Violent Ken have one look each and keep it. The full table and the limits are in [docs/cpu-opponent-colors.md](docs/cpu-opponent-colors.md).
+
+### Match end music fade
+
+**Match End Music Fade** is a Gameplay setting, **On by default**. When a match ends, the stage music falls to silence in a second and a half; the original stops it at once. It works in Arcade, Local Match and online, and each player decides for themselves. A round that does not end the match keeps its music, and so do Training, the demonstration and the bonus stages. Fighters, announcer, effects, menus and the victory music are never touched. Off plays the original. The details are in [docs/match-end-music-fade.md](docs/match-end-music-fade.md).
 
 ### Akuma bug fixes
 

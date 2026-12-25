@@ -261,6 +261,7 @@ set(SSF2T_SOURCES
     src/game_license.cpp
     src/log_filter.cpp
     src/log_path.cpp
+    src/match_end_fade_hook.cpp
     src/modal_dialog.cpp
     src/netplay_hook.cpp
     src/online_menu.cpp
@@ -644,6 +645,22 @@ ssf2t_link_test_runtime(ssf2t_cpu_palette_setting_tests)
 target_link_libraries(ssf2t_cpu_palette_setting_tests PRIVATE trg::launcher)
 add_dependencies(ssf2t_runtime_tests ssf2t_cpu_palette_setting_tests)
 
+# Issue #18: the Match End Music Fade option in the settings file, the settings code and the launcher. Headless.
+add_executable(ssf2t_match_end_fade_setting_tests EXCLUDE_FROM_ALL tests/match_end_fade_setting_tests.cpp
+    src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+    src/localization/ui_text.cpp src/path_text.cpp src/port_settings.cpp src/setting_access.cpp src/settings.cpp)
+target_include_directories(ssf2t_match_end_fade_setting_tests PRIVATE src)
+target_compile_definitions(ssf2t_match_end_fade_setting_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+ssf2t_link_test_runtime(ssf2t_match_end_fade_setting_tests)
+target_link_libraries(ssf2t_match_end_fade_setting_tests PRIVATE trg::launcher)
+add_dependencies(ssf2t_runtime_tests ssf2t_match_end_fade_setting_tests)
+
+# Issue #18: how long the fade takes and how far it moves at once, under a clock the test drives.
+add_executable(ssf2t_match_end_fade_timing_tests EXCLUDE_FROM_ALL tests/match_end_fade_timing_tests.cpp)
+target_include_directories(ssf2t_match_end_fade_timing_tests PRIVATE src)
+ssf2t_link_test_runtime(ssf2t_match_end_fade_timing_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_match_end_fade_timing_tests)
+
 add_executable(ssf2t_fight_area_tests EXCLUDE_FROM_ALL tests/fight_area_tests.cpp)
 target_include_directories(ssf2t_fight_area_tests PRIVATE src)
 target_compile_definitions(ssf2t_fight_area_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -798,6 +815,32 @@ target_include_directories(ssf2t_player_match_online_off_mutant_tests PRIVATE "$
 target_compile_definitions(ssf2t_player_match_online_off_mutant_tests PRIVATE SSF2T_EXPECT_FAILURE)
 add_dependencies(ssf2t_runtime_tests ssf2t_player_match_online_off_mutant_tests)
 
+# Issue #18: the match end fade follows a session's rollback depth and never changes it. Each mutant breaks one of the two.
+ssf2t_mutant_source(rollback_capped netplay/session.cpp "rc.max_rollback = config_.max_rollback;"
+    "rc.max_rollback = std::min(config_.max_rollback, kMaxRollback);")
+ssf2t_mutant_source(depth_ignored match_end_fade.h "std::max(netplay::kMaxRollback, netplay::g_rollback_depth)"
+    "netplay::kMaxRollback")
+foreach(_variant none rollback_capped depth_ignored)
+    set(_sources ${SSF2T_NETPLAY_SOURCES})
+    set(_includes src tests)
+    if(_variant STREQUAL "none")
+        set(_name ssf2t_match_end_fade_rollback_tests)
+    else()
+        set(_name ssf2t_match_end_fade_rollback_${_variant}_mutant_tests)
+        set(_includes "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_variant}" src tests)
+    endif()
+    if(_variant STREQUAL "rollback_capped")
+        list(REMOVE_ITEM _sources src/netplay/session.cpp)
+        list(APPEND _sources "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_variant}/netplay/session.cpp")
+    endif()
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/match_end_fade_rollback_tests.cpp ${_sources})
+    target_include_directories(${_name} PRIVATE ${_includes})
+    if(WIN32)
+        target_link_libraries(${_name} PRIVATE ws2_32)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
 # Issue #23: the 7x3 Character Select grid, and again with one defect at a time. An optional last argument names a check
 # the defect must leave alone.
 add_executable(ssf2t_select_grid_tests EXCLUDE_FROM_ALL tests/select_grid_tests.cpp
@@ -936,6 +979,39 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_cpu_palette_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_cpu_palette_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_cpu_palette_tests)
+
+    # Issue #18: matches of the game itself on both recompiled images, and what happens to their music.
+    add_executable(ssf2t_match_end_fade_tests EXCLUDE_FROM_ALL tests/match_end_fade_tests.cpp
+        src/guest_image.cpp src/netplay/rollback_core.cpp src/port_settings.cpp)
+    target_include_directories(ssf2t_match_end_fade_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_match_end_fade_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_match_end_fade_tests)
+    target_link_libraries(ssf2t_match_end_fade_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_match_end_fade_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_match_end_fade_tests)
+
+    # Issue #18: the end of a match in the game's own sound code, heard on a device in memory.
+    add_executable(ssf2t_match_end_fade_audio_tests EXCLUDE_FROM_ALL tests/match_end_fade_audio_tests.cpp
+        src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_match_end_fade_audio_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_match_end_fade_audio_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_match_end_fade_audio_tests)
+    target_link_libraries(ssf2t_match_end_fade_audio_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_match_end_fade_audio_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_match_end_fade_audio_tests)
+
+    # Issue #18: a fight of the game and the sound of its end together, on a device in memory.
+    add_executable(ssf2t_match_end_fade_live_tests EXCLUDE_FROM_ALL tests/match_end_fade_live_tests.cpp
+        src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_match_end_fade_live_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_match_end_fade_live_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_match_end_fade_live_tests)
+    target_link_libraries(ssf2t_match_end_fade_live_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_match_end_fade_live_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_match_end_fade_live_tests)
 endif()
 
 add_executable(ssf2t_audio_output_tests EXCLUDE_FROM_ALL tests/audio_output_tests.cpp)

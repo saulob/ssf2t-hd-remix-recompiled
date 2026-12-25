@@ -29,7 +29,10 @@ RollbackCore::RollbackCore(Simulation& sim, const RollbackConfig& config)
   }
 }
 
-bool RollbackCore::Start() { return SaveSnapshot(frame_); }
+bool RollbackCore::Start() {
+  g_rollback_depth = config_.max_rollback;
+  return SaveSnapshot(frame_);
+}
 
 bool RollbackCore::SaveSnapshot(Frame f) {
   Snapshot& s = SnapshotFor(f);

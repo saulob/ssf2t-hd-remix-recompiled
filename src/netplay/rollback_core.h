@@ -27,10 +27,14 @@ class Simulation {
   virtual uint32_t Checksum() = 0;
 };
 
+inline constexpr uint32_t kMaxRollback = 8;  // the default depth
+// How far back the running core can still take the game, or the default without one.
+inline uint32_t g_rollback_depth = kMaxRollback;
+
 struct RollbackConfig {
   int local_player = 0;
   uint32_t input_delay = 1;
-  uint32_t max_rollback = 8;
+  uint32_t max_rollback = kMaxRollback;
   uint32_t checksum_interval = 30;
   Frame start_frame = 0;
 };
@@ -61,6 +65,7 @@ struct ChecksumPoint {
 class RollbackCore {
  public:
   RollbackCore(Simulation& sim, const RollbackConfig& config);
+  ~RollbackCore() { g_rollback_depth = kMaxRollback; }
 
   // Saves the first snapshot; false when the simulation cannot save.
   bool Start();

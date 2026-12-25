@@ -4,6 +4,7 @@
 
 #include <rex/setting.h>
 
+#include "match_end_fade_setting.h"
 #include "netplay_setting.h"
 #include "online_setting.h"
 
@@ -62,6 +63,8 @@ class PortSettings final : public rex::SettingOwner {
               "Fix the unintended HD Remix Akuma behaviors documented by David Sirlin");
   REX_SETTING(std::string, cpu_palette, "remix",
               "Colors of CPU-controlled opponents in offline matches: remix, classic or random");
+  REX_SETTING(bool, match_end_music_fade, kDefaultMatchEndFade,
+              "Fades out the stage music when the last round of a match ends");
   REX_SETTING(bool, enable_ultra_fighters, false, "Enable Evil Ryu and Violent Ken as selectable fighters");
 
   REX_SETTING(bool, netplay_determinism_test, kDefaultNetplayDeterminism,

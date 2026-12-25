@@ -209,6 +209,17 @@ inline constexpr Feature kFeatures[] = {
      "src/sound_voices.h,src/sound_voices_hook.cpp", "", "", "", "",
      "tests/sound_voices_tests.cpp,tests/audio_output_tests.cpp,tests/audio_driver_tests.cpp,"
      "tests/audio_worker_tests.cpp,tests/xma_context_tests.cpp"},
+    {"Match end music fade",
+     "MatchEndFade::kMusicVolume,MatchEndFade::kPlayMusic,MatchEndFade::kPlayByName,MatchEndFade::kStopMusic,"
+     "MatchEndFade::kFadeOutCommand,MatchEndFade::kSoundQueue,MatchEndFade::kSetSlotVolume,MatchEndFade::kStopSlot,"
+     "MatchEndFade::kMusicSlots,MatchEndFade::kCurrentMusic",
+     "MatchEndFade::kMusicVolume,MatchEndFade::kPlayMusic,MatchEndFade::kPlayByName,MatchEndFade::kStopMusic,"
+     "MatchEndFade::kFadeOutCommand,MatchEndFade::kSoundQueue",
+     "kMatchEndFadeSetting", "", "", "", "", "src/match_end_fade_hook.cpp", "", "", "", "",
+     "tests/match_end_fade_tests.cpp,tests/match_end_fade_live_tests.cpp,tests/match_end_fade_audio_tests.cpp,"
+     "tests/match_end_fade_timing_tests.cpp,tests/match_end_fade_rollback_tests.cpp,"
+     "tests/match_end_fade_setting_tests.cpp",
+     "kMatchEndFadeLabel"},
     {"CPU opponent in Local Match",
      "VersusCpu::kUpdateLocalLobby,VersusCpu::kInitLocalLobby,VersusCpu::kIsSlotOccupied,"
      "VersusCpu::kIsSlotOccupiedResults,VersusCpu::kGetPlayerName,VersusCpu::kTextPlayerName,"

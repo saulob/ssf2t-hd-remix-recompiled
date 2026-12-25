@@ -2,6 +2,8 @@
 
 // A fight of the game itself on a recompiled image, step by step: no window, sound or pads, and the clock never waits.
 // It hooks the game's file, drawing and memory calls, so one source file of a program includes it, once.
+// SSF2T_ARENA_HEARS_MUSIC keeps the game's requests for music, which are left out otherwise.
+// SSF2T_ARENA_GAME_HEAP keeps the game's own allocator, which its startup needs under Launch().
 
 #include <algorithm>
 #include <array>
@@ -78,14 +80,18 @@ inline void Allocate(PPCContext& ctx) {
   REX_EXTERN(__imp__##name); \
   REX_HOOK_RAW(name) { if (ssf2t::test::g_fight) ssf2t::GuestStoreBE32(base, ctx.r3.u32, 0); else __imp__##name(ctx, base); }
 
+#ifndef SSF2T_ARENA_GAME_HEAP
 REX_HOOK_RAW(base013_sub_8242DC08) { ssf2t::test::Allocate(ctx); }
+#endif
 REX_HOOK_RAW(base013_sub_823C9668) { ctx.r3.u64 = 1; }  // the full version
 LEFT_OUT(base013_sub_82379580)
 LEFT_OUT(base013_sub_82380C98)
 NOT_IN_A_FIGHT(base013_sub_823CDBF8)
 LEFT_OUT(base013_sub_823CEBB0)
+#ifndef SSF2T_ARENA_HEARS_MUSIC
 LEFT_OUT(base013_sub_82378C70)
 LEFT_OUT(base013_sub_82378598)
+#endif
 LEFT_OUT(base013_sub_8217A088)
 LEFT_OUT(base013_sub_823E0E28)
 LEFT_OUT(base013_sub_823F7680)
@@ -95,14 +101,18 @@ ZERO_IN_A_FIGHT(base013_sub_823F3190)
 ZERO_IN_A_FIGHT(base013_sub_8242FBA0)
 SPRITE_IN_A_FIGHT(base013_sub_82175570)
 
+#ifndef SSF2T_ARENA_GAME_HEAP
 REX_HOOK_RAW(tu023_sub_8242E368) { ssf2t::test::Allocate(ctx); }
+#endif
 REX_HOOK_RAW(tu023_sub_823C9C60) { ctx.r3.u64 = 1; }
 LEFT_OUT(tu023_sub_82379650)
 LEFT_OUT(tu023_sub_82380D68)
 NOT_IN_A_FIGHT(tu023_sub_823CE1D8)
 LEFT_OUT(tu023_sub_823CF190)
+#ifndef SSF2T_ARENA_HEARS_MUSIC
 LEFT_OUT(tu023_sub_82378D40)
 LEFT_OUT(tu023_sub_82378668)
+#endif
 LEFT_OUT(tu023_sub_8217A0A8)
 LEFT_OUT(tu023_sub_823E1528)
 LEFT_OUT(tu023_sub_823F7DF0)
@@ -387,6 +397,7 @@ inline int g_checks = 0;
 inline int g_failures = 0;
 inline bool g_defective = false;  // the defect of a counterproof is in place
 inline std::set<std::string> g_failed;
+inline std::string (*g_describe)() = nullptr;  // the state printed with a failure
 
 inline void Expect(bool ok, const std::string& what, const std::string& where) {
   ++g_checks;
@@ -394,6 +405,7 @@ inline void Expect(bool ok, const std::string& what, const std::string& where) {
   ++g_failures;
   if (g_failed.insert(what).second) {
     std::printf("  %s %s (first at: %s)\n", g_defective ? "caught" : "FAIL", what.c_str(), where.c_str());
+    if (g_describe) std::printf("    %s\n", g_describe().c_str());
   }
 }
 

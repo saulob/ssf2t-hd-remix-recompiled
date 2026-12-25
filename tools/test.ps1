@@ -250,6 +250,13 @@ $Suites = @(
     # Launcher, controls and display
     @('launcher settings', 'launcher_settings', 'Settings'),
     @('issue 20: CPU Opponent Colors in the launcher (options, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)', 'cpu_palette_setting', 'Settings', 'Launcher controls', 'Localization pt-BR'),
+    @('issue 18: Match End Music Fade in the launcher (default, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)', 'match_end_fade_setting', 'Settings', 'Launcher controls', 'Localization pt-BR'),
+    @('issue 18: the length of the fade under slow, grouped, stalled and irregular updates', 'match_end_fade_timing', 'Core runtime', 'Rollback'),
+    @('issue 18 counterproof: a fade that throws away the time of a late update is caught', 'match_end_fade_timing --defect=discards-time', 'Core runtime'),
+    @('issue 18 counterproof: a fade that jumps after a late update is caught', 'match_end_fade_timing --defect=one-big-step', 'Core runtime'),
+    @('issue 18: the fade follows the rollback depth of the session and leaves it alone', 'match_end_fade_rollback', 'Rollback'),
+    @('issue 18 counterproof: a rollback depth capped for the fade is caught', 'match_end_fade_rollback_rollback_capped_mutant --expect=depth', 'Rollback'),
+    @('issue 18 counterproof: a fade that ignores a deeper session is caught', 'match_end_fade_rollback_depth_ignored_mutant --expect=wait', 'Rollback'),
     @('keyboard remapping and hotkeys', 'keyboard', 'Launcher controls', 'Local multiplayer', 'Overlays / hotkeys'),
     @('player names', 'player_name', 'Local multiplayer', 'Settings'),
     @('launcher quit', 'launcher_quit', 'Launcher controls'),
@@ -718,6 +725,58 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/cpu_palette_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Local multiplayer', 'Rollback' -Target 'ssf2t_cpu_palette_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', 'issue 18: whole matches of the recompiled game (every way to end, rounds, draws, modes, option Off, rematches, voices, rollback, cuts held, continue and leaving, online sides, the fight itself)'),
+            @('first-round', 'issue 18: a fade after the first round is caught'),
+            @('any-ko', 'issue 18: a fade after any KO is caught'),
+            @('draw-goes-on', 'issue 18: a fade after a draw that leads to another round is caught'),
+            @('no-time-over', 'issue 18: no fade when the time decides the match is caught'),
+            @('off-ignored', 'issue 18: a fade with the option Off is caught'),
+            @('stale-voice', 'issue 18: a fade that follows a voice created later is caught'),
+            @('residue', 'issue 18: a state that stays after a rematch is caught'),
+            @('training', 'issue 18: a fade in Training is caught'),
+            @('speculative', 'issue 18: a fade from a KO a rollback takes back is caught'),
+            @('gameplay', 'issue 18: a fade that changes the fight is caught'),
+            @('lost-cut', 'issue 18: a cut that is lost when the option is turned off is caught'),
+            @('pending-result', 'issue 18: a fade of the menu music by the result before it is caught'),
+            @('reused-voice', 'issue 18: a fade that goes on in new music with the same voice is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/match_end_fade_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Local multiplayer', 'Rollback' -Target 'ssf2t_match_end_fade_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', 'issue 18: the end of a match, heard (curve, duration, silence, other sounds, victory and next music, volumes, frame rates, pause, lost device, real music, slow and stalled updates)'),
+            @('abrupt-cut', 'issue 18: the abrupt cut of the original is caught'),
+            @('no-fade', 'issue 18: a fade that never happens is caught'),
+            @('master-volume', 'issue 18: a fade of the whole output is caught'),
+            @('effects', 'issue 18: a fade of the effects is caught'),
+            @('announcer', 'issue 18: a fade of the announcer is caught'),
+            @('victory-music', 'issue 18: a fade of the victory music is caught'),
+            @('next-fight', 'issue 18: a fade of the next fight''s music is caught'),
+            @('restarts', 'issue 18: a fade that starts again every frame is caught'),
+            @('wrong-duration', 'issue 18: a fade of another duration is caught'),
+            @('never-silent', 'issue 18: a fade that stops before silence is caught'),
+            @('louder', 'issue 18: music that gets louder is caught'),
+            @('user-volume', 'issue 18: a change of the player''s volume is caught'),
+            @('gain-not-heard', 'issue 18: a gain that never reaches the sound is caught'),
+            @('discards-time', 'issue 18: a fade that lags behind slow updates is caught'),
+            @('cut-mid-fade', 'issue 18: music cut in the middle of the fade is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/match_end_fade_audio_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_match_end_fade_audio_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'issue 18: a fight of the recompiled game and the sound of its end together (win, low health music, time over, draw, option Off)'),
+            @('abrupt-cut', 'issue 18: the abrupt cut of the original is heard'),
+            @('unheld-cut', 'issue 18: the game''s cut reaching the music is heard'),
+            @('voice-left-playing', 'issue 18: a voice left playing after the fade is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/match_end_fade_live_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_match_end_fade_live_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
     }
     if ($AkumaMatrix) {
         foreach ($part in 'projectile', 'moves') {

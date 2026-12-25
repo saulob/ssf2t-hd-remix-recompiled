@@ -39,6 +39,7 @@
 #include "language_setting.h"
 #include "localization/active_language.h"
 #include "local_player_name.h"
+#include "match_end_fade_setting.h"
 #include "multisampling.h"
 #include "player_name_setting.h"
 #include "presentation_setting.h"
@@ -69,6 +70,7 @@ std::vector<std::string> GameSettingKeys() {
       ssf2t::character::kAkumaBugFixesSetting,
       ssf2t::character::kCpuPaletteSetting,
       ssf2t::character::kEnableUltraFightersSetting,
+      kMatchEndFadeSetting,
       kNetplayDeterminismSetting,
       kNetplayRoleSetting,
       kNetplayPeerAddressSetting,

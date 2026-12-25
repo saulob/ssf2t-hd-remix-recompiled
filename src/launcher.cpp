@@ -48,6 +48,7 @@
 #include "localization/active_language.h"
 #include "localization/ui_text.h"
 #include "local_player_name.h"
+#include "match_end_fade_setting.h"
 #include "netplay/packet.h"
 #include "netplay_setting.h"
 #include "online_page.h"
@@ -1001,6 +1002,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
       ui.Info(character::kEnableUltraFightersLabel, notice);
     }
     character::CpuPaletteRow(ui);
+    ui.Toggle(kMatchEndFadeLabel, kMatchEndFadeHelp, kMatchEndFadeSetting, kDefaultMatchEndFade, "Off", "On");
     if (ui.settings().GetBool(kOnlineEnabledSetting, kDefaultOnlineEnabled)) {
       ui.Info(kInfiniteTimeLabel, kInfiniteTimeOnlineNotice);
     } else {

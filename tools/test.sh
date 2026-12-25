@@ -436,6 +436,13 @@ SUITES=(
   "player match lobby|ssf2t_player_match_lobby_tests|$A_PM;$A_FZ;$A_MULTI"
   "launcher settings|ssf2t_launcher_settings_tests|$A_SET"
   "issue 20: CPU Opponent Colors in the launcher (options, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)|ssf2t_cpu_palette_setting_tests|$A_SET;$A_CTRL;$A_LOC"
+  "issue 18: Match End Music Fade in the launcher (default, old and invalid files, saving, reset, keyboard, controller, scales, pt-BR)|ssf2t_match_end_fade_setting_tests|$A_SET;$A_CTRL;$A_LOC"
+  "issue 18: the length of the fade under slow, grouped, stalled and irregular updates|ssf2t_match_end_fade_timing_tests|$A_CORE;$A_RB"
+  "issue 18 counterproof: a fade that throws away the time of a late update is caught|ssf2t_match_end_fade_timing_tests --defect=discards-time|$A_CORE"
+  "issue 18 counterproof: a fade that jumps after a late update is caught|ssf2t_match_end_fade_timing_tests --defect=one-big-step|$A_CORE"
+  "issue 18: the fade follows the rollback depth of the session and leaves it alone|ssf2t_match_end_fade_rollback_tests|$A_RB"
+  "issue 18 counterproof: a rollback depth capped for the fade is caught|ssf2t_match_end_fade_rollback_rollback_capped_mutant_tests --expect=depth|$A_RB"
+  "issue 18 counterproof: a fade that ignores a deeper session is caught|ssf2t_match_end_fade_rollback_depth_ignored_mutant_tests --expect=wait|$A_RB"
   "keyboard remapping and hotkeys|ssf2t_keyboard_tests|$A_KEYS;$A_CTRL"
   "player names|ssf2t_player_name_tests|$A_SET"
   "launcher quit|ssf2t_launcher_quit_tests|$A_CTRL"
@@ -888,6 +895,52 @@ for image in base013 tu023; do
     defect="${case%%|*}"
     step "cpu_palette_$image${defect:+_$defect}" "issue 20: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
       "~build_suites" ssf2t_cpu_palette_tests suite_run ssf2t_cpu_palette_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|whole matches of the recompiled game (every way to end, rounds, draws, modes, option Off, rematches, voices, rollback, cuts held, continue and leaving, online sides, the fight itself)" \
+    "first-round|a fade after the first round is caught" \
+    "any-ko|a fade after any KO is caught" \
+    "draw-goes-on|a fade after a draw that leads to another round is caught" \
+    "no-time-over|no fade when the time decides the match is caught" \
+    "off-ignored|a fade with the option Off is caught" \
+    "stale-voice|a fade that follows a voice created later is caught" \
+    "residue|a state that stays after a rematch is caught" \
+    "training|a fade in Training is caught" \
+    "speculative|a fade from a KO a rollback takes back is caught" \
+    "gameplay|a fade that changes the fight is caught" \
+    "lost-cut|a cut that is lost when the option is turned off is caught" \
+    "pending-result|a fade of the menu music by the result before it is caught" \
+    "reused-voice|a fade that goes on in new music with the same voice is caught"; do
+    defect="${case%%|*}"
+    step "match_end_fade_$image${defect:+_$defect}" "issue 18: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
+      "~build_suites" ssf2t_match_end_fade_tests suite_run ssf2t_match_end_fade_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|the end of a match, heard (curve, duration, silence, other sounds, victory and next music, volumes, frame rates, pause, lost device, real music, slow and stalled updates)" \
+    "abrupt-cut|the abrupt cut of the original is caught" \
+    "no-fade|a fade that never happens is caught" \
+    "master-volume|a fade of the whole output is caught" \
+    "effects|a fade of the effects is caught" \
+    "announcer|a fade of the announcer is caught" \
+    "victory-music|a fade of the victory music is caught" \
+    "next-fight|a fade of the next fight's music is caught" \
+    "restarts|a fade that starts again every frame is caught" \
+    "wrong-duration|a fade of another duration is caught" \
+    "never-silent|a fade that stops before silence is caught" \
+    "louder|music that gets louder is caught" \
+    "user-volume|a change of the player's volume is caught" \
+    "gain-not-heard|a gain that never reaches the sound is caught" \
+    "discards-time|a fade that lags behind slow updates is caught" \
+    "cut-mid-fade|music cut in the middle of the fade is caught"; do
+    defect="${case%%|*}"
+    step "match_end_fade_audio_$image${defect:+_$defect}" "issue 18: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_match_end_fade_audio_tests suite_run ssf2t_match_end_fade_audio_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|a fight of the recompiled game and the sound of its end together (win, low health music, time over, draw, option Off)" \
+    "abrupt-cut|the abrupt cut of the original is heard" \
+    "unheld-cut|the game's cut reaching the music is heard" \
+    "voice-left-playing|a voice left playing after the fade is caught"; do
+    defect="${case%%|*}"
+    step "match_end_fade_live_$image${defect:+_$defect}" "issue 18: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_match_end_fade_live_tests suite_run ssf2t_match_end_fade_live_tests "$image" ${defect:+"--defect=$defect"}
   done
   if [ "$AKUMA_MATRIX" = 1 ] || [[ $ONLY == *akuma_matrix* ]]; then
     for part in projectile moves; do

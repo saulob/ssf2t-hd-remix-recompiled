@@ -135,6 +135,8 @@ Changes the colors of CPU-controlled opponents in offline matches.	Muda as cores
 HD Remix Default	Padrão HD Remix
 Classic SFII Colors	Cores clássicas do SFII
 Random Colors	Cores aleatórias
+Match End Music Fade	Fade-out da música ao fim da partida
+Gradually fades out the stage music at the end of a match	Reduz gradualmente o volume da música da fase ao terminar uma partida
 Akuma bug fixes	Correções do Akuma
 Experimental. Fixes HD Remix Akuma bugs documented by designer David Sirlin: red fireball startup, Dragon Punch startup, the Raging Demon escape after blockstun and the air fireball hit box behind the projectile. Classic Akuma and online matches stay original.	Experimental. Corrige bugs do Akuma do HD Remix documentados pelo designer David Sirlin: início da bola de fogo vermelha, início do Dragon Punch, a fuga do Raging Demon após bloquear e a área de acerto da bola de fogo aérea atrás do projétil. O Akuma do modo Classic e as partidas online continuam originais.
 Evil Ryu and Violent Ken are unavailable: required character files are missing or damaged. Reinstall this release.	Evil Ryu e Violent Ken estão indisponíveis: arquivos de personagem necessários estão ausentes ou danificados. Reinstale esta versão.
