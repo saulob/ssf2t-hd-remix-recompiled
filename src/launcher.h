@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "user_data.h"
 
@@ -10,9 +12,9 @@ struct ImFont;
 struct ImFontAtlas;
 struct ImVec4;
 
-namespace rex::ui {
-class IDialog;
-}  // namespace rex::ui
+namespace rex::filesystem {
+class IFileSystemFactory;
+}  // namespace rex::filesystem
 
 namespace ssf2t {
 
@@ -24,17 +26,15 @@ struct LauncherPaths {
   std::filesystem::path settings_file;
   std::filesystem::path logs_dir;
   UserDataOutcome user_data_outcome = UserDataOutcome::kPortable;
+  rex::filesystem::IFileSystemFactory* files = nullptr;  // reads the achievements out of the game files
 };
 
 struct LauncherCallbacks {
-  std::function<void()> play;               // starts the game in this window
-  std::function<bool()> window_changed;     // the saved window size, monitor or VSync needs a new window
-  std::function<bool()> guest_changed;      // the installed game files now call for the other recompiled image
-  std::function<bool()> restart;            // starts a new process with the saved settings; false if it could not
+  std::function<void()> play;           // starts the game once the launcher has closed
+  std::function<bool()> guest_changed;  // the installed game files now call for the other recompiled image
+  std::function<bool()> restart;        // starts a new process with the saved settings; false if it could not
   std::function<void()> quit;
-  std::function<void*()> window_handle;     // the native window the launcher is shown in
-  std::function<bool()> window_fullscreen;
-  std::function<void(bool)> set_window_fullscreen;  // the launcher's own temporary fullscreen
+  std::function<bool()> stopping;       // the system asked the program to end
 };
 
 // `density` is the window's display scale, so text is rasterized for its real pixel size.
@@ -60,19 +60,16 @@ inline bool LauncherWanted(bool game_ready, bool skip_once, bool shift_held, boo
 }
 
 // Shown when the game files are not ready, when Shift is held, or unless the
-// player turned it off. Not shown on the relaunch that follows a window change.
+// player turned it off. Not shown on the relaunch that starts the game.
 bool ShouldShowLauncher(const std::filesystem::path& game_dir);
 
 // Linux: SDL sees Shift only once the window has focus, so it is checked again then.
 // Always false on Windows, where ShouldShowLauncher already saw it.
 bool ShiftHeldAfterWindowOpened();
 
-// Call before the window is created when the launcher is shown: the window
-// is Windowed, at the launcher's size, on the primary display.
-void PrepareLauncherWindow();
-
-// The launcher dialog, for the UI system to own until it closes itself. `settings` must outlive it.
-std::unique_ptr<rex::ui::IDialog> CreateLauncher(LauncherPaths paths, GameSettings& settings,
-                                                  LauncherCallbacks callbacks);
+// Shows the launcher in a window of its own and returns once it has closed, with nothing of it left open. `settings`
+// must have been captured. `renderer` is a value of --launcher-renderer. Returns why no window could be drawn.
+std::optional<std::string> RunLauncher(const LauncherPaths& paths, GameSettings& settings, LauncherCallbacks callbacks,
+                                       const std::string& renderer);
 
 }  // namespace ssf2t

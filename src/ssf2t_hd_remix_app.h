@@ -3,14 +3,18 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <rex/app/title_app.h>
+#include <rex/exit_code.h>
 #include <rex/hid/input_system.h>
 #include <rex/kernel/module.h>
 #include <rex/kernel/object/module_object.h>
@@ -58,6 +62,8 @@
 #include "input_summary.h"
 #include "internal_render_scale.h"
 #include "launcher.h"
+#include "launcher_arguments.h"
+#include "launcher_services.h"
 #include "launcher_session.h"
 #include "log_filter.h"
 #include "log_path.h"
@@ -95,6 +101,22 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   }
 
  protected:
+  std::span<const rex::CLIAction> GetActions() const override {
+    static constexpr rex::CLIAction kActions[] = {
+        {kLauncherArgument, "Shows the launcher even when it is turned off"},
+        {kLauncherRendererArgument, "Draws the launcher with auto, software or, on Windows, direct3d11"},
+    };
+    return kActions;
+  }
+
+  // OnConfigure has already read both.
+  rex::Result<void> OnAction(const rex::CLIActionHit&) override { return rex::Ok(); }
+
+  void OnRegisterModules(std::vector<rex::IModule*>& modules) override {
+    TitleApp::OnRegisterModules(modules);
+    modules.push_back(&launcher_services_);
+  }
+
   // Runs before the SDK reads the command line, so the port's files and derived values go in the layers under it.
   rex::Result<void> OnConfigure(rex::SettingsRegistry& registry) override {
     RegisterSettingAliases(registry);
@@ -126,12 +148,25 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     RemoveDiscardedSessionLogs();
     LogIdentity();
     SetUpCharacterPackages();
-    ApplyStartupSettings();
 
     game_settings_.Capture(PlayerSettingsPath(user_data_.root), shipped_config_);
-    show_launcher_ = ShouldShowLauncher(game_data_root_);
+    const LauncherArguments arguments = ReadLauncherArguments(args_.GetOptions(), kWindowsBuild);
+    if (!arguments.error.empty()) {
+      EndWithMessage(arguments.error, int(rex::ExitCode::kUsage));
+      return rex::Ok();
+    }
+    show_launcher_ = ShouldShowLauncher(game_data_root_) || arguments.force;
     if (show_launcher_) {
-      PrepareLauncherWindow();
+      ShowLauncher(arguments.renderer);
+      if (launcher_.choice() != LauncherChoice::kPlay) {
+        LogLauncherEnd();
+        rex::app::RequestShutdown(launcher_failed_ ? 1 : 0);
+        return rex::Ok();
+      }
+      game_settings_.Apply();
+      ApplyDetailedLogging();
+    } else {
+      ApplyStartupSettings();
     }
     ApplyWindow(rex::SettingLayer::kFile, MonitorForSetting(Settings().monitor.Get()).scale);
     return rex::Ok();
@@ -140,21 +175,16 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   rex::Result<void> OnInit() override {
     rex::ui::IUISystem& ui = GetUI();
     if (!ui.HasWindow()) {
-      ShowGraphicsFailure();
+      ReportGameGraphicsFailure("The game window could not be opened.");
       return rex::Err(rex::ErrorCategory::kRuntime, "no window");
     }
 #if !defined(_WIN32)
     // SDL lists the displays only once it has started, which on Linux is after OnConfigure.
-    if (show_launcher_) {
-      PrepareLauncherWindow();
-    }
     ApplyWindow(rex::SettingLayer::kRuntime, WindowContentScale(ui));
 #endif
-    game_settings_.CaptureLateRegistered();
-    game_settings_.MarkWindowCreated();
-    game_settings_.MarkRuntimeBuilt();
-    if (!show_launcher_ && ShiftHeldAfterWindowOpened()) {
-      show_launcher_ = true;
+    if (!show_launcher_ && ShiftHeldAfterWindowOpened() && ReturnToLauncher()) {
+      rex::app::RequestShutdown(0);
+      return rex::Ok();
     }
     LoadLauncherFonts(&ui.GetFonts(), WindowContentScale(ui));
     ui.PostTask([&ui] { ApplyAchievementsStyle(ui.GetStyle().achievements); });
@@ -202,11 +232,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     CloseTitleUi();
     listener_guard_ = {};
     DetachWindowHost();
-    if (launcher_.choice() == LauncherChoice::kRestart) {
-      REXLOG_INFO("Restart: closing the launcher window");
-    } else {
-      REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
-    }
+    REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
   }
 
   void OnRelease() override {
@@ -224,8 +250,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
       return;
     }
     if (GetPhase() == rex::app::AppPhase::kProviders) {
-      REXLOG_ERROR("{}", message);
-      ShowGraphicsFailure();
+      ReportGameGraphicsFailure(message);
       return;
     }
     TitleApp::ReportError(message);
@@ -242,15 +267,13 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
         game_data_root_(GameDataRoot(args)) {}
 
   void RunSession() {
+    if (returning_) {
+      return;
+    }
     if (show_launcher_) {
-      OpenLauncher();
-      while (launcher_.open() && RunFrame()) {
-      }
       if (launcher_.choice() != LauncherChoice::kPlay) {
         return;
       }
-      game_settings_.Apply();
-      ApplyDetailedLogging();
     } else {
       ConfigureOnline(user_data_.root, guest_);
     }
@@ -260,6 +283,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     }();
     if (started) {
       Run();
+    } else {
+      ReturnToLauncher();
     }
   }
 
@@ -281,6 +306,11 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   }
 
   static constexpr std::chrono::seconds kRestartShutdownLimit{5};
+#if defined(_WIN32)
+  static constexpr bool kWindowsBuild = true;
+#else
+  static constexpr bool kWindowsBuild = false;
+#endif
 
   bool RestartForGame() {
     restart_requested_ = std::chrono::steady_clock::now();
@@ -295,6 +325,49 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     return true;
   }
 
+  // The game did not start and the player has read why. A new process shows the launcher, to change a setting or quit.
+  bool ReturnToLauncher() {
+    if (returning_) {
+      return true;
+    }
+    if (!RelaunchSelf(L"--launcher")) {
+      REXLOG_ERROR("The launcher could not be opened again");
+      return false;
+    }
+    REXLOG_INFO("Returning to the launcher in a new process");
+    returning_ = true;
+    LimitShutdown(kRestartShutdownLimit);
+    return true;
+  }
+
+  void ReportGameGraphicsFailure(std::string_view message) {
+    failure_shown_ = true;
+    REXLOG_ERROR("The game's graphics could not start: {}", message);
+#if defined(_WIN32)
+    rex::ShowMessageBox(rex::MessageType::kError,
+                        std::format("{}\n\nThe game's graphics could not start.\n{}\n\nThe launcher opens again, where "
+                                    "another graphics card can be selected.",
+                                    kWindowTitle, message));
+#else
+    ReportGraphicsFailure();
+#endif
+    ReturnToLauncher();
+  }
+
+  void EndWithMessage(std::string_view message, int exit_code) {
+    REXLOG_ERROR("{}", message);
+    rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, message));
+    show_launcher_ = true;
+    rex::app::RequestShutdown(exit_code);
+  }
+
+  // The runtime skips OnShutdown when it is ended before the game's window exists.
+  void LogLauncherEnd() const {
+    if (launcher_.choice() != LauncherChoice::kRestart) {
+      REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
+    }
+  }
+
   void LogRestartEnd() const {
     if (launcher_.choice() == LauncherChoice::kRestart) {
       REXLOG_INFO("Restart: launcher window destroyed, process {} ends {} ms after the request", CurrentProcessId(),
@@ -307,24 +380,25 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
         .count();
   }
 
-  void OpenLauncher() {
+  // Before the game's window, renderer and audio exist: the launcher has a window and a renderer of its own, and both
+  // are gone when this returns.
+  void ShowLauncher(const std::string& renderer) {
     REXLOG_INFO("Launcher shown");
     LauncherCallbacks callbacks;
     callbacks.play = [this] { launcher_.Play(); };
-    callbacks.window_changed = [this] { return game_settings_.WindowChanged() || game_settings_.RuntimeChanged(); };
     callbacks.guest_changed = [this] { return NeedsOtherGuest(CheckGameFiles(game_data_root_), guest_); };
     callbacks.restart = [this] { return launcher_.Restart([this] { return RestartForGame(); }); };
     callbacks.quit = [this] { launcher_.Quit(); };
-    callbacks.window_handle = [this] { return WindowNativeHandle(GetUI()); };
-    callbacks.window_fullscreen = [this] { return GetUI().IsFullscreen(); };
-    callbacks.set_window_fullscreen = [this](bool fullscreen) {
-      (void)GetUI().GetSettings().fullscreen.Set(rex::SettingLayer::kRuntime, fullscreen);
-    };
+    callbacks.stopping = [] { return rex::app::IsShutdownRequested(); };
     const std::filesystem::path port_folder = PortFolder();
     const std::filesystem::path logs = LogsFolder(port_folder, user_data_.root, ActiveLogFile(), IsAppImage(port_folder));
-    GetUI().AddDialog(CreateLauncher({game_data_root_, user_data_.root, PlayerSettingsPath(user_data_.root), logs,
-                                      user_data_.outcome},
-                                     game_settings_, std::move(callbacks)));
+    const LauncherPaths paths{game_data_root_,    user_data_.root,           PlayerSettingsPath(user_data_.root), logs,
+                              user_data_.outcome, launcher_services_.files()};
+    if (const auto failure = RunLauncher(paths, game_settings_, std::move(callbacks), renderer)) {
+      launcher_failed_ = true;
+      REXLOG_ERROR("{}", *failure);
+      rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, *failure));
+    }
   }
 
   // The recompiled code belongs to one executable version; any other image in guest memory must not run.
@@ -422,12 +496,6 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     CloseAchievements();
   }
 
-  void ShowGraphicsFailure() {
-    failure_shown_ = true;
-    REXLOG_WARN("Graphics unavailable; opening the launcher without graphics");
-    RunLauncherWithoutGraphics(DescribeGameFiles());
-  }
-
   void OpenSessionLog(const std::filesystem::path& port_folder) {
     std::filesystem::path file;
     if (const auto inherited = TakeInheritedSessionLog({port_folder / "logs", user_data_.root / "logs"})) {
@@ -505,19 +573,6 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     return port_folder != rex::platform::GetExecutableFolder();
   }
 
-  GraphicsFallbackInfo DescribeGameFiles() const {
-    switch (CheckGameFiles(game_data_root_).state) {
-      case GameFiles::kReady:
-        return {Utf8(game_data_root_), "Ready", true};
-      case GameFiles::kUnsupported:
-        return {Utf8(game_data_root_), "Unsupported version", false};
-      case GameFiles::kUpdateUnsupported:
-        return {Utf8(game_data_root_), "Unsupported Title Update", false};
-      default:
-        return {Utf8(game_data_root_), "Setup required", false};
-    }
-  }
-
   void ChooseUserData(const std::filesystem::path& port_folder) {
     const auto chosen = PathArgument(args_, "user_data_root", "app.user_root");
     user_data_ = SelectUserData(
@@ -530,6 +585,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   std::filesystem::path shipped_config_;
   GameSettings game_settings_;
   UserDataSelection user_data_;
+  LauncherServices launcher_services_;
   LauncherSession launcher_;
   std::chrono::steady_clock::time_point restart_requested_;
   std::unique_ptr<AchievementToast> toast_;
@@ -541,6 +597,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   bool show_launcher_ = false;
   bool settings_registered_ = false;
   bool failure_shown_ = false;
+  bool launcher_failed_ = false;
+  bool returning_ = false;
 };
 
 }  // namespace ssf2t

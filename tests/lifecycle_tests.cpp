@@ -161,7 +161,7 @@ void TestOnlyPlayStartsTheGame() {
   const std::string app = ReadSource("ssf2t_hd_remix_app.h");
   CHECK(Count(app, "LaunchTitle()") == 1);
   CHECK(Count(app, "launcher_.Play();") == 1);
-  CHECK(Has(Between(app, "callbacks.play =", "callbacks.window_changed ="), "launcher_.Play();"));
+  CHECK(Has(Between(app, "callbacks.play =", "callbacks.guest_changed ="), "launcher_.Play();"));
   const std::string session = FunctionBody(app, "void RunSession(");
   const size_t gate = session.find("if (launcher_.choice() != LauncherChoice::kPlay) {");
   CHECK(gate != std::string::npos && gate < session.find("LaunchTitle()"));
@@ -170,7 +170,7 @@ void TestOnlyPlayStartsTheGame() {
   CHECK(Count(launcher, "cb_.play") == 1);
   CHECK(Has(FunctionBody(launcher, "void StartGame("), "Finish(cb_.play);"));
   CHECK(Count(launcher, "StartGame();") == 1);
-  CHECK(Has(Between(launcher, "if (starting_ && ImGui::GetTime() - play_started_", "return;"), "StartGame();"));
+  CHECK(Has(Between(launcher, "if (starting_ && SecondsNow() - play_started_ >=", "}"), "StartGame();"));
   CHECK(Count(launcher, "starting_ = true;") == 1);
   CHECK(Has(FunctionBody(launcher, "void RequestPlay("), "starting_ = true;"));
   CHECK(Count(launcher, "RequestPlay();") == 1);

@@ -15,7 +15,7 @@ crash the log ends with a CRASH REPORT section, as on Windows.
 ## Requirements
 
 - 64-bit x86 Linux with glibc 2.31 or newer, such as Ubuntu 20.04 or later (`ldd --version` shows it)
-- A Vulkan driver (Mesa RADV on most AMD and Intel PCs)
+- A Vulkan driver for the game (Mesa RADV on most AMD and Intel PCs); the launcher opens without one
 - An X11 or Wayland desktop
 - `xdg-open` for the launcher's folder buttons (optional)
 - For online play, the system's OpenSSL (`libssl.so.3` or `libssl.so.1.1`, installed on every common distribution); it
@@ -73,9 +73,26 @@ the unpacking, run `APPIMAGE_EXTRACT_AND_RUN=1 ./SSF2THDRemix-v*-x86_64.AppImage
 
 ### If Vulkan is unavailable
 
-When the Vulkan graphics system cannot start, the program opens a small launcher window drawn without the GPU. It shows the
-game files and graphics status; **Play** explains that a working Vulkan driver is needed and points at the `logs` folder
-next to the AppImage, and **Quit** closes it.
+The launcher does not use Vulkan, so installing, settings and the `logs` folder stay within reach. When the game's Vulkan
+graphics cannot start after **PLAY**, a message says so and the launcher opens again.
+
+### The launcher's renderer
+
+The launcher tries OpenGL, then OpenGL ES 2, then drawing on the CPU, and keeps the first one that shows a test frame. The
+CPU renderer needs no graphics driver. No package has to be installed for any of them: OpenGL is loaded only when the
+system has it.
+
+If the driver crashes or stops responding while the launcher opens, the next start draws on the CPU until the port is
+updated or acceleration is asked for again:
+
+```sh
+./SSF2THDRemix-v*-x86_64.AppImage --launcher-renderer software   # draw on the CPU
+./SSF2THDRemix-v*-x86_64.AppImage --launcher-renderer auto       # try acceleration again
+./SSF2THDRemix-v*-x86_64.AppImage --launcher                     # show the launcher when it is turned off
+```
+
+The note about an unfinished start is `launcher-renderer-<number>.txt` in `user_data`, never inside the AppImage. The log
+has the choice on lines that start with `Launcher renderer:`. None of this changes the game's Vulkan settings.
 
 ## Where things are
 
@@ -95,7 +112,7 @@ if they differ. Restarting from the launcher starts the original AppImage file, 
 ## Known limits
 
 - No testing on real hardware: rendering, audio, controllers and performance are unconfirmed on Linux.
-- Holding **Shift** to bring the launcher back works only if the window gets keyboard focus while Shift is still held.
+- Holding **Shift** to bring the launcher back works only if the window gets keyboard focus while Shift is still held; `--launcher` does not depend on it.
 - The VSync setting maps to Vulkan's present mode: **Off** allows immediate presentation (tearing), **On** uses mailbox or FIFO.
 - On a Wayland desktop with display scaling above 100%, window sizes can come out larger than chosen.
 

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -38,6 +39,10 @@ class UiTexture {
   int height() const { return data_.Height; }
   ImTextureRef Ref() { return data_.GetTexRef(); }
   ImTextureID Id() const { return data_.GetTexID(); }
+
+  // `release` gets the renderer's handle of a texture of `context` that is destroyed; the frame being built may still
+  // draw it. Null ends this. Without an owner the UI system releases the textures itself.
+  static void SetOwner(ImGuiContext* context, std::function<void(ImTextureID)> release);
 
  private:
   UiTexture() = default;

@@ -1,7 +1,9 @@
 #include "launcher.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
+#include <chrono>
 #include <cstdio>
 #include <cmath>
 #include <cstdint>
@@ -21,7 +23,6 @@
 
 #include <rex/logging/log_category.h>
 #include <rex/platform/file.h>
-#include <rex/ui/ui_system.h>
 #include <rex/version.h>
 
 #include "trg/launcher.h"
@@ -58,6 +59,8 @@
 #include "launcher_achievements.h"
 #include "log_filter.h"
 #include "launcher_assets.h"
+#include "launcher_host.h"
+#include "launcher_journal.h"
 #include "launcher_page_icons.h"
 #include "launcher_pages.h"
 #include "launcher_quit.h"
@@ -69,6 +72,7 @@
 #include "ui_texture.h"
 #include "update_config.h"
 #include "updater/update_ui.h"
+#include "window_host.h"
 
 namespace ssf2t {
 namespace {
@@ -80,7 +84,10 @@ constexpr double kLauncherMaxShare = 0.9;
 // How long the saved message stays on screen before the game starts.
 constexpr double kPlayFeedbackSeconds = 0.4;
 
-constexpr ImGuiConfigFlags kNavFlags = ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+// Runs on while the launcher is minimized, unlike ImGui's clock.
+double SecondsNow() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 constexpr char kAuthorUrl[] = "https://github.com/saulob";
 constexpr char kRepositoryUrl[] = "https://github.com/saulob/ssf2t-hd-remix-recompiled";
@@ -191,14 +198,15 @@ std::vector<trg::Option> AspectRatioOptions() {
   return options;
 }
 
-class LauncherDialog final : public rex::ui::DialogBase {
+// Lives inside the host's ImGui context.
+class LauncherDialog final : public LauncherView {
  public:
-  LauncherDialog(LauncherPaths paths, GameSettings& settings, LauncherCallbacks callbacks)
+  LauncherDialog(LauncherPaths paths, GameSettings& settings, LauncherCallbacks callbacks, LauncherHost& host)
       : paths_(std::move(paths)),
         cb_(std::move(callbacks)),
         settings_(settings),
-        monitors_(ListMonitors()),
-        graphics_adapters_(ListGraphicsAdapters()) {
+        host_(host),
+        monitors_(ListMonitors()) {
     SetGameFiles(CheckAndLogGameFiles(paths_.game_dir));
     trg::SetTranslator(&TranslateLauncherText);
     localization::SetActiveLanguage(settings_.Get(kLanguageSetting, kDefaultLanguage));
@@ -207,53 +215,55 @@ class LauncherDialog final : public rex::ui::DialogBase {
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     updater_->StartCheck();
-    if (WindowFullscreen()) {
-      restore_when_windowed_ = true;
-      RequestFullscreen(false);
-    } else {
-      StartInSavedState();
+    if (fullscreen_pref_.wanted()) {
+      fullscreen_gate_.Request(true);  // the host opened the window that way
     }
   }
 
-  bool Draw(ImGuiIO& io) override {
+  bool open() const override { return !done_; }
+
+  void RequestClose() override {
     if (!done_) {
-      DrawLauncher(io);
+      Finish(cb_.quit);
     }
-    return !done_;
   }
 
-  // Runs inside the last frame; the in-game overlays share this ImGui context.
-  void OnClose() override {
-    ReleaseUpdater();
-    ImGuiIO& io = ImGui::GetIO();
-    gamepad_.Release(io);
-    io.ConfigFlags = (io.ConfigFlags & ~kNavFlags) | saved_nav_flags_;
-    io.BackendFlags = (io.BackendFlags & ~ImGuiBackendFlags_HasGamepad) | saved_has_gamepad_;
-  }
-
- private:
-  void DrawLauncher(ImGuiIO& io) {
-    LoadImages();
-    localization::SetActiveLanguage(settings_.Get(kLanguageSetting, kDefaultLanguage));
-    online_page_.SetOwnerWindow(WindowHandle());
+  void Tick() override {
+    if (cb_.stopping && cb_.stopping()) {
+      RequestClose();
+      return;
+    }
     PollInstall();
     PollUpdate();
     PollOnline();
+    picker_.Poll();
     CheckSentReports();
     TrackPlacement();
-    if (!nav_taken_) {
-      saved_nav_flags_ = io.ConfigFlags & kNavFlags;
-      saved_has_gamepad_ = io.BackendFlags & ImGuiBackendFlags_HasGamepad;
-      io.ConfigFlags |= kNavFlags;
-      nav_taken_ = true;
+    if (starting_ && SecondsNow() - play_started_ >= kPlayFeedbackSeconds) {
+      StartGame();
     }
+  }
+
+  bool Busy() const override { return starting_ || install_.running() || (updater_ && updater_->Busy()); }
+
+  bool PollController(int64_t now) override {
+    ImGuiIO& io = ImGui::GetIO();
     gamepad_.Update(io);
+    return controller_activity_.Note(gamepad_.buttons(), gamepad_.sticks(), now);
+  }
+
+  bool ControllerConnected() const override { return gamepad_.connected(); }
+
+  void Draw() override {
+    ImGuiIO& io = ImGui::GetIO();
+    LoadImages();
+    localization::SetActiveLanguage(settings_.Get(kLanguageSetting, kDefaultLanguage));
+    online_page_.SetOwnerWindow(WindowHandle());
+    if (std::exchange(icon_density_, g_font_density) != g_font_density) {
+      page_icons_.clear();
+    }
     if (!starting_ && ImGui::IsKeyPressed(ImGuiKey_F11, false) && !fullscreen_gate_.Pending()) {
       ToggleLauncherFullscreen();
-    }
-    if (starting_ && ImGui::GetTime() - play_started_ >= kPlayFeedbackSeconds && !LeavingFullscreen()) {
-      StartGame();
-      return;
     }
     if (starting_) {
       // TRG's hotkeys read the same key state, so release it before Frame() runs.
@@ -285,6 +295,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     }
   }
 
+ private:
   // Every PLAY (mouse, Enter, Xbox Start) ends here. The one save happens here; StartGame never saves.
   void RequestPlay() {
     if (starting_ || install_.running() || !playable_) {
@@ -294,14 +305,12 @@ class LauncherDialog final : public rex::ui::DialogBase {
       return;
     }
     starting_ = true;
-    play_started_ = ImGui::GetTime();
+    play_started_ = SecondsNow();
     launcher_->SetStatus("", 0.0);
   }
 
   void StartGame() {
-    const bool new_window = cb_.window_changed && cb_.window_changed();
-    const bool other_image = cb_.guest_changed && cb_.guest_changed();
-    if (new_window || other_image) {
+    if (cb_.guest_changed && cb_.guest_changed()) {
       if (cb_.restart && cb_.restart()) {
         Finish(nullptr);
         return;
@@ -310,7 +319,6 @@ class LauncherDialog final : public rex::ui::DialogBase {
       launcher_->SetStatus("Could not restart the game. Press Play to try again.", 8);
       return;
     }
-    RestoreStartupWindow();
     Finish(cb_.play);
   }
 
@@ -462,16 +470,9 @@ class LauncherDialog final : public rex::ui::DialogBase {
     return setup;
   }
 
-  void* WindowHandle() const { return cb_.window_handle ? cb_.window_handle() : nullptr; }
+  void* WindowHandle() const { return host_.NativeWindow(); }
 
-  bool WindowFullscreen() const { return cb_.window_fullscreen && cb_.window_fullscreen(); }
-
-  void StartInSavedState() {
-    RestorePlacement();
-    if (fullscreen_pref_.wanted()) {
-      RequestFullscreen(true);
-    }
-  }
+  bool WindowFullscreen() const { return host_.Fullscreen(); }
 
   void ToggleLauncherFullscreen() {
     const bool fullscreen = !WindowFullscreen();
@@ -484,58 +485,17 @@ class LauncherDialog final : public rex::ui::DialogBase {
 
   void RequestFullscreen(bool fullscreen) {
     fullscreen_gate_.Request(fullscreen);
-    if (cb_.set_window_fullscreen) {
-      cb_.set_window_fullscreen(fullscreen);
-    }
+    host_.SetFullscreen(fullscreen);
   }
 
-  // The game gets the window out of the launcher's temporary fullscreen.
-  bool LeavingFullscreen() {
-    if (!WindowFullscreen() || leave_gave_up_) {
-      return false;
-    }
-    if (!leave_requested_) {
-      leave_requested_ = true;
-      leave_started_ = ImGui::GetTime();
-      RequestFullscreen(false);
-    }
-    leave_gave_up_ = ImGui::GetTime() - leave_started_ >= FullscreenGate::kTimeoutSeconds;
-    return !leave_gave_up_;
-  }
-
-  void RestorePlacement() {
-    if (const auto placed = TakePreShowResult()) {
-      startup_ = placed->startup;
-      placement_ = PlacementTracker(placed->applied);
-      return;
-    }
-    void* window = WindowHandle();
-    const auto state = QueryWindowState(window);
-    if (!state || WindowFullscreen()) {
-      return;
-    }
+  static std::optional<WindowPlacement> RestoredPlacement() {
     const WindowPlacement saved = SavedLauncherPlacement();
-    const bool restorable = PlacementIsVisible(saved, WorkAreas());
-    startup_ = WindowPlacement{state->rect, state->maximized};
-    placement_ = PlacementTracker(restorable ? std::optional<WindowPlacement>(saved) : std::nullopt);
-    if (restorable) {
-      ApplyWindowPlacement(window, saved);
-    }
+    return PlacementIsVisible(saved, WorkAreas()) ? std::optional(saved) : std::nullopt;
   }
 
   void TrackPlacement() {
-    const double now = ImGui::GetTime();
+    const double now = SecondsNow();
     const FullscreenGate::Step step = fullscreen_gate_.Update(WindowFullscreen(), now);
-    if (restore_when_windowed_) {
-      if (!WindowFullscreen() && !fullscreen_gate_.Pending()) {
-        restore_when_windowed_ = false;
-        StartInSavedState();
-      }
-      return;
-    }
-    if (!startup_) {
-      return;
-    }
     if (step.restore) {
       if (const auto current = placement_.Current()) {
         ApplyWindowPlacement(WindowHandle(), *current);
@@ -553,13 +513,6 @@ class LauncherDialog final : public rex::ui::DialogBase {
   void SavePlacement(const std::optional<WindowPlacement>& placement) {
     if (placement && !settings_.SaveNow(PlacementValues(*placement))) {
       REXLOG_WARN("Could not save the launcher window placement");
-    }
-  }
-
-  // The game keeps the window it was created with, not the launcher's saved placement.
-  void RestoreStartupWindow() {
-    if (startup_ && !WindowFullscreen()) {
-      ApplyWindowPlacement(WindowHandle(), *startup_);
     }
   }
 
@@ -941,12 +894,20 @@ class LauncherDialog final : public rex::ui::DialogBase {
   }
 
   void PageGraphics(trg::Ui& ui) {
-    if (const std::optional<int> adapter =
-            ResolveGraphicsAdapter(settings_.Get("ssf2t_graphics_adapter"), graphics_adapters_)) {
+    // Not before the page is opened: the answer comes from the game's graphics driver, which may be the broken one.
+    if (!graphics_adapters_) {
+      graphics_adapters_ = ListGraphicsAdapters();
+    }
+    const std::string saved = settings_.Get("ssf2t_graphics_adapter");
+    if (const std::optional<int> adapter = ResolveGraphicsAdapter(saved, *graphics_adapters_)) {
       const std::string value = std::to_string(*adapter);
-      settings_.Set("ssf2t_graphics_adapter", value);
+      if (saved != value && ParseGraphicsAdapter(saved)) {
+        settings_.Substitute("ssf2t_graphics_adapter", value);
+      } else {
+        settings_.Set("ssf2t_graphics_adapter", value);
+      }
       std::vector<trg::Option> adapters;
-      for (const auto& [option_value, label] : GraphicsAdapterOptions(graphics_adapters_)) {
+      for (const auto& [option_value, label] : GraphicsAdapterOptions(*graphics_adapters_)) {
         adapters.push_back({option_value, label});
       }
       ui.Combo("Graphics card", "Selects which GPU renders the game and restarts the game window.",
@@ -1034,7 +995,7 @@ class LauncherDialog final : public rex::ui::DialogBase {
     const uint32_t language = LanguageFor(settings_.Get(kLanguageSetting, kDefaultLanguage)).xconfig_language;
     if (!achievements_ || achievements_->language() != language) {
       achievements_.reset();
-      achievements_ = std::make_unique<LauncherAchievements>(paths_.game_dir, paths_.user_dir, language);
+      achievements_ = std::make_unique<LauncherAchievements>(paths_.files, paths_.game_dir, paths_.user_dir, language);
     }
     if (!achievements_->ok()) {
       ui.Paragraph("The achievements could not be read from the game files.");
@@ -1203,17 +1164,19 @@ class LauncherDialog final : public rex::ui::DialogBase {
   LauncherPaths paths_;
   LauncherCallbacks cb_;
   GameSettings& settings_;
+  LauncherHost& host_;
   GameFiles game_files_ = GameFiles::kMissing;
   bool playable_ = false;
   GameCheck game_check_;
   std::string game_files_problem_;
   PlayCardText play_card_;
   std::vector<MonitorInfo> monitors_;
-  std::vector<GraphicsAdapter> graphics_adapters_;
+  std::optional<std::vector<GraphicsAdapter>> graphics_adapters_;
   bool images_loaded_ = false;
   std::unique_ptr<UiTexture> header_art_;
   std::unique_ptr<UiTexture> sponsor_icon_;
   std::map<std::pair<LauncherPage, int>, std::unique_ptr<UiTexture>> page_icons_;
+  float icon_density_ = g_font_density;
   std::unique_ptr<trg::Launcher> launcher_;
   OnlinePage online_page_;
   std::unique_ptr<BugReportPage> bug_report_page_;
@@ -1221,20 +1184,13 @@ class LauncherDialog final : public rex::ui::DialogBase {
   bool sent_reports_checked_ = false;
   PlayAttemptDetector play_attempt_;
   ImGuiGamepad gamepad_;
-  bool nav_taken_ = false;
+  ControllerActivity controller_activity_;
   bool starting_ = false;
   double play_started_ = 0.0;
-  ImGuiConfigFlags saved_nav_flags_ = 0;
-  ImGuiBackendFlags saved_has_gamepad_ = 0;
   bool done_ = false;
-  std::optional<WindowPlacement> startup_;
-  PlacementTracker placement_;
+  PlacementTracker placement_{RestoredPlacement()};
   FullscreenGate fullscreen_gate_;
   LauncherFullscreenPreference fullscreen_pref_{SavedLauncherFullscreen()};
-  bool restore_when_windowed_ = false;
-  bool leave_requested_ = false;
-  bool leave_gave_up_ = false;
-  double leave_started_ = 0.0;
   std::string install_failure_;
   std::string install_failure_text_;
   std::shared_ptr<InstallOutcome> outcome_;
@@ -1325,35 +1281,33 @@ bool ShiftHeldAfterWindowOpened() {
 #endif
 }
 
-namespace {
+std::optional<std::string> RunLauncher(const LauncherPaths& paths, GameSettings& settings, LauncherCallbacks callbacks,
+                                       const std::string& renderer) {
+  LauncherHostOptions options;
+  options.title = kWindowTitle;
+  options.width = kLauncherWindowSize.first;
+  options.height = kLauncherWindowSize.second;
+  options.max_share = kLauncherMaxShare;
+  options.placement = SavedLauncherPlacement();
+  options.fullscreen = SavedLauncherFullscreen();
+  options.renderer = renderer;
+  options.version = SSF2T_PORT_VERSION;
+  options.journal = RendererJournalPath(paths.user_dir, PortFolder());
+  options.load_fonts = LoadLauncherFonts;
+  options.scale_changed = UpdateLauncherFonts;
+  options.window_created = ApplyWindowIcon;
+  options.log = [](const std::string& line) { REXLOG_INFO("{}", line); };
 
-std::pair<int, int> LauncherWindowSize() {
-  const MonitorInfo primary = MonitorForSetting(1);
-  if (primary.width == 0) {
-    return kLauncherWindowSize;
+  LauncherHost host;
+  if (!host.Open(std::move(options))) {
+    return host.failure();
   }
-  const DpiWindowSize size = FitWindowToWorkArea(kLauncherWindowSize.first, kLauncherWindowSize.second,
-                                                 primary.work_width, primary.work_height, primary.scale,
-                                                 kLauncherMaxShare);
-  return {size.width, size.height};
-}
-
-}  // namespace
-
-void PrepareLauncherWindow() {
-  const auto [width, height] = LauncherWindowSize();
-  (void)Settings().fullscreen.Set(rex::SettingLayer::kRuntime, false);
-  (void)Settings().window_width.Set(rex::SettingLayer::kRuntime, width);
-  (void)Settings().window_height.Set(rex::SettingLayer::kRuntime, height);
-  // Monitor 0 lets SDL centre the window on the primary display, whatever the display order.
-  (void)Settings().monitor.Set(rex::SettingLayer::kRuntime, 0);
-  const WindowPlacement saved = SavedLauncherPlacement();
-  InstallPreShowPlacement(PlanPreShow(saved, WorkAreas()), saved);
-}
-
-std::unique_ptr<rex::ui::IDialog> CreateLauncher(LauncherPaths paths, GameSettings& settings,
-                                                  LauncherCallbacks callbacks) {
-  return std::make_unique<LauncherDialog>(std::move(paths), settings, std::move(callbacks));
+  {
+    LauncherDialog dialog(paths, settings, std::move(callbacks), host);
+    host.Run(dialog);
+  }
+  host.Close();
+  return host.failure().empty() ? std::nullopt : std::optional(host.failure());
 }
 
 }  // namespace ssf2t

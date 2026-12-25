@@ -5,6 +5,34 @@ The launcher is the TRG Launcher (`third_party/trg-launcher`, v1.1.0, unmodified
 changes (hyperlinks, download headers and allowed URLs, Linux file dialog, Ctrl+S in text inputs, the UI translator and
 the Sponsor link). `0008`–`0016` carry the launcher's layout and visual system.
 
+## Window and renderer
+
+The launcher runs inside the ReXGlue app's `OnConfigure`, when the runtime's modules are loaded but no game window, GPU
+device, audio or guest memory exists. It owns its SDL window, SDL renderer and ImGui context, and closes all three before
+the runtime starts the game's Direct3D 12 or Vulkan renderer. Settings changed in it reach the game in the same process;
+only another game version (Title Update installed or removed) restarts the program. The game's graphics driver is first
+asked for its cards when the Graphics page is opened, so a broken one does not keep the launcher from opening.
+
+| File | Role |
+|---|---|
+| `src/launcher.cpp` | the pages; no renderer calls |
+| `src/launcher_host.*` | window, SDL renderer, ImGui backends, events, the loop |
+| `src/launcher_renderer.h` | which renderers are tried, the test frame, the recovery record |
+| `src/launcher_journal.*` | the record's file in `user_data`, held by one launcher at a time |
+| `src/launcher_pacing.h`, `src/launcher_loop.h` | when a frame is drawn and how long the loop waits |
+| `src/launcher_arguments.h` | `--launcher`, `--launcher-renderer` |
+| `third_party/imgui-backends` | Dear ImGui 1.92.5's SDL3 and SDL_Renderer backends, unmodified |
+
+- Renderers: Direct3D 11 then software on Windows; OpenGL, OpenGL ES 2 then software on Linux. SDK patch 0081 builds SDL3
+  with them. `d3d11.dll` and `dxgi.dll` come from the system folder only.
+- A renderer is accepted after a test texture, a clear, a draw and a present all succeed. A refused one is released with
+  its window before the next is tried. Three failed presents in a row later on also move the launcher to software.
+- An accelerated attempt is on record until the launcher's first frame. A record left behind means a crash or a hang, and
+  Auto then uses software until the port's version changes or `--launcher-renderer` asks for acceleration.
+- Frame rates: 60 in use, 30 while an operation shows progress, 15 after 3 s without input, 5 without focus, none while
+  minimized or hidden. Input, a controller command or a change of state ends a wait. The game's pacing is not involved.
+- The log has one `Launcher loop:` line per state, written when the launcher closes or a state is first left.
+
 ## Where the visual patches come from
 
 `0008`–`0011` reproduce the final state of the TRG layout and polish patches of the sister port that shares this
@@ -64,4 +92,9 @@ records the sources and licences.
 `ssf2t_launcher_visual_tests` checks the page order, that every page has an icon that rasterizes at 21, 32 and 47 px, the
 sidebar fit for every window height, the layout constants, the footer shortcuts and that the launcher is wired to the
 patched TRG. `ssf2t_localization_tests` checks that every label, help and button text a page hands to the launcher has a
-pt-BR row and that sidebar names and footer shortcuts keep their shape in pt-BR. Nothing compares pixels.
+pt-BR row and that sidebar names and footer shortcuts keep their shape in pt-BR. They compare no pixels.
+
+`tests/launcher_*_scenarios.cpp` cover the renderer choice, the loop, the window and the hand-over to the game without a
+window or a graphics card: SDL runs on its dummy video driver and `tests/launcher_sdl.*` injects the refusals. Each
+`ssf2t_launcher_defect` line in `CMakeLists.txt` builds a copy with one defect, which must fail exactly the named check.
+`.\tools\test.ps1 -Filter launcher-performance` runs them.

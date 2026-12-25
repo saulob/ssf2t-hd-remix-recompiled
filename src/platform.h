@@ -44,16 +44,6 @@ void SetApplicationId();
 // on Windows.
 void ReportGraphicsFailure();
 
-struct GraphicsFallbackInfo {
-  std::string game_dir;
-  std::string game_files_status;
-  bool game_files_ready = false;
-};
-
-// Linux: the launcher's window when graphics cannot start, drawn on an SDL surface with no GPU. It shows the game
-// files and graphics status; Play reports the graphics failure. Returns when the player closes it. A no-op on Windows.
-void RunLauncherWithoutGraphics(const GraphicsFallbackInfo& info);
-
 // True while Shift is held. On Linux SDL only knows the keyboard once a window has focus.
 bool ShiftHeld();
 
@@ -83,17 +73,5 @@ std::optional<WindowState> QueryWindowState(void* native_handle);
 
 // Puts the window at the placement: the restored rectangle first, then maximized when asked.
 void ApplyWindowPlacement(void* native_handle, const WindowPlacement& placement);
-
-struct PreShowResult {
-  WindowPlacement startup;  // where the window was created
-  WindowPlacement applied;
-};
-
-// Applies the plan to the next top-level window of this thread before it is first shown. Windows only: elsewhere
-// the launcher places the window once it exists.
-void InstallPreShowPlacement(const PreShowPlan& plan, const WindowPlacement& saved);
-
-// Set once the window has been shown; empty when no window was placed.
-std::optional<PreShowResult> TakePreShowResult();
 
 }  // namespace ssf2t

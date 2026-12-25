@@ -114,8 +114,6 @@ struct Session {
     }
     LoadPlayerSettings(file);
     settings.Capture(file, dir / "shipped.toml");
-    settings.MarkWindowCreated();
-    settings.MarkRuntimeBuilt();
   }
   void StartWith(const std::string& text) {
     std::ofstream(file, std::ios::binary) << text;
@@ -297,7 +295,7 @@ void TestStarts() {
     Check(session.InGame() == CpuPalette::kRemix, std::string("an invalid value plays as HD Remix: ") + text);
     Screen screen(session.settings);
     Check(session.Stored() == "remix", std::string("the launcher puts an invalid value back to the default: ") + text);
-    Check(session.settings.Save() && !session.settings.RuntimeChanged() && !session.settings.WindowChanged(), "it is saved");
+    Check(session.settings.Save(), "it is saved");
     session.Start();
     Check(session.Stored() == "remix" && session.InGame() == CpuPalette::kRemix, std::string("and stays there: ") + text);
   }
@@ -338,7 +336,6 @@ void TestChoosing() {
     }
     Check(session.InGame() == CpuPalette::kRemix, "nothing changes in the game before Play" + with);
     Check(session.settings.Save(), "the choice is saved" + with);
-    Check(!session.settings.RuntimeChanged() && !session.settings.WindowChanged(), "the choice needs no restart" + with);
     session.settings.Apply();
     Check(session.InGame() == CpuPalette::kRandom, "Play hands the choice to the game" + with);
     const std::string saved = ReadFile(session.file);

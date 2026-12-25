@@ -178,6 +178,7 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
     input.down = {};
     input.amount = {};
   }
+  fed_ = input;
   for (size_t i = 0; i < std::size(kButtons); ++i) {
     io.AddKeyEvent(kButtons[i].key, input.down[i]);
   }
@@ -186,7 +187,16 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
   }
 }
 
+uint32_t ImGuiGamepad::buttons() const {
+  uint32_t mask = 0;
+  for (size_t i = 0; i < kButtonCount; ++i) {
+    mask |= uint32_t(fed_.down[i]) << i;
+  }
+  return mask;
+}
+
 void ImGuiGamepad::Release(ImGuiIO& io) {
+  fed_ = {};
   for (const ButtonKey& b : kButtons) {
     io.AddKeyEvent(b.key, false);
   }
@@ -221,6 +231,15 @@ bool ImGuiGamepad::Read(Input& input) {
   return true;
 }
 
+bool ImGuiGamepad::connected() const {
+  for (int slot = 0; slot < PadSlotScan::kSlots; ++slot) {
+    if (scan_.connected(slot)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 #else
 
 bool ImGuiGamepad::Read(Input& input) {
@@ -251,9 +270,13 @@ bool ImGuiGamepad::Read(Input& input) {
   return true;
 }
 
+bool ImGuiGamepad::connected() const { return !pads_.empty(); }
+
 void ImGuiGamepad::DrainEvents() {
   // The program and the runtime share one SDL, whose queue also holds the window's events (its paint requests, the
   // keys and the mouse): take only the controllers' and leave the rest for the window.
+  // The launcher turns SDL's own polling off, so a controller at rest does not wake it.
+  SDL_UpdateJoysticks();
   SDL_PumpEvents();
   SDL_Event event;
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_JOYSTICK_AXIS_MOTION, SDL_EVENT_FINGER_DOWN - 1) > 0) {

@@ -1,6 +1,7 @@
 #include "ui_texture.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include <rex/ui/image_decode.h>
@@ -8,6 +9,12 @@
 #include <imgui_internal.h>
 
 namespace ssf2t {
+namespace {
+
+ImGuiContext* g_owned_context = nullptr;
+std::function<void(ImTextureID)> g_release;
+
+}  // namespace
 
 DecodedImage DecodePng(const uint8_t* data, size_t size) {
   DecodedImage image;
@@ -47,7 +54,18 @@ UiTexture::~UiTexture() {
   ImGuiContext* previous = ImGui::GetCurrentContext();
   ImGui::SetCurrentContext(context_);
   ImGui::UnregisterUserTexture(&data_);
+  if (context_ == g_owned_context) {
+    ImGui::GetPlatformIO().Textures.find_erase(&data_);
+    if (data_.GetTexID() != ImTextureID_Invalid) {
+      g_release(data_.GetTexID());
+    }
+  }
   ImGui::SetCurrentContext(previous);
+}
+
+void UiTexture::SetOwner(ImGuiContext* context, std::function<void(ImTextureID)> release) {
+  g_owned_context = context;
+  g_release = std::move(release);
 }
 
 }  // namespace ssf2t

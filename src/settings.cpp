@@ -102,38 +102,9 @@ std::vector<std::string> GameSettingKeys() {
 
 const std::vector<std::string> kGameSettingKeys = GameSettingKeys();
 
-const std::vector<std::string> kWindowKeys = {
-    "window_width",
-    "window_height",
-    "monitor",
-    kTearingSetting,
-    "ssf2t_graphics_adapter",
-};
-
-const std::vector<std::string> kRuntimeKeys = {
-    "resolution_scale",
-    "ssf2t_internal_render_scale",
-    "swap_post_effect",
-    "ssf2t_aspect_ratio",
-};
-
-// Read while ReXGlue starts, so a change waits for the next process.
-bool IsStartupKey(std::string_view key) {
-  return std::ranges::find(kWindowKeys, key) != kWindowKeys.end() ||
-         std::ranges::find(kRuntimeKeys, key) != kRuntimeKeys.end();
-}
-
-// Monitor 0 (Default) is the primary display, as monitor 1 is.
-std::string WindowValue(std::string_view key, const std::string& value) {
-  if (key == "monitor") {
-    return std::to_string(std::max(1, std::atoi(value.c_str())));
-  }
-  return value;
-}
-
 std::string TomlValue(std::string_view key, const std::string& value) {
-  const rex::SettingBase* info = FindSetting(key);
-  if (!info || (info->GetType() != rex::SettingType::kString && info->GetType() != rex::SettingType::kPath)) {
+  const std::optional<SettingTraits> traits = DescribeSetting(key);
+  if (!traits || !traits->quoted) {
     return value;
   }
   std::string quoted = "\"";
@@ -287,28 +258,10 @@ void GameSettings::Capture(const std::filesystem::path& player_file, const std::
   player_file_ = player_file;
   shipped_config_ = shipped_config;
   saved_.clear();
-  unregistered_.clear();
   for (const std::string& key : kGameSettingKeys) {
     saved_[key] = SettingText(key);
-    if (!FindSetting(key)) {
-      unregistered_.insert(key);
-    }
   }
   pending_ = saved_;
-}
-
-void GameSettings::CaptureLateRegistered() {
-  for (auto it = unregistered_.begin(); it != unregistered_.end();) {
-    const std::string& key = *it;
-    if (!FindSetting(key)) {
-      ++it;
-      continue;
-    }
-    if (pending_[key].empty()) {
-      saved_[key] = pending_[key] = SettingText(key);
-    }
-    it = unregistered_.erase(it);
-  }
 }
 
 std::string GameSettings::Get(std::string_view key, std::string_view def) const {
@@ -318,6 +271,11 @@ std::string GameSettings::Get(std::string_view key, std::string_view def) const 
 
 void GameSettings::Set(std::string_view key, std::string value) {
   pending_[std::string(key)] = std::move(value);
+}
+
+void GameSettings::Substitute(std::string_view key, const std::string& value) {
+  pending_[std::string(key)] = value;
+  saved_[std::string(key)] = value;
 }
 
 bool GameSettings::Save() {
@@ -338,7 +296,7 @@ bool GameSettings::Save() {
     return true;
   }
   for (const auto& [key, value] : changes) {
-    if (!FindSetting(key)) {
+    if (!DescribeSetting(key)) {
       REXLOG_ERROR("Cannot save {}: the setting is not registered", key);
       return false;
     }
@@ -376,18 +334,20 @@ void GameSettings::ResetToDefaults() {
     REXLOG_WARN("Cannot read {}: {}", Utf8(shipped_config_.filename()), e.what());
   }
   for (const std::string& key : kGameSettingKeys) {
-    const rex::SettingBase* info = FindSetting(key);
-    pending_[key] = ConfigValue(shipped, key).value_or(info ? info->GetDefaultText() : std::string());
+    const std::optional<SettingTraits> traits = DescribeSetting(key);
+    pending_[key] = ConfigValue(shipped, key).value_or(traits ? traits->default_text : std::string());
   }
 }
 
 void GameSettings::Apply() const {
   for (const auto& [key, value] : pending_) {
-    if (!IsStartupKey(key) && SettingText(key) != value) {
+    if (SettingText(key) != value) {
       SetSettingText(key, value);
     }
   }
-  SetSettingText("ui.fullscreen", Settings().fullscreen.Get() ? "true" : "false");
+  ApplyGraphicsAdapter(rex::SettingLayer::kFile);
+  ApplyAspectRatio(rex::SettingLayer::kFile);
+  ApplyRenderScale(rex::SettingLayer::kFile);
   ApplyMultisampling();
   ApplyLanguage();
   ApplyPlayerNames();
@@ -492,35 +452,6 @@ void ApplyGraphicsAdapter(rex::SettingLayer layer) {
   }
   SetSettingText(kBackendAdapterCvar, std::to_string(*index), layer);
   SetSettingText("ssf2t_graphics_adapter", std::to_string(*index));
-}
-
-void GameSettings::MarkWindowCreated() {
-  window_created_.clear();
-  for (const std::string& key : kWindowKeys) {
-    window_created_[key] = SettingText(key);
-  }
-}
-
-bool GameSettings::WindowChanged() const {
-  for (const std::string& key : kWindowKeys) {
-    const auto created = window_created_.find(key);
-    const std::string created_value = created == window_created_.end() ? std::string() : created->second;
-    if (WindowValue(key, Get(key)) != WindowValue(key, created_value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void GameSettings::MarkRuntimeBuilt() {
-  runtime_built_.clear();
-  for (const std::string& key : kRuntimeKeys) {
-    runtime_built_[key] = SettingText(key);
-  }
-}
-
-bool GameSettings::RuntimeChanged() const {
-  return std::ranges::any_of(runtime_built_, [this](const auto& built) { return Get(built.first) != built.second; });
 }
 
 void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& display, int monitor,

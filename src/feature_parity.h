@@ -242,8 +242,11 @@ inline constexpr Feature kFeatures[] = {
      "ssf2t_launcher,ssf2t_skip_launcher,ssf2t_launcher_x,ssf2t_launcher_y,ssf2t_launcher_width,ssf2t_launcher_height,"
      "ssf2t_launcher_maximized,ssf2t_launcher_fullscreen",
      "", "", "", "src/launcher.cpp,src/launcher.h,src/launcher_quit.h,src/launcher_pages.h,src/launcher_page_icons.cpp,"
-     "src/launcher_page_icons.h,src/page_margin.h", "", "", "", "",
-     "tests/launcher_quit_tests.cpp,tests/launcher_settings_tests.cpp,tests/launcher_visual_tests.cpp"},
+     "src/launcher_page_icons.h,src/page_margin.h,src/launcher_host.cpp,src/launcher_host.h,src/launcher_journal.cpp,"
+     "src/launcher_journal.h,src/launcher_renderer.h,src/launcher_arguments.h,src/launcher_pacing.h,src/launcher_loop.h,"
+     "src/launcher_events.h,src/launcher_draw_data.h,src/launcher_services.h", "", "", "", "",
+     "tests/launcher_quit_tests.cpp,tests/launcher_settings_tests.cpp,tests/launcher_visual_tests.cpp,"
+     "tests/launcher_process_tests.cpp"},
     {"Launcher controller navigation", "", "", "", "", "", "", "", "src/imgui_gamepad.cpp,src/imgui_gamepad.h", "", "",
      "src/imgui_gamepad.cpp:ImGuiGamepad::Read", "src/imgui_gamepad.cpp:ImGuiGamepad::Read",
      "tests/launcher_gamepad_tests.cpp"},
@@ -469,7 +472,6 @@ inline constexpr GateReview kAvailabilityMessages[] = {
     {"src/player_match.h", "the online service cannot be reached"},
     {"src/player_match_hook.cpp", "the online service cannot be reached"},
     {"src/settings.cpp", "no graphics card was found, or the game files are missing or of another version"},
-    {"src/ssf2t_hd_remix_app.h", "no graphics is available, or the game files are missing or of another version"},
     {"src/updater/update_job.cpp", "the update job file is from another program version"},
     {"src/user_data.cpp", "the portable user data folder cannot be written"},
     {"src/online_page.cpp", "the online service cannot be reached"},

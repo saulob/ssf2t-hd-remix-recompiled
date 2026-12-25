@@ -104,10 +104,15 @@ if(_hotkeys_pos EQUAL -1 OR _ctrl_s_pos EQUAL -1 OR _text_guard_pos EQUAL -1 OR 
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_trg_patched_dir}/src/launcher.cpp")
 
-# The launcher draws inside the runtime's own Dear ImGui frame, so it must use the ImGui rexbase exports.
+# The launcher and the game's own overlays share the one Dear ImGui that rexbase exports.
 add_library(ssf2t_imgui INTERFACE)
 target_link_libraries(ssf2t_imgui INTERFACE rex::sdk)
 set(TRG_LAUNCHER_IMGUI_TARGET ssf2t_imgui CACHE STRING "" FORCE)
+# Dear ImGui's SDL3 backends, which the runtime does not carry. They are part of this program, not of the ImGui DLL.
+set(SSF2T_IMGUI_BACKENDS
+    third_party/imgui-backends/imgui_impl_sdl3.cpp
+    third_party/imgui-backends/imgui_impl_sdlrenderer3.cpp)
+set_property(SOURCE ${SSF2T_IMGUI_BACKENDS} src/launcher_host.cpp APPEND PROPERTY COMPILE_DEFINITIONS "IMGUI_IMPL_API=")
 set(TRG_LAUNCHER_STANDALONE OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(TRG_LAUNCHER_FETCH_DEPS OFF CACHE BOOL "" FORCE)
@@ -258,6 +263,8 @@ set(SSF2T_SOURCES
     src/localization/ui_text.cpp
     src/launcher.cpp
     src/launcher_achievements.cpp
+    src/launcher_host.cpp
+    src/launcher_journal.cpp
     src/game_license.cpp
     src/log_filter.cpp
     src/log_path.cpp
@@ -326,6 +333,7 @@ add_custom_command(OUTPUT "${SSF2T_PAGE_ICON_SOURCE}"
     DEPENDS "${SSF2T_PAGE_ICON_LIST}" ${SSF2T_PAGE_ICONS} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_files.cmake"
     COMMENT "Embedding the page icons")
 list(APPEND SSF2T_SOURCES src/launcher_page_icons.cpp "${SSF2T_PAGE_ICON_SOURCE}")
+list(APPEND SSF2T_SOURCES ${SSF2T_IMGUI_BACKENDS})
 set_source_files_properties(src/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
 set_property(SOURCE src/update_config.cpp src/updater/github_release.cpp src/updater/json.cpp src/updater/sha256.cpp
     src/updater/update_controller.cpp src/updater/update_job.cpp src/updater/update_paths.cpp
@@ -781,6 +789,13 @@ function(ssf2t_mutant_source mutant source old new)
             message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${old}")
         endif()
         string(REPLACE "${old}" "${new}" _text "${_text}")
+    endif()
+    if(ARGC GREATER 5)
+        string(FIND "${_text}" "${ARGV4}" _at)
+        if(_at EQUAL -1)
+            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${ARGV4}")
+        endif()
+        string(REPLACE "${ARGV4}" "${ARGV5}" _text "${_text}")
     endif()
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${mutant}/${source}" CONTENT "${_text}" @ONLY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
@@ -1386,6 +1401,167 @@ add_executable(ssf2t_launcher_lifecycle_tests EXCLUDE_FROM_ALL tests/launcher_li
 target_include_directories(ssf2t_launcher_lifecycle_tests PRIVATE src tests)
 ssf2t_link_test_runtime(ssf2t_launcher_lifecycle_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_launcher_lifecycle_tests)
+
+# The launcher's loop, renderer choice, window host and handover to the game: tests/launcher_*_scenarios.cpp. Headless, on
+# SDL's dummy video driver. `dir` holds the copies a counterproof changed and comes before src.
+function(ssf2t_launcher_scenarios target suite dir)
+    set(_sources "tests/launcher_${suite}_scenarios.cpp")
+    if(suite STREQUAL "renderer")
+        set(_from launcher_journal.cpp)
+    elseif(suite STREQUAL "host")
+        list(APPEND _sources tests/launcher_host_under_test.cpp)
+        set(_from launcher_journal.cpp ui_texture.cpp)
+    elseif(suite STREQUAL "session")
+        set(_from online/instance.cpp)
+    elseif(suite STREQUAL "handover")
+        set(_from path_text.cpp port_settings.cpp setting_access.cpp settings.cpp)
+    endif()
+    foreach(_source IN LISTS _from)
+        if(EXISTS "${dir}/${_source}")
+            list(APPEND _sources "${dir}/${_source}")
+        else()
+            list(APPEND _sources "src/${_source}")
+        endif()
+    endforeach()
+    add_library(${target} OBJECT EXCLUDE_FROM_ALL ${_sources})
+    target_include_directories(${target} PRIVATE "${dir}" src tests "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_definitions(${target} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_FLOW_DIR="${dir}")
+    if(suite MATCHES "^(host|handover)$")
+        target_link_libraries(${target} PRIVATE ${SSF2T_REXGLUE_LIBS} trg::launcher)
+        target_include_directories(${target} SYSTEM PRIVATE "${SSF2T_TOML_INCLUDE_DIR}")
+    elseif(suite STREQUAL "loop")
+        target_include_directories(${target} SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
+    endif()
+endfunction()
+
+function(ssf2t_launcher_suite name suite)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/launcher_scenarios_main.cpp ${ARGN})
+    if(suite STREQUAL "host")
+        target_sources(${name} PRIVATE $<TARGET_OBJECTS:ssf2t_launcher_sdl>)
+    elseif(suite STREQUAL "handover")
+        target_sources(${name} PRIVATE tests/launcher_handover_machine.cpp)
+        target_include_directories(${name} PRIVATE src)
+    endif()
+    if(suite MATCHES "^(host|handover)$")
+        ssf2t_link_test_runtime(${name})
+        target_link_libraries(${name} PRIVATE trg::launcher)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+
+add_library(ssf2t_launcher_sdl OBJECT EXCLUDE_FROM_ALL tests/launcher_sdl.cpp tests/launcher_sdl_backends.cpp)
+target_include_directories(ssf2t_launcher_sdl PRIVATE tests "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ssf2t_launcher_sdl PRIVATE ${SSF2T_REXGLUE_LIBS})
+foreach(_suite loop renderer host session handover)
+    ssf2t_launcher_scenarios(ssf2t_launcher_${_suite}_scenarios ${_suite} "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ssf2t_launcher_suite(ssf2t_launcher_${_suite}_tests ${_suite} $<TARGET_OBJECTS:ssf2t_launcher_${_suite}_scenarios>)
+endforeach()
+
+# Whole starts of the program in real processes, with a graphics driver that works, crashes or never answers.
+add_executable(ssf2t_launcher_process_tests EXCLUDE_FROM_ALL tests/launcher_process_tests.cpp
+    tests/launcher_host_under_test.cpp src/active_log.cpp src/launcher_journal.cpp src/log_filter.cpp
+    src/log_path.cpp src/path_text.cpp src/port_settings.cpp src/relaunch.cpp src/setting_access.cpp
+    src/session_log.cpp src/ui_texture.cpp $<TARGET_OBJECTS:ssf2t_launcher_sdl>)
+target_include_directories(ssf2t_launcher_process_tests PRIVATE src tests "${CMAKE_CURRENT_SOURCE_DIR}")
+ssf2t_link_test_runtime(ssf2t_launcher_process_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_launcher_process_tests)
+
+# One counterproof: `scenario` passes on the real sources, and with `old` turned into `new` in src/`file` it fails `check`
+# and no other. A second pair may follow.
+function(ssf2t_launcher_defect suite defect scenario check file old new)
+    set(_mutant "launcher_${suite}_${defect}")
+    set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/${_mutant}")
+    set(_family)
+    if(suite STREQUAL "loop")
+        set(_family launcher_events.h launcher_loop.h launcher_pacing.h)
+    elseif(suite STREQUAL "renderer")
+        set(_family launcher_arguments.h launcher_journal.cpp launcher_journal.h launcher_renderer.h)
+    endif()
+    list(REMOVE_ITEM _family "${file}")
+    foreach(_same IN LISTS _family)
+        ssf2t_mutant_source(${_mutant} ${_same} "" "")
+    endforeach()
+    if(ARGC GREATER 8)
+        ssf2t_mutant_source(${_mutant} ${file} "${old}" "${new}" "${ARGV7}" "${ARGV8}")
+    else()
+        ssf2t_mutant_source(${_mutant} ${file} "${old}" "${new}")
+    endif()
+    ssf2t_launcher_scenarios(ssf2t_${_mutant}_scenarios ${suite} "${_dir}")
+    target_compile_definitions(ssf2t_${_mutant}_scenarios PRIVATE ssf2t=ssf2t_defect)
+    set(_name ssf2t_${_mutant}_mutant_tests)
+    ssf2t_launcher_suite(${_name} ${suite} $<TARGET_OBJECTS:ssf2t_launcher_${suite}_scenarios>
+        $<TARGET_OBJECTS:ssf2t_${_mutant}_scenarios>)
+    target_compile_definitions(${_name} PRIVATE SSF2T_DEFECT_SCENARIO="${scenario}" SSF2T_DEFECT_CHECK="${check}")
+endfunction()
+
+ssf2t_launcher_defect(session heavy_renderer own_renderer
+    "the launcher runs while no window, renderer or audio of the game exists" ssf2t_hd_remix_app.h
+    "ShowLauncher(arguments.renderer);" "launcher_renderer_ = arguments.renderer;"
+    "LoadLauncherFonts(&ui.GetFonts()" "ShowLauncher(launcher_renderer_); LoadLauncherFonts(&ui.GetFonts()")
+ssf2t_launcher_defect(renderer direct3d11_ignored windows_order "Windows opens Direct3D 11 first" launcher_renderer.h
+    "return {kRendererDirect3D11, kRendererSoftware};" "return {kRendererSoftware};")
+ssf2t_launcher_defect(renderer no_fallback software_fallback "software opens when Direct3D 11 does not" launcher_renderer.h
+    "return {kRendererDirect3D11, kRendererSoftware};" "return {kRendererDirect3D11};")
+ssf2t_launcher_defect(renderer vulkan_needed no_vulkan "neither Vulkan nor Direct3D 12 is needed or tried" launcher_renderer.h
+    "return {\"opengl\", \"opengles2\", kRendererSoftware};" "return {\"vulkan\", \"opengl\", kRendererSoftware};")
+ssf2t_launcher_defect(host present_ignored present_refused "a first frame that was not presented is noticed" launcher_host.cpp
+    "return presented && *SDL_GetError() == '\\0';" "return presented;")
+ssf2t_launcher_defect(host upload_left_out upload_refused "a test texture that was not uploaded is noticed" launcher_host.cpp
+    "SDL_UpdateTexture(probe_, nullptr, pixels.data(), kProbeSize * 4) &&" "")
+ssf2t_launcher_defect(host attempt_leaked released "a failed attempt leaves no window or renderer open" launcher_host.cpp
+    "SDL_DestroyWindow(std::exchange(window_, nullptr));" "window_ = nullptr;")
+ssf2t_launcher_defect(renderer record_ignored crash_then_software "the start after a crash uses software" launcher_renderer.h
+    "plan.skip = SkipReason::kCrashed;" "plan.skip = SkipReason::kNone;")
+ssf2t_launcher_defect(renderer record_dropped_early crash_in_launcher_frame
+    "a crash in the launcher's own first frame is remembered" launcher_renderer.h
+    "selection.unconfirmed = std::move(recorder);" "if (recorder) recorder->Finish({});")
+ssf2t_launcher_defect(renderer crash_loop no_crash_loop
+    "a driver that ends the process is tried once, not at every other start" launcher_renderer.h
+    "earlier.state = RecordState::kInterrupted;" "earlier = {};")
+ssf2t_launcher_defect(loop no_limit active_limit "a launcher in use never draws more than 60 FPS" launcher_pacing.h
+    "if (early > kSlackNs &&" "if (early > kNsPerSecond &&")
+ssf2t_launcher_defect(loop follows_display refresh_rates "the display's refresh rate does not raise the limit" launcher_pacing.h
+    "constexpr int kHz[] = {60," "constexpr int kHz[] = {240,")
+ssf2t_launcher_defect(loop never_idle idle "an untouched launcher draws 15 FPS" launcher_pacing.h
+    "now - *interacted_at_ < kIdleAfterNs" "now >= *interacted_at_")
+ssf2t_launcher_defect(loop draws_minimized minimized "nothing is drawn while minimized" launcher_pacing.h
+    "if (!inputs.visible) {" "if (false) {")
+ssf2t_launcher_defect(loop busy_wait sleeping "the launcher sleeps between frames" launcher_loop.h
+    "platform_.Wait(wait);" "platform_.Wait(0);")
+ssf2t_launcher_defect(host first_click_lost first_click "the click that ended the wait reaches the launcher" launcher_host.cpp
+    "SDL_WaitEventTimeout(nullptr," "SDL_Event taken; SDL_WaitEventTimeout(&taken,")
+ssf2t_launcher_defect(loop first_command_lost controller_presses "no short press of a controller is missed" launcher_loop.h
+    "if (view_.PollController(now)) {" "if (now - ticked_at_ >= kTickNs && view_.PollController(now)) {")
+ssf2t_launcher_defect(loop late_answer wake "a click is answered within one frame" launcher_loop.h
+    "if (events.interaction) pacer_.Interaction(now);" ""
+    "if (events.refresh || events.interaction) pacer_.Refresh();" "if (events.refresh) pacer_.Refresh();")
+ssf2t_launcher_defect(loop frames_made_up restore "no frames are made up for after a restore" launcher_pacing.h
+    "slot_ = early <= kSlackNs && -early < interval ? due : now;" "slot_ = due;")
+ssf2t_launcher_defect(loop work_suspended minimized "installs, downloads and the network go on while minimized" launcher_loop.h
+    "view_.Tick();" "if (platform_.Window().visible) view_.Tick();")
+ssf2t_launcher_defect(host textures_every_frame textures_kept "fonts and images are uploaded once, not every frame"
+    launcher_host.cpp "times = {built - begin, Now() - built};" "times = {built - begin, Now() - built}; ReleaseTextures();")
+ssf2t_launcher_defect(host fonts_every_frame fonts_kept "the fonts are not rebuilt while the scale stays" launcher_host.cpp
+    "scale != scale_) {" "scale > 0.0f) {")
+ssf2t_launcher_defect(loop stays_after_play play_ends "accepting Play ends the launcher's loop" launcher_loop.h
+    "if (!view_.open()) {" "if (false) {" "return view_.open();" "return true;")
+ssf2t_launcher_defect(session second_game repeated_play "repeated Play starts one game" launcher_session.h
+    "if (!open()) return choice_ == LauncherChoice::kRestart;" "")
+ssf2t_launcher_defect(host open_during_game closed "nothing of the launcher is left when the game starts" launcher_host.cpp
+    "void LauncherHost::Close() {" "void LauncherHost::Close() { return;")
+ssf2t_launcher_defect(handover changes_lost changes_arrive "every change made in the launcher reaches the game" settings.cpp
+    "SetSettingText(key, value);" "(void)value;")
+ssf2t_launcher_defect(session folder_held folder_released "the next one finds it free" online/instance.cpp
+    "if (handle_ == -1) return;" "return;")
+ssf2t_launcher_defect(session closed_without_game refused_start "the launcher stays open when the game did not start"
+    launcher_session.h "if (!std::forward<Start>(start)()) return false;"
+    "if (!std::forward<Start>(start)()) { choice_ = LauncherChoice::kRestart; return false; }")
+ssf2t_launcher_defect(handover graphics_card_changed graphics_card_kept "the game keeps the graphics card the player chose"
+    settings.cpp "ApplyGraphicsAdapter(rex::SettingLayer::kFile);" "SetSettingText(\"ssf2t_graphics_adapter\", \"0\");")
+ssf2t_launcher_defect(handover frame_limit_changed frame_limit_kept
+    "the game keeps the VSync the player chose, its only frame limit" settings.cpp
+    "ApplyRenderScale(rex::SettingLayer::kFile);"
+    "ApplyRenderScale(rex::SettingLayer::kFile); SetSettingText(kTearingSetting, \"true\");")
 
 # Both recompiled game images are in the one executable and the build keeps them current. Static, headless.
 add_executable(ssf2t_guest_build_tests EXCLUDE_FROM_ALL tests/guest_build_tests.cpp)

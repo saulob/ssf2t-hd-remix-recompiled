@@ -45,6 +45,8 @@ class FilePicker {
   // `title` is English text. False while another request is open.
   bool Open(PickKind kind, const char* title, Picked picked);
   void Draw(trg::Ui& ui);  // every frame, over the launcher
+  // Hands over the desktop dialog's answer while nothing is drawn, as with the launcher minimized.
+  void Poll();
 
   bool active() const { return phase_ != Phase::kClosed; }
   const FileBrowser* browser() const { return browser_.get(); }  // null unless the built-in browser is open
@@ -56,10 +58,12 @@ class FilePicker {
   struct NativeRun;
 
   void Log(const std::string& line) const;
+  void TakeNativeReport();
   void OnNative(const trg::dialog::Report& report);
   void UseBuiltIn();
   void Cancel();
   void Choose(const std::filesystem::path& path, const std::string& backend);
+  void Deliver();
   void Finish();
 
   void DrawWaiting(trg::Ui& ui);

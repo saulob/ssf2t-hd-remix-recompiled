@@ -147,6 +147,12 @@
     "issue-13-matrix": ["akuma_matrix"],
     "issue-18": ["match_end_fade", "localization", "guest_parity", "global_feature_parity"],
     "issue-20": ["cpu_palette", "evil_ryu_palette", "localization", "guest_parity", "global_feature_parity"],
-    "launcher-lifecycle": ["launcher_lifecycle", "lifecycle", "relaunch", "log_filter", "launcher_quit"]
+    "launcher-lifecycle": ["launcher_lifecycle", "lifecycle", "relaunch", "log_filter", "launcher_quit"],
+    "launcher-performance": [
+      "launcher_loop", "launcher_renderer", "launcher_host", "launcher_session", "launcher_handover", "launcher_process",
+      "launcher_lifecycle", "launcher_quit", "launcher_gamepad", "launcher_visual", "display scaling", "window_placement",
+      "cpu_palette_setting", "match_end_fade_setting", "achievement_metadata", "platform_parity",
+      "global_feature_parity"
+    ]
   }
 }

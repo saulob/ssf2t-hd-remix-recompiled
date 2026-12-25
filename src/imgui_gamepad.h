@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 #if defined(_WIN32)
 #include "pad_slot_scan.h"
@@ -24,7 +25,7 @@ namespace ssf2t {
 // controller is read and their inputs combined, so any of them navigates. Nothing is fed while another program is in
 // the foreground.
 //
-// Call Update() once per frame while the dialog is open and Release() when it closes. Release() lets go of every
+// Call Update() at least once per frame while the dialog is open and Release() when it closes. Release() lets go of every
 // key, so nothing read here is left held in the game. A pad unplugged while a button is held has its key released
 // on the next Update.
 class ImGuiGamepad {
@@ -40,6 +41,11 @@ class ImGuiGamepad {
   void Update(ImGuiIO& io);
   void Release(ImGuiIO& io);
 
+  // What the last Update() fed: one bit per button, and how far each stick direction is pushed.
+  uint32_t buttons() const;
+  const std::array<float, kStickCount>& sticks() const { return fed_.amount; }
+  bool connected() const;
+
  private:
   struct Input {
     std::array<bool, kButtonCount> down{};
@@ -48,6 +54,7 @@ class ImGuiGamepad {
 
   bool Read(Input& input);
 
+  Input fed_;
 #if defined(_WIN32)
   PadSlotScan scan_;
 #else

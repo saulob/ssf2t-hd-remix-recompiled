@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <map>
-#include <set>
 #include <string>
 #include <string_view>
 
@@ -32,6 +31,7 @@ void LoadPlayerSettings(const std::filesystem::path& path);
 
 // The settings below are ReXGlue's own, derived from the port's. ApplyStartupSettings sets every one of them; call it
 // while the app configures, once the settings files and the command line are read. Several are read only once at start.
+// It asks the game's graphics driver for its cards, so a start with the launcher leaves it to GameSettings::Apply.
 void ApplyStartupSettings();
 
 // Sets gpu.xenos.native_2x_msaa from the launcher's Multisampling choice. Read when the title starts.
@@ -81,7 +81,7 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
 WindowPlacement SavedLauncherPlacement();
 bool SavedLauncherFullscreen();
 
-// Edits stay pending until Save() or Apply(), so nothing reaches the window while the launcher is open.
+// Edits stay pending until Save() or Apply(), so nothing reaches the game's settings while the launcher is open.
 class GameSettings final : public trg::SettingsStore {
  public:
   // The settings file is TOML, so toggles are written as true and false.
@@ -92,37 +92,25 @@ class GameSettings final : public trg::SettingsStore {
 
   // Takes the settings in effect now as the saved state.
   void Capture(const std::filesystem::path& player_file, const std::filesystem::path& shipped_config);
-  // Takes the settings that were not registered at Capture (the Xenos graphics settings).
-  // Call once the graphics driver is loaded and before the launcher is shown.
-  void CaptureLateRegistered();
 
   std::string Get(std::string_view key, std::string_view def = {}) const override;
   void Set(std::string_view key, std::string value) override;
+  // For a saved value this PC cannot use: Get and Apply have `value`, and the player's file keeps its own.
+  void Substitute(std::string_view key, const std::string& value);
   bool Save() override;
   // Writes the given values at once. Pending edits stay pending, and Reset never touches them.
   bool SaveNow(const SettingValues& values);
   void ResetToDefaults() override;
 
-  // Sets the running game's settings that differ from the pending values.
+  // Sets the settings that differ from the pending values, and those derived from them. Several are read only while the
+  // game's window and renderer start, so call it before that.
   void Apply() const;
-
-  // Records the window settings this process creates its window with.
-  void MarkWindowCreated();
-  // Whether the pending window size, monitor, VSync or graphics card needs a new process.
-  bool WindowChanged() const;
-  // Records the settings this process built its renderer with.
-  void MarkRuntimeBuilt();
-  // Whether a pending setting ReXGlue reads only while it starts needs a new process.
-  bool RuntimeChanged() const;
 
  private:
   std::filesystem::path player_file_;
   std::filesystem::path shipped_config_;
   std::map<std::string, std::string> saved_;
   std::map<std::string, std::string> pending_;
-  std::map<std::string, std::string> window_created_;
-  std::map<std::string, std::string> runtime_built_;
-  std::set<std::string> unregistered_;
 };
 
 // Flips ssf2t.infinite_time, applies it and saves it to the player file, where the launcher reads it. Does nothing

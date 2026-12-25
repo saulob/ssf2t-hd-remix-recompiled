@@ -489,6 +489,42 @@ SUITES=(
   "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
   "launcher lifecycle: a launcher that waits for the game is caught|ssf2t_launcher_lifecycle_tests --defect=waits-for-game|$A_CORE"
   "launcher lifecycle: a game that ends early is caught, with its exit code|ssf2t_launcher_lifecycle_tests --defect=game-dies|$A_CORE"
+  "launcher performance: how often it draws and waits, 60 to 360 Hz, idle, unfocused, minimized, one hour (virtual clock)|ssf2t_launcher_loop_tests|$A_CTRL;$A_DISP"
+  "launcher performance: renderer choice, first-frame checks, recovery file and arguments|ssf2t_launcher_renderer_tests|$A_CTRL;$A_DISP"
+  "launcher performance: the real window host (fallbacks, DPI, textures, close; SDL dummy driver)|ssf2t_launcher_host_tests|$A_CTRL;$A_DISP"
+  "launcher performance: Play, refused starts and the launcher's place in the start|ssf2t_launcher_session_tests|$A_CTRL;$A_CORE"
+  "launcher performance: the player's settings from the launcher to the game|ssf2t_launcher_handover_tests|$A_CTRL;$A_SET"
+  "launcher performance: whole starts, driver crashes, hangs and a second launcher (real processes, headless)|ssf2t_launcher_process_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: a launcher on the game's renderer is caught|ssf2t_launcher_session_heavy_renderer_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: Direct3D 11 left out on Windows is caught|ssf2t_launcher_renderer_direct3d11_ignored_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: no software fallback is caught|ssf2t_launcher_renderer_no_fallback_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher that needs Vulkan is caught|ssf2t_launcher_renderer_vulkan_needed_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a first frame that was not presented is caught|ssf2t_launcher_host_present_ignored_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a test texture that is not uploaded is caught|ssf2t_launcher_host_upload_left_out_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a window left by a failed attempt is caught|ssf2t_launcher_host_attempt_leaked_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a recovery record that is ignored is caught|ssf2t_launcher_renderer_record_ignored_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a recovery record removed too early is caught|ssf2t_launcher_renderer_record_dropped_early_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a driver crash that comes back at every other start is caught|ssf2t_launcher_renderer_crash_loop_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher without its 60 FPS limit is caught|ssf2t_launcher_loop_no_limit_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher that follows a 240 Hz display is caught|ssf2t_launcher_loop_follows_display_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher that never goes idle is caught|ssf2t_launcher_loop_never_idle_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher that draws while minimized is caught|ssf2t_launcher_loop_draws_minimized_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a wait that burns the processor is caught|ssf2t_launcher_loop_busy_wait_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a first click that is lost is caught|ssf2t_launcher_host_first_click_lost_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a first controller command that is lost is caught|ssf2t_launcher_loop_first_command_lost_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a slow answer after a wait is caught|ssf2t_launcher_loop_late_answer_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: frames made up for after a restore are caught|ssf2t_launcher_loop_frames_made_up_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: operations that stop while minimized are caught|ssf2t_launcher_loop_work_suspended_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: textures created again every frame are caught|ssf2t_launcher_host_textures_every_frame_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: fonts rebuilt without a change of scale are caught|ssf2t_launcher_host_fonts_every_frame_mutant_tests|$A_CTRL;$A_DISP"
+  "launcher performance counterproof: a launcher that stays after Play is caught|ssf2t_launcher_loop_stays_after_play_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: two games for a repeated Play are caught|ssf2t_launcher_session_second_game_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: a launcher window open during the game is caught|ssf2t_launcher_host_open_during_game_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: settings lost on the way to the game are caught|ssf2t_launcher_handover_changes_lost_mutant_tests|$A_CTRL;$A_SET"
+  "launcher performance counterproof: a player's folder that stays locked is caught|ssf2t_launcher_session_folder_held_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: a launcher that closes when the game did not start is caught|ssf2t_launcher_session_closed_without_game_mutant_tests|$A_CTRL;$A_CORE"
+  "launcher performance counterproof: a graphics card changed by the launcher is caught|ssf2t_launcher_handover_graphics_card_changed_mutant_tests|$A_CTRL;$A_SET"
+  "launcher performance counterproof: a game's frame limit changed by the launcher is caught|ssf2t_launcher_handover_frame_limit_changed_mutant_tests|$A_CTRL;$A_SET"
   "physical heap stress|ssf2t_physical_heap_stress|$A_CORE"
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
   "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
@@ -511,7 +547,8 @@ SUITES=(
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
- active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker '
+ active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker
+ launcher_host launcher_process '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {

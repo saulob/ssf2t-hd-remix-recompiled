@@ -112,8 +112,6 @@ struct Session {
     }
     LoadPlayerSettings(file);
     settings.Capture(file, dir / "shipped.toml");
-    settings.MarkWindowCreated();
-    settings.MarkRuntimeBuilt();
   }
   void StartWith(const std::string& text) {
     std::ofstream(file, std::ios::binary) << text;
@@ -321,7 +319,6 @@ void TestChoosing() {
     }
     Check(session.InGame(), "nothing changes in the game before Play" + with);
     Check(session.settings.Save(), "the choice is saved" + with);
-    Check(!session.settings.RuntimeChanged() && !session.settings.WindowChanged(), "the choice needs no restart" + with);
     session.settings.Apply();
     Check(!session.InGame(), "Play hands Off to the game" + with);
     const std::string saved = ReadFile(session.file);

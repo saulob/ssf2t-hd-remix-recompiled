@@ -102,7 +102,7 @@ for f in CMakeLists.txt CMakePresets.json LICENSE tools/build-patched-rexruntime
   rsync -a "$ROOT/$f" "$WORK/$f"
 done
 for d in assets cmake config src tests generated packaging patches/rexglue-sdk patches/trg-launcher \
-  third_party/trg-launcher third_party/nanosvg third_party/tomlplusplus; do
+  third_party/trg-launcher third_party/imgui-backends third_party/nanosvg third_party/tomlplusplus; do
   mkdir -p "$WORK/$d"
   rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
 done

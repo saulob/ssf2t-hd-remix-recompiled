@@ -73,13 +73,11 @@ void TestCaptureAndDialogEscape() {
   CHECK(Has(ReadSource("modal_dialog.cpp"), "ImGui::IsKeyPressed(ImGuiKey_Escape, false)"));
 }
 
-void TestFallbackLauncher() {
-  std::printf("the fallback launcher no longer treats Escape as Quit\n");
+void TestGraphicsNotice() {
+  std::printf("the notice about the game's graphics does not treat Escape as Quit\n");
   const std::string platform = ReadSource("platform.cpp");
   CHECK(!Has(platform, "SDLK_ESCAPE"));
-  // The window close button and the explicit Quit control still close it.
   CHECK(Has(platform, "SDL_EVENT_WINDOW_CLOSE_REQUESTED"));
-  CHECK(Has(platform, "FallbackButton::kQuit"));
 }
 
 void TestWindowClose() {
@@ -95,7 +93,7 @@ int main() {
   TestQuitWiring();
   TestFooterHint();
   TestCaptureAndDialogEscape();
-  TestFallbackLauncher();
+  TestGraphicsNotice();
   TestWindowClose();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

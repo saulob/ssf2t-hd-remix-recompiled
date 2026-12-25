@@ -9,6 +9,10 @@
 #include "achievement_icons.h"
 #include "achievement_list.h"
 
+namespace rex::filesystem {
+class IFileSystemFactory;
+}  // namespace rex::filesystem
+
 namespace ssf2t {
 
 // The achievements for the launcher, read before the title is loaded: the catalog and the icons come from
@@ -16,7 +20,8 @@ namespace ssf2t {
 class LauncherAchievements {
  public:
   // `language` is the XC_LANGUAGE the strings are read in.
-  LauncherAchievements(const std::filesystem::path& game_dir, const std::filesystem::path& user_dir, uint32_t language);
+  LauncherAchievements(rex::filesystem::IFileSystemFactory* files, const std::filesystem::path& game_dir,
+                       const std::filesystem::path& user_dir, uint32_t language);
 
   bool ok() const { return !entries_.empty(); }
   uint32_t language() const { return language_; }

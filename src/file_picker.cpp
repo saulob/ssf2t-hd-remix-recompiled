@@ -177,22 +177,34 @@ void FilePicker::Finish() {
   phase_ = Phase::kClosed;
   // The picker's own windows hide the cursor that shows which button the player came from.
   if (nav_was_visible_) ImGui::SetNavCursorVisible(true);
+  Deliver();
+}
+
+void FilePicker::Deliver() {
   const Picked picked = std::exchange(picked_, nullptr);
   if (const auto path = std::exchange(result_, std::nullopt); path && picked) picked(*path);
+}
+
+void FilePicker::TakeNativeReport() {
+  if (!native_) return;
+  const std::shared_ptr<NativeRun> run = native_;
+  std::optional<trg::dialog::Report> report;
+  {
+    const std::lock_guard lock(run->mutex);
+    report.swap(run->report);
+  }
+  if (report) OnNative(*report);
+}
+
+void FilePicker::Poll() {
+  TakeNativeReport();
+  if (result_) Deliver();
 }
 
 // -------------------------------------------------------------- window --
 
 void FilePicker::Draw(trg::Ui& ui) {
-  if (native_) {
-    const std::shared_ptr<NativeRun> run = native_;
-    std::optional<trg::dialog::Report> report;
-    {
-      const std::lock_guard lock(run->mutex);
-      report.swap(run->report);
-    }
-    if (report) OnNative(*report);
-  }
+  TakeNativeReport();
   if (browser_ && phase_ == Phase::kBuiltIn) {
     browser_->Poll();
     if (browser_->chosen()) Choose(*browser_->chosen(), "the launcher's own picker");

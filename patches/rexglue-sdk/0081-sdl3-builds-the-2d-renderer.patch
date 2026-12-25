@@ -1,0 +1,53 @@
+SDL3 is built with its 2D renderer, for a launcher that needs neither Direct3D 12 nor Vulkan.
+
+The SDK draws with its own presenters and leaves SDL_RENDER off, so SDL_CreateRenderer fails for every driver, the
+software one included. The port's launcher uses SDL_Renderer before the game's renderer exists. Windows gets the
+Direct3D 11 driver, Linux the OpenGL and OpenGL ES 2 ones, and both the software one. The Direct3D 9, Direct3D 12,
+Vulkan and SDL_GPU drivers stay out. The system's graphics libraries are loaded at run time, so the module has no new
+import, and the SDK's own windows and presenters do not change.
+
+diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+--- a/thirdparty/CMakeLists.txt
++++ b/thirdparty/CMakeLists.txt
+@@ -222,7 +222,8 @@ set(SDL_TEST_LIBRARY OFF)
+ set(SDL_UNIX_CONSOLE_BUILD ON)
+ 
+ # Video provides the windowing/event layer; presenters create their own
+-# D3D12/Vulkan surfaces from native handles, so SDL_RENDER stays off.
++# D3D12/Vulkan surfaces from native handles. The host program draws its own
++# launcher with the 2D renderer before they start.
+ set(SDL_VIDEO ON)
+ if (APPLE)
+   # macOS uses SDL for windowing + Metal/Vulkan surface creation.
+@@ -238,7 +239,12 @@ else ()
+     set(SDL_VULKAN OFF)
+   endif ()
+ endif ()
+-set(SDL_RENDER OFF)
++set(SDL_RENDER ON)
++set(SDL_RENDER_D3D OFF)
++set(SDL_RENDER_D3D11 ON)
++set(SDL_RENDER_D3D12 OFF)
++set(SDL_RENDER_GPU OFF)
++set(SDL_RENDER_VULKAN OFF)
+ set(SDL_HAPTIC OFF)
+ set(SDL_SENSOR OFF)
+ set(SDL_POWER OFF)
+@@ -250,9 +256,14 @@ set(SDL_DIALOG ON)
+ set(SDL_TRAY OFF)
+ set(SDL_CAMERA OFF)
+ 
+-# Disable graphics APIs (unused without video) — only on non-Apple
+-set(SDL_OPENGL OFF)
+-set(SDL_OPENGLES OFF)
++# Loaded at run time, and only for the launcher's renderer.
++if (UNIX AND NOT APPLE)
++  set(SDL_OPENGL ON)
++  set(SDL_OPENGLES ON)
++else ()
++  set(SDL_OPENGL OFF)
++  set(SDL_OPENGLES OFF)
++endif ()
+ 
+ # The dummy video and audio drivers run TitleApp and rex-apu-sdl3 headless in tests.
+ set(SDL_DISKAUDIO OFF)

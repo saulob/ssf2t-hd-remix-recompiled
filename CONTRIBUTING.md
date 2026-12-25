@@ -43,6 +43,7 @@ The Linux half needs the packages listed in `tools/setup-linux-build-env.sh`; th
 .\tools\test.ps1 -Filter issue-17-matrix   # every fighter and level, not part of the gate
 .\tools\test.ps1 -Filter issue-13-matrix   # Akuma's fixes against every fighter, not part of the gate
 .\tools\test.ps1 -Filter launcher-lifecycle # Play starts the game and the launcher ends
+.\tools\test.ps1 -Filter launcher-performance # the launcher's renderer, frame limits, recovery and hand-over
 .\tools\test.ps1 -List                     # step ids and names
 .\tools\test.ps1 -Filter issue-23 -FailFast # stop at the first failure; -ShowFailures lists each one
 ```

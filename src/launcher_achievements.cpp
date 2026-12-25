@@ -12,7 +12,6 @@
 #include <rex/filesystem/file_system_factory.h>
 #include <rex/kernel/types/content.h>
 #include <rex/logging/log_category.h>
-#include <rex/module.h>
 
 namespace ssf2t {
 namespace {
@@ -48,15 +47,15 @@ std::set<uint32_t> ReadUnlockedIds(const fs::path& user_dir, uint32_t title_id) 
 
 }  // namespace
 
-LauncherAchievements::LauncherAchievements(const fs::path& game_dir, const fs::path& user_dir, uint32_t language)
+LauncherAchievements::LauncherAchievements(rex::filesystem::IFileSystemFactory* files, const fs::path& game_dir,
+                                           const fs::path& user_dir, uint32_t language)
     : language_(language) {
-  auto* factory = REX_INTERFACE(rex::filesystem::IFileSystemFactory);
   const std::vector<uint8_t> xex = ReadFile(game_dir / "default.xex");
-  if (!factory || xex.empty()) {
+  if (!files || xex.empty()) {
     REXLOG_WARN("Launcher achievements: default.xex could not be loaded");
     return;
   }
-  auto opened = factory->OpenXEXTitleXDBF(std::span<const uint8_t>(xex));
+  auto opened = files->OpenXEXTitleXDBF(std::span<const uint8_t>(xex));
   if (!opened || !opened->xdbf || !opened->xdbf->IsValid()) {
     REXLOG_WARN("Launcher achievements: default.xex has no readable achievement data");
     return;

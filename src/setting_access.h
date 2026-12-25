@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -20,8 +21,16 @@ void RegisterSettingAliases(rex::SettingsRegistry& registry);
 // Null when no loaded module has the setting.
 rex::SettingBase* FindSetting(std::string_view key);
 
-// The setting's text, empty when it is not registered.
+// The setting's text, empty when nothing has the setting. The game's renderer registers its settings only once it is
+// loaded, after the launcher: until then this is the value it will start with.
 std::string SettingText(std::string_view key);
+
+struct SettingTraits {
+  bool quoted = false;  // a string in the settings file
+  std::string default_text;
+};
+// Nothing when no module has the setting, nor will have it once the renderer is loaded.
+std::optional<SettingTraits> DescribeSetting(std::string_view key);
 bool SettingBool(std::string_view key);
 int SettingInt(std::string_view key, int fallback = 0);
 

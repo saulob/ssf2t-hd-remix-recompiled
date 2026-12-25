@@ -43,7 +43,7 @@ Dear ImGui
 
 Source: https://github.com/ocornut/imgui (commit 6d910d5)
 License: MIT
-Compiled into rexbase.dll (librexbase.so on Linux).
+Compiled into rexbase.dll (librexbase.so on Linux). Its SDL3 and SDL_Renderer backends are compiled into the program.
 
 The MIT License (MIT)
 

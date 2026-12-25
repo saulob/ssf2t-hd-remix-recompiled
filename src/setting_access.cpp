@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <optional>
 
 #include <toml++/toml.hpp>
@@ -12,6 +13,34 @@
 
 namespace ssf2t {
 namespace {
+
+// What the launcher offers of the renderer's own settings.
+struct RendererSetting {
+  const char* key;
+  bool quoted;
+  const char* default_text;
+};
+constexpr RendererSetting kRendererSettings[] = {
+    {"present_letterbox", false, "true"},
+    {"swap_post_effect", true, "none"},
+    {"d3d12_allow_variable_refresh_rate_and_tearing", false, "true"},
+    {"vulkan_allow_present_mode_immediate", false, "true"},
+};
+
+const RendererSetting* FindRendererSetting(const std::string& name) {
+  for (const RendererSetting& setting : kRendererSettings) {
+    if (CanonicalSettingName(setting.key) == name) {
+      return &setting;
+    }
+  }
+  return nullptr;
+}
+
+// The registry holds these until the renderer registers its settings, and does not show them.
+std::map<std::string, std::map<rex::SettingLayer, std::string>>& WaitingTexts() {
+  static std::map<std::string, std::map<rex::SettingLayer, std::string>> texts;
+  return texts;
+}
 
 std::optional<std::string> NodeText(const toml::node& node) {
   if (const auto value = node.value_exact<bool>()) {
@@ -61,8 +90,28 @@ rex::SettingBase* FindSetting(std::string_view key) {
 }
 
 std::string SettingText(std::string_view key) {
-  const rex::SettingBase* setting = FindSetting(key);
-  return setting ? setting->GetText() : std::string();
+  if (const rex::SettingBase* setting = FindSetting(key)) {
+    return setting->GetText();
+  }
+  const std::string name = CanonicalSettingName(key);
+  const auto waiting = WaitingTexts().find(name);
+  if (waiting != WaitingTexts().end()) {
+    return waiting->second.rbegin()->second;
+  }
+  const RendererSetting* renderer = FindRendererSetting(name);
+  return renderer ? renderer->default_text : std::string();
+}
+
+std::optional<SettingTraits> DescribeSetting(std::string_view key) {
+  if (const rex::SettingBase* setting = FindSetting(key)) {
+    const rex::SettingType type = setting->GetType();
+    return SettingTraits{type == rex::SettingType::kString || type == rex::SettingType::kPath,
+                         setting->GetDefaultText()};
+  }
+  if (const RendererSetting* renderer = FindRendererSetting(CanonicalSettingName(key))) {
+    return SettingTraits{renderer->quoted, renderer->default_text};
+  }
+  return std::nullopt;
 }
 
 bool SettingBool(std::string_view key) { return SettingText(key) == "true"; }
@@ -74,7 +123,16 @@ int SettingInt(std::string_view key, int fallback) {
 
 bool SetSettingText(std::string_view key, std::string_view text, rex::SettingLayer layer) {
   const std::string name = CanonicalSettingName(key);
-  return name.empty() || rex::GetSettingsRegistry().SetText(layer, name, text).has_value();
+  if (name.empty()) {
+    return true;
+  }
+  if (!rex::GetSettingsRegistry().SetText(layer, name, text)) {
+    return false;
+  }
+  if (FindRendererSetting(name) && !FindSetting(name)) {
+    WaitingTexts()[name][layer] = text;
+  }
+  return true;
 }
 
 bool LoadSettingsFile(const std::filesystem::path& file, rex::SettingLayer layer) {

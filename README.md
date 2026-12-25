@@ -85,7 +85,7 @@ Windows may warn the first time you run the program, because the release is not 
 
 ## The launcher
 
-Your choices are saved to `settings.toml` in the `user_data` folder next to the program. To turn the launcher off, set **Show this launcher** to **Off** on the Play page. Hold **Shift** while starting to bring it back.
+Your choices are saved to `settings.toml` in the `user_data` folder next to the program. To turn the launcher off, set **Show this launcher** to **Off** on the Play page. Hold **Shift** while starting, or start with `--launcher`, to bring it back.
 
 - **Play**: status, Install Game or Reinstall Game, Install Title Update or Remove Title Update
 - **Online**: Online play, then three tabs: **Settings** (Online name, Friend code, Connection test, Ping display, secret characters), **Friends** (friend requests and friends) and **Lobby** (Show me in Lobby and the players who chose to be listed)
@@ -98,6 +98,19 @@ Your choices are saved to `settings.toml` in the `user_data` folder next to the 
 - **About**: GitHub Sponsors link, versions, folders (game, saves and settings, logs), **Show settings file**, **Detailed logging**, **Open logs folder** and **Reset all settings**
 
 During gameplay the mouse cursor follows the last input device: mouse activity shows it, keyboard or controller activity hides it, and mouse-driven overlays always show it.
+
+### Launcher window and recovery
+
+The launcher draws its own window and closes it before the game's graphics start. On Windows it uses Direct3D 11, and drawing without the graphics card when Direct3D 11 does not work; on Linux it uses OpenGL with the same fallback, so it opens without a Vulkan driver. It draws at most 60 frames per second, 15 when nothing happens for 3 seconds, 5 in the background and none while minimized; installs and downloads go on.
+
+If a graphics driver crashes or stops responding while the launcher opens, the next start draws without the graphics card. These arguments change that by hand. They affect only the launcher, never the game's graphics:
+
+| Argument | Effect |
+| --- | --- |
+| `--launcher` | Shows the launcher even when **Show this launcher** is Off |
+| `--launcher-renderer software` | Draws without the graphics card |
+| `--launcher-renderer direct3d11` | Direct3D 11 (Windows only); software if it does not open |
+| `--launcher-renderer auto` | Forgets an earlier failed start and tries the graphics card again |
 
 ### CPU opponent colors
 

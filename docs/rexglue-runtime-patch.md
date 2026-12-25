@@ -68,7 +68,7 @@ tools/test-rexglue-stack.sh                  # the rules above, on a fixture SDK
 ## Patches
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` and `NNNN-name.linux.patch` on one. They are applied
-in number order with `git apply`, and the numbers have no gaps. There are 80: 77 apply on Windows and 58 on Linux.
+in number order with `git apply`, and the numbers have no gaps. There are 81: 78 apply on Windows and 59 on Linux.
 
 **0.10** is the number of the patch in this project's previous series, for ReXGlue 0.10.0; `new` patches have no counterpart
 there. The patches for 0.15 were taken from the series of the
@@ -157,6 +157,7 @@ except 0074 to 0080, which were written for this port. Setting a boolean setting
 | 0078 | audio-worker-does-not-sleep-after-a-timeout | both | new | After a pause of the device the audio worker answers the first played frame at once, not up to 500 ms later. |
 | 0079 | sdl3-audio-reads-the-channels-of-the-output | both | new | A stereo output behind PulseAudio or PipeWire is opened with 2 channels, so it gets the same stereo fold and level as on Windows. A 5.1 output keeps its 6 channels on every backend. |
 | 0080 | crash-address-text-length | Linux | new | A crash report names the guest address and thread, without stack bytes after the text (libstdc++ 13). |
+| 0081 | sdl3-builds-the-2d-renderer | both | new | SDL3 is built with SDL_Renderer (Direct3D 11 on Windows, OpenGL and OpenGL ES 2 on Linux, software on both), which the launcher draws with. The stock SDL3 has no renderer at all. |
 
 ### Patches of the 0.10 series that were not carried over
 
