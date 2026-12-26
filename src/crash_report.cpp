@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 
+#include "audio_progress.h"
 #include "crash_dump_file.h"
 #include "crash_dump_writer.h"
 #include "crash_text.h"
@@ -77,6 +78,9 @@ void FillRuntimeState(CrashReport& report) {
   CopyText(report.runtime_display, sizeof(report.runtime_display), g_runtime_display);
   CopyText(report.runtime_timing, sizeof(report.runtime_timing), g_runtime_timing);
   CopyText(report.runtime_renderer, sizeof(report.runtime_renderer), g_runtime_renderer);
+  CrashWriter audio(report.runtime_audio, sizeof(report.runtime_audio));
+  WriteAudioProgress(audio, g_audio_progress, AudioClockMs());
+  audio.Finish();
 }
 
 #if defined(_WIN32)
@@ -764,7 +768,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
 
   const bool has_runtime_state =
       report.runtime_gpu[0] != '\0' || report.runtime_display[0] != '\0' || report.runtime_timing[0] != '\0' ||
-      report.runtime_renderer[0] != '\0';
+      report.runtime_renderer[0] != '\0' || report.runtime_audio[0] != '\0';
   if (has_runtime_state) {
     Prefix(writer, report);
     writer.Text("Last runtime state:\n");
@@ -783,6 +787,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     field("display", report.runtime_display);
     field("timing", report.runtime_timing);
     field("renderer", report.runtime_renderer);
+    field("audio", report.runtime_audio);
   }
 
   Separator(writer, report);

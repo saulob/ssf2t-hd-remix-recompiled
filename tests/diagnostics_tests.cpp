@@ -56,6 +56,8 @@ ssf2t::StartupDiagnostics Sample() {
   diagnostics.system.os = "Windows 11 64-bit (build 22631)";
   diagnostics.system.cpu = "Test CPU";
   diagnostics.system.logical_processors = 16;
+  diagnostics.system.usable_processors = 12;
+  diagnostics.system.affinities_ignored = false;
   diagnostics.gpu.selected = "Automatic";
   diagnostics.gpu.resolved = "NVIDIA GeForce RTX 4070";
   diagnostics.gpu.adapter = 0;
@@ -130,7 +132,7 @@ void TestStartupBlock() {
                   "Internal render resolution=100% Native | Anti-aliasing=Off | Multisampling=2x MSAA | "
                   "Texture filtering=4x"));
   CHECK(Has(text, "Runtime OS: Windows 11 64-bit (build 22631)"));
-  CHECK(Has(text, "Runtime CPU: Test CPU | logical processors=16"));
+  CHECK(Has(text, "Runtime CPU: Test CPU | logical processors=16 | usable=12 | game threads=one processor each"));
   CHECK(Has(text, "Runtime GPU: selected=Automatic | resolved=NVIDIA GeForce RTX 4070 | adapter=0 | "
                   "vendor/device=10DE/2786"));
   CHECK(Has(text, "Runtime display: 2560x1440@144Hz | scale=225% | monitor=1 | fullscreen | window=1280x720 | "

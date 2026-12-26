@@ -75,11 +75,11 @@ tools/test-sdk-counterproofs.sh              # each rule removed in a copy, and 
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` and `NNNN-name.linux.patch` on one. They are applied
 in number order with `git apply`. A dropped patch keeps its number, which is never used again, and is listed
-[below](#patches-dropped-for-016). There are 75: 72 apply on Windows and 57 on Linux.
+[below](#patches-dropped-for-016). There are 76: 73 apply on Windows and 58 on Linux.
 
 **0.10** is the number of the patch in this project's previous series, for ReXGlue 0.10.0; `new` patches have no counterpart
 there. The series came from the [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled), which carries the
-same changes for ReXGlue 0.15, except 0074 to 0082, 0084 and 0085, which were written for this port, and 0083, which comes
+same changes for ReXGlue 0.15, except 0074 to 0082 and 0084 to 0086, which were written for this port, and 0083, which comes
 from the Hard Corps Uprising port. Setting a boolean setting to `false` restores the stock behaviour.
 
 | Patch | Name | Platform | 0.10 | Change |
@@ -159,11 +159,12 @@ from the Hard Corps Uprising port. Setting a boolean setting to `false` restores
 | 0083 | present-vsync-follows-tearing | both | new | VSync off presents at once again, although `gpu.vsync` stays on for the guest's 60 Hz. VSync on shows whole frames, and with Direct3D 12 the newest one replaces a frame that was not shown yet. |
 | 0084 | gpu-startup-and-device-loss-diagnostics | both | new | Log lines for the graphics device, each swap chain setup and a lost device (see [Graphics lines in the log](#graphics-lines-in-the-log)). Vulkan half and the shared code. |
 | 0085 | d3d12-startup-and-device-loss-diagnostics | Windows | new | Direct3D 12 half of 0084. |
+| 0086 | unregister-waits-for-the-running-callback | both | new | A render driver client is gone only when its callback is not running (see [Audio engine](#audio-engine)). |
 
 ### Review for 0.16
 
 Every patch was compared with the source of 0.16.0: 49 are kept (`KEEP`), 21 were rewritten for the new code
-(`ADAPT`), 3 keep only the part 0.16 lacks (`PARTIALLY_UPSTREAM`), 2 are new and 10 were dropped. Paths are below `src/` unless they name another folder. **Needs** lists the
+(`ADAPT`), 3 keep only the part 0.16 lacks (`PARTIALLY_UPSTREAM`), 3 are new and 10 were dropped. Paths are below `src/` unless they name another folder. **Needs** lists the
 patches whose code this one builds on; patches that share a file also depend on the number order. Under **Protected by**,
 `build` means no test of its own: the patch is only checked by applying the series, compiling it and the recorded hashes. An
 `SDK unit test in the patch` belongs to ReXGlue's own suite, which this project does not run.
@@ -245,6 +246,7 @@ patches whose code this one builds on; patches that share a file also depend on 
 | 0083 | KEEP | `gpu/xenos/d3d12/d3d12_xenos_graphics_driver`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/present_policy`, `gpu/xenos/host/presenter`, `gpu/xenos/vulkan/vulkan_xenos_graphics_driver`, `gpu/xenos/xenos_graphics_driver_base` | No equivalent. The present policy of 0.16 still ties the interval to `gpu.vsync`. | 0011 | present_latency, present_latency_without_0083 |
 | 0084 | NEW | `gpu/xenos/host/gpu_diagnostics`, `gpu/xenos/host/graphics_provider`, `gpu/xenos/host/presenter`, `gpu/xenos/host/vulkan/vulkan_device_fault`, `gpu/xenos/host/vulkan/vulkan_presenter`, `gpu/xenos/host/vulkan/vulkan_provider`, `gpu/xenos/vulkan/command_processor`, `gpu/xenos/xenos_graphics_driver_base` | 0.16 logs the Vulkan fault report; this keeps the first error and adds the device, swap chain and frame. | 0083 | gpu_diagnostics, report_graphics |
 | 0085 | NEW | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/d3d12/d3d12_provider` | 0.16 logs the reason of a removed device; as 0084, this keeps the first error and adds the device, swap chain and frame. | 0083, 0084 | gpu_diagnostics, report_graphics |
+| 0086 | NEW | `kernel/apu` | 0.15 and 0.16 free the client while the audio worker may be in its callback. | - | audio_worker, audio_worker_without_0086, ssf2_cjutr7 |
 
 ### Patches dropped for 0.16
 
@@ -316,6 +318,21 @@ A lost device writes three error lines that start with `GPU device lost:`, once:
 presented frames with the last present and the video memory, and the swap chain. Later errors do not replace the first one. A
 value the driver does not report is left out. Serial numbers and device UUIDs are not read. When a bug report has to leave out
 the start of a long log, it repeats the graphics lines just before the failure.
+
+## Audio engine
+
+The game's XAudio mixes each period on two threads that meet at its end. In the game's own code the meeting works only while
+both threads run at once, as on the console: a thread that the system pauses at the wrong moment never leaves, the other one
+waits for it, and the sound stops while the game goes on. `src/audio_pass_hook.cpp` replaces that meeting on both images.
+
+Patch 0086 covers the end of the engine. The game frees it right after it unregisters its render driver client, so
+`APU::UnregisterClient` first lets a callback of that client finish.
+
+The log and the crash report say what the engine does:
+
+- `Runtime CPU:` has the processors of the PC, those the game may use, and who places its threads;
+- `Audio engine: stands still while the game goes on, ...` comes at most four times in a session;
+- `audio` in the last runtime state of a crash has the periods made, the time since the last one and the threads that wait.
 
 ## GPU waits
 

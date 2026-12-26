@@ -20,6 +20,7 @@ namespace {
 
 constexpr char kSetup[] = "the report is built from a log that is shortened";
 constexpr char kSummary[] = "a shortened log still names the GPU, its driver, its memory and the swap chain";
+constexpr char kProcessorAndSound[] = "a shortened log still names the processors, the audio output and the last audio stall";
 constexpr char kNewest[] = "the last swap chain counts";
 constexpr char kPlace[] = "the GPU's lines stand in front of the lost device or the crash";
 constexpr char kEnd[] = "the lost device and the crash stay whole";
@@ -34,10 +35,14 @@ const std::string kGpuLine = "DXGI adapter: NVIDIA GeForce RTX 3060 (vendor 0x10
                              "budget=11264 MB | fault reports=yes";
 const std::string kFirstChain = "Swap chain: 1280x720 | buffers=3 | present=flip discard | vsync=on";
 const std::string kLastChain = "Swap chain: 1920x1080 | buffers=3 | present=flip discard | vsync=off";
+const std::string kProcessor = "Runtime CPU: Intel Celeron N4000 | logical processors=2 | usable=2 | game threads=placed by the system";
+const std::string kSound = "Audio output: driver=wasapi | 48000 Hz | 2 channels";
+const std::string kStall = "Audio engine: stands still while the game goes on, 812 passes, last 2000 ms ago, 2 waiting";
 const std::string kStart = kStamp + "Build: Release x86-64 | ReXGlue SDK 0.16.0 | Direct3D 12\n" + kStamp + kGpuLine + "\n" + kStamp +
                            "Runtime GPU: selected=Automatic | resolved=NVIDIA GeForce RTX 3060\n" + kStamp +
                            "Runtime display: the screen of SauloB at 203.0.113.9 in C:\\Users\\SauloB\\x\n" + kStamp + kFirstChain + "\n" +
-                           kStamp + kLastChain + "\n" + kStamp + "a line that only mentions a Swap chain: nothing\n";
+                           kStamp + kLastChain + "\n" + kStamp + kProcessor + "\n" + kStamp + kSound + "\n" + kStamp + "Audio engine: goes on after 2.1 s\n" + kStamp +
+                           kStall + "\n" + kStamp + "a line that only mentions a Swap chain: nothing\n";
 const std::string kLoss = "[2026-12-25 11:00:00.000] [error] [gpu] [t42] GPU device lost: operation=present | "
                           "error=0x887A0006 DXGI_ERROR_DEVICE_HUNG (a command took too long)\n";
 const std::string kCrash = "[2026-12-25 11:00:00.100] [error] [core] [t42] CRASH REPORT\nCode: 0x40000015\n";
@@ -76,6 +81,7 @@ void CheckLong(size_t filler) {
   const std::string text = Reported(kStart + Filler(filler) + kLoss + kCrash);
   Check(Has(text, "a routine line") && !Has(text, "number 0\n"), kSetup);
   Check(Has(text, kGpuLine) && Has(text, "Swap chain:") && Has(text, "Build: Release") && Has(text, "Runtime GPU: selected"), kSummary);
+  Check(Has(text, kProcessor) && Has(text, kSound) && Has(text, kStall) && !Has(text, "goes on after"), kProcessorAndSound);
   if (Has(text, "Swap chain:")) Check(Has(text, kLastChain) && !Has(text, kFirstChain) && !Has(text, "only mentions"), kNewest);
   Check(!Has(text, "SauloB") && !Has(text, "203.0.113.9"), kPrivate);
   Check(text.ends_with(kLoss + kCrash), kEnd);
@@ -104,7 +110,8 @@ int main() {
   test::Watchdog watchdog(std::chrono::seconds(100));
   RunTests();
   return test::Finish("GPU in a shortened report", {}, {
-      {"summary_lost", {kSummary}},
+      {"summary_lost", {kSummary, kProcessorAndSound}},
+      {"processor_and_sound_lost", {kProcessorAndSound}},
       {"summary_not_scrubbed", {kPrivate}},
       {"summary_far_from_the_end", {kPlace}},
       {"summary_repeats", {kOnce}},

@@ -563,6 +563,7 @@ SUITES=(
   "bug report graphics counterproof: private data in them is caught|ssf2t_report_graphics_summary_not_scrubbed_mutant_tests|$A_CORE;$A_CRASH"
   "bug report graphics counterproof: lines far from the failure are caught|ssf2t_report_graphics_summary_far_from_the_end_mutant_tests|$A_CORE;$A_CRASH"
   "bug report graphics counterproof: lines repeated in a whole log are caught|ssf2t_report_graphics_summary_repeats_mutant_tests|$A_CORE;$A_CRASH"
+  "SSF2-CJUTR7: counterproof: a shortened log that loses the processors and the sound is caught|ssf2t_report_graphics_processor_and_sound_lost_mutant_tests|$A_CORE;$A_CRASH"
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
   "launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)|ssf2t_launcher_lifecycle_tests|$A_CORE;$A_SET"
   "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
@@ -624,6 +625,20 @@ SUITES=(
   "issue 22: audio worker wakeups, recovery and stop without a device|ssf2t_audio_worker_tests|$A_CORE;$A_HOOK"
   "issue 22 counterproof: audio worker without patch 0078|ssf2t_audio_worker_without_0078_tests|$A_CORE;$A_HOOK"
   "audio worker counterproof: a stream that stays open after the stop is caught|ssf2t_audio_worker_stream_left_open_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: audio worker without patch 0086|ssf2t_audio_worker_without_0086_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a client called while it leaves is caught|ssf2t_audio_worker_called_while_leaving_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a client that waits for its own callback is caught|ssf2t_audio_worker_waits_for_itself_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a frame from a client that is gone, the crash of the report, is caught|ssf2t_audio_worker_gone_client_submits_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: where the runtime puts the threads of the game on 1 to 64 processors, and one warning|ssf2t_thread_processor_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a warning with every GPU interrupt, as in 0.4.0, is caught|ssf2t_thread_processor_warning_every_call_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: threads bound to processors that do not exist are caught|ssf2t_thread_processor_binds_on_few_processors_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a processor the game cannot read back is caught|ssf2t_thread_processor_processor_not_recorded_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: what the log and a crash report say about the audio engine and the processors|ssf2t_audio_progress_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: an audio engine that stops without a line is caught|ssf2t_audio_progress_stall_unseen_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a line with every frame is caught|ssf2t_audio_progress_line_every_frame_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: a paused game taken for a stall is caught|ssf2t_audio_progress_pause_taken_for_stall_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: stalls that fill the log are caught|ssf2t_audio_progress_stalls_without_limit_mutant_tests|$A_CORE;$A_HOOK"
+  "SSF2-CJUTR7: counterproof: processors the game may not use counted as usable are caught|ssf2t_audio_progress_processors_all_usable_mutant_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
@@ -946,6 +961,38 @@ for image in base013 tu023; do
     case "$what" in '' | surround | real | guile) option="$what" ;; *) option="--defect=$what" ;; esac
     step "ssf2_8dau7j_$image${what:+_$what}" "SSF2-8DAU7J: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
       "~build_suites" ssf2t_character_pan_tests suite_run ssf2t_character_pan_tests "$image" ${option:+"$option"}
+  done
+  for case in "|the end of a pass of the game's mixer, with a thread paused at every point" \
+    "original-barrier|the game's own barrier, which never ends once a thread was paused, is caught" \
+    "leaves-early|a thread that does not wait for the other is caught" \
+    "stop-ignored|a thread that cannot be stopped while it waits is caught" \
+    "pass-not-counted|a pass that is not counted is caught" \
+    "counted-per-meeting|every meeting of the threads counted as a pass is caught"; do
+    defect="${case%%|*}"
+    step "audio_pass_$image${defect:+_$defect}" "SSF2-CJUTR7: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_audio_pass_tests suite_run ssf2t_audio_pass_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|Character Select with its music and sounds, heard (moves, confirms, every fighter, modes, loading, output, fight, rematch)" \
+    "stress|forty selects entered and left with hundreds of moves" \
+    "two-processors|two busy processors, and music that goes on" \
+    "leave|the game closes its sound while the output plays" \
+    "mixer-stands-still|a mixer that stands still while the game goes on is caught" \
+    "wrong-voice|the sound of another action is caught" \
+    "voice-lost|a sound that never starts is caught" \
+    "played-twice|a sound asked for twice is caught" \
+    "sides-swapped|a sound on the side of the other player is caught" \
+    "music-restarts|music that starts again with a move is caught" \
+    "music-stays|music left behind by the select is caught" \
+    "repeated-period|a period of sound played twice is caught" \
+    "silence|silence while the engine works is caught" \
+    "lost-period|a period of sound that never reaches the output is caught" \
+    "passes-per-meeting|a mixer count that does not match the periods played is caught" \
+    "cell-changed-at-confirm|a fighter other than the one under the cursor is caught" \
+    "drains-unheard|an output that takes periods it does not play is caught"; do
+    what="${case%%|*}"
+    case "$what" in '' | stress | two-processors | leave) option="$what" ;; *) option="--defect=$what" ;; esac
+    step "ssf2_cjutr7_$image${what:+_$what}" "SSF2-CJUTR7: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_select_audio_tests suite_run ssf2t_select_audio_tests "$image" ${option:+"$option"}
   done
   for case in "|pads, fights and the hand-over of a frame on the recompiled game (press to fighter, moves, startup, guards, swap)" \
     "late-one-frame|a pad read one frame late is caught" \

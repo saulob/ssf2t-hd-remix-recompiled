@@ -128,6 +128,10 @@
       "*/log_filter", "*/log_scrubber", "*/diagnostics", "*/crash_report", "*/bug_report"
     ],
     "SSF2-PNZSUH": ["SSF2-PNZSUH", "gpu_fence_wait"],
+    "SSF2-CJUTR7": [
+      "SSF2-CJUTR7", "audio_worker", "xma_context", "*/diagnostics", "crash_report", "log_filter", "report_graphics",
+      "guest_parity", "global_feature_parity"
+    ],
     "SSF2-8DAU7J": ["SSF2-8DAU7J", "log_filter"],
     "SSF2-28576Y": ["SSF2-28576Y", "online_access", "game_license"],
     "issues-19-26": [

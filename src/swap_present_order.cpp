@@ -1,7 +1,11 @@
 #include "swap_present_order.h"
 
+#include <string>
+
+#include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
+#include "audio_progress.h"
 #include "guest_memory.h"
 
 namespace {
@@ -13,8 +17,18 @@ bool WaitsAtTheFlip(uint8_t* base, uint32_t device) {
   return (ssf2t::LoadBE32(ssf2t::GuestHost(base, device + ssf2t::kDeviceSwapFlags), 0) & ssf2t::kSwapWaitsAtTheFlip) != 0;
 }
 
+void WatchAudio() {
+  static ssf2t::AudioWatch watch;
+  if (const std::string line = watch.Frame(ssf2t::g_audio_progress, ssf2t::AudioClockMs()); !line.empty()) {
+    REXLOG_WARN("{}", line);
+  }
+}
+
 void Synchronize(PPCContext& ctx, uint8_t* base, uint32_t frame_return, PPCFunc* original, PPCFunc* reset_bin_mask) {
   t_waiting_device = 0;
+  if (uint32_t(ctx.lr) == frame_return) {
+    WatchAudio();
+  }
   if (uint32_t(ctx.lr) != frame_return || WaitsAtTheFlip(base, ctx.r3.u32)) {
     original(ctx, base);
     return;

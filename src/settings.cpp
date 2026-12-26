@@ -505,6 +505,8 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
   diagnostics.system.os = OsDescription();
   diagnostics.system.cpu = CpuDescription();
   diagnostics.system.logical_processors = LogicalProcessorCount();
+  diagnostics.system.usable_processors = UsableProcessorCount();
+  diagnostics.system.affinities_ignored = TextOr("runtime.ignore_thread_affinities", "true") == "true";
 
   diagnostics.gpu.selected = selected_card;
   const GraphicsAdapterDetails adapter =

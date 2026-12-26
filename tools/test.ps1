@@ -382,6 +382,7 @@ $Suites = @(
     @('bug report graphics counterproof: private data in them is caught', 'report_graphics_summary_not_scrubbed_mutant', 'Core runtime', 'Saves / user data'),
     @('bug report graphics counterproof: lines far from the failure are caught', 'report_graphics_summary_far_from_the_end_mutant', 'Core runtime', 'Saves / user data'),
     @('bug report graphics counterproof: lines repeated in a whole log are caught', 'report_graphics_summary_repeats_mutant', 'Core runtime', 'Saves / user data'),
+    @('SSF2-CJUTR7: counterproof: a shortened log that loses the processors and the sound is caught', 'report_graphics_processor_and_sound_lost_mutant', 'Core runtime', 'Saves / user data'),
     @('lifecycle', 'lifecycle', 'Core runtime'),
     @('launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)', 'launcher_lifecycle', 'Core runtime', 'Launcher controls', 'Settings'),
     @('launcher lifecycle: the exit that left the launcher running is caught', 'launcher_lifecycle --defect=old-exit', 'Core runtime', 'Launcher controls'),
@@ -439,7 +440,21 @@ $Suites = @(
     @('issue 22 counterproof: XMA context without patch 0077', 'xma_context_without_0077', 'Core runtime', 'Hooks and patches'),
     @('issue 22: audio worker wakeups, recovery and stop without a device', 'audio_worker', 'Core runtime', 'Hooks and patches'),
     @('issue 22 counterproof: audio worker without patch 0078', 'audio_worker_without_0078', 'Core runtime', 'Hooks and patches'),
-    @('audio worker counterproof: a stream that stays open after the stop is caught', 'audio_worker_stream_left_open_mutant', 'Core runtime', 'Hooks and patches')
+    @('audio worker counterproof: a stream that stays open after the stop is caught', 'audio_worker_stream_left_open_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: audio worker without patch 0086', 'audio_worker_without_0086', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a client called while it leaves is caught', 'audio_worker_called_while_leaving_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a client that waits for its own callback is caught', 'audio_worker_waits_for_itself_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a frame from a client that is gone, the crash of the report, is caught', 'audio_worker_gone_client_submits_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: where the runtime puts the threads of the game on 1 to 64 processors, and one warning', 'thread_processor', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a warning with every GPU interrupt, as in 0.4.0, is caught', 'thread_processor_warning_every_call_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: threads bound to processors that do not exist are caught', 'thread_processor_binds_on_few_processors_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a processor the game cannot read back is caught', 'thread_processor_processor_not_recorded_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: what the log and a crash report say about the audio engine and the processors', 'audio_progress', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: an audio engine that stops without a line is caught', 'audio_progress_stall_unseen_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a line with every frame is caught', 'audio_progress_line_every_frame_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: a paused game taken for a stall is caught', 'audio_progress_pause_taken_for_stall_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: stalls that fill the log are caught', 'audio_progress_stalls_without_limit_mutant', 'Core runtime', 'Hooks and patches'),
+    @('SSF2-CJUTR7: counterproof: processors the game may not use counted as usable are caught', 'audio_progress_processors_all_usable_mutant', 'Core runtime', 'Hooks and patches')
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
@@ -779,6 +794,42 @@ foreach ($image in 'base013', 'tu023') {
         $option = if ($what -in '', 'surround', 'real', 'guile') { $what } else { "--defect=$what" }
         Add-Step (New-SuiteStep -Id "windows/ssf2_8dau7j_$image$(if ($what) { "_$what" })" -Name "SSF2-8DAU7J: $title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_character_pan_tests' `
+                -SuiteArgs (@($image) + @($option | Where-Object { $_ })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'the end of a pass of the game''s mixer, with a thread paused at every point'),
+            @('original-barrier', 'the game''s own barrier, which never ends once a thread was paused, is caught'),
+            @('leaves-early', 'a thread that does not wait for the other is caught'),
+            @('stop-ignored', 'a thread that cannot be stopped while it waits is caught'),
+            @('pass-not-counted', 'a pass that is not counted is caught'),
+            @('counted-per-meeting', 'every meeting of the threads counted as a pass is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/audio_pass_$image$(if ($defect) { "_$defect" })" -Name "SSF2-CJUTR7: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_audio_pass_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'Character Select with its music and sounds, heard (moves, confirms, every fighter, modes, loading, output, fight, rematch)'),
+            @('stress', 'forty selects entered and left with hundreds of moves'),
+            @('two-processors', 'two busy processors, and music that goes on'),
+            @('leave', 'the game closes its sound while the output plays'),
+            @('mixer-stands-still', 'a mixer that stands still while the game goes on is caught'),
+            @('wrong-voice', 'the sound of another action is caught'),
+            @('voice-lost', 'a sound that never starts is caught'),
+            @('played-twice', 'a sound asked for twice is caught'),
+            @('sides-swapped', 'a sound on the side of the other player is caught'),
+            @('music-restarts', 'music that starts again with a move is caught'),
+            @('music-stays', 'music left behind by the select is caught'),
+            @('repeated-period', 'a period of sound played twice is caught'),
+            @('silence', 'silence while the engine works is caught'),
+            @('lost-period', 'a period of sound that never reaches the output is caught'),
+            @('passes-per-meeting', 'a mixer count that does not match the periods played is caught'),
+            @('cell-changed-at-confirm', 'a fighter other than the one under the cursor is caught'),
+            @('drains-unheard', 'an output that takes periods it does not play is caught'))) {
+        $what, $title = $case
+        $option = if ($what -in '', 'stress', 'two-processors', 'leave') { $what } else { "--defect=$what" }
+        Add-Step (New-SuiteStep -Id "windows/ssf2_cjutr7_$image$(if ($what) { "_$what" })" -Name "SSF2-CJUTR7: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_select_audio_tests' `
                 -SuiteArgs (@($image) + @($option | Where-Object { $_ })) -Alone)
     }
     foreach ($case in @(

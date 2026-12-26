@@ -1,5 +1,6 @@
 // The runtime's audio worker (src/kernel/apu.cpp) on a clock the test controls: how often it wakes up, how soon it
-// answers a played frame and how it stops while the output device is gone. No audio, no window.
+// answers a played frame, how it stops while the output device is gone and what becomes of a client that leaves while its
+// callback runs. No audio, no window.
 
 #include <algorithm>
 #include <array>
@@ -47,6 +48,9 @@ struct Clock {
   std::atomic<int> sleeps{0};
   std::atomic<bool> sleeps_last_until_stop{false};
   std::atomic<bool> stop_requested{false};
+  std::atomic<int> client_waits{0};  // for the end of a callback
+  std::atomic<bool> stop_client_wait{false};
+  std::atomic<int> hold_client_wait_until{0};  // so many waits of the worker
 
   // Ends the next waits without a credit; `after` runs as the last of them ends.
   void EndWaits(int count, End how, std::function<void()> after = {}) {
@@ -79,6 +83,8 @@ struct Clock {
   int left_ = 0;
 };
 Clock* g_clock = nullptr;
+struct Stopped {};
+thread_local bool t_is_worker = false;
 
 }  // namespace
 
@@ -125,10 +131,11 @@ class IAudioSystem {
     return AudioStreamID{1};
   }
   void CloseStream(AudioStreamID) { played = nullptr; }
-  Result<void> Submit(AudioStreamID, AudioFrame) { return Ok(); }
+  Result<void> Submit(AudioStreamID, AudioFrame) { return ++submitted, Ok(); }
   u32 GetOutputChannels() const { return 2; }
 
   MoveOnlyFunction<void()> played;
+  std::atomic<int> submitted{0};
 
  private:
   Settings settings_;
@@ -146,12 +153,22 @@ namespace rex::kernel {
 struct ThreadState {};
 class TitleRuntime;
 
+platform::WaitResult WaitHostObject(platform::WaitHandle* handle, std::chrono::milliseconds timeout) {
+  ++g_clock->client_waits;
+  if (t_is_worker || g_clock->stop_client_wait) throw Stopped{};
+  const auto result = platform::Wait(handle, false, timeout);
+  SpinUntil([] { return g_clock->waits >= g_clock->hold_client_wait_until; });
+  return result;
+}
+
 class FunctionDispatcher {
  public:
   void Execute(ThreadState*, u32, u64*, size_t) {
+    if (during) during();
     last_callback_ms = g_clock->now_ms.load();
     ++callbacks;  // last: the test reads the time once it sees the count
   }
+  std::function<void()> during;  // in a callback
   std::atomic<int> callbacks{0};
   std::atomic<int64_t> last_callback_ms{0};
 };
@@ -166,7 +183,7 @@ class GuestAddressSpace {
   }
 
  private:
-  alignas(16) std::array<u8, 0x100> memory_{};
+  alignas(16) std::array<u8, 0x2000> memory_{};
 };
 
 class KernelThread {
@@ -178,7 +195,7 @@ class KernelThread {
     return &thread;
   }
   ThreadState* GetThreadState() { return &state_; }
-  void Start() { host_ = std::thread([this] { main_(), ended = true; }); }
+  void Start() { host_ = std::thread([this] { t_is_worker = true, main_(), ended = true; }); }
   void Join() { host_.join(); }
   void RequestStop() { g_clock->stop_requested = true; }
   std::atomic<bool> ended{false};
@@ -353,6 +370,125 @@ void Stops() {
   }
 }
 
+constexpr char kEndsFirst[] = "a client is gone only after its last callback";
+constexpr char kLastFrame[] = "the last callback still plays its frame";
+constexpr char kNoneAfter[] = "no callback begins once its client leaves";
+constexpr char kLeavesItself[] = "a callback can end its own client";
+constexpr char kOthers[] = "a client does not wait for the callback of another";
+constexpr char kStoppedWait[] = "a stop ends the wait and the shutdown closes the stream";
+constexpr char kGone[] = "a frame for a client that is gone is dropped";
+constexpr char kAgain[] = "a client that comes back is called for every credit, and no more";
+
+// XAudioShutDown unregisters the driver of the title and frees its engine, whatever the worker does then.
+void LeavesDuringItsCallback() {
+  ssf2t::test::Gate gate;
+  std::atomic<bool> inside{false}, returned{false}, ended_first{false};
+  Player player;
+  player.title.dispatcher.during = [&] {
+    inside = true;
+    gate.Arrive();
+    player.apu->SubmitFrame(0, 0x100);
+    inside = false;
+  };
+  constexpr int kCredits = 4;
+  const int callbacks = player.callbacks(), frames = player.audio.submitted, waits = player.clock.waits;
+  player.clock.hold_client_wait_until = waits + kCredits;
+  player.PlayFrames(kCredits);
+  gate.WaitArrived();
+  std::thread title([&] {
+    player.apu->UnregisterClient(0);
+    ended_first = !inside;
+    returned = true;
+  });
+  SpinUntil([&] { return returned || player.clock.client_waits > 0; });
+  Check(!returned, kEndsFirst);
+  gate.Open();
+  title.join();
+  SpinUntil([&] { return !inside; });
+  Check(ended_first, kEndsFirst);
+  Check(player.audio.submitted > frames, kLastFrame);
+  player.apu->StopWorker();
+  Check(player.callbacks() == callbacks + 1, kNoneAfter);
+  Check(!player.audio.played, "the stream is closed");
+}
+
+void EndsItsOwnClient() {
+  bool left = false;
+  Player player;
+  player.title.dispatcher.during = [&] {
+    try {
+      player.apu->UnregisterClient(0);
+      left = true;
+    } catch (const Stopped&) {
+    }
+  };
+  const int callbacks = player.callbacks();
+  player.PlayFrames(1);
+  SpinUntil([&] { return player.callbacks() == callbacks + 1; });
+  Check(left && !player.audio.played, kLeavesItself);
+}
+
+void LeavesDuringTheCallbackOfAnother() {
+  ssf2t::test::Gate gate;
+  Player player;
+  Check(bool(player.apu->RegisterClient(0x82000000, 0)), "the worker and a client start");
+  SpinUntil([&] { return player.callbacks() == 2 * kQueue; });
+  player.title.dispatcher.during = [&] { gate.Arrive(); };
+  player.PlayFrames(1);
+  gate.WaitArrived();
+  player.clock.stop_client_wait = true;
+  bool returned = false;
+  try {
+    player.apu->UnregisterClient(0);
+    returned = true;
+  } catch (const Stopped&) {
+  }
+  Check(returned, kOthers);
+  gate.Open();
+}
+
+void StopsWhileItLeaves() {
+  ssf2t::test::Gate gate;
+  Player player;
+  player.title.dispatcher.during = [&] { gate.Arrive(); };
+  player.PlayFrames(1);
+  gate.WaitArrived();
+  player.clock.stop_client_wait = true;
+  std::thread([&] {
+    try {
+      player.apu->UnregisterClient(0);
+    } catch (const Stopped&) {
+    }
+  }).join();
+  gate.Open();
+  player.apu->Shutdown();
+  Check(!player.audio.played, kStoppedWait);
+}
+
+// ReXGlue 0.10 read the driver of such a client through a null pointer.
+void SubmitsAfterItLeft() {
+  Player player;
+  player.apu->UnregisterClient(0);
+  player.apu->UnregisterClient(0);
+  const int frames = player.audio.submitted;
+  for (const rex::u32 index : {0u, 1u, 7u, 8u, 0xFFFFFFFFu}) player.apu->SubmitFrame(index, 0x100);
+  Check(player.audio.submitted == frames, kGone);
+}
+
+void ComesBack() {
+  Player player;
+  for (int i = 0; i < 200; ++i) {
+    player.PlayFrames(1);
+    SpinUntil([&] { return player.callbacks() == kQueue + 1; });
+    player.apu->UnregisterClient(0);
+    player.title.dispatcher.callbacks = 0;
+    const auto index = player.apu->RegisterClient(0x82000000, 0);
+    Check(index && *index == 0, kAgain);
+    SpinUntil([&] { return player.callbacks() >= kQueue; });
+    Check(player.callbacks() == kQueue && player.apu->CountCredits(0) == 0, kAgain);
+  }
+}
+
 // The same loop on the real clock. Only a wait that ends too early can fail this, not a busy machine.
 void IdleWakeups() {
   Player player;
@@ -373,8 +509,17 @@ int main() {
   ApcDuringTheWait();
   Pauses();
   Stops();
+  LeavesDuringItsCallback();
+  EndsItsOwnClient();
+  LeavesDuringTheCallbackOfAnother();
+  StopsWhileItLeaves();
+  SubmitsAfterItLeft();
+  ComesBack();
   IdleWakeups();
   DeviceGoneForAnHour();
+#if defined(SSF2T_WITHOUT_PATCH) && SSF2T_WITHOUT_PATCH == 86
+  return ssf2t::test::Finish("audio worker", {kEndsFirst, kLastFrame});
+#else
   return ssf2t::test::Finish("audio worker", {
       "the first frame after a pause is answered at once",
       "the whole queue refills without a delay",
@@ -382,5 +527,11 @@ int main() {
       "an APC does not delay the next frame",
       "the worker stops at once while the device is gone",
       "the worker never sleeps outside its wait",
-  }, {{"stream_left_open", {"the stream is closed"}}});
+  }, {
+      {"stream_left_open", {"the stream is closed", kStoppedWait}},
+      {"called_while_leaving", {kNoneAfter}},
+      {"waits_for_itself", {kLeavesItself}},
+      {"gone_client_submits", {kGone}},
+  });
+#endif
 }

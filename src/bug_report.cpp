@@ -29,11 +29,12 @@ constexpr std::string_view kLauncherClosedMark = "Launcher closed";
 constexpr std::string_view kCrashPrefix = "[error] [core] [t";
 constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
-// What the log says once about the GPU and how it shows frames. A shortened log would lose it.
-constexpr std::string_view kGraphicsMarks[] = {"Build:",         "DXGI adapter:",    "Vulkan device:",  "Swap chain:",
-                                               "Runtime GPU:",   "Runtime display:", "Runtime timing:", "Runtime renderer:"};
+// What the log says once about the GPU, how it shows frames, the processor and the sound. A shortened log would lose it.
+constexpr std::string_view kGraphicsMarks[] = {
+    "Build:",          "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
+    "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:"};
 constexpr std::string_view kDeviceLostMark = "GPU device lost:";
-constexpr std::string_view kSummaryTitle = "GPU, from the start of this log:";
+constexpr std::string_view kSummaryTitle = "GPU, processor and sound, from the start of this log:";
 constexpr size_t kMostSummaryLine = 512, kMostSummaryBytes = 8 * 1024;
 
 constexpr char kDescriptionKey[] = "description";

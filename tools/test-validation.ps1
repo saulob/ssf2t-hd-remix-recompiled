@@ -761,6 +761,13 @@ exit (Complete-Validation $run)
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |
                 Where-Object { $sides.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($sides.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_8dau7j_|audio_driver_(without_0082_)?described$|log_filter)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $selectSound = Invoke-Gate '-Filter', 'SSF2-CJUTR7', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-CJUTR7 selects the report's steps and what they rest on alone ($($selectSound.Ids.Count))" ($selectSound.Code -eq 0 -and
+        @('ssf2_cjutr7_base013', 'ssf2_cjutr7_base013_stress', 'ssf2_cjutr7_tu023_two-processors', 'ssf2_cjutr7_tu023_leave', 'ssf2_cjutr7_tu023_mixer-stands-still',
+            'audio_pass_base013_original-barrier', 'audio_pass_tu023', 'audio_worker_without_0086', 'audio_worker_gone_client_submits_mutant', 'thread_processor',
+            'audio_progress_stall_unseen_mutant', 'report_graphics_processor_and_sound_lost_mutant', 'xma_context' |
+                Where-Object { $selectSound.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($selectSound.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_cjutr7_|audio_(pass|progress|worker)|thread_processor|xma_context|diagnostics$|crash_report$|log_filter$|report_graphics|guest_parity|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $latency = Invoke-Gate '-Filter', 'SSF2-PNZSUH', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-PNZSUH selects the report's steps and what they rest on alone ($($latency.Ids.Count))" ($latency.Code -eq 0 -and
         @('ssf2_pnzsuh_base013', 'ssf2_pnzsuh_tu023', 'ssf2_pnzsuh_tu023_waits-twice', 'input_source_latency', 'online_latency', 'online_latency_delay_twice_mutant_--expect=delay-twice',

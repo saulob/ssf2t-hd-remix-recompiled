@@ -234,6 +234,7 @@ set(SSF2T_SOURCES
     src/character/roster_cells_hook.cpp
     src/character/select_labels_hook.cpp
     src/character/ultra_portraits.cpp
+    src/audio_pass_hook.cpp
     src/crash_report.cpp
     src/diagnostics.cpp
     src/fight_area_hook.cpp
@@ -1022,6 +1023,36 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_character_pan_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_character_pan_tests)
 
+    # Bug report SSF2-CJUTR7: the end of a mixer pass, in the game's own code and with the port's hook. No game files.
+    add_executable(ssf2t_audio_pass_tests EXCLUDE_FROM_ALL tests/audio_pass_tests.cpp)
+    target_include_directories(ssf2t_audio_pass_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_audio_pass_tests PRIVATE SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_audio_pass_tests)
+    target_link_libraries(ssf2t_audio_pass_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    if(WIN32)
+        target_link_libraries(ssf2t_audio_pass_tests PRIVATE synchronization)
+    endif()
+    ssf2t_enable_thinlto(ssf2t_audio_pass_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_audio_pass_tests)
+
+    # Bug report SSF2-CJUTR7: Character Select with its music and sounds on both recompiled images, heard in memory.
+    add_executable(ssf2t_select_audio_tests EXCLUDE_FROM_ALL tests/select_audio_tests.cpp
+        src/character/akuma_navigation.cpp src/character/akuma_select.cpp src/character/evil_ryu_audio.cpp
+        src/character/evil_ryu_moves.cpp src/character/fighter_identity.cpp src/character/select_activity.cpp
+        src/character/ultra_audio_hook.cpp src/character/ultra_confirm_hook.cpp src/character/ultra_cursor_hook.cpp
+        src/character/ultra_navigation.cpp src/character/violent_ken_audio.cpp src/guest_image.cpp
+        src/match_end_fade_hook.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+    target_include_directories(ssf2t_select_audio_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_select_audio_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_select_audio_tests)
+    target_link_libraries(ssf2t_select_audio_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    if(WIN32)
+        target_link_libraries(ssf2t_select_audio_tests PRIVATE synchronization)
+    endif()
+    ssf2t_enable_thinlto(ssf2t_select_audio_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_select_audio_tests)
+
     # Bug report SSF2-PNZSUH: pads, fights and swaps on both recompiled images. The test includes swap_present_order.cpp.
     add_executable(ssf2t_input_latency_tests EXCLUDE_FROM_ALL tests/input_latency_tests.cpp src/guest_image.cpp)
     target_include_directories(ssf2t_input_latency_tests PRIVATE src tests)
@@ -1138,17 +1169,37 @@ target_include_directories(ssf2t_audio_output_tests PRIVATE tests)
 ssf2t_link_test_runtime(ssf2t_audio_output_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_audio_output_tests)
 
-# Issue #22: the runtime sources patches 0077 to 0079 change, compiled alone, and each again without its patch.
+# Issue #22 and bug report SSF2-CJUTR7: the runtime sources patches 0077 to 0079 and 0086 change, compiled alone, and each
+# again without its patch.
 ssf2t_add_sdk_component_test(xma_context 0077
     FILES src/kernel/xma/context.cpp src/kernel/xma/context.h src/kernel/xma/packet.h
     STUBS kernel/xma/decoder.h libavcodec/avcodec.h libavutil/error.h rex/kernel/heap.h)
-ssf2t_add_sdk_component_test(audio_worker 0078
+ssf2t_add_sdk_component_test(audio_worker "0078;0086"
     FILES src/kernel/apu.cpp src/kernel/apu.h
     STUBS kernel/thread_wait.h kernel/title_state.h kernel/xma/decoder.h rex/apu/audio_system.h
         rex/kernel/function_dispatcher.h rex/kernel/heap.h rex/kernel/object/kernel_thread.h
         rex/kernel/object/object.h rex/kernel/object/object_table.h rex/kernel/thread_registry.h
         rex/kernel/title_runtime.h)
 ssf2t_add_sdk_mutant_test(audio_worker stream_left_open src/kernel/apu.cpp "    audio_->CloseStream(client.stream);\n" "")
+ssf2t_add_sdk_mutant_test(audio_worker called_while_leaving src/kernel/apu.cpp "if (!clients_[index].closing) {" "{")
+ssf2t_add_sdk_mutant_test(audio_worker waits_for_itself src/kernel/apu.cpp " && !t_in_client_callback) {" ") {")
+ssf2t_add_sdk_mutant_test(audio_worker gone_client_submits src/kernel/apu.cpp
+    "if (index >= kMaxClients || !clients_[index].in_use) {\n    return;\n  }\n  Client& client"
+    "if (index >= kMaxClients) {\n    return;\n  }\n  Client& client")
+# Bug report SSF2-CJUTR7: the placement of the game's threads, copied into the test as the patches leave it.
+ssf2t_add_sdk_component_test(thread_processor "" FILES src/kernel/kernel_thread.cpp)
+if(SSF2T_SDK_COMPONENTS)
+    set(_root "${CMAKE_CURRENT_BINARY_DIR}/sdk_component/thread_processor/patched/src")
+    set(_code "")
+    ssf2t_sdk_excerpt(_code "${_root}/kernel/kernel_thread.cpp" "void KernelThread::SetActiveCPU(" "\n}\n" "\n}\n")
+    file(CONFIGURE OUTPUT "${_root}/set_active_cpu.inc" CONTENT "${_code}" @ONLY)
+endif()
+ssf2t_add_sdk_mutant_test(thread_processor warning_every_call src/set_active_cpu.inc
+    "static log::OncePerKey<1>" "log::OncePerKey<1>")
+ssf2t_add_sdk_mutant_test(thread_processor binds_on_few_processors src/set_active_cpu.inc
+    "GetLogicalProcessorCount() >= 6" "GetLogicalProcessorCount() >= 1")
+ssf2t_add_sdk_mutant_test(thread_processor processor_not_recorded src/set_active_cpu.inc
+    "thread_object.current_cpu = cpu_index;" "")
 ssf2t_add_sdk_component_test(audio_driver "0079;0082"
     FILES src/apu/sdl3/sdl3_audio_driver.cpp src/apu/sdl3/sdl3_audio_driver.h)
 # Bug report SSF2-PNZSUH: what the present policy of patch 0083 asks of the display, and again without the patch.
@@ -1566,6 +1617,7 @@ function(ssf2t_report_graphics_mutant mutant old new)
     target_compile_definitions(${_name} PRIVATE "SSF2T_MUTANT=\"${mutant}\"")
 endfunction()
 ssf2t_report_graphics_mutant(summary_lost "!gpu.empty() && gpu.size() <= kMostSummaryBytes" "false && gpu.empty()")
+ssf2t_report_graphics_mutant(processor_and_sound_lost "\"Runtime CPU:\",   \"Audio output:\", \"Audio engine:\"" "\"none:\"")
 ssf2t_report_graphics_mutant(summary_not_scrubbed "ScrubText(GraphicsSummary(head, kept), private_facts)" "GraphicsSummary(head, kept)")
 ssf2t_report_graphics_mutant(summary_far_from_the_end "kept.insert(FinalDiagnosticAt(kept), gpu)" "kept.insert(FinalDiagnosticAt({}), gpu)")
 ssf2t_report_graphics_mutant(summary_repeats "kept.find(\"] \" + std::string(kGraphicsMarks[i])) != std::string_view::npos" "kept.empty()")
@@ -1771,6 +1823,37 @@ add_dependencies(ssf2t_runtime_tests ssf2t_lifecycle_tests)
 add_executable(ssf2t_diagnostics_tests EXCLUDE_FROM_ALL tests/diagnostics_tests.cpp src/diagnostics.cpp)
 target_include_directories(ssf2t_diagnostics_tests PRIVATE src)
 add_dependencies(ssf2t_runtime_tests ssf2t_diagnostics_tests)
+
+# Bug report SSF2-CJUTR7: what the log and a crash report say about the audio engine and the processors. A mutant changes
+# one source, which stands before src.
+function(ssf2t_add_audio_progress_test mutant source old new)
+    set(_name ssf2t_audio_progress_tests)
+    set(_includes src tests)
+    set(_info src/system_info.cpp)
+    if(mutant)
+        set(_name "ssf2t_audio_progress_${mutant}_mutant_tests")
+        ssf2t_mutant_source("audio_progress_${mutant}" "${source}" "${old}" "${new}")
+        list(PREPEND _includes "${CMAKE_CURRENT_BINARY_DIR}/mutants/audio_progress_${mutant}")
+        if(source STREQUAL "system_info.cpp")
+            set(_info "${CMAKE_CURRENT_BINARY_DIR}/mutants/audio_progress_${mutant}/system_info.cpp")
+        endif()
+    endif()
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/audio_progress_tests.cpp src/diagnostics.cpp ${_info})
+    target_include_directories(${_name} PRIVATE ${_includes})
+    target_link_libraries(${_name} PRIVATE Threads::Threads)
+    if(mutant)
+        target_compile_definitions(${_name} PRIVATE "SSF2T_MUTANT=\"${mutant}\"")
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endfunction()
+ssf2t_add_audio_progress_test("" "" "" "")
+ssf2t_add_audio_progress_test(stall_unseen audio_progress.h "if (now_ms - since < kAudioStallMs) return {};" "return {};")
+ssf2t_add_audio_progress_test(line_every_frame audio_progress.h "    stalled_ = true;\n" "")
+ssf2t_add_audio_progress_test(pause_taken_for_stall audio_progress.h
+    "if (now_ms - last_frame_ms_ > kFramesPausedMs) frames_since_ms_ = now_ms;" "")
+ssf2t_add_audio_progress_test(stalls_without_limit audio_progress.h "kMostAudioStallsLogged = 4" "kMostAudioStallsLogged = 1 << 30")
+ssf2t_add_audio_progress_test(processors_all_usable system_info.cpp "return count > 0 ? count : LogicalProcessorCount();"
+    "return LogicalProcessorCount();")
 
 add_executable(ssf2t_crash_report_tests EXCLUDE_FROM_ALL tests/crash_report_tests.cpp src/crash_dump_writer.cpp
     src/crash_report.cpp)

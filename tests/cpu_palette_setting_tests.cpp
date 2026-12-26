@@ -53,6 +53,7 @@ std::string PresentationText(bool) { return {}; }
 std::string OsDescription() { return {}; }
 std::string CpuDescription() { return {}; }
 int LogicalProcessorCount() { return 1; }
+int UsableProcessorCount() { return 1; }
 const char* GraphicsBackendName() { return ""; }
 }  // namespace ssf2t
 namespace trg::update {

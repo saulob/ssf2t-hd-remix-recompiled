@@ -88,7 +88,8 @@ std::vector<std::string> FormatStartupDiagnostics(const StartupDiagnostics& diag
                   " | Texture filtering=" + diagnostics.launcher_graphics.texture_filtering);
   lines.push_back("Runtime OS: " + diagnostics.system.os);
   lines.push_back("Runtime CPU: " + diagnostics.system.cpu +
-                  " | logical processors=" + std::to_string(diagnostics.system.logical_processors));
+                  " | " + ProcessorsText(diagnostics.system.logical_processors, diagnostics.system.usable_processors,
+                                         diagnostics.system.affinities_ignored));
 
   std::string gpu = "Runtime GPU: selected=" + diagnostics.gpu.selected + " | resolved=";
   if (diagnostics.gpu.resolved_known && !diagnostics.gpu.resolved.empty()) {
@@ -162,6 +163,12 @@ std::string FileNameOnly(std::string_view path) {
     return std::string(path.substr(0, end));
   }
   return std::string(path.substr(separator + 1, end - separator - 1));
+}
+
+std::string ProcessorsText(int logical, int usable, bool affinities_ignored) {
+  const bool bound = logical >= kProcessorsForGuestThreads && !affinities_ignored;
+  return "logical processors=" + std::to_string(logical) + " | usable=" + std::to_string(usable) +
+         (bound ? " | game threads=one processor each" : " | game threads=placed by the system");
 }
 
 std::string PresentationText(bool vsync_off) {

@@ -177,7 +177,10 @@ void TestGuestAndRuntimeState() {
   snprintf(report.runtime_timing, sizeof(report.runtime_timing), "%s",
            "guest 60Hz | host VBlank (VSync On)");
   snprintf(report.runtime_renderer, sizeof(report.runtime_renderer), "%s", "render=100% 1280x720 | msaa=2x native");
+  CHECK(!Has(Format(report), "audio="));
+  snprintf(report.runtime_audio, sizeof(report.runtime_audio), "%s", "9001 passes, last 4 ms ago, 1 waiting");
   const std::string text = Format(report);
+  CHECK(Has(text, "audio=9001 passes, last 4 ms ago, 1 waiting"));
   CHECK(Has(text, "Guest function: sub_825520F8"));
   CHECK(Has(text, "Guest address: 0x825520F8"));
   CHECK(Has(text, "Last runtime state:"));

@@ -1,0 +1,135 @@
+A render driver client is unregistered only after its last callback.
+
+APU::WorkerMain calls the title without the lock of the clients, and APU::UnregisterClient returned while such a call
+was still running. XAudioShutDown of the title unregisters its driver and then frees the engine, so the callback went on
+with freed objects, or left the thread that mixes for it asleep and the shutdown waiting for that thread. In ReXGlue
+0.10 the callback then submitted its frame through the driver that was gone (bug report SSF2-CJUTR7).
+
+Unregistering now marks the client, starts no new callback and waits for the one that runs, with the stop behavior of
+the other waits of the kernel. The stream stays open until then, so the last frame is still played. A callback may
+unregister its own client. Shared.
+diff --git a/src/kernel/apu.cpp b/src/kernel/apu.cpp
+index 9046bfa59..b2154ff16 100644
+--- a/src/kernel/apu.cpp
++++ b/src/kernel/apu.cpp
+@@ -29,6 +29,8 @@ namespace {
+ constexpr std::chrono::milliseconds kWorkerShutdownTimeout{500};
+ constexpr u32 kDefaultQueuedFrames = 8;
+ 
++thread_local bool t_in_client_callback = false;
++
+ void FadeOut(std::array<f32, rex::apu::kAudioFrameSamples>& frame) {
+   constexpr u32 kSamples = rex::apu::kAudioChannelSamples;
+   for (u32 channel = 0; channel < rex::apu::kAudioFrameChannels; ++channel) {
+@@ -53,6 +55,7 @@ APU::APU(TitleRuntime& runtime, rex::apu::IAudioSystem* audio)
+   wait_handles_[kMaxClients] = shutdown_event_.get();
+   xma_decoder_ = std::make_unique<XMADecoder>(StateOf(runtime).GetFunctionDispatcher());
+   resume_event_ = platform::Event::CreateAutoResetEvent(false);
++  callback_done_event_ = platform::Event::CreateAutoResetEvent(false);
+ }
+ 
+ APU::~APU() {
+@@ -78,6 +81,22 @@ Result<void> APU::Setup() {
+   return Ok();
+ }
+ 
++// A stop request unwinds the callback, so its end is always recorded.
++class APU::CallbackScope {
++ public:
++  explicit CallbackScope(APU& apu) : apu_(apu) { t_in_client_callback = true; }
++  ~CallbackScope() {
++    t_in_client_callback = false;
++    apu_.running_client_ = kMaxClients;
++    apu_.callback_done_event_->Set();
++  }
++  CallbackScope(const CallbackScope&) = delete;
++  CallbackScope& operator=(const CallbackScope&) = delete;
++
++ private:
++  APU& apu_;
++};
++
+ void APU::WorkerMain() {
+   while (worker_running_) {
+     auto result = platform::WaitAny(wait_handles_.data(), wait_handles_.size(), true,
+@@ -98,13 +117,19 @@ void APU::WorkerMain() {
+     if (result.first == platform::WaitResult::kSuccess) {
+       const auto index = result.second;
+-      u32 client_callback;
+-      u32 client_callback_arg;
++      u32 client_callback = 0;
++      u32 client_callback_arg = 0;
+       {
+         std::lock_guard lock(mutex_);
+-        client_callback = clients_[index].callback;
+-        client_callback_arg = clients_[index].wrapped_callback_arg;
++        if (!clients_[index].closing) {
++          client_callback = clients_[index].callback;
++          client_callback_arg = clients_[index].wrapped_callback_arg;
++        }
++        if (client_callback) {
++          running_client_ = static_cast<u32>(index);
++        }
+       }
+       if (client_callback) {
++        const CallbackScope scope(*this);
+         REX_PROFILE_SCOPE_TEXT("apu", "rex::kernel::APU->client_callback");
+         u64 args[] = {client_callback_arg};
+         StateOf(runtime_).GetFunctionDispatcher()->Execute(
+@@ -186,8 +211,18 @@ Result<u32> APU::RegisterClient(u32 callback, u32 callback_arg) {
+ 
+ void APU::UnregisterClient(u32 index) {
+   REX_PROFILE_SCOPE("apu");
++  {
++    std::lock_guard lock(mutex_);
++    if (index >= kMaxClients || !clients_[index].in_use || clients_[index].closing) {
++      return;
++    }
++    clients_[index].closing = true;
++  }
++  while (running_client_ == index && !t_in_client_callback) {
++    WaitHostObject(callback_done_event_.get(), std::chrono::milliseconds::max());
++  }
+   std::lock_guard lock(mutex_);
+-  if (index >= kMaxClients || !clients_[index].in_use) {
++  if (!clients_[index].in_use) {
+     return;
+   }
+   audio_->CloseStream(clients_[index].stream);
+diff --git a/src/kernel/apu.h b/src/kernel/apu.h
+index 92ff5ecd1..c4f01c54f 100644
+--- a/src/kernel/apu.h
++++ b/src/kernel/apu.h
+@@ -75,7 +75,8 @@ class APU : public NonCopyable {
+   [[nodiscard]] Result<u32> RegisterClient(u32 callback, u32 callback_arg);
+ 
+   /**
+-   * Closes a client stream and drains its credits.
++   * Closes a client stream and drains its credits. Returns after the client's last callback, unless
++   * that callback itself makes the call.
+    *
+    * @param index A slot index from RegisterClient.
+    */
+@@ -126,10 +127,13 @@ class APU : public NonCopyable {
+     u32 callback_arg = 0;
+     u32 wrapped_callback_arg = 0;
+     bool in_use = false;
++    bool closing = false;
+     bool refused_logged = false;
+     bool faded = false;
+   };
+ 
++  class CallbackScope;
++
+   void WorkerMain();
+ 
+   TitleRuntime& runtime_;
+@@ -142,6 +146,8 @@ class APU : public NonCopyable {
+   std::array<Client, kMaxClients> clients_{};
+   std::array<std::unique_ptr<platform::Semaphore>, kMaxClients> semaphores_;
+   std::unique_ptr<platform::Event> shutdown_event_;
++  std::atomic<u32> running_client_{kMaxClients};
++  std::unique_ptr<platform::Event> callback_done_event_;
+   std::array<platform::WaitHandle*, kMaxClients + 1> wait_handles_{};
+   std::mutex pause_mutex_;
+   std::atomic<bool> paused_{false};

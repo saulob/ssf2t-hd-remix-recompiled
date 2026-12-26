@@ -20,6 +20,8 @@ struct SystemIdentity {
   std::string os;
   std::string cpu;
   int logical_processors = 0;
+  int usable_processors = 0;
+  bool affinities_ignored = true;
 };
 
 struct GraphicsAdapterIdentity {
@@ -127,6 +129,10 @@ std::vector<std::string> FormatStartupDiagnostics(const StartupDiagnostics& diag
 
 // File name without any folder part, so a diagnostic never carries an absolute path.
 std::string FileNameOnly(std::string_view path);
+
+// With this many the runtime can give each of the console's processors one of the host's. By default it does not.
+inline constexpr int kProcessorsForGuestThreads = 6;
+std::string ProcessorsText(int logical, int usable, bool affinities_ignored);
 
 std::string PresentationText(bool vsync_off);
 std::string FormatCleanExit(std::string_view uptime);

@@ -1,5 +1,6 @@
 #include "system_info.h"
 
+#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -17,6 +18,7 @@
 #include <intrin.h>
 #endif
 #else
+#include <sched.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -187,6 +189,19 @@ int LogicalProcessorCount() {
   const long count = sysconf(_SC_NPROCESSORS_ONLN);
   return count > 0 ? int(count) : 0;
 #endif
+}
+
+int UsableProcessorCount() {
+#if defined(_WIN32)
+  DWORD_PTR process = 0, system = 0;
+  const int count = GetProcessAffinityMask(GetCurrentProcess(), &process, &system) ? std::popcount(process) : 0;
+#else
+  cpu_set_t allowed;
+  CPU_ZERO(&allowed);
+  const int count = sched_getaffinity(0, sizeof(allowed), &allowed) == 0 ? CPU_COUNT(&allowed) : 0;
+#endif
+  // Neither call covers a machine with more processors than fit its mask.
+  return count > 0 ? count : LogicalProcessorCount();
 }
 
 const char* BuildConfigurationName() {

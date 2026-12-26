@@ -216,6 +216,9 @@ inline constexpr Feature kFeatures[] = {
      "src/sound_voices.h,src/sound_voices_hook.cpp", "", "", "", "",
      "tests/sound_voices_tests.cpp,tests/audio_output_tests.cpp,tests/audio_driver_tests.cpp,"
      "tests/audio_worker_tests.cpp,tests/xma_context_tests.cpp,tests/character_pan_tests.cpp"},
+    {"Audio engine", "AudioPass::kMeet,AudioPass::kFirstMeetingReturn", "AudioPass::kMeet", "", "", "", "", "",
+     "src/audio_pass.h,src/audio_pass_hook.cpp,src/audio_progress.h", "", "", "", "",
+     "tests/audio_pass_tests.cpp,tests/audio_progress_tests.cpp,tests/select_audio_tests.cpp"},
     {"Match end music fade",
      "MatchEndFade::kMusicVolume,MatchEndFade::kPlayMusic,MatchEndFade::kPlayByName,MatchEndFade::kStopMusic,"
      "MatchEndFade::kFadeOutCommand,MatchEndFade::kSoundQueue,MatchEndFade::kSetSlotVolume,MatchEndFade::kStopSlot,"
@@ -326,9 +329,9 @@ inline constexpr Feature kFeatures[] = {
      "", "", "", "", "", "src/player_match_hook.cpp,src/player_match.cpp", "", "", "", "",
      "tests/player_match_tests.cpp"},
     {"Online error popups", "PlayerMatch::kSetError,PlayerMatch::kErrorTitle,PlayerMatch::kErrorMessage,"
-                            "PlayerMatch::kErrorLevel",
+                            "PlayerMatch::kErrorLevel,PlayerMatch::kPurchaseRefusalReturn",
      "PlayerMatch::kSetError", "", "", "", "", "", "src/player_match.h", "", "", "", "",
-     "tests/player_match_tests.cpp"},
+     "tests/player_match_tests.cpp,tests/menu_engine_tests.cpp"},
     {"Create Match",
      "PlayerMatch::kCreateMatchSetDefaults,PlayerMatch::kCreateMatchIncNumPlayers,PlayerMatch::kCreateMatchDecNumPlayers,"
      "PlayerMatch::kCreateLobby,PlayerMatch::kCreateMatchSettings",
