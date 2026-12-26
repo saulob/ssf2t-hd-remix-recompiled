@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
-index 65ec4346a..9991e1ac3 100644
+index 4b9aaf27d..d19e77a5e 100644
 --- a/src/gpu/xenos/vulkan/command_processor.cpp
 +++ b/src/gpu/xenos/vulkan/command_processor.cpp
-@@ -3405,10 +3405,42 @@ void VulkanCommandProcessor::SetScissor(const VkRect2D& scissor) {
+@@ -3109,10 +3109,42 @@ void VulkanCommandProcessor::SetScissor(const VkRect2D& scissor) {
  }
  
  void VulkanCommandProcessor::OnPrimaryBufferEnd() {
@@ -47,7 +47,7 @@ index 65ec4346a..9991e1ac3 100644
  }
  
  Shader* VulkanCommandProcessor::LoadShader(xenos::ShaderType shader_type,
-@@ -4531,6 +4563,7 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
+@@ -4335,6 +4367,7 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
  
  void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
    DisableHostOcclusionQueries();
@@ -55,7 +55,7 @@ index 65ec4346a..9991e1ac3 100644
  
    const gpu::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
    const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
-@@ -4650,6 +4683,10 @@ bool VulkanCommandProcessor::BeginGuestOcclusionQuery(u32 sample_count_address)
+@@ -4459,6 +4492,10 @@ bool VulkanCommandProcessor::BeginGuestOcclusionQuery(u32 sample_count_address)
      return false;
    }
  
@@ -66,9 +66,9 @@ index 65ec4346a..9991e1ac3 100644
    u32 host_index = 0;
    if (!AcquireOcclusionQueryIndex(host_index)) {
      return false;
-@@ -4691,33 +4728,63 @@ bool VulkanCommandProcessor::EndGuestOcclusionQuery(u32 sample_count_address) {
-       occlusion_query_pool_, host_index, 1, occlusion_query_readback_buffer_,
-       sizeof(u64) * host_index, sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+@@ -4506,33 +4543,63 @@ bool VulkanCommandProcessor::EndGuestOcclusionQuery(u32 sample_count_address) {
+                           VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT);
  
 -  if (!EndSubmission(false)) {
 -    return false;
@@ -152,7 +152,7 @@ index 65ec4346a..9991e1ac3 100644
  }
  
  u64 VulkanCommandProcessor::NormalizeOcclusionSamples(u64 samples) const {
-@@ -4911,6 +4978,8 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+@@ -4731,6 +4798,8 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
      dfn.vkFreeMemory(device, destroy_pair.second, nullptr);
      destroy_memory_.pop_front();
    }
@@ -162,18 +162,18 @@ index 65ec4346a..9991e1ac3 100644
  
  bool VulkanCommandProcessor::CanEndSubmissionImmediately() const {
 diff --git a/src/gpu/xenos/vulkan/command_processor.h b/src/gpu/xenos/vulkan/command_processor.h
-index bfecd5ce7..f297b4531 100644
+index 10e507878..3fce38085 100644
 --- a/src/gpu/xenos/vulkan/command_processor.h
 +++ b/src/gpu/xenos/vulkan/command_processor.h
-@@ -283,6 +283,7 @@ class VulkanCommandProcessor : public CommandProcessor {
-   void OnGammaRamp256EntryTableValueWritten() override;
-   void OnGammaRampPWLValueWritten() override;
+@@ -291,6 +291,7 @@ class VulkanCommandProcessor : public CommandProcessor {
    void OnPrimaryBufferEnd() override;
+   void OnPacketMemoryWrite(u32 address, u32 length) override;
+   void OnFetchCacheInvalidate() override;
 +  bool PollBackgroundWork() override;
  
    void IssueSwap(u32 frontbuffer_ptr, u32 frontbuffer_width, u32 frontbuffer_height) override;
  
-@@ -451,6 +452,9 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -459,6 +460,9 @@ class VulkanCommandProcessor : public CommandProcessor {
    }
    /** Reports whether a submission can end immediately at the primary buffer end. */
    bool CanEndSubmissionImmediately() const;
@@ -183,7 +183,7 @@ index bfecd5ce7..f297b4531 100644
  
    void ClearTransientDescriptorPools();
    bool IssueCopyReadbackResolvePath();
-@@ -471,6 +475,9 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -479,6 +483,9 @@ class VulkanCommandProcessor : public CommandProcessor {
  #endif
    bool BeginGuestOcclusionQuery(u32 sample_count_address);
    bool EndGuestOcclusionQuery(u32 sample_count_address);
@@ -193,7 +193,7 @@ index bfecd5ce7..f297b4531 100644
    void DisableHostOcclusionQueries();
    u64 NormalizeOcclusionSamples(u64 samples) const;
    void WriteGuestOcclusionResult(u32 sample_count_address, u64 samples);
-@@ -734,6 +741,12 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -762,6 +769,12 @@ class VulkanCommandProcessor : public CommandProcessor {
      u32 host_index = UINT32_MAX;
      bool valid = false;
    } active_occlusion_query_;

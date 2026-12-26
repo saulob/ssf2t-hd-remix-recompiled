@@ -1,0 +1,301 @@
+The Direct3D 12 side of 0084: the adapter and swap chain lines, the removed reason of the first failing call and the
+video memory. DRED keeps following the debug setting of the SDK. Needs 0084. Windows only.
+
+diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
+index 088c9ee3c..4a8d32ba0 100644
+--- a/src/gpu/xenos/d3d12/command_processor.cpp
++++ b/src/gpu/xenos/d3d12/command_processor.cpp
+@@ -13,6 +13,7 @@
+ #include <algorithm>
+ #include <cstdarg>
+ #include <cstring>
++#include <format>
+ #include <sstream>
+ #include <utility>
+ 
+@@ -3179,28 +3180,9 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+ }
+ 
+ void D3D12CommandProcessor::LogDeviceRemovalDiagnostics(ID3D12Device* device, HRESULT reason) {
+-  const char* reason_str = "Unknown";
+-  switch (reason) {
+-    case DXGI_ERROR_DEVICE_HUNG:
+-      reason_str = "DEVICE_HUNG (TDR, GPU command took too long)";
+-      break;
+-    case DXGI_ERROR_DEVICE_REMOVED:
+-      reason_str = "DEVICE_REMOVED (driver internal error or hot-unplug)";
+-      break;
+-    case DXGI_ERROR_DEVICE_RESET:
+-      reason_str = "DEVICE_RESET (bad GPU command)";
+-      break;
+-    case DXGI_ERROR_DRIVER_INTERNAL_ERROR:
+-      reason_str = "DRIVER_INTERNAL_ERROR";
+-      break;
+-    case DXGI_ERROR_INVALID_CALL:
+-      reason_str = "INVALID_CALL";
+-      break;
+-    default:
+-      break;
+-  }
+-  REXGPU_ERROR("D3D12 device removed: HRESULT 0x{:08X}, {}", static_cast<unsigned>(reason),
+-               reason_str);
++  GetGPUDiagnostics().RecordLoss(
++      std::format("submission {}", GetCurrentSubmission()),
++      std::format("device removed reason {}", DescribeDeviceRemovedReason(static_cast<u32>(reason))));
+ 
+   Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData> dred;
+   if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dred)))) {
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+index 50dec403d..8e4515175 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
+@@ -12,6 +12,7 @@
+ #include <algorithm>
+ #include <climits>
+ #include <cmath>
++#include <format>
+ #include <memory>
+ #include <utility>
+ 
+@@ -104,6 +105,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+       if (swap_chain_resized) {
+         paint_context_.swap_chain_width = new_swap_chain_width;
+         paint_context_.swap_chain_height = new_swap_chain_height;
++        ReportSwapChain();
+       }
+     }
+     if (!swap_chain_resized) {
+@@ -176,9 +178,7 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+         return SurfacePaintConnectResult::kFailure;
+       }
+     }
+-    REXUI_INFO("D3D12Presenter: Created {}x{} swap chain with {} buffers, vsync {}, tearing {}",
+-               new_swap_chain_width, new_swap_chain_height, PaintContext::kSwapChainBufferCount,
+-               GetPaintConnectionVsync(), paint_context_.swap_chain_allows_tearing);
++    ReportSwapChain();
+   }
+ 
+   ID3D12Device* device = provider_.GetDevice();
+@@ -571,6 +571,16 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
+       paint_context_.swap_chain->Present(present_sync.sync_interval, present_flags);
+   // Present may enqueue work internally even when it fails.
+   paint_context_.present_submission_tracker.NextSubmission();
++  if (FAILED(present_result)) {
++    const HRESULT removed_reason = provider_.GetDevice()->GetDeviceRemovedReason();
++    if (FAILED(removed_reason)) {
++      GetGPUDiagnostics().RecordLoss(
++          "Present", std::format("0x{:08X}, device removed reason {}", static_cast<u32>(present_result),
++                                 DescribeDeviceRemovedReason(static_cast<u32>(removed_reason))));
++    } else if (GetGPUDiagnostics().ShouldLogPresentFailure(present_result)) {
++      REXUI_ERROR("D3D12Presenter: Present failed with 0x{:08X}", static_cast<u32>(present_result));
++    }
++  }
+   switch (present_result) {
+     case DXGI_ERROR_DEVICE_REMOVED:
+       return PaintResult::kGPULostExternally;
+@@ -581,6 +591,24 @@ Presenter::PaintResult D3D12Presenter::DriverPaintAndPresent(bool execute_ui_dra
+   }
+ }
+ 
++void D3D12Presenter::ReportSwapChain() const {
++  const PresentSync sync =
++      ChoosePresentSync(GetPaintConnectionVsync(), paint_context_.swap_chain_allows_tearing);
++  const SwapChainFacts chain{
++      .width = paint_context_.swap_chain_width,
++      .height = paint_context_.swap_chain_height,
++      .buffers = static_cast<u32>(PaintContext::kSwapChainBufferCount),
++      .format = std::format("DXGI {}", static_cast<u32>(kSwapChainFormat)),
++      .present_mode = std::format("flip discard, interval {}", sync.sync_interval),
++      .vsync = GetPaintConnectionVsync(),
++      .tearing_requested = provider_.GetSettings().allow_tearing.Get(),
++      .tearing_supported = dxgi_supports_tearing_,
++      .tearing = sync.allow_tearing};
++  if (GetGPUDiagnostics().SetSwapChain(chain)) {
++    REXUI_INFO("Swap chain: {}", FormatSwapChain(chain));
++  }
++}
++
+ bool D3D12Presenter::InitializeSurfaceIndependent() {
+   {
+     Microsoft::WRL::ComPtr<IDXGIFactory5> dxgi_factory_5;
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.h b/src/gpu/xenos/host/d3d12/d3d12_presenter.h
+index d2a26d8cc..3ad31b13b 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_presenter.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.h
+@@ -212,6 +212,8 @@ class D3D12Presenter final : public Presenter {
+ 
+   bool InitializeSurfaceIndependent();
+ 
++  void ReportSwapChain() const;
++
+   const D3D12Provider& provider_;
+ 
+   /** True when DXGI supports DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, used for variable refresh rate. */
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+index 236176605..8475f663e 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
+@@ -20,34 +20,73 @@
+ 
+ #include <dxgi1_6.h>
+ #include <malloc.h>
+-#ifdef REXGLUE_ENABLE_PERF_COUNTERS
+ #include <format>
++#include <optional>
+ #include <string>
+ 
+-#include <rex/platform/perf.h>
+ #include <rex/string/text.h>
++#ifdef REXGLUE_ENABLE_PERF_COUNTERS
++#include <rex/platform/perf.h>
+ #endif
+ 
+ #pragma comment(lib, "advapi32.lib")
+ 
+ namespace rex::gpu::d3d12 {
+ 
++namespace {
++
++std::optional<std::string> GetDriverVersion(IDXGIAdapter* adapter) {
++  LARGE_INTEGER umd_version;
++  if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd_version))) {
++    return std::nullopt;
++  }
++  const u32 high = static_cast<u32>(umd_version.HighPart);
++  const u32 low = umd_version.LowPart;
++  return std::format("{}.{}.{}.{}", high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF);
++}
++
++GPUFacts DescribeAdapter(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC1& desc,
++                         ID3D12Device* device, const VideoMemory& memory, bool dred) {
++  GPUFacts gpu;
++  gpu.name = rex::string::ToUTF8(std::wstring_view{desc.Description});
++  gpu.vendor_id = desc.VendorId;
++  gpu.device_id = desc.DeviceId;
++  gpu.driver = GetDriverVersion(adapter).value_or("");
++  gpu.dedicated_bytes = desc.DedicatedVideoMemory;
++  gpu.shared_bytes = desc.SharedSystemMemory;
++  gpu.budget_bytes = memory.budget;
++  gpu.fault_reports = dred;
++  D3D12_FEATURE_DATA_ARCHITECTURE architecture = {};
++  if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
++    gpu.kind = GPUKind::kSoftware;
++  } else if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture,
++                                                   sizeof(architecture)))) {
++    gpu.kind = architecture.UMA ? GPUKind::kIntegrated : GPUKind::kDedicated;
++  }
++  const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0,
++                                      D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
++  D3D12_FEATURE_DATA_FEATURE_LEVELS support = {static_cast<UINT>(std::size(levels)), levels,
++                                               D3D_FEATURE_LEVEL_11_0};
++  if (SUCCEEDED(
++          device->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &support, sizeof(support)))) {
++    gpu.api = std::format("Direct3D 12 feature level {}_{}",
++                          (support.MaxSupportedFeatureLevel >> 12) & 0xF,
++                          (support.MaxSupportedFeatureLevel >> 8) & 0xF);
++  }
++  return gpu;
++}
++
++}  // namespace
++
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+ namespace {
+ 
+-void PublishAdapterRunInfo(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC& desc) {
++void PublishAdapterRunInfo(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC1& desc) {
+   rex::platform::SetRunInfo("backend", "d3d12");
+   rex::platform::SetRunInfo("gpu", rex::string::ToUTF8(std::wstring_view{desc.Description}));
+   rex::platform::SetRunInfo("vendor_id", std::format("0x{:04X}", desc.VendorId));
+   rex::platform::SetRunInfo("device_id", std::format("0x{:04X}", desc.DeviceId));
+-  LARGE_INTEGER umd_version;
+-  std::string driver_version = "unknown";
+-  if (SUCCEEDED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd_version))) {
+-    const u32 high = static_cast<u32>(umd_version.HighPart);
+-    const u32 low = umd_version.LowPart;
+-    driver_version = std::format("{}.{}.{}.{}", high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF);
+-  }
+-  rex::platform::SetRunInfo("driver_version", driver_version);
++  rex::platform::SetRunInfo("driver_version", GetDriverVersion(adapter).value_or("unknown"));
+ }
+ 
+ }  // namespace
+@@ -314,32 +353,27 @@ bool D3D12Provider::Initialize(i32 adapter_index_wanted) {
+     dxgi_factory->Release();
+     return false;
+   }
+-  DXGI_ADAPTER_DESC adapter_desc;
+-  if (FAILED(adapter->GetDesc(&adapter_desc))) {
++  DXGI_ADAPTER_DESC1 adapter_desc;
++  if (FAILED(adapter->GetDesc1(&adapter_desc))) {
+     REXUI_ERROR("Failed to get the DXGI adapter description");
+     adapter->Release();
+     dxgi_factory->Release();
+     return false;
+   }
+   adapter_vendor_id_ = static_cast<GPUVendorID>(adapter_desc.VendorId);
+-  int adapter_name_mb_size =
+-      WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1, nullptr, 0, nullptr, nullptr);
+-  if (adapter_name_mb_size != 0) {
+-    char* adapter_name_mb = reinterpret_cast<char*>(alloca(adapter_name_mb_size));
+-    if (WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1, adapter_name_mb,
+-                            adapter_name_mb_size, nullptr, nullptr) != 0) {
+-      REXGPU_INFO("DXGI adapter: {} (vendor 0x{:04X}, device 0x{:04X})", adapter_name_mb,
+-                  adapter_desc.VendorId, adapter_desc.DeviceId);
+-    }
+-  }
+ 
+   ID3D12Device* device;
+   if (FAILED(pfn_d3d12_create_device_(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+-    REXUI_ERROR("Failed to create a Direct3D 12 feature level 11_0 device");
++    REXUI_ERROR("Failed to create a Direct3D 12 feature level 11_0 device on vendor 0x{:04X}, "
++                "device 0x{:04X}",
++                adapter_desc.VendorId, adapter_desc.DeviceId);
+     adapter->Release();
+     dxgi_factory->Release();
+     return false;
+   }
++  adapter->QueryInterface(IID_PPV_ARGS(&adapter_3_));
++  REXGPU_INFO("DXGI adapter: {}",
++              FormatGPU(DescribeAdapter(adapter, adapter_desc, device, QueryVideoMemory(), debug)));
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   PublishAdapterRunInfo(adapter, adapter_desc);
+ #endif
+@@ -510,6 +544,15 @@ std::unique_ptr<Presenter> D3D12Provider::CreatePresenter(
+   return D3D12Presenter::Create(std::move(host_gpu_loss_callback), driver, *this);
+ }
+ 
++VideoMemory D3D12Provider::QueryVideoMemory() const {
++  DXGI_QUERY_VIDEO_MEMORY_INFO info = {};
++  if (!adapter_3_ ||
++      FAILED(adapter_3_->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) {
++    return {};
++  }
++  return {info.CurrentUsage, info.Budget};
++}
++
+ std::unique_ptr<OverlayDrawer> D3D12Provider::CreateImmediateDrawer() {
+   return D3D12ImmediateDrawer::Create(*this);
+ }
+diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.h b/src/gpu/xenos/host/d3d12/d3d12_provider.h
+index b77a9ddc4..56d40bfc5 100644
+--- a/src/gpu/xenos/host/d3d12/d3d12_provider.h
++++ b/src/gpu/xenos/host/d3d12/d3d12_provider.h
+@@ -46,6 +46,8 @@ class D3D12Provider : public GraphicsProvider {
+ 
+   std::unique_ptr<OverlayDrawer> CreateImmediateDrawer() override;
+ 
++  VideoMemory QueryVideoMemory() const override;
++
+   IDXGIFactory2* GetDXGIFactory() const { return dxgi_factory_; }
+   /** Returns null when PIX is not attached. */
+   IDXGraphicsAnalysis* GetGraphicsAnalysis() const { return graphics_analysis_; }
+@@ -157,6 +159,8 @@ class D3D12Provider : public GraphicsProvider {
+   DxcCreateInstanceProc pfn_dxcompiler_dxc_create_instance_ = nullptr;
+ 
+   IDXGIFactory2* dxgi_factory_ = nullptr;
++  /** Null before Windows 10. */
++  Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter_3_;
+   ID3D12Device* device_ = nullptr;
+   ID3D12CommandQueue* direct_queue_ = nullptr;
+   IDXGraphicsAnalysis* graphics_analysis_ = nullptr;

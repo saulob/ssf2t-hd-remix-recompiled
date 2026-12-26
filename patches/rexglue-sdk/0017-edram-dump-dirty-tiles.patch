@@ -1,8 +1,26 @@
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
-index 8e9b78209..4684e3923 100644
+index cf6ac95b4..4c1f6f4e5 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.cpp
 +++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
-@@ -289,8 +289,28 @@ RenderTargetCache::~RenderTargetCache() {
+@@ -345,14 +345,76 @@ u32 GetOverwrittenRenderTargets(const xenos::RegisterFile& regs,
+   return overwritten;
+ }
+ 
++/** Returns what the draw can write, as bit 0 for depth and stencil and bits 1 and up for color. */
++u32 GetWrittenRenderTargets(xenos::reg::RB_DEPTHCONTROL depth_control, u32 normalized_color_mask) {
++  u32 written = static_cast<u32>((depth_control.z_enable && depth_control.z_write_enable) ||
++                                 depth_control.stencil_enable);
++  for (u32 i = 0; i < xenos::kMaxColorRenderTargets; ++i) {
++    if ((normalized_color_mask >> (4 * i)) & 0b1111) {
++      written |= UINT32_C(1) << (1 + i);
++    }
++  }
++  return written;
++}
++
+ }  // namespace
+ 
+ RenderTargetCache::~RenderTargetCache() {
    ShutdownCommon();
  }
  
@@ -25,13 +43,43 @@ index 8e9b78209..4684e3923 100644
 +  }
 +}
 +
++bool RenderTargetCache::ShrinkDumpDispatchToDirtyTiles(
++    u32 dump_base, u32 dump_pitch, ResolveCopyDumpRectangle::Dispatch& dispatch) const {
++  u32 first_row = UINT32_MAX, last_row = 0, first_column = UINT32_MAX, last_column = 0;
++  for (u32 row = 0; row < dispatch.height_tiles; ++row) {
++    u32 row_first_tile = dump_base + dispatch.offset + row * dump_pitch;
++    for (u32 column = 0; column < dispatch.width_tiles; ++column) {
++      if (IsEdramTileDirty(row_first_tile + column)) {
++        first_row = std::min(first_row, row);
++        last_row = row;
++        first_column = std::min(first_column, column);
++        last_column = std::max(last_column, column);
++      }
++    }
++  }
++  if (first_row == UINT32_MAX) {
++    return false;
++  }
++  dispatch.offset += first_row * dump_pitch + first_column;
++  dispatch.width_tiles = last_column - first_column + 1;
++  dispatch.height_tiles = last_row - first_row + 1;
++  return true;
++}
++
++void RenderTargetCache::SetDumpDispatchTilesClean(
++    u32 dump_base, u32 dump_pitch, const ResolveCopyDumpRectangle::Dispatch& dispatch) {
++  for (u32 row = 0; row < dispatch.height_tiles; ++row) {
++    SetEdramTilesDirty(dump_base + dispatch.offset + row * dump_pitch, dispatch.width_tiles, false);
++  }
++}
++
  void RenderTargetCache::InitializeCommon() {
    REX_ASSERT(ownership_ranges_.empty());
 +  SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
    ownership_ranges_.emplace(std::piecewise_construct, std::forward_as_tuple(static_cast<u32>(0)),
                              std::forward_as_tuple(xenos::kEDRAMTileCount, RenderTargetKey(),
                                                    RenderTargetKey(), RenderTargetKey()));
-@@ -298,6 +318,7 @@ void RenderTargetCache::InitializeCommon() {
+@@ -360,6 +422,7 @@ void RenderTargetCache::InitializeCommon() {
  
  void RenderTargetCache::DestroyAllRenderTargets() noexcept {
    ownership_ranges_.clear();
@@ -39,7 +87,27 @@ index 8e9b78209..4684e3923 100644
    render_targets_.clear();
    render_targets_host_memory_usage_ = 0;
    REX_PERF_SET("render_targets_live", 0);
-@@ -947,6 +968,10 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
+@@ -673,6 +736,19 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+     return true;
+   }
+ 
++  u32 written_rts = GetWrittenRenderTargets(normalized_depth_control, normalized_color_mask);
++  for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
++    u32 rt_bit_index = edram_bases_sorted[i].second;
++    if ((written_rts >> rt_bit_index) & 1) {
++      SetEdramTilesDirty(rt_keys[rt_bit_index].base_tiles, rt_lengths_tiles[i], true);
++      written_rts &= ~(static_cast<u32>(1) << rt_bit_index);
++    }
++  }
++  // A target left out for a base shared with another one can stay bound and be written anywhere.
++  if (written_rts) {
++    SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
++  }
++
+   for (u32 i = 0; i < 1 + xenos::kMaxColorRenderTargets; ++i) {
+     last_update_used_render_targets_[i] =
+         (depth_and_color_rts_used_bits & (static_cast<u32>(1) << i)) ? rts[i] : nullptr;
+@@ -1071,6 +1147,10 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
      return false;
    }
  
@@ -50,19 +118,19 @@ index 8e9b78209..4684e3923 100644
    clear_rectangle_out = clear_rectangle;
    depth_render_target_out = depth_render_target;
    depth_transfers_out.clear();
-@@ -1391,6 +1416,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
-           }
+@@ -1393,6 +1473,7 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+                        true);
          }
        }
 +      SetEdramTilesDirty(it->first, it->second.end_tiles - it->first, true);
        it->second.render_target = dest;
-       if (host_depth_encoding_different) {
-         it->second.GetHostDepthRenderTarget(dest.GetDepthFormat()) = dest;
+       if (!dest.is_depth) {
+         it->second.stencil_render_target = RenderTargetKey();
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
-index aa211e309..70d467cf0 100644
+index 33dffffae..22477cf50 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.h
 +++ b/src/gpu/xenos/pipeline/render_target/cache.h
-@@ -458,6 +458,10 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+@@ -516,6 +516,14 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
      REX_ASSERT(GetPath() == Path::kHostRenderTargets);
      return last_update_transfers_;
    }
@@ -70,10 +138,14 @@ index aa211e309..70d467cf0 100644
 +  bool IsEdramTileDirty(u32 tile) const {
 +    return (edram_dirty_tiles_[(tile & (xenos::kEDRAMTileCount - 1)) >> 6] >> (tile & 63)) & 1;
 +  }
-   void GetLastUpdateUsedTiles(u32 slot, u32& start_tiles_out, u32& length_tiles_out) const {
-     if (last_update_used_render_targets_[slot] != last_update_accumulated_render_targets_[slot]) {
-       start_tiles_out = 0;
-@@ -646,6 +650,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
++  bool ShrinkDumpDispatchToDirtyTiles(u32 dump_base, u32 dump_pitch,
++                                      ResolveCopyDumpRectangle::Dispatch& dispatch) const;
++  void SetDumpDispatchTilesClean(u32 dump_base, u32 dump_pitch,
++                                 const ResolveCopyDumpRectangle::Dispatch& dispatch);
+ 
+   HostDepthStoreRenderTargetConstant GetHostDepthStoreRenderTargetConstant(
+       u32 pitch_tiles, bool msaa_2x_supported) const {
+@@ -741,6 +749,7 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
        }
      }
    }

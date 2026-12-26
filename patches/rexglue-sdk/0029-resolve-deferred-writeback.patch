@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
-index 92c57eaa3..bdedc0aa5 100644
+index 50b3b8b02..1e38c9a20 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.cpp
 +++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
-@@ -330,6 +330,8 @@ void RenderTargetCache::ShutdownCommon() noexcept {
+@@ -434,6 +434,8 @@ void RenderTargetCache::ShutdownCommon() noexcept {
  }
  
  void RenderTargetCache::ClearCache() {
@@ -11,7 +11,7 @@ index 92c57eaa3..bdedc0aa5 100644
    if (!render_targets_.empty()) {
      std::unordered_set<RenderTargetKey, RenderTargetKey::Hasher> used_render_targets;
      ForEachEDRAMOwner([&](RenderTargetKey owner) { used_render_targets.emplace(owner); });
-@@ -357,6 +359,99 @@ void RenderTargetCache::BeginFrame() {
+@@ -461,6 +463,99 @@ void RenderTargetCache::BeginFrame() {
    ResetAccumulatedRenderTargets();
  }
  
@@ -110,20 +110,20 @@ index 92c57eaa3..bdedc0aa5 100644
 +
  bool RenderTargetCache::Update(bool is_rasterization_done,
                                 xenos::reg::RB_DEPTHCONTROL normalized_depth_control,
-                                u32 normalized_color_mask, const Shader& vertex_shader) {
+                                u32 normalized_color_mask, const Shader& vertex_shader,
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
-index daf4a775d..51f93381a 100644
+index 0d901365c..d197f2e83 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.h
 +++ b/src/gpu/xenos/pipeline/render_target/cache.h
-@@ -25,6 +25,7 @@
+@@ -24,6 +24,7 @@
+ 
  #include <rex/hash.h>
  #include <rex/assert.h>
- #include "gpu/xenos/pipeline/shader/shader.h"
 +#include "gpu/xenos/pipeline/texture/cache.h"
+ #include "xenos/shader/shader.h"
  #include <rex/utility.h>
  #include <rex/xenos/register.h>
- #include "gpu/xenos/draw_state.h"
-@@ -122,6 +123,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+@@ -125,6 +126,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
  
    virtual void BeginFrame();
  
@@ -136,7 +136,7 @@ index daf4a775d..51f93381a 100644
    /**
     * Updates the bound render targets and EDRAM ownership for a draw.
     *
-@@ -518,6 +525,41 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+@@ -581,6 +588,41 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
                                                    draw_state::ResolveTextureCopy& copy_out,
                                                    RenderTarget*& source_out);
  
@@ -177,8 +177,8 @@ index daf4a775d..51f93381a 100644
 +
    /**
     * Prepares the render targets and transfers for clearing in a resolve. resolve_info comes from
-    * draw_state::GetResolveInfo.
-@@ -555,6 +597,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+    * draw_state::GetResolveInfo. The stencil restores it collects precede the returned transfers.
+@@ -614,6 +656,11 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
  
    std::vector<ResolveCopyDumpRectangle> resolve_texture_copy_rectangles_;
  
@@ -191,10 +191,10 @@ index daf4a775d..51f93381a 100644
  
    struct OwnershipRange {
 diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
-index 3938d31b5..ed412fa82 100644
+index 9876f2cae..b38dcf7dd 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.cpp
 +++ b/src/gpu/xenos/pipeline/texture/cache.cpp
-@@ -101,7 +101,8 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+@@ -355,7 +355,8 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
        break;
      }
      Texture* texture = texture_used_first_;
@@ -204,7 +204,7 @@ index 3938d31b5..ed412fa82 100644
        break;
      }
      if (!limit_hard_exceeded &&
-@@ -262,6 +263,15 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+@@ -515,6 +516,15 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
      }
    }
  
@@ -221,7 +221,7 @@ index 3938d31b5..ed412fa82 100644
                                               pending_load.load_mips)) {
      return false;
 diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
-index 9fa12dcad..186ed2d0b 100644
+index e4b887564..2b3d70b95 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.h
 +++ b/src/gpu/xenos/pipeline/texture/cache.h
 @@ -15,6 +15,7 @@
@@ -232,7 +232,7 @@ index 9fa12dcad..186ed2d0b 100644
  #include <memory>
  #include <type_traits>
  #include <unordered_map>
-@@ -88,6 +89,19 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -91,6 +92,19 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
    static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
    static u32 SwapRedBlueSwizzle(u32 host_swizzle);
  
@@ -252,7 +252,7 @@ index 9fa12dcad..186ed2d0b 100644
    void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
    void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
      if (first_index > last_index) {
-@@ -218,6 +232,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -255,6 +269,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
      bool IsContentRedBlueSwapped() const { return content_red_blue_swapped_; }
      void SetContentRedBlueSwapped(bool swapped) { content_red_blue_swapped_ = swapped; }
  
@@ -262,7 +262,7 @@ index 9fa12dcad..186ed2d0b 100644
      /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
      void MarkAsUsed();
  
-@@ -248,6 +265,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -286,6 +303,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
      bool in_usage_list_;
      bool force_load_3d_tiling_ = false;
      bool content_red_blue_swapped_ = false;
@@ -270,20 +270,20 @@ index 9fa12dcad..186ed2d0b 100644
  
      // Accessed within the global critical region to synchronize with shared memory.
      bool base_outdated_ = false;
-@@ -474,6 +492,8 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -705,6 +723,8 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
                               u32 max_targets);
    void EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped);
  
 +  std::function<void(u32 start, u32 length)> scaled_resolve_read_callback_;
 +
   private:
-   // Trivial, so the request arrays are not cleared on each call.
-   struct PendingTextureLoad {
+   /** Writes the lines of LogDimensionMismatches for the fetch constants of the mask. */
+   void WriteDimensionMismatches(u32 mismatched_texture_mask,
 diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
-index 006341598..cb2a96d63 100644
+index 08fd7f3ee..dfa09c527 100644
 --- a/src/gpu/xenos/xenos_settings.h
 +++ b/src/gpu/xenos/xenos_settings.h
-@@ -108,6 +108,9 @@ class XenosSettings : public SettingOwner {
+@@ -120,6 +120,9 @@ class XenosSettings : public SettingOwner {
    REX_SETTING(bool, resolve_copy_into_textures, true,
                "Copy resolved single-sampled render targets straight into the textures that "
                "sample the result instead of loading them again from the resolved memory");
@@ -291,5 +291,5 @@ index 006341598..cb2a96d63 100644
 +              "With resolution scaling, write the memory of a resolve copied into the one "
 +              "texture sampling it only when something else needs that memory");
    REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
- 
-  protected:
+   REX_SETTING(bool, draw_resolution_scaled_texture_offsets, true,
+               "With draw resolution scaling, take the texture fetch offsets and getWeights of "

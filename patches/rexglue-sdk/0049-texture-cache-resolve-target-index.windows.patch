@@ -2,10 +2,10 @@ Cheaper resolves in the common GPU code: the texture cache keeps its textures in
 FindResolveCopyTargets looks at the textures on the resolve's page instead of scanning all of them on every resolve.
 
 diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
-index 450d88508..469e5d76c 100644
+index 1ccb9b940..d47f88383 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.cpp
 +++ b/src/gpu/xenos/pipeline/texture/cache.cpp
-@@ -129,6 +129,14 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
+@@ -383,6 +383,14 @@ void TextureCache::CompletedSubmissionUpdated(u64 completed_submission_index) {
      REX_ASSERT(found_texture_it != textures_.end());
      if (found_texture_it != textures_.end()) {
        REX_ASSERT(found_texture_it->second.get() == texture);
@@ -20,7 +20,7 @@ index 450d88508..469e5d76c 100644
        textures_.erase(found_texture_it);
      }
    }
-@@ -490,10 +498,13 @@ u32 TextureCache::FindResolveCopyTargets(const draw_state::ResolveTextureCopy& c
+@@ -790,10 +798,13 @@ u32 TextureCache::FindResolveCopyTargets(const draw_state::ResolveTextureCopy& c
    }
    bool scaled = IsDrawResolutionScaled();
    u32 count = 0;
@@ -35,7 +35,7 @@ index 450d88508..469e5d76c 100644
      if (key.base_page != dest_page || key.format != copy.format ||
          key.endianness != copy.endian || !key.tiled ||
          key.dimension != xenos::DataDimension::k2DOrStacked || key.depth_or_array_size_minus_1 ||
-@@ -702,6 +713,7 @@ void TextureCache::WatchCallback(void* context, [[maybe_unused]] void* data, u64
+@@ -1004,6 +1015,7 @@ void TextureCache::WatchCallback(void* context, [[maybe_unused]] void* data, u64
  
  void TextureCache::DestroyAllTextures(bool from_destructor) {
    ResetTextureBindings(from_destructor);
@@ -43,7 +43,7 @@ index 450d88508..469e5d76c 100644
    textures_.clear();
    REX_PROFILE_PLOT("gpu/texture_cache/textures", 0);
  }
-@@ -844,6 +856,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
+@@ -1110,6 +1122,7 @@ TextureCache::Texture* TextureCache::FindOrCreateTexture(TextureKey key) {
      }
      REX_ASSERT(new_texture->GetKey() == key);
      texture = textures_.emplace(key, std::move(new_texture)).first->second.get();
@@ -52,11 +52,11 @@ index 450d88508..469e5d76c 100644
    REX_PROFILE_PLOT("gpu/texture_cache/textures", textures_.size());
    texture->LogAction("Created");
 diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
-index f2a7b58f9..68a738696 100644
+index 123f5c9a5..27c313b6f 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.h
 +++ b/src/gpu/xenos/pipeline/texture/cache.h
-@@ -563,6 +563,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
-   u64 current_submission_time_ = 0;
+@@ -801,6 +801,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+   u64 texture_uid_last_ = 0;
  
    std::unordered_map<TextureKey, std::unique_ptr<Texture>, TextureKey::Hasher> textures_;
 +  std::unordered_multimap<u32, Texture*> textures_by_base_page_;

@@ -1,103 +1,17 @@
 diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
-index dd89c21b1..a31c7fe91 100644
+index b83cc6c0d..dc5f8640f 100644
 --- a/src/gpu/xenos/vulkan/render_target_cache.cpp
 +++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
-@@ -1386,6 +1386,11 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
-                                          transfers);
-       }
-       if (depth_and_color_render_targets[0]) {
-+        if (CanDrawWriteDepthStencil(normalized_depth_control)) {
-+          u32 draw_start_tiles, draw_length_tiles;
-+          GetLastUpdateUsedTiles(0, draw_start_tiles, draw_length_tiles);
-+          SetEdramTilesDirty(draw_start_tiles, draw_length_tiles, true);
-+        }
-         u32 draw_stencil_bits = GetDrawStencilBits(normalized_depth_control);
-         if (draw_stencil_bits) {
-           u32 draw_start_tiles, draw_length_tiles;
-@@ -1400,6 +1405,7 @@ bool VulkanRenderTargetCache::Update(bool is_rasterization_done,
-             ((normalized_color_mask >> (4 * i)) & 0b1111)) {
-           u32 draw_start_tiles, draw_length_tiles;
-           GetLastUpdateUsedTiles(1 + i, draw_start_tiles, draw_length_tiles);
-+          SetEdramTilesDirty(draw_start_tiles, draw_length_tiles, true);
-           static_cast<VulkanRenderTarget*>(depth_and_color_render_targets[1 + i])
-               ->AddStencilBits(draw_start_tiles, draw_length_tiles, UINT8_MAX);
-         }
-@@ -4294,6 +4300,35 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
-   return transfer_pipelines_.emplace(key, pipelines).first->second.data();
- }
- 
-+bool VulkanRenderTargetCache::CanDrawWriteDepthStencil(
-+    xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const {
-+  if (normalized_depth_control.z_enable && normalized_depth_control.z_write_enable) {
-+    return true;
-+  }
-+  if (!normalized_depth_control.stencil_enable) {
-+    return false;
-+  }
-+  const xenos::RegisterFile& regs = GetRegisterFile();
-+  if (!regs.Get<xenos::reg::RB_STENCILREFMASK>().stencilwritemask &&
-+      !regs.Get<xenos::reg::RB_STENCILREFMASK>(xenos::Register::RB_STENCILREFMASK_BF)
-+           .stencilwritemask) {
-+    return false;
-+  }
-+  xenos::StencilOp ops[2][3] = {
-+      {normalized_depth_control.stencilfail, normalized_depth_control.stencilzfail,
-+       normalized_depth_control.stencilzpass},
-+      {normalized_depth_control.stencilfail_bf, normalized_depth_control.stencilzfail_bf,
-+       normalized_depth_control.stencilzpass_bf}};
-+  for (u32 face = 0; face <= static_cast<u32>(normalized_depth_control.backface_enable); ++face) {
-+    for (xenos::StencilOp op : ops[face]) {
-+      if (op != xenos::StencilOp::kKeep) {
-+        return true;
-+      }
-+    }
-+  }
-+  return false;
-+}
-+
- u32 VulkanRenderTargetCache::GetDrawStencilBits(
-     xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const {
-   if (!normalized_depth_control.stencil_enable) {
-@@ -5785,6 +5820,29 @@ bool VulkanRenderTargetCache::TryDirectResolve(const draw_state::ResolveRequest&
-   return DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch);
- }
- 
-+bool VulkanRenderTargetCache::ShrinkDumpDispatchToDirtyTiles(
-+    u32 dump_base, u32 dump_pitch, ResolveCopyDumpRectangle::Dispatch& dispatch) const {
-+  u32 first_row = UINT32_MAX, last_row = 0, first_column = UINT32_MAX, last_column = 0;
-+  for (u32 row = 0; row < dispatch.height_tiles; ++row) {
-+    u32 row_first_tile = dump_base + dispatch.offset + row * dump_pitch;
-+    for (u32 column = 0; column < dispatch.width_tiles; ++column) {
-+      if (IsEdramTileDirty(row_first_tile + column)) {
-+        first_row = std::min(first_row, row);
-+        last_row = row;
-+        first_column = std::min(first_column, column);
-+        last_column = std::max(last_column, column);
-+      }
-+    }
-+  }
-+  if (first_row == UINT32_MAX) {
-+    return false;
-+  }
-+  dispatch.offset += first_row * dump_pitch + first_column;
-+  dispatch.width_tiles = last_column - first_column + 1;
-+  dispatch.height_tiles = last_row - first_row + 1;
-+  return true;
-+}
-+
- bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_length_used,
-                                                 u32 dump_rows, u32 dump_pitch) {
-   REX_PROFILE_SCOPE("gpu");
-@@ -5796,14 +5854,38 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
-     return true;
-   }
+@@ -5306,14 +5306,38 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
+   REX_PROFILE_GPU_SCOPE(command_processor_.GetDeferredCommandBuffer().GetProfileZones(),
+                         "EDRAM dump");
  
 +  dump_invocations_.clear();
 +  dump_invocations_.reserve(dump_rectangles_.size());
    for (const ResolveCopyDumpRectangle& rectangle : dump_rectangles_) {
 -    static_cast<VulkanRenderTarget*>(rectangle.render_target)->SetTemporarySortIndex(UINT32_MAX);
 +    RenderTargetKey rt_key = rectangle.render_target->GetKey();
-+    DumpPipelineKey pipeline_key;
++    EDRAMDumpShaderKey pipeline_key;
 +    pipeline_key.msaa_samples = rt_key.msaa_samples;
 +    pipeline_key.resource_format = rt_key.resource_format;
 +    pipeline_key.is_depth = rt_key.is_depth;
@@ -131,11 +45,11 @@ index dd89c21b1..a31c7fe91 100644
      auto& vulkan_rt = *static_cast<VulkanRenderTarget*>(rectangle.render_target);
      RenderTargetKey rt_key = vulkan_rt.GetKey();
      command_processor_.PushImageMemoryBarrier(
-@@ -5819,11 +5901,6 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
+@@ -5329,11 +5353,6 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
      if (vulkan_rt.GetTemporarySortIndex() == UINT32_MAX) {
        vulkan_rt.SetTemporarySortIndex(rt_sort_index++);
      }
--    DumpPipelineKey pipeline_key;
+-    EDRAMDumpShaderKey pipeline_key;
 -    pipeline_key.msaa_samples = rt_key.msaa_samples;
 -    pipeline_key.resource_format = rt_key.resource_format;
 -    pipeline_key.is_depth = rt_key.is_depth;
@@ -143,9 +57,9 @@ index dd89c21b1..a31c7fe91 100644
    }
  
    std::sort(dump_invocations_.begin(), dump_invocations_.end());
-@@ -5882,10 +5959,8 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
+@@ -5392,10 +5411,8 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
  
-     DumpOffsets offsets;
+     EDRAMDumpOffsets offsets;
      offsets.source_base_tiles = rt_key.base_tiles;
 -    ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
 -    u32 dispatch_count = rectangle.GetDispatches(dump_pitch, dump_row_length_used, dispatches);
@@ -156,43 +70,24 @@ index dd89c21b1..a31c7fe91 100644
        offsets.dispatch_first_tile = dump_base + dispatch.offset;
        if (last_offsets != offsets) {
          last_offsets = offsets;
-@@ -5908,6 +5983,10 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
-            (kDumpSamplesPerGroupY - 1)) /
-               kDumpSamplesPerGroupY,
+@@ -5418,6 +5435,7 @@ bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_leng
+            (kEDRAMDumpShaderSamplesPerGroupY - 1)) /
+               kEDRAMDumpShaderSamplesPerGroupY,
            1);
-+      for (u32 row = 0; row < dispatch.height_tiles; ++row) {
-+        SetEdramTilesDirty(dump_base + dispatch.offset + row * dump_pitch, dispatch.width_tiles,
-+                           false);
-+      }
++      SetDumpDispatchTilesClean(dump_base, dump_pitch, dispatch);
      }
      MarkEDRAMBufferModified();
    }
 diff --git a/src/gpu/xenos/vulkan/render_target_cache.h b/src/gpu/xenos/vulkan/render_target_cache.h
-index 80d21c9ec..6687f3243 100644
+index a4d09b9be..2f16f3d74 100644
 --- a/src/gpu/xenos/vulkan/render_target_cache.h
 +++ b/src/gpu/xenos/vulkan/render_target_cache.h
-@@ -735,6 +735,9 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+@@ -643,6 +643,8 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
    struct DumpInvocation {
      ResolveCopyDumpRectangle rectangle;
-     DumpPipelineKey pipeline_key;
-+    /** Only the dispatches covering tiles that are dirty, shrunk to the dirty tiles. */
+     EDRAMDumpShaderKey pipeline_key;
 +    ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
 +    u32 dispatch_count = 0;
-     DumpInvocation(const ResolveCopyDumpRectangle& rectangle, const DumpPipelineKey& pipeline_key)
+     DumpInvocation(const ResolveCopyDumpRectangle& rectangle,
+                    const EDRAMDumpShaderKey& pipeline_key)
          : rectangle(rectangle), pipeline_key(pipeline_key) {}
-     bool operator<(const DumpInvocation& other_invocation) const {
-@@ -833,6 +836,14 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
-   static void SetClearedStencilBits(VulkanRenderTarget& render_target,
-                                     const Transfer::Rectangle& rectangle, u32 stencil);
- 
-+  /**
-+   * Shrinks the dispatch to the smallest rectangle containing all its dirty tiles, false if there
-+   * are none.
-+   */
-+  bool ShrinkDumpDispatchToDirtyTiles(u32 dump_base, u32 dump_pitch,
-+                                      ResolveCopyDumpRectangle::Dispatch& dispatch) const;
-+  /** Whether the draw may write the depth or the stencil. */
-+  bool CanDrawWriteDepthStencil(xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
-   /** The stencil bits the draw may set. */
-   u32 GetDrawStencilBits(xenos::reg::RB_DEPTHCONTROL normalized_depth_control) const;
-   /**

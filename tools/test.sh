@@ -192,6 +192,7 @@ scripts_parse() {
   sh -n "$SRC/packaging/linux/AppRun"
 }
 rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
+rexglue_counterproofs() { bash "$SRC/tools/test-sdk-counterproofs.sh"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
 
 gate_self_test() {
@@ -498,6 +499,11 @@ SUITES=(
   "D3D12 async submission|ssf2t_d3d12_async_submission_tests|$A_DISP"
   "GPU register wake|ssf2t_gpu_register_wake_tests|$A_DISP"
   "GPU fence wait|ssf2t_gpu_fence_wait_tests|$A_DISP"
+  "GPU fence wait counterproof: a fence write without its wake is caught|ssf2t_gpu_fence_wait_wake_removed_mutant_tests|$A_DISP"
+  "GPU fence wait counterproof: a wake before the fence is written is caught|ssf2t_gpu_fence_wait_wake_before_store_mutant_tests|$A_DISP"
+  "GPU fence wait counterproof: a shader done fence that is skipped is caught|ssf2t_gpu_fence_wait_event_write_shd_ignored_mutant_tests|$A_DISP"
+  "GPU fence wait counterproof: a wait that sleeps through a wake is caught|ssf2t_gpu_fence_wait_waiter_rereads_mutant_tests|$A_DISP"
+  "GPU fence wait counterproof: a fence wait that shutdown leaves blocked is caught|ssf2t_gpu_fence_wait_shutdown_ignored_mutant_tests|$A_DISP"
   "SSF2-PNZSUH: the keyboard and the controllers are read without a delay (own players, one player, stalls, hotplug, focus)|ssf2t_input_source_latency_tests|$A_CORE;$A_KEYS"
   "SSF2-PNZSUH: counterproof: a keyboard that is one read late is caught|ssf2t_input_source_latency_tests --defect=keyboard-late|$A_CORE;$A_KEYS"
   "SSF2-PNZSUH: counterproof: controllers that are one read late are caught|ssf2t_input_source_latency_tests --defect=controllers-late|$A_CORE;$A_KEYS"
@@ -516,6 +522,17 @@ SUITES=(
   "SSF2-PNZSUH: counterproof: a delay that follows the refresh rate is caught|ssf2t_present_latency_tests --defect=refresh-decides|$A_DISP;$A_HOOK"
   "SSF2-PNZSUH: counterproof: a presenter that never sleeps is caught|ssf2t_present_latency_tests --defect=busy-loop|$A_DISP;$A_HOOK"
   "SSF2-PNZSUH: counterproof: the present policy without patch 0083|ssf2t_present_latency_without_0083_tests|$A_DISP;$A_HOOK"
+  "SSF2-PNZSUH: counterproof: VSync off that still waits for the display is caught|ssf2t_present_latency_vsync_off_waits_mutant_tests|$A_DISP;$A_HOOK"
+  "GPU lines: device, swap chain and lost device (synthetic errors)|ssf2t_gpu_diagnostics_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: a lost device without a diagnostic is caught|ssf2t_gpu_diagnostics_loss_not_kept_mutant_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: a later error that replaces the first is caught|ssf2t_gpu_diagnostics_last_error_wins_mutant_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: an error without its number is caught|ssf2t_gpu_diagnostics_error_number_lost_mutant_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: a line for every failed present is caught|ssf2t_gpu_diagnostics_every_failure_logged_mutant_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: a line for every window size is caught|ssf2t_gpu_diagnostics_every_size_logged_mutant_tests|$A_DISP;$A_CORE"
+  "GPU lines counterproof: a driver text without a limit is caught|ssf2t_gpu_diagnostics_driver_text_unbounded_mutant_tests|$A_DISP;$A_CORE"
+  "ReXGlue key chords: every key with every held modifier, left and right|ssf2t_key_chord_tests|$A_CORE;$A_KEYS"
+  "ReXGlue key chords counterproof: modifiers that are ignored are caught|ssf2t_key_chord_modifiers_ignored_mutant_tests|$A_CORE;$A_KEYS"
+  "ReXGlue key chords counterproof: a right modifier that does not count is caught|ssf2t_key_chord_right_side_ignored_mutant_tests|$A_CORE;$A_KEYS"
   "achievements|ssf2t_achievement_tests|$A_ACH"
   "achievement metadata (real game files)|ssf2t_achievement_metadata_tests|$A_ACH"
   "updater (release JSON, ZIP, staging, rollback, AppImage target)|ssf2t_update_tests|$A_UPD;$A_DATA"
@@ -541,6 +558,11 @@ SUITES=(
   "crash report (SIGSEGV, SIGABRT, hard exit and normal exit in child processes)|ssf2t_crash_report_tests|$A_CRASH"
   "active log|ssf2t_active_log_tests|$A_CORE"
   "log filter and session log|ssf2t_log_filter_tests|$A_CORE;$A_CRASH"
+  "bug report: the graphics lines of a long log|ssf2t_report_graphics_tests|$A_CORE;$A_CRASH"
+  "bug report graphics counterproof: lines lost with the start of the log are caught|ssf2t_report_graphics_summary_lost_mutant_tests|$A_CORE;$A_CRASH"
+  "bug report graphics counterproof: private data in them is caught|ssf2t_report_graphics_summary_not_scrubbed_mutant_tests|$A_CORE;$A_CRASH"
+  "bug report graphics counterproof: lines far from the failure are caught|ssf2t_report_graphics_summary_far_from_the_end_mutant_tests|$A_CORE;$A_CRASH"
+  "bug report graphics counterproof: lines repeated in a whole log are caught|ssf2t_report_graphics_summary_repeats_mutant_tests|$A_CORE;$A_CRASH"
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
   "launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)|ssf2t_launcher_lifecycle_tests|$A_CORE;$A_SET"
   "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
@@ -596,10 +618,12 @@ SUITES=(
   "issue 22 counterproof: channels without patch 0079 (scripted)|ssf2t_audio_driver_without_0079_tests scripted|$A_CORE;$A_HOOK"
   "issue 22 counterproof: PulseAudio stereo without patch 0079|ssf2t_audio_driver_without_0079_tests pulse|$A_CORE;$A_PLAT"
   "SSF2-8DAU7J: the log has the audio output every time it opens|ssf2t_audio_driver_tests described|$A_CORE;$A_HOOK;$A_PLAT"
+  "SSF2-8DAU7J: counterproof: the audio line without patch 0082|ssf2t_audio_driver_without_0082_tests described|$A_CORE;$A_HOOK"
   "issue 22: XMA context, every order of title and decoder|ssf2t_xma_context_tests|$A_CORE;$A_HOOK"
   "issue 22 counterproof: XMA context without patch 0077|ssf2t_xma_context_without_0077_tests|$A_CORE;$A_HOOK"
   "issue 22: audio worker wakeups, recovery and stop without a device|ssf2t_audio_worker_tests|$A_CORE;$A_HOOK"
   "issue 22 counterproof: audio worker without patch 0078|ssf2t_audio_worker_without_0078_tests|$A_CORE;$A_HOOK"
+  "audio worker counterproof: a stream that stays open after the stop is caught|ssf2t_audio_worker_stream_left_open_mutant_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
@@ -824,6 +848,7 @@ step policy_self_test "policy self-test (GLIBC, RUNPATH, dependencies)" "$A_GLIB
 step codegen_selftest "codegen scanner self-test" "$A_CORE" 900 0 "" "" codegen_selftest
 step guest_code "generated guest code matches config/guest" "$A_B13;$A_TU" 900 0 "" "" guest_code
 step rexglue_stack "ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale libraries, patch series, guest images)" "$A_BDIR;$A_PKG;$A_B13;$A_TU" 900 0 "" "" rexglue_stack
+step rexglue_counterproofs "ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, library, patches, guest code)" "$A_BDIR;$A_PKG;$A_HOOK" 900 0 "" "" rexglue_counterproofs
 step scripts_parse "Linux scripts parse (tools/*.sh, AppRun)" "$A_PKG" 900 0 "" "" scripts_parse
 step gate_self_test "gate self-test: a suite a failed build left out is BLOCKED, not FAIL" "$A_GATE" 900 0 "" "" gate_self_test
 step appimage_pins "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG" 900 0 "" "" appimage_pins
@@ -940,6 +965,16 @@ for image in base013 tu023; do
     defect="${case%%|*}"
     step "ssf2_pnzsuh_$image${defect:+_$defect}" "SSF2-PNZSUH: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 0 \
       "~build_suites" ssf2t_input_latency_tests suite_run ssf2t_input_latency_tests "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|the generated code on the recompiled game (arithmetic bit by bit, kept registers, flush mode, a fight replayed)" \
+    "register-corrupted|a call that does not keep a register is caught" \
+    "one-bit-off|a floating point result one bit off is caught" \
+    "flush-mode-leaks|a flush mode that stays on in the host is caught" \
+    "store-rounds|a store that rounds instead of cutting is caught" \
+    "diverges-on-replay|a replay that ends in another state is caught"; do
+    defect="${case%%|*}"
+    step "guest_arithmetic_$image${defect:+_$defect}" "ReXGlue codegen: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 0 \
+      "~build_suites" ssf2t_guest_arithmetic_tests suite_run ssf2t_guest_arithmetic_tests "$image" ${defect:+"--defect=$defect"}
   done
   for case in "|the Character Select on the recompiled game (whole Arcade screen, drawing, cursors, moves, confirming, texts, online)" \
     "quads-stay|a grid that does not open is caught" \
@@ -1136,7 +1171,7 @@ matches() {  # id
     [[ "$pattern" != *[*?]* ]] || wildcard=1
     shopt -s nocasematch
     if [ "$wildcard" = 1 ]; then
-      [[ "$1" == $pattern || "${S_WHAT[$1]}" == $pattern ]] && { shopt -u nocasematch; return 0; }
+      [[ "linux/$1" == $pattern || "$1" == $pattern || "${S_WHAT[$1]}" == $pattern ]] && { shopt -u nocasematch; return 0; }
     else
       [[ "$1" == *"$pattern"* || "${S_WHAT[$1]}" == *"$pattern"* ]] && { shopt -u nocasematch; return 0; }
     fi

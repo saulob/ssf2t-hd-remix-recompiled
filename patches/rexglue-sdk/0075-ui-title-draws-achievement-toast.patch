@@ -1,8 +1,8 @@
 diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
-index b82f73b88..920d9ae73 100644
+index 87ab04dbf..87e7b1234 100644
 --- a/src/ui/ui_event.cpp
 +++ b/src/ui/ui_event.cpp
-@@ -311,7 +311,6 @@ Result<void> UISystem::AttachTitle(const TitleInfo& info, IAchievementRegistry&
+@@ -331,7 +331,6 @@ Result<void> UISystem::AttachTitle(const TitleInfo& info, IAchievementRegistry&
    const bool ran = RunSynchronous([&s, &info, &achievements] {
      s.title_info = info;
      s.achievements = &achievements;
@@ -10,7 +10,7 @@ index b82f73b88..920d9ae73 100644
    });
    if (!ran) {
      return Err(ErrorCategory::kRuntime, "the UI system stopped");
-@@ -327,24 +326,6 @@ void UISystem::DetachTitle() {
+@@ -347,24 +346,6 @@ void UISystem::DetachTitle() {
    });
  }
  
@@ -36,10 +36,10 @@ index b82f73b88..920d9ae73 100644
    toast_listener = {};
    std::lock_guard lock(toast_mutex);
 diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
-index 5d03a4260..3efa9fe4d 100644
+index 911ddeb82..6624d45a0 100644
 --- a/src/ui/ui_state.h
 +++ b/src/ui/ui_state.h
-@@ -198,7 +198,6 @@ struct UISystem::State {
+@@ -204,7 +204,6 @@ struct UISystem::State {
    void SyncOverlayBlock();
    void DestroyPrompts() const;
    void CreateImGui();

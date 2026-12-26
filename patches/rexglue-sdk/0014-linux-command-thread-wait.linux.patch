@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
-index 3486cd46e..d629e20df 100644
+index 64480308a..d19fa67bf 100644
 --- a/src/gpu/xenos/command_processor.cpp
 +++ b/src/gpu/xenos/command_processor.cpp
-@@ -347,7 +347,7 @@ void CommandProcessor::WorkerThreadMain() {
+@@ -368,7 +368,7 @@ void CommandProcessor::WorkerThreadMain() {
            rex::platform::MaybeYield();
            loop_count++;
          } else {

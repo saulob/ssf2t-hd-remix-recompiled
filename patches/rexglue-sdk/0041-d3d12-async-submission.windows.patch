@@ -2,10 +2,10 @@ Adapted from patches/sdk/0021-d3d12-async-submission.patch in Unowa001/crackdown
 Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
 
 diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index 47f7afd17..be855db0c 100644
+index ff48f0a8f..f7f52ffe8 100644
 --- a/src/gpu/xenos/d3d12/command_processor.cpp
 +++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -59,7 +59,9 @@ D3D12CommandProcessor::D3D12CommandProcessor(D3D12XenosGraphicsDriver* graphics_
+@@ -61,7 +61,9 @@ D3D12CommandProcessor::D3D12CommandProcessor(D3D12XenosGraphicsDriver* graphics_
        deferred_command_list_(*this) {
    driver_readback_memexport_ = &GetD3D12Settings().readback_memexport;
  }
@@ -16,7 +16,7 @@ index 47f7afd17..be855db0c 100644
  
  const D3D12Settings& D3D12CommandProcessor::GetD3D12Settings() const {
    return static_cast<const D3D12XenosGraphicsDriver*>(graphics_system_)->GetD3D12Settings();
-@@ -1526,12 +1528,17 @@ bool D3D12CommandProcessor::SetupContext() {
+@@ -1509,12 +1511,17 @@ bool D3D12CommandProcessor::SetupContext() {
  
    std::memset(&system_constants_, 0, sizeof(system_constants_));
  
@@ -34,10 +34,10 @@ index 47f7afd17..be855db0c 100644
    InvalidateAllVertexBufferResidency();
    ShutdownOcclusionQueryResources();
  #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-@@ -2187,6 +2194,14 @@ bool D3D12CommandProcessor::IssueDraw([[maybe_unused]] xenos::PrimitiveType prim
+@@ -2185,6 +2192,14 @@ bool D3D12CommandProcessor::IssueDraw(xenos::PrimitiveType primitive_type,
+                                       [[maybe_unused]] u32 index_count,
+                                       IndexBuffer* index_buffer_info,
                                        [[maybe_unused]] bool major_mode_explicit) {
-   REX_PROFILE_SCOPE("gpu");
- 
 +  if (async_submission_enabled_ && submission_open_) {
 +    u32 draws_per_submission = GetD3D12Settings().async_submission_draws.Get();
 +    if (draws_per_submission && ++draws_since_submission_ >= draws_per_submission &&
@@ -49,7 +49,18 @@ index 47f7afd17..be855db0c 100644
    const xenos::RegisterFile& regs = *register_file_;
  
    xenos::EDRAMMode edram_mode = regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode;
-@@ -3263,30 +3278,35 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+@@ -3202,7 +3217,9 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+ 
+     deferred_command_list_.Reset();
+ #ifdef REXGLUE_ENABLE_PROFILING
+-    deferred_command_list_.GetProfileZones().BeginSubmission(gpu_profile_zones_->IsConnected());
++    // The zones are recorded on this thread, so a submission thread has none.
++    deferred_command_list_.GetProfileZones().BeginSubmission(!async_submission_enabled_ &&
++                                                             gpu_profile_zones_->IsConnected());
+ #endif
+ 
+     ff_viewport_update_needed_ = true;
+@@ -3317,41 +3334,46 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
      // ExecuteCommandLists boundaries are full UAV and aliasing barriers, so use one list per call.
      ID3D12CommandAllocator* command_allocator =
          command_allocator_writable_first_->command_allocator;
@@ -77,8 +88,26 @@ index 47f7afd17..be855db0c 100644
 +                                2 * timestamp_slot);
 +      }
  #endif
+ #ifdef REXGLUE_ENABLE_PROFILING
+-    static constexpr tracy::SourceLocationData kSubmissionLocation = {
+-        "Submission", TracyFunction, TracyFile, static_cast<uint32_t>(TracyLine), 0};
+-    deferred_command_list_.GetProfileZones().EndSubmission();
+-    gpu_profile_zones_->BeginSubmission(command_list_, submission_current_,
+-                                        deferred_command_list_.GetProfileZones().GetZoneCount(),
+-                                        &kSubmissionLocation);
++      static constexpr tracy::SourceLocationData kSubmissionLocation = {
++          "Submission", TracyFunction, TracyFile, static_cast<uint32_t>(TracyLine), 0};
++      deferred_command_list_.GetProfileZones().EndSubmission();
++      gpu_profile_zones_->BeginSubmission(command_list_, submission_current_,
++                                          deferred_command_list_.GetProfileZones().GetZoneCount(),
++                                          &kSubmissionLocation);
+ #endif
 -    deferred_command_list_.Execute(command_list_, command_list_1_);
 +      deferred_command_list_.Execute(command_list_, command_list_1_);
+ #ifdef REXGLUE_ENABLE_PROFILING
+-    gpu_profile_zones_->EndSubmission();
++      gpu_profile_zones_->EndSubmission();
+ #endif
  #ifdef REXGLUE_ENABLE_PERF_COUNTERS
 -    if (timestamp_slot != GPUTimestampRing::kNoSlot) {
 -      command_list_->EndQuery(gpu_timestamp_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
@@ -105,7 +134,7 @@ index 47f7afd17..be855db0c 100644
      REX_PERF_INC("gpu_submissions");
      command_allocator_writable_first_->last_usage_submission = submission_current_;
      if (command_allocator_submitted_last_) {
-@@ -3301,13 +3321,22 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+@@ -3366,13 +3388,22 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
        command_allocator_writable_last_ = nullptr;
      }
  
@@ -129,7 +158,7 @@ index 47f7afd17..be855db0c 100644
    if (is_closing_frame) {
      if (GetXenosSettings().clear_memory_page_state.Get() && shared_memory_) {
        shared_memory_->SetSystemPageFlagsValidWithGPUDataWritten();
-@@ -3351,6 +3380,98 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
+@@ -3416,6 +3447,98 @@ bool D3D12CommandProcessor::EndSubmission(bool is_swap) {
    return true;
  }
  
@@ -229,21 +258,18 @@ index 47f7afd17..be855db0c 100644
    return !submission_open_ || GetXenosSettings().async_shader_compilation.Get() ||
           !pipeline_cache_->IsCreatingPipelines();
 diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
-index b2be78afe..8148a1b54 100644
+index 5b0bb39aa..989607b23 100644
 --- a/src/gpu/xenos/d3d12/command_processor.h
 +++ b/src/gpu/xenos/d3d12/command_processor.h
-@@ -14,8 +14,10 @@
+@@ -14,6 +14,7 @@
  #include <algorithm>
  #include <array>
  #include <atomic>
 +#include <condition_variable>
  #include <deque>
  #include <memory>
-+#include <mutex>
- #include <optional>
- #include <string>
- #include <unordered_map>
-@@ -461,6 +463,27 @@ class D3D12CommandProcessor : public CommandProcessor {
+ #include <mutex>
+@@ -473,6 +474,27 @@ class D3D12CommandProcessor : public CommandProcessor {
    ID3D12GraphicsCommandList1* command_list_1_ = nullptr;
    DeferredCommandList deferred_command_list_;
  
@@ -272,10 +298,10 @@ index b2be78afe..8148a1b54 100644
  
    draw_state::HostViewportCache host_viewport_cache_;
 diff --git a/src/gpu/xenos/d3d12/deferred_command_list.h b/src/gpu/xenos/d3d12/deferred_command_list.h
-index 8c8f87c2e..349da1fcb 100644
+index 82051f198..5b3ec08f3 100644
 --- a/src/gpu/xenos/d3d12/deferred_command_list.h
 +++ b/src/gpu/xenos/d3d12/deferred_command_list.h
-@@ -32,6 +32,7 @@ class DeferredCommandList {
+@@ -35,6 +35,7 @@ class DeferredCommandList {
                        size_t initial_size_bytes = 1_MiB);
  
    void Reset();
@@ -284,7 +310,7 @@ index 8c8f87c2e..349da1fcb 100644
  
    D3D12_RECT* ClearDepthStencilViewAllocatedRects(D3D12_CPU_DESCRIPTOR_HANDLE depth_stencil_view,
 diff --git a/src/gpu/xenos/host/d3d12/d3d12_settings.h b/src/gpu/xenos/host/d3d12/d3d12_settings.h
-index 2a5c4190f..5f7a9e2a9 100644
+index f922b487d..495c0b7d9 100644
 --- a/src/gpu/xenos/host/d3d12/d3d12_settings.h
 +++ b/src/gpu/xenos/host/d3d12/d3d12_settings.h
 @@ -34,6 +34,13 @@ class D3D12Settings : public SettingOwner {

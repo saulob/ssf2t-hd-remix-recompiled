@@ -5,7 +5,7 @@ applied fullscreen request and the content scale it hands the overlay renderer, 
 the window events. The interface version moves to 7.
 
 diff --git a/include/rex/ui/ui_system.h b/include/rex/ui/ui_system.h
-index 352aa0ec0..9c38d849c 100644
+index d78d1a9ba..773907b81 100644
 --- a/include/rex/ui/ui_system.h
 +++ b/include/rex/ui/ui_system.h
 @@ -153,7 +153,7 @@ class REX_UI_API UISettings final : public SettingOwner {
@@ -46,7 +46,7 @@ index 352aa0ec0..9c38d849c 100644
    virtual VideoMode GetVideoMode() const = 0;
  
 diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
-index 1ac123932..b82f73b88 100644
+index f3e0adc5e..87ab04dbf 100644
 --- a/src/ui/ui_event.cpp
 +++ b/src/ui/ui_event.cpp
 @@ -181,6 +181,12 @@ void UISystem::State::OnEvent(ui::UIEvent& event) {
@@ -63,10 +63,10 @@ index 1ac123932..b82f73b88 100644
        break;
    }
 diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
-index 05570ab2e..5d03a4260 100644
+index 6755f8b9c..911ddeb82 100644
 --- a/src/ui/ui_state.h
 +++ b/src/ui/ui_state.h
-@@ -92,6 +92,7 @@ struct UISystem::State {
+@@ -96,6 +96,7 @@ struct UISystem::State {
    std::atomic<bool> headless{true};
    std::atomic<bool> window_open{false};
    std::atomic<bool> focused{false};
@@ -75,7 +75,7 @@ index 05570ab2e..5d03a4260 100644
    /** Set while a title unloads. DrawOverlays builds no frame while set. */
    std::atomic<bool> title_stopping{false};
 diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
-index 9bbbe7302..5a51725dd 100644
+index 6be7959aa..d2ea67599 100644
 --- a/src/ui/ui_system.cpp
 +++ b/src/ui/ui_system.cpp
 @@ -82,6 +82,19 @@ bool UISystem::IsFocused() const {
@@ -99,7 +99,7 @@ index 9bbbe7302..5a51725dd 100644
    return state_->IsUIThread();
  }
 diff --git a/src/ui/ui_system.h b/src/ui/ui_system.h
-index 75f2e7d4f..bafc5eb79 100644
+index 55313d328..3065b2c75 100644
 --- a/src/ui/ui_system.h
 +++ b/src/ui/ui_system.h
 @@ -56,6 +56,9 @@ class UISystem final : public rex::ui::IUISystem, public IUIControl, public IUIT

@@ -1,5 +1,5 @@
 diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
-index 56d7a2e8f..fa38930b1 100644
+index b1e710b84..8b8e16049 100644
 --- a/src/hid/sdl3/sdl3_input_driver.cpp
 +++ b/src/hid/sdl3/sdl3_input_driver.cpp
 @@ -275,6 +275,9 @@ void SDL3InputDriver::State::OnJoystickAddedLocked(const SDL_Event& event) {
@@ -20,7 +20,7 @@ index 56d7a2e8f..fa38930b1 100644
    SDL_CloseGamepad(controller->sdl);
    controllers.erase(controllers.begin() + (controller - controllers.data()));
  }
-@@ -618,8 +622,9 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
+@@ -630,8 +634,9 @@ Result<void> SDL3InputDriver::SetDeviceVibration(PadDeviceID id, const PadVibrat
    if (!controller) {
      return std::unexpected(NotConnected());
    }

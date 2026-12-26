@@ -41,6 +41,27 @@ function Get-RuntimeCompiler {
     return $script:RuntimeCompiler
 }
 
+# The fxc.exe the ReXGlue build compiles its Direct3D 12 shaders with, found the way the build finds it: the Windows SDK of
+# the environment first, else the newest installed one.
+function Get-ShaderCompilerPath([string]$KitsRoot, [string]$Selected = $env:WindowsSdkVerBinPath) {
+    if (-not $KitsRoot) {
+        $KitsRoot = "$((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction SilentlyContinue |
+            Where-Object { $_.PSObject.Properties['KitsRoot10'] } | Select-Object -First 1).KitsRoot10)"
+    }
+    $folders = @(if ($Selected) { $Selected })
+    if ($KitsRoot -and (Test-Path -LiteralPath (Join-Path $KitsRoot 'bin'))) {
+        $folders += @(Get-ChildItem -LiteralPath (Join-Path $KitsRoot 'bin') -Directory | Where-Object { $_.Name -match '^10(\.\d+)+$' } |
+            Sort-Object { [version]$_.Name } -Descending | ForEach-Object { $_.FullName })
+    }
+    foreach ($folder in $folders) {
+        foreach ($architecture in 'x64', 'x86') {
+            $path = Join-Path $folder "$architecture\fxc.exe"
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
+    }
+    throw 'fxc.exe was not found. ReXGlue compiles its Direct3D 12 shaders with it: install a Windows 10 or Windows 11 SDK with the Visual Studio Installer.'
+}
+
 function Get-FileSha256([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }

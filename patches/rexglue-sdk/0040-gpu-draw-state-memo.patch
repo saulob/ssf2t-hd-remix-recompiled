@@ -2,10 +2,10 @@ Adapted from patches/sdk/0024-gpu-draw-state-memo.patch in Unowa001/crackdown-re
 Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
 
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
-index 5352c221d..b0c59f0d9 100644
+index 0112f0272..00eeaf4b6 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.cpp
 +++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
-@@ -317,6 +317,7 @@ void RenderTargetCache::InitializeCommon() {
+@@ -421,6 +421,7 @@ void RenderTargetCache::InitializeCommon() {
  }
  
  void RenderTargetCache::DestroyAllRenderTargets() noexcept {
@@ -13,52 +13,56 @@ index 5352c221d..b0c59f0d9 100644
    ownership_ranges_.clear();
    SetEdramTilesDirty(0, xenos::kEDRAMTileCount, true);
    render_targets_.clear();
-@@ -677,16 +678,41 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+@@ -772,7 +773,22 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
  
    // Transfers are assumed to succeed from here on, even if the implementation fails them.
  
+-  u32 overwritten_rts = interlock_barrier_only
++  const u32 stencil_used_bit = static_cast<u32>(normalized_depth_control.stencil_enable);
 +  bool ownership_memo_hit = false;
 +  if (!interlock_barrier_only && IsDrawStateMemoEnabled() &&
 +      ownership_memo_generation_ == ownership_generation_ &&
-+      ownership_memo_count_ == edram_bases_sorted_count) {
++      ownership_memo_count_ == edram_bases_sorted_count &&
++      ownership_memo_stencil_used_ >= stencil_used_bit) {
 +    ownership_memo_hit = true;
 +    for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
 +      if (ownership_memo_keys_[i] != rt_keys[edram_bases_sorted[i].second] ||
-+          ownership_memo_start_tiles_[i] != rt_skipped_tiles[i] ||
-+          ownership_memo_length_tiles_[i] != rt_lengths_tiles[i] - rt_skipped_tiles[i]) {
++          ownership_memo_length_tiles_[i] != rt_lengths_tiles[i]) {
 +        ownership_memo_hit = false;
 +        break;
 +      }
 +    }
 +  }
-   for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
++  u32 overwritten_rts = interlock_barrier_only || ownership_memo_hit
+                             ? 0
+                             : GetOverwrittenRenderTargets(regs, normalized_depth_control,
+                                                           normalized_color_mask, pixel_shader);
+@@ -785,7 +801,7 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+   std::optional<Transfer::Rectangle> overwritten_area;
+   bool is_area_estimated = false;
+ 
+-  for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
++  for (u32 i = 0; i < edram_bases_sorted_count && !ownership_memo_hit; ++i) {
      const std::pair<u32, u32>& rt_base_index = edram_bases_sorted[i];
      u32 rt_bit_index = rt_base_index.second;
--    ChangeOwnership(rt_keys[rt_bit_index], rt_skipped_tiles[i],
--                    rt_lengths_tiles[i] - rt_skipped_tiles[i],
--                    interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
-+    if (!ownership_memo_hit) {
-+      ChangeOwnership(rt_keys[rt_bit_index], rt_skipped_tiles[i],
-+                      rt_lengths_tiles[i] - rt_skipped_tiles[i],
-+                      interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index]);
-+    }
-     last_update_used_start_tiles_[rt_bit_index] =
-         (rt_keys[rt_bit_index].base_tiles + rt_skipped_tiles[i]) & (xenos::kEDRAMTileCount - 1);
-     last_update_used_length_tiles_[rt_bit_index] = rt_lengths_tiles[i] - rt_skipped_tiles[i];
+     const RenderTargetKey rt_key = rt_keys[rt_bit_index];
+@@ -826,6 +842,15 @@ bool RenderTargetCache::Update(bool is_rasterization_done,
+         interlock_barrier_only ? nullptr : &last_update_transfers_[rt_bit_index], stencil_used,
+         is_overwritten ? cutout : nullptr, is_stencil_overwritten ? cutout : nullptr);
    }
 +  if (!interlock_barrier_only && !ownership_memo_hit) {
 +    for (u32 i = 0; i < edram_bases_sorted_count; ++i) {
 +      ownership_memo_keys_[i] = rt_keys[edram_bases_sorted[i].second];
-+      ownership_memo_start_tiles_[i] = rt_skipped_tiles[i];
-+      ownership_memo_length_tiles_[i] = rt_lengths_tiles[i] - rt_skipped_tiles[i];
++      ownership_memo_length_tiles_[i] = rt_lengths_tiles[i];
 +    }
++    ownership_memo_stencil_used_ = stencil_used_bit;
 +    ownership_memo_count_ = edram_bases_sorted_count;
 +    ownership_memo_generation_ = ownership_generation_;
 +  }
  
    if (interlock_barrier_only) {
      return true;
-@@ -1264,6 +1290,7 @@ u32 RenderTargetCache::GetDrawOverwrittenRenderTargets(
+@@ -1268,6 +1293,7 @@ bool RenderTargetCache::PrepareHostRenderTargetsResolveClear(
  
  void RenderTargetCache::PixelShaderInterlockFullEDRAMBarrierPlaced() {
    REX_ASSERT(GetPath() == Path::kPixelShaderInterlock);
@@ -66,27 +70,35 @@ index 5352c221d..b0c59f0d9 100644
    OwnershipRange empty_range(xenos::kEDRAMTileCount, RenderTargetKey(), RenderTargetKey(),
                               RenderTargetKey());
    if (ownership_ranges_.size() == 1) {
-@@ -1446,6 +1473,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+@@ -1528,6 +1554,7 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
        auto it_pre = std::prev(it);
        if (it_pre->second.end_tiles > extent_start &&
-           !it_pre->second.IsOwnedBy(dest, host_depth_encoding_different)) {
+           !it_pre->second.IsOwnedBy(dest, host_depth_encoding_different, stencil_used)) {
 +        ++ownership_generation_;
          ownership_ranges_.emplace(extent_start, it_pre->second);
          it_pre->second.end_tiles = extent_start;
          it = std::next(it_pre);
-@@ -1510,6 +1538,7 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
-           }
+@@ -1568,6 +1595,7 @@ bool RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
+                        true);
          }
        }
 +      ++ownership_generation_;
        SetEdramTilesDirty(it->first, it->second.end_tiles - it->first, true);
        it->second.render_target = dest;
-       if (host_depth_encoding_different) {
+       if (!dest.is_depth) {
+@@ -1664,6 +1692,7 @@ void RenderTargetCache::CollectStencilRestores(u32 start_tiles, u32 length_tiles
+       } else {
+         add_restore(dest, source, it->first, it->second.end_tiles);
+       }
++      ++ownership_generation_;
+       it->second.stencil_render_target = dest;
+       it = MergeOwnershipRange(it);
+     }
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
-index 83eb9dcfa..b113517f1 100644
+index ea9864baf..1e4a8d2b4 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.h
 +++ b/src/gpu/xenos/pipeline/render_target/cache.h
-@@ -136,6 +136,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+@@ -139,6 +139,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
  
    virtual void BeginFrame();
  
@@ -95,24 +107,24 @@ index 83eb9dcfa..b113517f1 100644
    void SetResolveWritebackDeferralAllowed(bool allowed) {
      resolve_writeback_deferral_allowed_ = allowed;
    }
-@@ -744,6 +746,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+@@ -843,6 +845,12 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
     * represented by empty render target keys.
     */
-   std::map<u32, OwnershipRange> ownership_ranges_;
+   OwnershipRanges ownership_ranges_;
 +  u64 ownership_generation_ = 1;
 +  u64 ownership_memo_generation_ = 0;
 +  u32 ownership_memo_count_ = 0;
++  u32 ownership_memo_stencil_used_ = 0;
 +  RenderTargetKey ownership_memo_keys_[1 + xenos::kMaxColorRenderTargets];
-+  u32 ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets] = {};
 +  u32 ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets] = {};
  
    /**
     * Render targets of the last successful update draw. Index 0 is depth, colors start from 1.
 diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
-index 616ebde49..c83b35a44 100644
+index 1fb8dc045..5aaa792c6 100644
 --- a/src/gpu/xenos/xenos_settings.h
 +++ b/src/gpu/xenos/xenos_settings.h
-@@ -106,6 +106,12 @@ class XenosSettings : public SettingOwner {
+@@ -118,6 +118,12 @@ class XenosSettings : public SettingOwner {
                "Use R16G16B16A16_UNORM for gamma render targets (more accurate than sRGB)");
    REX_SETTING(bool, snorm16_render_target_full_range, true,
                "Use full range for SNORM16 render targets");

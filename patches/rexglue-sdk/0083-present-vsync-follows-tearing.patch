@@ -7,12 +7,10 @@ now presents without vsync, and the guest vblank keeps its rate.
 
 A D3D12 present with vsync uses sync interval 0 without tearing. The flip model still shows whole
 frames, and a new frame replaces one that was not shown yet. With interval 1, a title a little faster
-than the display fills the queue of the swap chain and stays behind by its length.
-
-One log line describes each D3D12 swap chain, as Vulkan already does. Shared.
+than the display fills the queue of the swap chain and stays behind by its length. Shared.
 
 diff --git a/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h b/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
-index 3ee18d5..3a7fd98 100644
+index 3ee18d5da..3a7fd98e5 100644
 --- a/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
 +++ b/src/gpu/xenos/d3d12/d3d12_xenos_graphics_driver.h
 @@ -17,6 +17,7 @@
@@ -35,10 +33,10 @@ index 3ee18d5..3a7fd98 100644
    void CreateProvider(bool with_presentation) override;
    std::unique_ptr<CommandProcessor> CreateCommandProcessor() override;
 diff --git a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
-index 7be2011..235ef70 100644
+index 7367ec3c7..50dec403d 100644
 --- a/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
 +++ b/src/gpu/xenos/host/d3d12/d3d12_presenter.cpp
-@@ -177,6 +177,9 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
+@@ -176,6 +176,9 @@ D3D12Presenter::ConnectOrReconnectPaintingToSurfaceFromUIThread(gpu::Surface& ne
          return SurfacePaintConnectResult::kFailure;
        }
      }
@@ -49,7 +47,7 @@ index 7be2011..235ef70 100644
  
    ID3D12Device* device = provider_.GetDevice();
 diff --git a/src/gpu/xenos/host/present_policy.h b/src/gpu/xenos/host/present_policy.h
-index 8956e8c..c910d8d 100644
+index 8956e8ccb..c910d8d00 100644
 --- a/src/gpu/xenos/host/present_policy.h
 +++ b/src/gpu/xenos/host/present_policy.h
 @@ -38,11 +38,21 @@ struct PresentSync {
@@ -78,10 +76,10 @@ index 8956e8c..c910d8d 100644
  
  /** Reports whether a present with this sync choice waits for the vertical blank. */
 diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
-index 172b417..c95a6e1 100644
+index fd4d6098f..6348548de 100644
 --- a/src/gpu/xenos/host/presenter.cpp
 +++ b/src/gpu/xenos/host/presenter.cpp
-@@ -165,7 +165,8 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+@@ -169,7 +169,8 @@ void Presenter::PaintFromUIThread(bool force_paint) {
        SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
      }
      if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable &&
@@ -91,7 +89,7 @@ index 172b417..c95a6e1 100644
        surface_paint_connection_state_ = SurfacePaintConnectionState::kConnectedOutdated;
      }
      if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedOutdated) {
-@@ -594,7 +595,7 @@ void Presenter::UpdateSurfacePaintConnectionFromUIThread(bool* repaint_needed_ou
+@@ -598,7 +599,7 @@ void Presenter::UpdateSurfacePaintConnectionFromUIThread(bool* repaint_needed_ou
      } else {
        bool is_reconnect = IsConnectedSurfacePaintConnectionState(surface_paint_connection_state_);
        bool is_vsync_implicit = false;
@@ -100,7 +98,7 @@ index 172b417..c95a6e1 100644
        SurfacePaintConnectResult connect_result = ConnectOrReconnectPaintingToSurfaceFromUIThread(
            *surface_, surface_width, surface_height,
            surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable,
-@@ -709,7 +710,8 @@ bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
+@@ -713,7 +714,8 @@ bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
  Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
    REX_ASSERT(!(execute_ui_drawers && !is_in_ui_thread_paint_));
    REX_ASSERT(surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable);
@@ -111,7 +109,7 @@ index 172b417..c95a6e1 100644
      return PaintResult::kNotPresentedConnectionOutdated;
    }
 diff --git a/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h b/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
-index a2b16d7..7531821 100644
+index a2b16d75a..75318215d 100644
 --- a/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
 +++ b/src/gpu/xenos/vulkan/vulkan_xenos_graphics_driver.h
 @@ -15,6 +15,7 @@
@@ -135,7 +133,7 @@ index a2b16d7..7531821 100644
    void CreateProvider(bool with_presentation) override;
  
 diff --git a/src/gpu/xenos/xenos_graphics_driver_base.h b/src/gpu/xenos/xenos_graphics_driver_base.h
-index 4892b3e..eaaf5e6 100644
+index e3ef038ef..900e9097d 100644
 --- a/src/gpu/xenos/xenos_graphics_driver_base.h
 +++ b/src/gpu/xenos/xenos_graphics_driver_base.h
 @@ -112,6 +112,13 @@ class REX_GPU_XENOS_API XenosGraphicsDriverBase : public IXenosGraphicsDriver,
@@ -153,7 +151,7 @@ index 4892b3e..eaaf5e6 100644
     * Reads gpu.resolution_scale_x.
     *
 diff --git a/tests/unit/gpu/present_policy_test.cpp b/tests/unit/gpu/present_policy_test.cpp
-index e6a39ee..1014c39 100644
+index e6a39eefc..1014c399a 100644
 --- a/tests/unit/gpu/present_policy_test.cpp
 +++ b/tests/unit/gpu/present_policy_test.cpp
 @@ -99,12 +99,12 @@ REX_TEST_CASE("A 4:3 present aspect pillarboxes a 16:9 output and none leaves it

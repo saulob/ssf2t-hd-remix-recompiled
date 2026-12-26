@@ -166,7 +166,7 @@ index 127d06afb..ee10d85e7 100644
  /** Makes the keystrokes of one user from the sequence of pad states it reads. */
  class KeystrokeSynth {
 diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
-index 479250d9e..1663c3f78 100644
+index 57661e7b2..e608465e0 100644
 --- a/src/hid/input_system.cpp
 +++ b/src/hid/input_system.cpp
 @@ -78,6 +78,7 @@ struct InputSystem::State {
@@ -457,10 +457,10 @@ index 60d604e11..d4f147ba5 100644
    const bool started = static_cast<bool>(app.Start());
    app.Finish();
 diff --git a/tests/unit/hid/input_system_test.cpp b/tests/unit/hid/input_system_test.cpp
-index 9755ea2e4..84dc91097 100644
+index bc2c0629c..04d16ecb5 100644
 --- a/tests/unit/hid/input_system_test.cpp
 +++ b/tests/unit/hid/input_system_test.cpp
-@@ -110,6 +110,55 @@ REX_TEST_CASE("two pads with ids reversed against the slots keep their users", "
+@@ -111,6 +111,55 @@ REX_TEST_CASE("two pads with ids reversed against the slots keep their users", "
    });
  }
  

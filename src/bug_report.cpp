@@ -29,6 +29,13 @@ constexpr std::string_view kLauncherClosedMark = "Launcher closed";
 constexpr std::string_view kCrashPrefix = "[error] [core] [t";
 constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
+// What the log says once about the GPU and how it shows frames. A shortened log would lose it.
+constexpr std::string_view kGraphicsMarks[] = {"Build:",         "DXGI adapter:",    "Vulkan device:",  "Swap chain:",
+                                               "Runtime GPU:",   "Runtime display:", "Runtime timing:", "Runtime renderer:"};
+constexpr std::string_view kDeviceLostMark = "GPU device lost:";
+constexpr std::string_view kSummaryTitle = "GPU, from the start of this log:";
+constexpr size_t kMostSummaryLine = 512, kMostSummaryBytes = 8 * 1024;
+
 constexpr char kDescriptionKey[] = "description";
 constexpr char kLogTextKey[] = "log_text";
 constexpr size_t kReceiptHexDigits = 64;
@@ -82,6 +89,41 @@ bool HoldsCrashReport(std::string_view text) {
     if (digits < at && text.substr(0, digits).ends_with(kCrashPrefix)) return true;
   }
   return false;
+}
+
+// Where the message that starts with `mark` begins in a line of the log, behind its time, level, category and thread.
+size_t MessageAt(std::string_view line, std::string_view mark) {
+  const size_t at = line.find(mark);
+  return at != std::string_view::npos && line.substr(0, at).ends_with("] ") ? at : std::string_view::npos;
+}
+
+// The last line of each mark in `head` that `kept` does not have.
+std::string GraphicsSummary(std::string_view head, std::string_view kept) {
+  std::string_view found[std::size(kGraphicsMarks)];
+  for (size_t start = 0, end; (end = head.find('\n', start)) != std::string_view::npos; start = end + 1) {
+    const std::string_view line = head.substr(start, end - start);
+    if (line.size() > kMostSummaryLine) continue;
+    for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
+      if (const size_t at = MessageAt(line, kGraphicsMarks[i]); at != std::string_view::npos) found[i] = line.substr(at);
+    }
+  }
+  std::string summary;
+  for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
+    if (found[i].empty() || kept.find("] " + std::string(kGraphicsMarks[i])) != std::string_view::npos) continue;
+    summary += "  " + std::string(found[i]) + "\n";
+  }
+  return summary.empty() ? summary : std::string(kSummaryTitle) + "\n" + summary;
+}
+
+// The line that starts the end of the story: the lost device or the crash, else the first one.
+size_t FinalDiagnosticAt(std::string_view text) {
+  for (size_t start = 0; start < text.size();) {
+    const size_t end = std::min(text.find('\n', start), text.size());
+    const std::string_view line = text.substr(start, end - start);
+    if (MessageAt(line, kDeviceLostMark) != std::string_view::npos || HoldsCrashReport(line)) return start;
+    start = end + 1;
+  }
+  return 0;
 }
 
 bool EndsInCrashReport(const fs::path& file, uintmax_t bytes) {
@@ -305,6 +347,12 @@ BuildResult BuildBugReport(std::string_view description, const GameLog& log, con
   std::string text = LastBytes(scrubbed, kMostLogBytes);
   if (text.find_first_not_of(" \t\n") == std::string::npos) return {std::nullopt, BuildFailure::kLogUnreadable};
   const bool clipped = offset > 0 || text.size() < scrubbed.size();
+  if (clipped) {
+    const std::string head = ReadPart(log.path, 0, kSessionHeadBytes);
+    std::string kept = LastBytes(scrubbed, kMostLogBytes - kMostSummaryBytes);
+    const std::string gpu = ScrubText(GraphicsSummary(head, kept), private_facts);
+    if (!gpu.empty() && gpu.size() <= kMostSummaryBytes) text = kept.insert(FinalDiagnosticAt(kept), gpu);
+  }
 
   std::string summary = TrimmedDescription(ScrubText(TrimmedDescription(description), private_facts));
   summary.resize(BytesOfCharacters(summary, kMostDescriptionCharacters));

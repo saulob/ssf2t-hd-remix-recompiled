@@ -1,13 +1,11 @@
-The SDL3 input driver pumps SDL events without waiting for the UI thread.
+The SDL3 input driver pumps SDL events at most once at a time and never after it stopped.
 
-GetDeviceRevision, EnumerateDevices and GetDeviceState pumped SDL events through RunOnUIThread, which waits for the UI
-thread, and the input system calls them with its lock held. The UI thread takes that lock when a window event releases
-the UI block, so a focus change that arrived while another thread was inside GetCapabilities left the UI thread waiting
-for the lock and the other thread waiting for the UI thread, and the presentation thread waiting behind both. The pump is
-now queued to the UI thread once at a time and the callers read the state the last pump produced. The queued task owns the
-driver state and skips the pump once the driver stopped, so it is safe after shutdown. Shared.
+The SDK posts a pump to the UI thread for every read of a controller, so the reads of a frame queue several, and a pump
+that is still queued when the driver goes away uses it. One pump is queued at a time, the callers read the state the last
+one produced, and the queued task owns the driver state and does nothing once the driver stopped. Shared.
+
 diff --git a/src/hid/sdl3/sdl3_input_driver.cpp b/src/hid/sdl3/sdl3_input_driver.cpp
-index fa38930b1..8c6b62a4d 100644
+index 8b8e16049..896cd7095 100644
 --- a/src/hid/sdl3/sdl3_input_driver.cpp
 +++ b/src/hid/sdl3/sdl3_input_driver.cpp
 @@ -160,7 +160,7 @@ i32 GetXInputSlot([[maybe_unused]] SDL_Gamepad* gamepad) {
@@ -27,11 +25,14 @@ index fa38930b1..8c6b62a4d 100644
  
    static bool EventWatch(void* userdata, SDL_Event* event);
    void HandleEvent(const SDL_Event& event);
-@@ -406,7 +407,17 @@ void SDL3InputDriver::State::Pump() const {
+@@ -406,10 +407,18 @@ void SDL3InputDriver::State::Pump() const {
    if (!running || !events_up) {
      return;
    }
--  std::ignore = context->RunOnUIThread([] { SDL_PumpEvents(); });
+-  // The UI thread can wait for the input system mutex that Pump holds. The pump is posted to
+-  // prevent a deadlock, and the pads are polled on the calling thread.
+-  context->PostToUIThread([] { SDL_PumpEvents(); });
+   SDL_UpdateJoysticks();
 +  // The caller holds the input system lock, which the UI thread takes while it handles window events, so the pump
 +  // must not wait for the UI thread. The task owns the state because it can run after the driver shut down.
 +  if (pump_queued.exchange(true, std::memory_order_acq_rel)) {

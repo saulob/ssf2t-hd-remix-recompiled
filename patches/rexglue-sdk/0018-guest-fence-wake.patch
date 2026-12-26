@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/CMakeLists.txt b/src/gpu/xenos/CMakeLists.txt
-index 958fff929..d4a0d5350 100644
+index b888b850e..a1b136828 100644
 --- a/src/gpu/xenos/CMakeLists.txt
 +++ b/src/gpu/xenos/CMakeLists.txt
-@@ -5,6 +5,7 @@ set(REXGPU_XENOS_BASE_SOURCES
+@@ -4,6 +4,7 @@ set(REXGPU_XENOS_BASE_SOURCES
      sampler_info.cpp
      xenos_graphics_driver_base.cpp
      command_processor.cpp
@@ -10,7 +10,7 @@ index 958fff929..d4a0d5350 100644
      draw_extent_estimator.cpp
      draw_state.cpp
      index_conversion.cpp
-@@ -166,7 +167,7 @@ target_include_directories(rexgpu-xenos-base PRIVATE ${REXGPU_XENOS_INCLUDE_DIRS
+@@ -281,7 +282,7 @@ target_include_directories(rexgpu-xenos-base PRIVATE ${REXGPU_XENOS_INCLUDE_DIRS
  rex_target_pch(rexgpu-xenos-base ${REXGPU_XENOS_PCH_HEADERS})
  target_link_libraries(rexgpu-xenos-base PUBLIC rexbase rexxenos rexgpu renderdoc xxHash::xxhash)
  if (WIN32)
@@ -20,49 +20,25 @@ index 958fff929..d4a0d5350 100644
  
  rexgpu_xenos_library(
 diff --git a/src/gpu/xenos/command_processor.cpp b/src/gpu/xenos/command_processor.cpp
-index 3486cd46e..474ad0158 100644
+index d19fa67bf..4386ef59b 100644
 --- a/src/gpu/xenos/command_processor.cpp
 +++ b/src/gpu/xenos/command_processor.cpp
-@@ -26,6 +26,7 @@
- #include <rex/logging/log_category.h>
+@@ -28,6 +28,7 @@
  #include <rex/chrono.h>
  #include "gpu/xenos/command_processor.h"
+ #include "gpu/xenos/draw_range_gather.h"
 +#include "gpu/xenos/guest_wake.h"
  #include "gpu/xenos/xenos_graphics_driver_base.h"
- #include "gpu/xenos/physical_memory.h"
- #include "gpu/xenos/xenos_counters.h"
-@@ -1194,6 +1195,7 @@ bool CommandProcessor::ExecutePacketType3_REG_TO_MEM(memory::RingBuffer* reader,
-   mem_addr &= ~0x3;
-   reg_val = GPUSwap(reg_val, endianness);
-   StoreRelease(physical_memory_, mem_addr, reg_val);
-+  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, mem_addr, sizeof(u32)));
- 
-   return true;
- }
-@@ -1208,6 +1210,7 @@ bool CommandProcessor::ExecutePacketType3_MEM_WRITE(memory::RingBuffer* reader,
-     auto addr = write_addr & ~0x3;
-     write_data = GPUSwap(write_data, endianness);
-     StoreRelease(physical_memory_, addr, write_data);
-+    WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, addr, sizeof(u32)));
-     write_addr += 4;
-   }
- 
-@@ -1269,6 +1272,7 @@ bool CommandProcessor::ExecutePacketType3_COND_WRITE(memory::RingBuffer* reader,
-       write_reg_addr &= ~0x3;
-       write_data = GPUSwap(write_data, endianness);
-       StoreRelease(physical_memory_, write_reg_addr, write_data);
-+      WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, write_reg_addr, sizeof(u32)));
-     } else {
-       WriteRegister(write_reg_addr, write_data);
-     }
-@@ -1306,6 +1310,7 @@ bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD(memory::RingBuffer* re
-   address &= ~0x3;
-   data_value = GPUSwap(data_value, endianness);
-   StoreRelease(physical_memory_, address, data_value);
-+  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, address, sizeof(u32)));
-   return true;
+ #include "gpu/xenos/guest_endian.h"
+ #include "xenos/physical_memory.h"
+@@ -685,6 +686,7 @@ void CommandProcessor::WriteRegisterBlockRangeFromMem(u32 start_index, u32* base
+ void CommandProcessor::StorePacketDword(u32 address, u32 value) {
+   StoreReleaseSwapped(physical_memory_, address, value);
+   OnPacketMemoryWrite(address & kPhysicalAddressMask & ~u32(3), sizeof(u32));
++  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, address & ~u32(3), sizeof(u32)));
  }
  
+ void CommandProcessor::SyncCoherency() {
 diff --git a/src/gpu/xenos/guest_wake.cpp b/src/gpu/xenos/guest_wake.cpp
 new file mode 100644
 index 000000000..8c9bee0b7

@@ -1,43 +1,77 @@
 diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
-index eb3652eeb..9695e2896 100644
+index f1ec91cea..a44629d41 100644
 --- a/src/gpu/xenos/d3d12/render_target_cache.cpp
 +++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
-@@ -1278,8 +1278,30 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
-             shared_memory.MarkUAVWritesCommitNeeded();
-           }
+@@ -1098,6 +1098,28 @@ void D3D12RenderTargetCache::WriteEDRAMUintPow2UAVDescriptor(D3D12_CPU_DESCRIPTO
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+ }
  
-+          draw_state::ResolveTextureCopy texture_copy;
-+          RenderTarget* texture_copy_source = nullptr;
-+          ResolveTextureCopyResult texture_copy_result =
-+              GetPath() == Path::kHostRenderTargets
-+                  ? PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source)
-+                  : ResolveTextureCopyResult::kDisabled;
-+          if (texture_copy_result == ResolveTextureCopyResult::kEligible &&
-+              copy_shader != draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
-+            texture_copy_result = ResolveTextureCopyResult::kFormat;
-+          }
-+          u32 texture_copy_count =
-+              texture_copy_result == ResolveTextureCopyResult::kEligible
-+                  ? texture_cache.PrepareResolveTextureCopies(texture_copy)
-+                  : 0;
++void D3D12RenderTargetCache::MarkResolvedAndCopyIntoTextures(
++    const draw_state::ResolveRequest& resolve_info, draw_state::ResolveCopyShaderIndex copy_shader,
++    D3D12TextureCache& texture_cache) {
++  draw_state::ResolveTextureCopy texture_copy;
++  RenderTarget* source_render_target = nullptr;
++  const bool copy_into_textures =
++      GetPath() == Path::kHostRenderTargets &&
++      copy_shader == draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA &&
++      PlanResolveTextureCopy(resolve_info, texture_copy, source_render_target) ==
++          ResolveTextureCopyResult::kEligible &&
++      texture_cache.PrepareResolveTextureCopies(texture_copy);
++  texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
++                                    resolve_info.copy_dest_extent_length);
++  if (copy_into_textures) {
++    auto& source = *static_cast<D3D12RenderTarget*>(source_render_target);
++    command_processor_.PushTransitionBarrier(
++        source.GetResource(), source.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
++        D3D12_RESOURCE_STATE_COPY_SOURCE);
++    texture_cache.PerformResolveTextureCopies(texture_copy, source.GetResource());
++  }
++}
 +
-           texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
-                                             resolve_info.copy_dest_extent_length);
-+          if (texture_copy_count) {
-+            auto& source = *static_cast<D3D12RenderTarget*>(texture_copy_source);
-+            command_processor_.PushTransitionBarrier(
-+                source.GetResource(), source.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
-+                D3D12_RESOURCE_STATE_COPY_SOURCE);
-+            texture_cache.PerformResolveTextureCopies(texture_copy, source.GetResource());
-+          }
-           written_address_out = resolve_info.copy_dest_extent_start;
-           written_length_out = resolve_info.copy_dest_extent_length;
-           copied = true;
+ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory& shared_memory,
+                                      D3D12TextureCache& texture_cache, u32& written_address_out,
+                                      u32& written_length_out) {
+@@ -1160,8 +1182,7 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
+ 
+       if (direct_resolved) {
+         // The direct shaders only write the unscaled layout.
+-        texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+-                                          resolve_info.copy_dest_extent_length);
++        MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+         written_address_out = resolve_info.copy_dest_extent_start;
+         written_length_out = resolve_info.copy_dest_extent_length;
+         copied = true;
+@@ -1247,8 +1268,7 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
+               shared_memory.MarkUAVWritesCommitNeeded();
+             }
+ 
+-            texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+-                                              resolve_info.copy_dest_extent_length);
++            MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+             written_address_out = resolve_info.copy_dest_extent_start;
+             written_length_out = resolve_info.copy_dest_extent_length;
+             copied = true;
+diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
+index 6f4dc123f..1d18cf5a4 100644
+--- a/src/gpu/xenos/d3d12/render_target_cache.h
++++ b/src/gpu/xenos/d3d12/render_target_cache.h
+@@ -584,6 +584,11 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+       const draw_state::ResolveCopyShaderConstants& copy_shader_constants, u32 dump_base,
+       u32 dump_row_length_used, u32 dump_pitch, D3D12SharedMemory& shared_memory);
+ 
++  /** Invalidates the resolved range and refreshes the textures the source can be copied into. */
++  void MarkResolvedAndCopyIntoTextures(const draw_state::ResolveRequest& resolve_info,
++                                       draw_state::ResolveCopyShaderIndex copy_shader,
++                                       D3D12TextureCache& texture_cache);
++
+   /**
+    * Writes host render target contents within the rectangles from
+    * ResolveRequest::GetCopyEDRAMTileSpan to edram_buffer_. The dump_* arguments are in tiles.
 diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
-index 002ab7b9e..33ca69934 100644
+index 52c41c45a..4531e87b3 100644
 --- a/src/gpu/xenos/d3d12/texture_cache.cpp
 +++ b/src/gpu/xenos/d3d12/texture_cache.cpp
-@@ -1304,9 +1304,12 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
+@@ -983,9 +983,12 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
    srv_desc_out.Format = GetDXGIUnormFormat(key);
    srv_desc_out.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -52,7 +86,7 @@ index 002ab7b9e..33ca69934 100644
    srv_desc_out.Texture2D.MostDetailedMip = 0;
    srv_desc_out.Texture2D.MipLevels = 1;
    srv_desc_out.Texture2D.PlaneSlice = 0;
-@@ -1323,6 +1326,61 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
+@@ -1002,6 +1005,61 @@ ID3D12Resource* D3D12TextureCache::RequestSwapTexture(D3D12_SHADER_RESOURCE_VIEW
    return texture_resource;
  }
  
@@ -115,10 +149,10 @@ index 002ab7b9e..33ca69934 100644
                                                const TextureKey& key, ID3D12Resource* resource,
                                                D3D12_RESOURCE_STATES resource_state,
 diff --git a/src/gpu/xenos/d3d12/texture_cache.h b/src/gpu/xenos/d3d12/texture_cache.h
-index cb35482a9..1eb5569b1 100644
+index f4c882f37..793b9e778 100644
 --- a/src/gpu/xenos/d3d12/texture_cache.h
 +++ b/src/gpu/xenos/d3d12/texture_cache.h
-@@ -214,6 +214,10 @@ class D3D12TextureCache final : public TextureCache {
+@@ -217,6 +217,10 @@ class D3D12TextureCache final : public TextureCache {
                                       u32* width_unscaled_out = nullptr,
                                       u32* height_unscaled_out = nullptr);
  
@@ -129,7 +163,7 @@ index cb35482a9..1eb5569b1 100644
   protected:
    bool IsSignedVersionSeparateForFormat(TextureKey key) const override;
    bool IsScaledResolveSupportedForFormat(TextureKey key) const override;
-@@ -284,6 +288,7 @@ class D3D12TextureCache final : public TextureCache {
+@@ -267,6 +271,7 @@ class D3D12TextureCache final : public TextureCache {
  
      ID3D12Resource* GetResource() const { return resource_.Get(); }
  
@@ -137,7 +171,7 @@ index cb35482a9..1eb5569b1 100644
      D3D12_RESOURCE_STATES SetResourceState(D3D12_RESOURCE_STATES new_state) {
        D3D12_RESOURCE_STATES old_state = resource_state_;
        resource_state_ = new_state;
-@@ -475,6 +480,10 @@ class D3D12TextureCache final : public TextureCache {
+@@ -462,6 +467,10 @@ class D3D12TextureCache final : public TextureCache {
  
    std::array<D3D12TextureBinding, xenos::kTextureFetchConstantCount> d3d12_texture_bindings_;
  

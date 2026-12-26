@@ -382,5 +382,5 @@ int main() {
       "an APC does not delay the next frame",
       "the worker stops at once while the device is gone",
       "the worker never sleeps outside its wait",
-  });
+  }, {{"stream_left_open", {"the stream is closed"}}});
 }

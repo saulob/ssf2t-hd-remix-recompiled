@@ -115,6 +115,18 @@
     }
   ],
   "filters": {
+    "rexglue-0160": [
+      "rexglue_runtime", "rexglue_stack", "rexglue_counterproofs", "*/guest_code", "*/runtime_check", "*/release_check", "policy_self_test", "*/production",
+      "guest_arithmetic", "physical_heap_stress", "*/dispatch_shutdown", "*/title_thread_shutdown", "*/runtime_modules", "*/guest_clock",
+      "key_chord", "input_source_latency", "*/keyboard", "*/ssf2_pnzsuh_*_late-one-frame", "*/ssf2_pnzsuh_*_waits-twice", "*/ssf2_pnzsuh_*_picture-held",
+      "*/present_latency", "present_latency_without_0083", "present_latency_vsync_off_waits", "*/present_latency_--defect=waits-twice",
+      "gpu_fence_wait", "*/gpu_register_wake", "gpu_diagnostics", "report_graphics",
+      "audio_driver", "audio_worker", "xma_context", "audio_output",
+      "*/sound_voices_*_original", "*/ssf2_8dau7j_*_first-play-gain", "*/ssf2_8dau7j_*_left-dropped", "*/ssf2_8dau7j_*_right-dropped", "*/match_end_fade_audio_*_wrong-duration",
+      "*/launcher_session", "launcher_session_heavy_renderer",
+      "*/netplay_rollback", "*/online_latency", "online_latency_--defect=peers-diverge", "online_latency_new_input_in_replay", "*/wire_parity", "wire_identical",
+      "*/log_filter", "*/log_scrubber", "*/diagnostics", "*/crash_report", "*/bug_report"
+    ],
     "SSF2-PNZSUH": ["SSF2-PNZSUH", "gpu_fence_wait"],
     "SSF2-8DAU7J": ["SSF2-8DAU7J", "log_filter"],
     "SSF2-28576Y": ["SSF2-28576Y", "online_access", "game_license"],

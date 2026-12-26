@@ -1,13 +1,16 @@
-The log names the output the sound goes to, once each time the device opens.
+The log describes the output the sound goes to, once each time the device opens, without naming it.
 
 A report of sound missing on one side could not be told apart from a stereo mix on a surround device, a device that opens
-with fewer channels or a dead speaker, because nothing about the output was written. The line has the backend, the
-channels asked for and opened, the layout, rate and format of the device, and who mixes down. It comes again when a lost
-device is reopened. The device's name and identifier stay out of it. Shared.
+with fewer channels or a dead speaker. The line has the backend, the channels asked for and opened, the layout, rate,
+format and buffer of the device, and who mixes down. It comes again when a lost device is reopened. It replaces the line
+of the SDK, which wrote the name of the device: that name can hold the name of a person, and the log goes into bug
+reports. Shared.
+
 diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
+index 3d5366382..53625abc6 100644
 --- a/src/apu/sdl3/sdl3_audio_driver.cpp
 +++ b/src/apu/sdl3/sdl3_audio_driver.cpp
-@@ -37,5 +37,26 @@
+@@ -37,4 +37,26 @@ bool MixesDownToStereo() {
  }
  
 +std::string_view LayoutName(int channels) {
@@ -17,7 +20,8 @@ diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver
 +}
 +
 +// Neither the name nor the identifier of the device.
-+std::string DescribeOutput(u32 requested, u32 opened, const SDL_AudioSpec* device) {
++std::string DescribeOutput(u32 requested, u32 opened, const SDL_AudioSpec* device,
++                           int buffer_frames) {
 +  const char* backend = SDL_GetCurrentAudioDriver();
 +  std::string text = std::format("Audio output: backend={} | requested={} | opened={}",
 +                                 backend ? backend : "unknown", requested, opened);
@@ -25,29 +29,36 @@ diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver
 +    return text + " | device=unknown";
 +  }
 +  const bool by_system = device->channels < static_cast<int>(opened);
-+  return text + std::format(" | device={} ({}) {} Hz {} | downmix={}", device->channels,
++  return text + std::format(" | device={} ({}) {} Hz {} | buffer={} | downmix={}", device->channels,
 +                            LayoutName(device->channels), device->freq,
-+                            SDL_GetAudioFormatName(device->format),
++                            SDL_GetAudioFormatName(device->format), buffer_frames,
 +                            opened < requested ? "runtime" : by_system ? "system" : "off");
 +}
 +
  constexpr std::array<DriverRegistration, 1> kDrivers = {
      DriverRegistration{DriverType::kAudio, "sdl3", {}, &CreateDriver}};
- 
-@@ -73,5 +94,6 @@
- }
+@@ -74,4 +96,5 @@ void SDL3AudioDriver::Shutdown() {
  
  Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
 +  const u32 requested = channels;
    CloseDevice();
    fill_ = std::move(fill);
-@@ -108,6 +130,9 @@
-     return Err<u32>(ErrorCategory::kPlatform,
+@@ -109,14 +132,9 @@ Result<u32> SDL3AudioDriver::OpenDevice(u32 channels, AudioFill fill) {
                      std::format("SDL_ResumeAudioStreamDevice() failed: {}", why));
    }
+-  const SDL_AudioDeviceID opened = SDL_GetAudioStreamDevice(stream_);
+-  const char* backend = SDL_GetCurrentAudioDriver();
+-  const char* name = SDL_GetAudioDeviceName(opened);
+-  SDL_AudioSpec format = {};
+   int buffer_frames = 0;
+-  if (SDL_GetAudioDeviceFormat(opened, &format, &buffer_frames)) {
+-    REXAPU_INFO("SDL {} device '{}' plays {} Hz, {} channels, {} sample frames per buffer",
+-                backend ? backend : "", name ? name : "", format.freq, format.channels,
+-                buffer_frames);
+-  }
 +  const bool known =
-+      SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, nullptr);
-+  REXAPU_INFO("{}", DescribeOutput(requested, channels_, known ? &device : nullptr));
++      SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream_), &device, &buffer_frames);
++  REXAPU_INFO("{}",
++              DescribeOutput(requested, channels_, known ? &device : nullptr, buffer_frames));
    return channels_;
  }
- 

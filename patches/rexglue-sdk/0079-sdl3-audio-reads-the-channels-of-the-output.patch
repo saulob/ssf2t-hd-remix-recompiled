@@ -8,7 +8,7 @@ before it is opened, and that decides now. ALSA is the opposite: before opening,
 output, so only the answer of the open device counts and a 5.1 output stays 5.1. Without a format the request is kept.
 Shared.
 diff --git a/src/apu/sdl3/sdl3_audio_driver.cpp b/src/apu/sdl3/sdl3_audio_driver.cpp
-index 9dd2ca8..0fe5fd1 100644
+index b972bbc01..3d5366382 100644
 --- a/src/apu/sdl3/sdl3_audio_driver.cpp
 +++ b/src/apu/sdl3/sdl3_audio_driver.cpp
 @@ -25,6 +25,17 @@ void SDLCALL OnPull(void* userdata, SDL_AudioStream* stream, int additional_amou

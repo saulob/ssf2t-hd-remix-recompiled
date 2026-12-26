@@ -7,10 +7,10 @@ the window's own schedule. While the last present drew overlays and the title ha
 now 16 ms. While the title produces frames, or when no overlay is drawn, it is 100 ms as before, so title presentation is
 unchanged. The wait is a timed block, not a poll. Shared.
 diff --git a/src/gpu/present_thread.cpp b/src/gpu/present_thread.cpp
-index f743ad500..3ca1b7895 100644
+index e0553565a..da38e6521 100644
 --- a/src/gpu/present_thread.cpp
 +++ b/src/gpu/present_thread.cpp
-@@ -19,6 +19,7 @@ namespace rex::gpu {
+@@ -22,6 +22,7 @@ namespace rex::gpu {
  namespace {
  
  constexpr u32 kFrameWaitMs = 100;
@@ -18,7 +18,7 @@ index f743ad500..3ca1b7895 100644
  constexpr auto kSkipDelay = std::chrono::milliseconds(5);
  constexpr auto kSleepStep = std::chrono::milliseconds(20);
  
-@@ -33,14 +34,38 @@ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_
+@@ -36,14 +37,38 @@ void SleepUntil(std::chrono::steady_clock::time_point deadline, const std::stop_
    }
  }
  
@@ -58,7 +58,7 @@ index f743ad500..3ca1b7895 100644
      }
  
      bool resize = false;
-@@ -63,8 +88,11 @@ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
+@@ -74,8 +99,11 @@ void GraphicsSystem::State::PresentLoop(const std::stop_token& stop) {
      }
      {
        std::lock_guard lock(hook_mutex);

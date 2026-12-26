@@ -1,5 +1,5 @@
 diff --git a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
-index ef89c7c87..a96b3a839 100644
+index 238a3e12c..236176605 100644
 --- a/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
 +++ b/src/gpu/xenos/host/d3d12/d3d12_provider.cpp
 @@ -18,6 +18,7 @@

@@ -112,7 +112,7 @@ function Invoke-ScriptedRun([object[]]$Steps, [int[]]$Size, [switch]$ShowFailure
 # A crash report of the runtime. Every run loads the program at another address; the offsets stay.
 function New-CrashReport([string]$Module, [long]$Offset, [string]$Guest, [string]$Exception = 'ACCESS_VIOLATION (0xc0000005)', [string]$Prefix = '') {
     [long]$base = 0x7ff600000000 + 0x10000L * (Get-Random -Maximum 60000)
-    $lines = @("==== $Module crash report, rexglue 0.15.0 ====",
+    $lines = @("==== $Module crash report, rexglue 0.16.0 ====",
         ('exception: {0} at 0x{1:x16} ({2}+0x{3:x8})' -f $Exception, ($base + $Offset), $Module, $Offset))
     if ($Guest) { $lines += "unhandled title read of $Guest, guest address $Guest" }
     $lines += 'registers:', ('    rip = 0x{0:x16}' -f ($base + $Offset)), 'backtrace:', ('    [ 0] 0x{0:x16} (rexbase.dll+0x{1:x8})' -f ($base + 77), 77)
@@ -760,12 +760,19 @@ exit (Complete-Validation $run)
     Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |
                 Where-Object { $sides.Ids -notcontains "windows/$_" }).Count -eq 0 -and
-        @($sides.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_8dau7j_|audio_driver_described$|log_filter)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+        @($sides.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_8dau7j_|audio_driver_(without_0082_)?described$|log_filter)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $latency = Invoke-Gate '-Filter', 'SSF2-PNZSUH', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-PNZSUH selects the report's steps and what they rest on alone ($($latency.Ids.Count))" ($latency.Code -eq 0 -and
         @('ssf2_pnzsuh_base013', 'ssf2_pnzsuh_tu023', 'ssf2_pnzsuh_tu023_waits-twice', 'input_source_latency', 'online_latency', 'online_latency_delay_twice_mutant_--expect=delay-twice',
             'present_latency', 'present_latency_without_0083', 'gpu_fence_wait' | Where-Object { $latency.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($latency.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_pnzsuh_|input_source_latency|online_latency|present_latency|gpu_fence_wait)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $sdk = Invoke-Gate '-Filter', 'rexglue-0160', '-List', '-Platform', 'Windows'
+    Check "-Filter rexglue-0160 selects the SDK's steps and single scenarios of the reports ($($sdk.Ids.Count))" ($sdk.Code -eq 0 -and
+        @('rexglue_runtime', 'rexglue_counterproofs', 'guest_code', 'guest_arithmetic_base013', 'guest_arithmetic_tu023_diverges-on-replay', 'key_chord', 'key_chord_right_side_ignored_mutant',
+            'gpu_diagnostics', 'gpu_diagnostics_last_error_wins_mutant', 'report_graphics_summary_not_scrubbed_mutant', 'present_latency_vsync_off_waits_mutant',
+            'audio_driver_without_0082_described', 'audio_worker_stream_left_open_mutant', 'ssf2_pnzsuh_base013_waits-twice', 'match_end_fade_audio_tu023_wrong-duration',
+            'launcher_session_heavy_renderer_mutant' | Where-Object { $sdk.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($sdk.Ids | Where-Object { $_ -match '^windows/(ssf2_28576y|select_grid|sound_voices_[a-z0-9]+$|ssf2_(8dau7j|pnzsuh)_[a-z0-9]+$|match_end_fade_audio_[a-z0-9]+$)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

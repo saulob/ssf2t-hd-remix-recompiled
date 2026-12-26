@@ -4,10 +4,10 @@ sampler memo instead of rebuilding them for the next draw. Vertex buffer residen
 constant write, since the game may have rewritten the vertex data at the same address.
 
 diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index 1cfd194bb..69c318ddc 100644
+index 1a310b33e..088c9ee3c 100644
 --- a/src/gpu/xenos/d3d12/command_processor.cpp
 +++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -57,6 +57,16 @@ u64 GetHostThreadAffinityMask(const D3D12Settings& settings) {
+@@ -58,6 +58,16 @@ u64 GetHostThreadAffinityMask(const D3D12Settings& settings) {
    return static_cast<u64>(process_mask) & ~static_cast<u64>(0b11);
  }
  
@@ -24,7 +24,7 @@ index 1cfd194bb..69c318ddc 100644
  }  // namespace
  
  namespace shaders {
-@@ -1706,11 +1716,14 @@ void D3D12CommandProcessor::ShutdownContext() {
+@@ -1691,11 +1701,14 @@ void D3D12CommandProcessor::ShutdownContext() {
  }
  
  void D3D12CommandProcessor::WriteRegister(u32 index, u32 value) {
@@ -40,7 +40,7 @@ index 1cfd194bb..69c318ddc 100644
        u32 float_constant_index =
            (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X)) >> 2;
        if (float_constant_index >= 256) {
-@@ -1728,14 +1741,18 @@ void D3D12CommandProcessor::WriteRegister(u32 index, u32 value) {
+@@ -1718,14 +1731,18 @@ void D3D12CommandProcessor::WriteRegister(u32 index, u32 value) {
      }
    } else if (index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031) &&
               index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_LOOP_31)) {
@@ -65,7 +65,7 @@ index 1cfd194bb..69c318ddc 100644
      }
      InvalidateVertexBufferResidency(
          (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 2);
-@@ -1774,9 +1791,14 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
+@@ -1764,9 +1781,14 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
      return (usage_map[last_word] & last_mask) != 0;
    };
  
@@ -81,7 +81,7 @@ index 1cfd194bb..69c318ddc 100644
      if (frame_open_) {
        u32 first_float_constant =
            (start_index - std::to_underlying(xenos::Register::SHADER_CONSTANT_000_X)) >> 2;
-@@ -1803,22 +1825,26 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
+@@ -1797,22 +1819,26 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
  
    if (start_index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_BOOL_000_031) &&
        end_index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_LOOP_31)) {

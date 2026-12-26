@@ -106,7 +106,7 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(rex::log::Level::kCritical, "core", "fatal"));
 
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Super Street Fighter II Turbo HD Remix port 0.6.1"));
-  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.15.0"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.16.0"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "User data: portable path selected"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Player settings: settings.toml"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Game files: valid (default.xex, size 12955648, CRC32 3DF903B9)"));
@@ -127,6 +127,8 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Graphics card: Test GPU (adapter 0)"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Internal render resolution: 75% 960x540 -> 1280x720"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "gpu", "DXGI adapter: Test GPU (vendor 0x1002, device 0x1234)"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "ui", "Swap chain: 1920x1080 | buffers=3 | present=flip discard | vsync=off"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(err, "gpu", "GPU device lost: operation=present | error=0x887A0006 DXGI_ERROR_DEVICE_HUNG"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Vulkan device: Test GPU (type DiscreteGpu)"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "SDL video driver: windows"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "apu", "Audio output: backend=wasapi | requested=6 | opened=2"));
@@ -235,7 +237,7 @@ void TestSessionLifecycle(const std::filesystem::path& dir) {
   std::printf("Detailed retains the session log, Minimal discards only the active log\n");
   SetDetailedLogging(true);
   CHECK(ssf2t::AttachSessionLog(ssf2t::NextLogFile(dir, "ssf2t_session_test")));
-  REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
+  REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.16.0)");
   FlushLog();
 
   const std::filesystem::path active = ssf2t::ActiveLogFile();
@@ -508,7 +510,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   const bool transition = mode.starts_with(L"transition-");
   if (!transition) {
     SetDetailedLogging(false);
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.16.0)");
     REXLOG_WARN("pre-crash warning");
     REXLOG_INFO("Graphics card: Test GPU (adapter 0)");
   }
@@ -581,7 +583,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   if (mode == L"transition-off-on") {
     SetDetailedLogging(false);
     REXLOG_INFO("launcher minimal segment");
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.16.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     return 0;
@@ -597,7 +599,7 @@ int RunChildMode(const std::wstring& mode, const std::filesystem::path& dir) {
   }
   if (mode == L"transition-off-on-off") {
     SetDetailedLogging(false);
-    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.15.0)");
+    REXLOG_INFO("Super Street Fighter II Turbo HD Remix port 0.6.1 (x86-64, Direct3D 12, ReXGlue SDK 0.16.0)");
     SetDetailedLogging(true);
     REXLOG_INFO("game detailed segment");
     SetDetailedLogging(false);

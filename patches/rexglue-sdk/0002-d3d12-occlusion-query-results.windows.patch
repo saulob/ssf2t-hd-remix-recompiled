@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index 73cab1f34..b8bb58275 100644
+index bbc7f563d..e90c150e3 100644
 --- a/src/gpu/xenos/d3d12/command_processor.cpp
 +++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -182,24 +182,14 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
+@@ -184,24 +184,14 @@ bool D3D12CommandProcessor::ExecutePacketType3_EVENT_WRITE_ZPD(memory::RingBuffe
    bool is_end = is_end_via_z_pass || is_end_via_z_fail;
  
    if (!is_end) {
@@ -30,8 +30,8 @@ index 73cab1f34..b8bb58275 100644
      return write_fallback_result();
    }
  
-@@ -2985,6 +2975,8 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
-   }
+@@ -3038,6 +3028,8 @@ void D3D12CommandProcessor::CheckSubmissionFence(u64 await_submission) {
+   gpu_profile_zones_->CompleteSubmissions(submission_completed_);
  #endif
  
 +  WriteCompletedOcclusionResults(false);
@@ -39,7 +39,7 @@ index 73cab1f34..b8bb58275 100644
    while (command_allocator_submitted_first_) {
      if (command_allocator_submitted_first_->last_usage_submission > submission_completed_) {
        break;
-@@ -4571,6 +4563,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestReadbackBuffer(u32 size) {
+@@ -4605,6 +4597,7 @@ ID3D12Resource* D3D12CommandProcessor::RequestReadbackBuffer(u32 size) {
  
  bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
    active_occlusion_query_ = {};
@@ -47,7 +47,7 @@ index 73cab1f34..b8bb58275 100644
    occlusion_query_cursor_ = 0;
    occlusion_query_resources_available_ = false;
    occlusion_query_heap_.Reset();
-@@ -4623,6 +4616,7 @@ bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
+@@ -4657,6 +4650,7 @@ bool D3D12CommandProcessor::InitializeOcclusionQueryResources() {
  }
  
  void D3D12CommandProcessor::ShutdownOcclusionQueryResources() {
@@ -55,7 +55,7 @@ index 73cab1f34..b8bb58275 100644
    DisableHostOcclusionQueries();
  
    if (occlusion_query_readback_ && occlusion_query_readback_mapping_) {
-@@ -4723,20 +4717,15 @@ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
+@@ -4757,20 +4751,15 @@ void D3D12CommandProcessor::DisableHostOcclusionQueries() {
    } else {
      active_occlusion_query_ = {};
    }
@@ -78,7 +78,7 @@ index 73cab1f34..b8bb58275 100644
  
    u32 host_index = 0;
    if (!AcquireOcclusionQueryIndex(host_index)) {
-@@ -4746,15 +4735,18 @@ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(u32 sample_count_address) {
+@@ -4780,15 +4769,18 @@ bool D3D12CommandProcessor::BeginGuestOcclusionQuery(u32 sample_count_address) {
      return false;
    }
  
@@ -99,7 +99,7 @@ index 73cab1f34..b8bb58275 100644
    if (!GetXenosSettings().occlusion_query_enable.Get() || !occlusion_query_resources_available_ ||
        !active_occlusion_query_.valid || !occlusion_query_heap_ || !occlusion_query_readback_) {
      return false;
-@@ -4772,24 +4764,30 @@ bool D3D12CommandProcessor::EndGuestOcclusionQuery(xenos::DepthSampleCounts* sam
+@@ -4806,24 +4798,30 @@ bool D3D12CommandProcessor::EndGuestOcclusionQuery(xenos::DepthSampleCounts* sam
    deferred_command_list_.D3DResolveQueryData(
        occlusion_query_heap_.Get(), D3D12_QUERY_TYPE_OCCLUSION, host_index, 1,
        occlusion_query_readback_.Get(), sizeof(u64) * host_index);
@@ -147,10 +147,10 @@ index 73cab1f34..b8bb58275 100644
  
  u64 D3D12CommandProcessor::NormalizeOcclusionSamples(u64 samples) const {
 diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
-index ee5c81cec..19f4d5c9b 100644
+index 621e772c6..1a9802267 100644
 --- a/src/gpu/xenos/d3d12/command_processor.h
 +++ b/src/gpu/xenos/d3d12/command_processor.h
-@@ -414,8 +414,9 @@ class D3D12CommandProcessor : public CommandProcessor {
+@@ -426,8 +426,9 @@ class D3D12CommandProcessor : public CommandProcessor {
    /** Reads the timestamps of the submissions after first_submission up to last_submission. */
    void CollectGPUTimestamps(u64 first_submission, u64 last_submission);
  #endif
@@ -162,7 +162,7 @@ index ee5c81cec..19f4d5c9b 100644
    void DisableHostOcclusionQueries();
    u64 NormalizeOcclusionSamples(u64 samples) const;
    void WriteGuestOcclusionResult(xenos::DepthSampleCounts* sample_counts, u64 samples);
-@@ -619,10 +620,15 @@ class D3D12CommandProcessor : public CommandProcessor {
+@@ -632,10 +633,15 @@ class D3D12CommandProcessor : public CommandProcessor {
    u64* occlusion_query_readback_mapping_ = nullptr;
    bool occlusion_query_resources_available_ = false;
    struct ActiveOcclusionQuery {
@@ -177,5 +177,5 @@ index ee5c81cec..19f4d5c9b 100644
 +  };
 +  std::deque<PendingOcclusionQuery> pending_occlusion_queries_;
  
- #ifdef REXGLUE_ENABLE_PERF_COUNTERS
-   /** perf.gpu_timing state, a begin and an end timestamp per ring slot. */
+ #ifdef REXGLUE_ENABLE_PROFILING
+   std::unique_ptr<gpu::d3d12::D3D12ProfileZones> gpu_profile_zones_ =

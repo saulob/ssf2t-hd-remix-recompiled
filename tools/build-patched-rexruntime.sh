@@ -289,7 +289,7 @@ else
   mkdir -p "$SRC/out"
   echo incomplete >"$SERIES_FILE"
   git -C "$SRC" checkout -- .
-  # Some patches change files of the SDL3 and glslang submodules, which the checkout above does not reset.
+  # Some patches change files of the SDL3 submodule, which the checkout above does not reset.
   git -C "$SRC" submodule --quiet update --init --recursive --force --depth 1
   git -C "$SRC" submodule foreach --quiet --recursive 'git clean -fdq'
   git -C "$SRC" clean -fdq -e out

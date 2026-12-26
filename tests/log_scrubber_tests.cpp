@@ -115,8 +115,15 @@ void TestAddresses() {
 void TestVersionsAndTimestampsStay() {
   for (const char* line : {"Game files: valid (default.xex 0.0.1.3, CRC32 B734F075; default.xexp to 0.0.2.3, CRC32 38DE2310)",
                            "NVIDIA driver 551.23.0.1 installed", "Vulkan 1.3.275.0 loaded", "kernel 5.15.153.1 on Linux",
-                           "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.15.0 | Direct3D 12", "game version 0.0.2.3 (Title Update #1)",
+                           "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.16.0 | Direct3D 12", "game version 0.0.2.3 (Title Update #1)",
                            "Super Street Fighter II Turbo HD Remix port 0.4.0",
+                           "DXGI adapter: Intel(R) UHD Graphics 600 (vendor 0x8086, device 0x3185) | integrated | driver=26.20.100.255 | "
+                           "api=Direct3D 12 feature level 12_1 | dedicated memory=128 MB | shared memory=4031 MB | budget=3520 MB | "
+                           "fault reports=yes",
+                           "Swap chain: 1920x1080 | buffers=3 | format=DXGI_FORMAT_R10G10B10A2_UNORM | present=flip discard | "
+                           "vsync=off | tearing requested=yes supported=yes effective=yes",
+                           "GPU device lost: operation=present | error=0x887A0006 DXGI_ERROR_DEVICE_HUNG (a command took too long)",
+                           "GPU device lost: guest frame=700 | presented frame=650 | last present=16 ms before | video memory=1536 MB of 4096 MB",
                            "[2026-11-06 23:27:24.394] [info] [core] [t31504] online worker connected",
                            "Guest memory arena mapped: virtual base 0x0000000100000000"}) {
     CHECK(ScrubAnonymous(line) == line);

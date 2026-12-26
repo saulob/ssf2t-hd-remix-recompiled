@@ -205,7 +205,7 @@ class Screen {
     const bool capture = std::exchange(capture_, false);
     if (capture) ImGui::LogToBuffer();
     BugReportContext context;
-    context.facts = {"0.4.1", "tu023", "Windows", "Windows 11", "0.15.0"};
+    context.facts = {"0.4.1", "tu023", "Windows", "Windows 11", "0.16.0"};
     context.service = service->Config();
     context.service_takes_dumps = takes_dumps;
     page_->Draw(ui, context);

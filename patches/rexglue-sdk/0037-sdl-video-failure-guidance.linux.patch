@@ -1,5 +1,5 @@
 diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
-index febd5c3bc..ffc040314 100644
+index 0175ee8d3..c22a5816f 100644
 --- a/src/ui/sdl3/sdl3_ui_driver.cpp
 +++ b/src/ui/sdl3/sdl3_ui_driver.cpp
 @@ -2,6 +2,7 @@
@@ -10,7 +10,7 @@ index febd5c3bc..ffc040314 100644
  #include <cstring>
  #include <format>
  #include <optional>
-@@ -480,7 +481,13 @@ Result<void> SDL3UIDriver::Initialize(IDriverContext& context) {
+@@ -524,7 +525,13 @@ Result<void> SDL3UIDriver::Initialize(IDriverContext& context) {
      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, driver.c_str());
    }
    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {

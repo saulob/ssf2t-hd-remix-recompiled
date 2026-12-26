@@ -317,6 +317,11 @@ $Suites = @(
     @('D3D12 async submission', 'd3d12_async_submission', 'Display / Graphics'),
     @('GPU register wake', 'gpu_register_wake', 'Display / Graphics'),
     @('GPU fence wait', 'gpu_fence_wait', 'Display / Graphics'),
+    @('GPU fence wait counterproof: a fence write without its wake is caught', 'gpu_fence_wait_wake_removed_mutant', 'Display / Graphics'),
+    @('GPU fence wait counterproof: a wake before the fence is written is caught', 'gpu_fence_wait_wake_before_store_mutant', 'Display / Graphics'),
+    @('GPU fence wait counterproof: a shader done fence that is skipped is caught', 'gpu_fence_wait_event_write_shd_ignored_mutant', 'Display / Graphics'),
+    @('GPU fence wait counterproof: a wait that sleeps through a wake is caught', 'gpu_fence_wait_waiter_rereads_mutant', 'Display / Graphics'),
+    @('GPU fence wait counterproof: a fence wait that shutdown leaves blocked is caught', 'gpu_fence_wait_shutdown_ignored_mutant', 'Display / Graphics'),
     @('SSF2-PNZSUH: the keyboard and the controllers are read without a delay (own players, one player, stalls, hotplug, focus)', 'input_source_latency', 'Core runtime', 'Local multiplayer'),
     @('SSF2-PNZSUH: counterproof: a keyboard that is one read late is caught', 'input_source_latency --defect=keyboard-late', 'Core runtime', 'Local multiplayer'),
     @('SSF2-PNZSUH: counterproof: controllers that are one read late are caught', 'input_source_latency --defect=controllers-late', 'Core runtime', 'Local multiplayer'),
@@ -335,6 +340,17 @@ $Suites = @(
     @('SSF2-PNZSUH: counterproof: a delay that follows the refresh rate is caught', 'present_latency --defect=refresh-decides', 'Display / Graphics', 'Hooks and patches'),
     @('SSF2-PNZSUH: counterproof: a presenter that never sleeps is caught', 'present_latency --defect=busy-loop', 'Display / Graphics', 'Hooks and patches'),
     @('SSF2-PNZSUH: counterproof: the present policy without patch 0083', 'present_latency_without_0083', 'Display / Graphics', 'Hooks and patches'),
+    @('SSF2-PNZSUH: counterproof: VSync off that still waits for the display is caught', 'present_latency_vsync_off_waits_mutant', 'Display / Graphics', 'Hooks and patches'),
+    @('GPU lines: device, swap chain and lost device (synthetic errors)', 'gpu_diagnostics', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: a lost device without a diagnostic is caught', 'gpu_diagnostics_loss_not_kept_mutant', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: a later error that replaces the first is caught', 'gpu_diagnostics_last_error_wins_mutant', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: an error without its number is caught', 'gpu_diagnostics_error_number_lost_mutant', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: a line for every failed present is caught', 'gpu_diagnostics_every_failure_logged_mutant', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: a line for every window size is caught', 'gpu_diagnostics_every_size_logged_mutant', 'Display / Graphics', 'Core runtime'),
+    @('GPU lines counterproof: a driver text without a limit is caught', 'gpu_diagnostics_driver_text_unbounded_mutant', 'Display / Graphics', 'Core runtime'),
+    @('ReXGlue key chords: every key with every held modifier, left and right', 'key_chord', 'Core runtime', 'Launcher controls'),
+    @('ReXGlue key chords counterproof: modifiers that are ignored are caught', 'key_chord_modifiers_ignored_mutant', 'Core runtime', 'Launcher controls'),
+    @('ReXGlue key chords counterproof: a right modifier that does not count is caught', 'key_chord_right_side_ignored_mutant', 'Core runtime', 'Launcher controls'),
     # Achievements, saves, updates and the runtime
     @('achievements', 'achievement', 'Achievements'),
     @('achievement metadata (real game files)', 'achievement_metadata', 'Achievements'),
@@ -361,6 +377,11 @@ $Suites = @(
     @('crash report', 'crash_report', 'Core runtime'),
     @('active log', 'active_log', 'Core runtime'),
     @('log filter and session log', 'log_filter', 'Core runtime'),
+    @('bug report: the graphics lines of a long log', 'report_graphics', 'Core runtime', 'Saves / user data'),
+    @('bug report graphics counterproof: lines lost with the start of the log are caught', 'report_graphics_summary_lost_mutant', 'Core runtime', 'Saves / user data'),
+    @('bug report graphics counterproof: private data in them is caught', 'report_graphics_summary_not_scrubbed_mutant', 'Core runtime', 'Saves / user data'),
+    @('bug report graphics counterproof: lines far from the failure are caught', 'report_graphics_summary_far_from_the_end_mutant', 'Core runtime', 'Saves / user data'),
+    @('bug report graphics counterproof: lines repeated in a whole log are caught', 'report_graphics_summary_repeats_mutant', 'Core runtime', 'Saves / user data'),
     @('lifecycle', 'lifecycle', 'Core runtime'),
     @('launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)', 'launcher_lifecycle', 'Core runtime', 'Launcher controls', 'Settings'),
     @('launcher lifecycle: the exit that left the launcher running is caught', 'launcher_lifecycle --defect=old-exit', 'Core runtime', 'Launcher controls'),
@@ -413,10 +434,12 @@ $Suites = @(
     @('issue 22: channels of every SDL backend and output (scripted)', 'audio_driver scripted', 'Core runtime', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
     @('issue 22 counterproof: channels without patch 0079 (scripted)', 'audio_driver_without_0079 scripted', 'Core runtime', 'Hooks and patches'),
     @('SSF2-8DAU7J: the log has the audio output every time it opens', 'audio_driver described', 'Core runtime', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
+    @('SSF2-8DAU7J: counterproof: the audio line without patch 0082', 'audio_driver_without_0082 described', 'Core runtime', 'Hooks and patches'),
     @('issue 22: XMA context, every order of title and decoder', 'xma_context', 'Core runtime', 'Hooks and patches'),
     @('issue 22 counterproof: XMA context without patch 0077', 'xma_context_without_0077', 'Core runtime', 'Hooks and patches'),
     @('issue 22: audio worker wakeups, recovery and stop without a device', 'audio_worker', 'Core runtime', 'Hooks and patches'),
-    @('issue 22 counterproof: audio worker without patch 0078', 'audio_worker_without_0078', 'Core runtime', 'Hooks and patches')
+    @('issue 22 counterproof: audio worker without patch 0078', 'audio_worker_without_0078', 'Core runtime', 'Hooks and patches'),
+    @('audio worker counterproof: a stream that stays open after the stop is caught', 'audio_worker_stream_left_open_mutant', 'Core runtime', 'Hooks and patches')
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
@@ -460,6 +483,7 @@ Add-Step (New-ValidationStep -Id 'windows/codegen_verify' -Name 'codegen scanner
     })
 Add-ScriptStep 'windows/guest_code' 'guest symbol prefix (base013_/tu023_)' @('Base013', 'TU023', 'Hooks and patches') 'test-guest-code.ps1'
 Add-ScriptStep 'windows/rexglue_runtime' 'ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale modules, patch series, code generator)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-rexglue-runtime.ps1'
+Add-ScriptStep 'windows/rexglue_counterproofs' 'ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, module, patches, generator, guest code)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-sdk-counterproofs.ps1'
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
@@ -776,6 +800,18 @@ foreach ($image in 'base013', 'tu023') {
         $defect, $title = $case
         Add-Step (New-SuiteStep -Id "windows/ssf2_pnzsuh_$image$(if ($defect) { "_$defect" })" -Name "SSF2-PNZSUH: $title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_input_latency_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', 'the generated code on the recompiled game (arithmetic bit by bit, kept registers, flush mode, a fight replayed)'),
+            @('register-corrupted', 'a call that does not keep a register is caught'),
+            @('one-bit-off', 'a floating point result one bit off is caught'),
+            @('flush-mode-leaks', 'a flush mode that stays on in the host is caught'),
+            @('store-rounds', 'a store that rounds instead of cutting is caught'),
+            @('diverges-on-replay', 'a replay that ends in another state is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/guest_arithmetic_$image$(if ($defect) { "_$defect" })" -Name "ReXGlue codegen: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_guest_arithmetic_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
     foreach ($case in @(

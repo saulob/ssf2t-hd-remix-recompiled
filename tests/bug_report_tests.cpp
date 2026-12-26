@@ -77,7 +77,7 @@ ReportFacts Facts() {
   facts.guest = "tu023";
   facts.platform = "Windows";
   facts.operating_system = "Windows 11 x64 (build 26200)";
-  facts.runtime = "ReXGlue SDK 0.15.0";
+  facts.runtime = "ReXGlue SDK 0.16.0";
   return facts;
 }
 
@@ -186,7 +186,7 @@ void TestReportIsBuiltScrubbedAndMatchesItsPreview() {
   const BugReportPackage& package = *built.package;
   CHECK(package.fields.size() == 9);
   CHECK(package.Value("launcher_version") == "0.4.0" && package.Value("guest") == "tu023");
-  CHECK(package.Value("platform") == "Windows" && package.Value("runtime") == "ReXGlue SDK 0.15.0");
+  CHECK(package.Value("platform") == "Windows" && package.Value("runtime") == "ReXGlue SDK 0.16.0");
   CHECK(package.Value("operating_system") == "Windows 11 x64 (build 26200)");
   CHECK(package.Value("log_file") == "ssf2t_hd_remix_010.log" && package.Value("log_clipped") == "no");
   const std::string& text = package.Value("log_text");
@@ -548,7 +548,7 @@ online::Identity TestIdentity() {
 
 BugReportPackage SamplePackage() {
   BugReportPackage package;
-  const std::string values[] = {"The game froze at the title screen", "0.4.0", "tu023", "Windows", "Windows 11", "ReXGlue SDK 0.15.0",
+  const std::string values[] = {"The game froze at the title screen", "0.4.0", "tu023", "Windows", "Windows 11", "ReXGlue SDK 0.16.0",
                                 "ssf2t_hd_remix_010.log", "no", "a private looking line\n"};
   const BugReportPackage names = SentReportOf({});
   for (size_t i = 0; i < names.fields.size(); ++i) package.fields.push_back({names.fields[i].key, names.fields[i].label, values[i]});

@@ -30,7 +30,7 @@ index 6a34d27b2..7adff9bf2 100644
   * Merges the selected drivers into four users. A pad seen by two drivers
   * counts once, from the driver listed first in hid.drivers. User 0 always has a pad, a neutral
 diff --git a/src/hid/input_system.cpp b/src/hid/input_system.cpp
-index 7619cf3ad..479250d9e 100644
+index 5be3d6aec..57661e7b2 100644
 --- a/src/hid/input_system.cpp
 +++ b/src/hid/input_system.cpp
 @@ -2,6 +2,9 @@

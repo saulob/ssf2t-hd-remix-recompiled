@@ -475,7 +475,7 @@ size_t Ipv4Size(std::string_view text) {
 }
 
 bool FollowsVersionWord(std::string_view line, size_t at) {
-  while (at > 0 && (IsBlank(line[at - 1]) || line[at - 1] == '(')) --at;
+  while (at > 0 && (IsBlank(line[at - 1]) || line[at - 1] == '(' || line[at - 1] == '=')) --at;
   const size_t end = at;
   while (at > 0 && IsLetter(line[at - 1])) --at;
   std::string word(line.substr(at, end - at));

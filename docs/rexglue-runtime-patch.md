@@ -14,13 +14,16 @@ scripts, CMake, code generation and packaging read it.
 | `tools/rexglue/<version>/codegen-win-amd64` | The stock `rexglue.exe` and its modules, for code generation |
 | `out/rexglue-sdk-<version>-<commit>` | The SDK source the patched modules are built from (`-linux` on Linux, or the project cache of UbuntuBuild). `SSF2T_SDK_SOURCE` names another folder |
 
-Each release has folders of its own. Older ones, such as `tools/rexglue/win-amd64` and `out/rexglue-sdk-src` of ReXGlue
-0.10, are not read and can be deleted by hand.
+Each release has folders of its own. Older ones, such as `tools/rexglue/0.15.0`, `out/rexglue-sdk-0.15.0-*` and the
+`tools/rexglue/win-amd64` of ReXGlue 0.10, are not read, are never deleted by the scripts, and can be deleted by hand.
+
+Building the runtime on Windows needs `fxc.exe`, which comes with the Windows SDK: ReXGlue 0.16 compiles its Direct3D 12
+shaders during the build. The scripts look for it before they download or compile anything. The new `zstd` and `smol-v`
+sources come with the SDK source. Linux needs nothing new.
 
 ## Modules
 
-ReXGlue 0.10 was one library, `rexruntime`, and one GPU plugin, `rexgpu-xenos`. ReXGlue 0.15 is one library per module, and
-all of them sit next to the program:
+ReXGlue is one library per module since 0.15, and all of them sit next to the program:
 
 - `rexbase`, `rexppc`, `rexkernel`, `rexxam`, `rexxbdm`, `rexapp`, `rexfilesystem`, `rexapu`, `rexhid`, `rexui`, `rexgpu`;
 - the implementations loaded by name: `rexgpu-xenos-d3d12` (Windows), `rexgpu-xenos-vulkan`, `rexgpu-xenos-null`,
@@ -55,6 +58,8 @@ and `rexglue.exe` loads the ones beside it, so it runs from its own folder of st
 .\tools\build-patched-rexruntime.ps1 -Config Release      # rebuild and install; build.ps1 does it when needed
 .\tools\build-patched-rexruntime.ps1 -Restore             # put the stock files back
 .\tools\test-rexglue-runtime.ps1                          # the rules above, on a fixture SDK
+.\tools\test-sdk-counterproofs.ps1                        # each rule removed in a copy, and the check that notices
+.\tools\test.ps1 -Filter rexglue-0160                     # every test of the 0.16 migration
 ```
 
 ```sh
@@ -63,17 +68,19 @@ tools/build-patched-rexruntime.sh --check $SDK --config Release --staged out/bui
 tools/build-patched-rexruntime.sh $SDK --config Release
 tools/build-patched-rexruntime.sh --list     # the patches applied on Linux, in order
 tools/test-rexglue-stack.sh                  # the rules above, on a fixture SDK
+tools/test-sdk-counterproofs.sh              # each rule removed in a copy, and the check that notices
 ```
 
 ## Patches
 
 `NNNN-name.patch` applies on both platforms, `NNNN-name.windows.patch` and `NNNN-name.linux.patch` on one. They are applied
-in number order with `git apply`, and the numbers have no gaps. There are 83: 80 apply on Windows and 61 on Linux.
+in number order with `git apply`. A dropped patch keeps its number, which is never used again, and is listed
+[below](#patches-dropped-for-016). There are 75: 72 apply on Windows and 57 on Linux.
 
 **0.10** is the number of the patch in this project's previous series, for ReXGlue 0.10.0; `new` patches have no counterpart
-there. The patches for 0.15 were taken from the series of the
-[Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled), which carries the same changes on this release,
-except 0074 to 0082, which were written for this port, and 0083, which comes from the Hard Corps Uprising port. Setting a boolean setting to `false` restores the stock behaviour.
+there. The series came from the [Crackdown PC port](https://github.com/saulob/crackdown-xbox360-recompiled), which carries the
+same changes for ReXGlue 0.15, except 0074 to 0082, 0084 and 0085, which were written for this port, and 0083, which comes
+from the Hard Corps Uprising port. Setting a boolean setting to `false` restores the stock behaviour.
 
 | Patch | Name | Platform | 0.10 | Change |
 | --- | --- | --- | --- | --- |
@@ -91,16 +98,11 @@ except 0074 to 0082, which were written for this port, and 0083, which comes fro
 | 0012 | gpu-draw-path | both | 0004 | `gpu.xenos.primitive_processor_cache_min_indices` and `gpu.xenos.clear_memory_page_state` default to the cheaper values. |
 | 0013 | critical-section-idle-spin | both | 0006 | Guest critical sections poll briefly before a kernel wait. |
 | 0014 | linux-command-thread-wait | Linux | 0019 | The idle command thread waits without the alertable flag. |
-| 0015 | render-target-transfer-performance | both | 0005 | Render target transfers skip the rectangles a draw provably overwrites. |
-| 0016 | render-target-stencil-regions | both | 0007 | Stencil bits are tracked per EDRAM tile. |
 | 0017 | edram-dump-dirty-tiles | both | 0008 | A resolve dumps only the EDRAM tiles drawn since the last dump. |
 | 0018 | guest-fence-wake | both | 0009 | Memory writes of the command processor wake host waiters (see [GPU waits](#gpu-waits)). |
 | 0019 | d3d12-submissions | Windows | 0011 | D3D12 submits early only while fewer than three submissions are in flight. |
-| 0020 | d3d12-render-target-transfers | Windows | 0012 | D3D12 half of 0015. |
-| 0021 | d3d12-stencil-regions | Windows | 0013 | D3D12 half of 0016. |
 | 0022 | d3d12-edram-dump-dirty-tiles | Windows | 0014 | D3D12 half of 0017. |
 | 0023 | vulkan-submissions-and-occlusion | both | 0016 | Vulkan counterpart of 0019, with the occlusion query handling. |
-| 0024 | vulkan-render-target-transfers | both | 0017 | Vulkan half of 0015. |
 | 0025 | vulkan-edram-dump-dirty-tiles | both | 0018 | Vulkan half of 0017. |
 | 0026 | resolve-copy-into-textures | both | 0022 | `gpu.xenos.resolve_copy_into_textures`: a resolve is copied straight into the textures that sample it. |
 | 0027 | d3d12-resolve-copy-into-textures | Windows | 0023 | D3D12 half of 0026. |
@@ -122,11 +124,10 @@ except 0074 to 0082, which were written for this port, and 0083, which comes fro
 | 0043 | d3d12-host-threads-avoid-cpu0 | Windows | 0052 | `gpu.d3d12.gpu_host_threads_avoid_cpu0`: with 8 or more logical CPUs the GPU threads stay off CPUs 0 and 1. Adapted from Unowa001/crackdown-recomp. |
 | 0044 | imgui-mouse-cursors | both | 0046 | Applies the cursor shape ImGui asks for, such as the hand over a link. |
 | 0045 | input-activity-callback | both | 0048 | A callback reports each device whose input state changed. |
-| 0046 | inline-bit-scan-forward | Windows | 0055 | `rex::bit_scan_forward` is inline, so the per-draw loops do not call it through the import table. |
 | 0047 | gpu-plugin-thinlto | Windows | 0056 | ThinLTO for the GPU modules in Release. |
 | 0048 | d3d12-unchanged-constant-writes | Windows | 0057 | A constant rewritten with the value it already has keeps the uploaded buffers, bindings and sampler state. |
 | 0049 | texture-cache-resolve-target-index | Windows | 0058 | A resolve finds its textures through an index by base page instead of scanning every texture. |
-| 0050 | d3d12-per-draw-loops | Windows | 0059 | Vertex buffer invalidation, constant uploads and stencil bits work on runs instead of single entries. |
+| 0050 | d3d12-per-draw-loops | Windows | 0059 | Vertex buffer invalidation and constant uploads work on runs instead of single entries. |
 | 0051 | recompiled-module-unload-key | both | new | A user module is unloaded under the key it was loaded with. |
 | 0052 | host-fp-exception-mask | both | new | Guest floating point control writes and calls keep the host exceptions masked. |
 | 0053 | sdl-input-hotplug-and-rumble-safety | both | new | Duplicate controller events and a controller that cannot be opened are ignored; rumble stops on focus loss, removal and shutdown. |
@@ -138,7 +139,6 @@ except 0074 to 0082, which were written for this port, and 0083, which comes fro
 | 0059 | filesystem-open-xex-title-xdbf | both | new | Reads a title's XDBF from its XEX without loading the title; the launcher's Achievements page uses it. |
 | 0060 | ui-window-state-getters | both | new | The UI system reports the minimized, fullscreen and content scale state. |
 | 0061 | sdl3-skip-elf-linker-options-for-msvc-targets | Windows | new | SDL3 builds with Clang for the MSVC target (submodule file). |
-| 0062 | glslang-find-python3 | Windows | new | glslang finds Python 3 with current CMake (submodule file). |
 | 0063 | xam-content-create-opens-undeletable-content | both | new | Existing content that cannot be deleted is opened instead of failing the save. |
 | 0064 | ui-serve-posts-dispatches-window-events | both | new | The UI thread dispatches window events while the title stops, so the window keeps answering. |
 | 0065 | nt-file-io-writes-status-block-on-error | both | new | A failed file read or write fills in its status block. |
@@ -147,9 +147,6 @@ except 0074 to 0082, which were written for this port, and 0083, which comes fro
 | 0068 | nt-file-io-reports-pending-on-async-handles | both | new | A successful asynchronous file request reports `STATUS_PENDING`. |
 | 0069 | ui-no-sdk-developer-overlays | both | new | The SDK's developer overlays and their hotkeys are not registered. |
 | 0070 | xam-wsa-wait-all-maps-to-wait-type | both | new | A guest wait for any of its socket events no longer waits for all of them. |
-| 0071 | command-processor-wait-cancellation | both | new | A packet cancelled by shutdown is logged as a cancellation, not as a failure. |
-| 0072 | gpu-readback-eviction-fence | both | new | A readback buffer dropped from the cache is released behind the submission fence. |
-| 0073 | d3d12-readback-eviction-fence | Windows | new | D3D12 half of 0072. |
 | 0074 | local-player-slots-and-guest-signin | both | 0053 | `hid.input_keyboard_own_user`: the keyboard keeps user 0 and controllers start at user 1. Users 1 to 3 sign in as offline guests while a controller feeds them. |
 | 0075 | ui-title-draws-achievement-toast | both | new | Removes the SDK's English unlock notification; the port draws its own localized one. |
 | 0076 | guest-clock-ratio-change-ordering | both | 0040 | The guest clock never goes back when its ratio changes during a read on another thread. |
@@ -158,12 +155,115 @@ except 0074 to 0082, which were written for this port, and 0083, which comes fro
 | 0079 | sdl3-audio-reads-the-channels-of-the-output | both | new | A stereo output behind PulseAudio or PipeWire is opened with 2 channels, so it gets the same stereo fold and level as on Windows. A 5.1 output keeps its 6 channels on every backend. |
 | 0080 | crash-address-text-length | Linux | new | A crash report names the guest address and thread, without stack bytes after the text (libstdc++ 13). |
 | 0081 | sdl3-builds-the-2d-renderer | both | new | SDL3 is built with SDL_Renderer (Direct3D 11 on Windows, OpenGL and OpenGL ES 2 on Linux, software on both), which the launcher draws with. The stock SDL3 has no renderer at all. |
-| 0082 | sdl3-audio-logs-the-output | both | new | One log line each time the audio device opens: backend, channels asked for and opened, layout, rate and format of the device, and who mixes down. It has no device name. |
-| 0083 | present-vsync-follows-tearing | both | new | VSync off presents at once again, although `gpu.vsync` stays on for the guest's 60 Hz. VSync on shows whole frames, and with Direct3D 12 the newest one replaces a frame that was not shown yet. One log line describes each Direct3D 12 swap chain. |
+| 0082 | sdl3-audio-logs-the-output | both | new | One log line each time the audio device opens: backend, channels asked for and opened, layout, rate and format of the device, and who mixes down. It replaces the line of 0.16 that prints the device name, which can carry a personal name into a bug report. |
+| 0083 | present-vsync-follows-tearing | both | new | VSync off presents at once again, although `gpu.vsync` stays on for the guest's 60 Hz. VSync on shows whole frames, and with Direct3D 12 the newest one replaces a frame that was not shown yet. |
+| 0084 | gpu-startup-and-device-loss-diagnostics | both | new | Log lines for the graphics device, each swap chain setup and a lost device (see [Graphics lines in the log](#graphics-lines-in-the-log)). Vulkan half and the shared code. |
+| 0085 | d3d12-startup-and-device-loss-diagnostics | Windows | new | Direct3D 12 half of 0084. |
+
+### Review for 0.16
+
+Every patch was compared with the source of 0.16.0: 49 are kept (`KEEP`), 21 were rewritten for the new code
+(`ADAPT`), 3 keep only the part 0.16 lacks (`PARTIALLY_UPSTREAM`), 2 are new and 10 were dropped. Paths are below `src/` unless they name another folder. **Needs** lists the
+patches whose code this one builds on; patches that share a file also depend on the number order. Under **Protected by**,
+`build` means no test of its own: the patch is only checked by applying the series, compiling it and the recorded hashes. An
+`SDK unit test in the patch` belongs to ReXGlue's own suite, which this project does not run.
+
+| Patch | Status | Files | 0.16 and why the patch is still needed | Needs | Protected by |
+| --- | --- | --- | --- | --- | --- |
+| 0001 | KEEP | `kernel/memory`, `kernel/physical_heap_observer` | No equivalent. 0.16 changed other parts of the file (GPU write watches, the Linux address reservation). | - | physical_heap_stress |
+| 0002 | KEEP | `gpu/xenos/d3d12/command_processor` | No equivalent. | - | build |
+| 0003 | KEEP | `gpu/xenos/host/d3d12/d3d12_provider` | No equivalent. 0.16 dropped unused code in the file. | - | graphics_adapter (the port's side) |
+| 0004 | KEEP | `gpu/xenos/host/vulkan/vulkan_provider` | No equivalent. | - | graphics_adapter (the port's side) |
+| 0005 | KEEP | `gpu/xenos/d3d12/render_target_cache`, `gpu/xenos/vulkan/render_target_cache` | No equivalent. | - | log_filter (the line) |
+| 0006 | KEEP | `base/perf/counter` | No equivalent. | - | build |
+| 0007 | KEEP | `gpu/xenos/xenos_graphics_driver_base` | No equivalent. The vblank change of 0.16 is elsewhere: it ends the spin of the guest wait, not of this thread. | - | build |
+| 0008 | KEEP | `gpu/xenos/xenos_graphics_driver_base` | No equivalent. | 0007 | build |
+| 0009 | ADAPT | `gpu/xenos/command_processor` | 0.16 moved the wait into `WaitForRegisterOrMemory`; the change now lives there. | - | gpu_register_wake |
+| 0010 | ADAPT | `gpu/xenos/command_processor`, `gpu/xenos/xenos_graphics_driver_base` | As 0009. 0.16 no longer spins for a vblank, but polls on a timer; this wakes the wait at the vblank. | 0007, 0009 | gpu_register_wake |
+| 0011 | KEEP | `gpu/xenos/host/present_policy`, `gpu/xenos/host/presenter` | No equivalent. | - | SDK unit test in the patch |
+| 0012 | KEEP | `gpu/xenos/xenos_settings` | 0.16 keeps the expensive defaults. | - | build |
+| 0013 | KEEP | `kernel/xboxkrnl/xboxkrnl_rtl` | No equivalent. | - | build |
+| 0014 | KEEP | `gpu/xenos/command_processor` | No equivalent. | 0009 | build |
+| 0017 | ADAPT | `gpu/xenos/pipeline/render_target/cache` | No equivalent. Rebased on the 0.16 ownership walk. | - | build |
+| 0018 | ADAPT | `gpu/xenos/CMakeLists.txt`, `gpu/xenos/command_processor`, `gpu/xenos/guest_wake` | No equivalent. Rebased on the 0.16 packet handlers. | - | gpu_fence_wait |
+| 0019 | ADAPT | `gpu/xenos/d3d12/command_processor` | No equivalent. Rebased on the readback slots of 0.16. | - | d3d12_async_submission |
+| 0022 | ADAPT | `gpu/xenos/d3d12/render_target_cache` | No equivalent. The 0.16 dump loop is shared code now. | 0017 | build |
+| 0023 | ADAPT | `gpu/xenos/vulkan/command_processor` | 0.16 has the occlusion queries; the early submit rule stays. | - | build |
+| 0025 | ADAPT | `gpu/xenos/vulkan/render_target_cache` | No equivalent. As 0022. | 0017 | build |
+| 0026 | ADAPT | `gpu/xenos/draw_state`, `gpu/xenos/pipeline/render_target/cache`, `gpu/xenos/pipeline/texture/cache`, `gpu/xenos/xenos_settings` | No equivalent. 0.16 moved the texture loading out of the back ends. | - | build |
+| 0027 | ADAPT | `gpu/xenos/d3d12/render_target_cache`, `gpu/xenos/d3d12/texture_cache` | No equivalent. | 0026 | build |
+| 0028 | ADAPT | `gpu/xenos/host/vulkan/functions/device_1_0.inc`, `gpu/xenos/vulkan/deferred_command_buffer`, `gpu/xenos/vulkan/render_target_cache`, `gpu/xenos/vulkan/texture_cache` | No equivalent. | 0026 | build |
+| 0029 | ADAPT | `gpu/xenos/pipeline/render_target/cache`, `gpu/xenos/pipeline/texture/cache`, `gpu/xenos/xenos_settings` | No equivalent. | 0026 | build |
+| 0030 | ADAPT | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/d3d12/render_target_cache`, `gpu/xenos/d3d12/texture_cache` | No equivalent. | 0027, 0029 | build |
+| 0031 | ADAPT | `gpu/xenos/vulkan/command_processor`, `gpu/xenos/vulkan/render_target_cache`, `gpu/xenos/vulkan/texture_cache` | No equivalent. | 0028, 0029 | build |
+| 0032 | ADAPT | `gpu/xenos/draw_state`, `gpu/xenos/pipeline/render_target/cache`, `gpu/xenos/pipeline/shader/dxbc_translator`, `gpu/xenos/pipeline/shader/spirv_translator`, `gpu/xenos/pipeline/texture/cache`, `gpu/xenos/xenos_settings` | No equivalent. The shader translators and `draw_state` were reorganized in 0.16. | - | global_feature_parity (the setting) |
+| 0033 | ADAPT | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/d3d12/pipeline_cache`, `gpu/xenos/d3d12/render_target_cache`, `gpu/xenos/pipeline/render_target/edram_dump_shader_dxbc` | No equivalent. The dump shaders have their own files in 0.16. | 0032 | build |
+| 0034 | ADAPT | `gpu/xenos/pipeline/render_target/edram_dump_shader`, `gpu/xenos/vulkan/command_processor`, `gpu/xenos/vulkan/pipeline_cache`, `gpu/xenos/vulkan/render_target_cache` | No equivalent. As 0033. | 0032 | build |
+| 0035 | PARTIALLY_UPSTREAM | `gpu/xenos/vulkan/command_processor` | 0.16 has the precise query and the readback barrier. Writing the results when the submission completes, without a wait, is still ours. | 0023 | build |
+| 0036 | KEEP | `include/rex/filesystem/expected_miss`, `filesystem/file_system`, `kernel/xboxkrnl/xboxkrnl_io` | No equivalent. | - | build |
+| 0037 | KEEP | `ui/sdl3/sdl3_ui_driver` | No equivalent. | - | build |
+| 0038 | KEEP | `gpu/xenos/command_processor` | No equivalent. | 0018 | gpu_fence_wait, gpu_register_wake |
+| 0039 | KEEP | `gpu/xenos/d3d12/command_processor` | No equivalent. | 0002 | build |
+| 0040 | ADAPT | `gpu/xenos/pipeline/render_target/cache`, `gpu/xenos/xenos_settings` | No equivalent. 0.16 changed the ownership walk that this skips. | - | gpu_draw_state_memo |
+| 0041 | ADAPT | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/d3d12/deferred_command_list`, `gpu/xenos/host/d3d12/d3d12_settings` | No equivalent. Rebased on the 0.16 fences and readback slots. | 0019 | d3d12_async_submission |
+| 0042 | ADAPT | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/d3d12/render_target_cache` | No equivalent. As 0040. | 0040 | d3d12_sampler_memo, d3d12_transfer_short_circuit |
+| 0043 | KEEP | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/host/d3d12/d3d12_settings` | No equivalent. | 0041 | gpu_register_wake |
+| 0044 | KEEP | `include/rex/ui/window`, `ui/imgui_host`, `ui/sdl3/sdl3_ui_driver`, `ui/ui_event`, `ui/ui_state`, `ui/ui_system`, `ui/window_settings` | No equivalent. | - | build |
+| 0045 | KEEP | `include/rex/hid/input_system`, `hid/input_system` | No equivalent. | - | window_host |
+| 0047 | KEEP | `gpu/xenos/CMakeLists.txt` | No equivalent. The flags cover the same two libraries. | - | build |
+| 0048 | KEEP | `gpu/xenos/d3d12/command_processor` | No equivalent. | 0040 | build |
+| 0049 | KEEP | `gpu/xenos/pipeline/texture/cache` | No equivalent. | 0026 | build |
+| 0050 | PARTIALLY_UPSTREAM | `gpu/xenos/command_processor`, `gpu/xenos/draw_state` | The stencil loops are gone, so that part was dropped. | - | build |
+| 0051 | KEEP | `kernel/module_registry` | No equivalent. | - | runtime_modules |
+| 0052 | KEEP | `include/rex/ppc/context`, `kernel/function_dispatcher` | No equivalent. 0.16 only removed flush mode changes from generated loads and stores. | - | guest_arithmetic |
+| 0053 | KEEP | `hid/sdl3/sdl3_input_driver` | No equivalent. | - | build |
+| 0054 | KEEP | `xam/xam_user` | No equivalent. | - | build |
+| 0055 | KEEP | `base/platform/file`, `xam/achievement_manager`, `xam/content_manager` | No equivalent. | - | achievement |
+| 0056 | KEEP | `filesystem/xdbf` | No equivalent. | - | achievement |
+| 0057 | KEEP | `include/rex/kernel/kernel_settings`, `include/rex/xam/user_display_name`, `include/rex/xam/user_profile`, `base/settings/aliases`, `xam/content_manager`, `xam/user_profile`, `xam/xam_module`, `xam/xam_user` | No equivalent. | - | player_name |
+| 0058 | KEEP | `include/rex/ui/image_decode`, `ui/overlay/image_decode` | No equivalent. | - | build |
+| 0059 | KEEP | `include/rex/filesystem/file_system_factory`, `filesystem/filesystem_module` | No equivalent. | - | achievement |
+| 0060 | KEEP | `include/rex/ui/ui_system`, `ui/ui_event`, `ui/ui_state`, `ui/ui_system` | No equivalent. | - | SDK unit test in the patch |
+| 0061 | KEEP | `thirdparty/sdl3/CMakeLists.txt`, `thirdparty/sdl3/cmake/macros.cmake` | 0.16 pins the same SDL3. | - | build |
+| 0063 | KEEP | `xam/xam_content` | No equivalent. | - | SDK unit test in the patch |
+| 0064 | KEEP | `ui/ui_system` | No equivalent. | - | lifecycle, title_thread_shutdown |
+| 0065 | KEEP | `kernel/xboxkrnl/xboxkrnl_io` | No equivalent. | - | build |
+| 0066 | PARTIALLY_UPSTREAM | `hid/sdl3/sdl3_input_driver` | 0.16 no longer waits for the UI thread either. Ours queues one pump at a time and is safe when the driver goes away first. | 0053 | build |
+| 0067 | KEEP | `gpu/present_thread` | No equivalent. | - | build |
+| 0068 | KEEP | `kernel/xboxkrnl/xboxkrnl_io` | No equivalent. | 0065 | SDK unit test in the patch |
+| 0069 | KEEP | `ui/ui_system` | No equivalent. | - | console_removed |
+| 0070 | KEEP | `xam/xam_net` | No equivalent. | - | build |
+| 0074 | KEEP | `include/rex/hid/input_system`, `include/rex/xam/user_profile`, `hid/assignment`, `hid/input_internal`, `hid/input_system`, `xam/user_profile`, `xam/xam_user` | No equivalent. 0.16 added key chords beside it, untouched. | 0057 | player_name, keyboard |
+| 0075 | KEEP | `ui/ui_event`, `ui/ui_state` | No equivalent. | - | achievement |
+| 0076 | KEEP | `base/clock` | No equivalent. | - | guest_clock |
+| 0077 | KEEP | `kernel/xma/context` | The XMA code is the same in 0.15 and 0.16. | - | xma_context, xma_context_without_0077 |
+| 0078 | KEEP | `kernel/apu` | The audio worker is the same in 0.15 and 0.16. | - | audio_worker, audio_worker_without_0078 |
+| 0079 | KEEP | `apu/sdl3/sdl3_audio_driver` | No equivalent. 0.16 changed only the log line in this file. | - | audio_driver, audio_driver_without_0079 |
+| 0080 | KEEP | `kernel/memory` | No equivalent. | - | build |
+| 0081 | KEEP | `thirdparty/CMakeLists.txt` | 0.16 still turns the renderer off. | - | launcher_session |
+| 0082 | ADAPT | `apu/sdl3/sdl3_audio_driver` | 0.16 logs the device by name; this line replaces it. | 0079 | audio_driver, audio_driver_without_0082 |
+| 0083 | KEEP | `gpu/xenos/d3d12/d3d12_xenos_graphics_driver`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/present_policy`, `gpu/xenos/host/presenter`, `gpu/xenos/vulkan/vulkan_xenos_graphics_driver`, `gpu/xenos/xenos_graphics_driver_base` | No equivalent. The present policy of 0.16 still ties the interval to `gpu.vsync`. | 0011 | present_latency, present_latency_without_0083 |
+| 0084 | NEW | `gpu/xenos/host/gpu_diagnostics`, `gpu/xenos/host/graphics_provider`, `gpu/xenos/host/presenter`, `gpu/xenos/host/vulkan/vulkan_device_fault`, `gpu/xenos/host/vulkan/vulkan_presenter`, `gpu/xenos/host/vulkan/vulkan_provider`, `gpu/xenos/vulkan/command_processor`, `gpu/xenos/xenos_graphics_driver_base` | 0.16 logs the Vulkan fault report; this keeps the first error and adds the device, swap chain and frame. | 0083 | gpu_diagnostics, report_graphics |
+| 0085 | NEW | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/d3d12/d3d12_provider` | 0.16 logs the reason of a removed device; as 0084, this keeps the first error and adds the device, swap chain and frame. | 0083, 0084 | gpu_diagnostics, report_graphics |
+
+### Patches dropped for 0.16
+
+| Patch | Name | Status | What replaces it in 0.16 |
+| --- | --- | --- | --- |
+| 0015 | render-target-transfer-performance | REMOVE | `GetOverwrittenRenderTargets` and `EstimateCoveredRectangle` find the rectangles a draw overwrites, and the transfers cut them out. |
+| 0016 | render-target-stencil-regions | REMOVE | The same cutouts, with stencil transfers put off until something reads them, replace the stencil bits per tile. |
+| 0020 | d3d12-render-target-transfers | REMOVE | D3D12 half of 0015; the shared code covers both back ends. |
+| 0021 | d3d12-stencil-regions | REMOVE | D3D12 half of 0016. |
+| 0024 | vulkan-render-target-transfers | REMOVE | Vulkan half of 0015. |
+| 0046 | inline-bit-scan-forward | REMOVE | `rex/bit.h` has the function inline. |
+| 0062 | glslang-find-python3 | REMOVE | The glslang pinned by 0.16 does not look for Python. |
+| 0071 | command-processor-wait-cancellation | REMOVE | `WaitForRegisterOrMemory` returns on shutdown and its callers end without an error. |
+| 0072 | gpu-readback-eviction-fence | REMOVE | `readback_policy.h` and `RetireReadbackSlot` hold a dropped buffer until its submission is done. |
+| 0073 | d3d12-readback-eviction-fence | REMOVE | D3D12 half of 0072. |
 
 ### Patches of the 0.10 series that were not carried over
 
-ReXGlue 0.15 has these changes, or an equivalent, itself:
+ReXGlue has these changes, or an equivalent, itself since 0.15:
 
 | 0.10 | Name |
 | --- | --- |
@@ -183,13 +283,39 @@ The upstream version also covers the timer queue of 0006 and the request ranges 
 ## Moving to another ReXGlue release
 
 1. Update `baseline.env`: version, tag, commit, archive hashes, module lists and the `SHA256_` entries of the new archives.
-2. Bring the series to the new source. Drop what the release already has, renumber without gaps, and keep the attribution
-   lines of adapted patches.
+2. Bring the series to the new source. Drop what the release already has and move it to a
+   table of dropped patches, keep the other numbers, and keep the attribution lines of adapted patches.
 3. Run `tools/codegen.ps1`: both images become stale because the stamp names the SDK.
 4. Raise `kNetplayBuild` in `src/netplay/packet.h` when the generated code or the runtime can change the simulation.
 5. Update the licenses in `packaging/licenses` and this page.
 6. Run `tools/build.ps1` and `tools/test.ps1`. `tools/test-rexglue-runtime.ps1` replays both series on the pinned source
    when a build has fetched it.
+
+## From 0.15 to 0.16
+
+- The next `tools/build.ps1` or `tools/build.sh` downloads 0.16.0, builds the patched modules and regenerates both images. The
+  code generator changed: `vrlb` is translated, and floating point loads and stores no longer change the flush mode.
+- The pipeline files of 0.15 in the shader cache are not read, so the first session compiles the pipelines again. Nothing
+  has to be deleted.
+- `gpu.xenos.allow_invalid_fetch_constants` and `gpu.vulkan.cube_map_edge_filtering_off` no longer exist; a settings file that
+  names them still loads. The new `gpu.xenos.vertex_math`, `gpu.xenos.texture_fetch` and
+  `gpu.xenos.draw_resolution_scaled_texture_offsets` stay at the defaults of the release.
+
+## Graphics lines in the log
+
+Patches 0084 and 0085 write these at the default log level. A line about a setup is written again only when the setup
+changes, not when the window is resized:
+
+```text
+DXGI adapter: <name> (vendor 0x10DE, device 0x2684) | dedicated | driver=32.0.15.6094 | dedicated memory=24142 MB | ...
+Vulkan device: <name> (vendor 0x1002, device 0x73BF) | dedicated | driver=... | api=1.3.280 | ... | fault reports=yes
+Swap chain: 2560x1440 | buffers=3 | format=... | present=... | vsync=off | tearing requested=yes supported=yes effective=yes
+```
+
+A lost device writes three error lines that start with `GPU device lost:`, once: the operation and the error, the guest and
+presented frames with the last present and the video memory, and the swap chain. Later errors do not replace the first one. A
+value the driver does not report is left out. Serial numbers and device UUIDs are not read. When a bug report has to leave out
+the start of a long log, it repeats the graphics lines just before the failure.
 
 ## GPU waits
 
@@ -201,6 +327,9 @@ futex on Linux), for 2 ms at most before the guest re-checks. It covers the thre
 writes: fence, ring space and ring progress. The guest's conditions, memory and frame count do not change. The waits
 on words the guest's own CPU code writes keep polling. Blocking turns itself off, with a warning in the log, if a word
 proves not to be woken.
+
+The `gpu_fence_wait` test compiles the fence writes and wakes from the patched command processor itself, so it checks
+what the runtime does after an SDK update and not the text of a patch.
 
 ## Frame timing
 

@@ -164,10 +164,10 @@ index 5ce75bfa3..0a2404d65 100644
    /**
     * @return Always 1.
 diff --git a/src/base/settings/aliases.cpp b/src/base/settings/aliases.cpp
-index 9b4aa6afb..7330a261a 100644
+index bdf34a811..6b092f6e4 100644
 --- a/src/base/settings/aliases.cpp
 +++ b/src/base/settings/aliases.cpp
-@@ -84,6 +84,10 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
+@@ -83,6 +83,10 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
      {"runtime.kernel.user_country", "kernel.user_country"},
      {"runtime.kernel.license_mask", "kernel.license_mask"},
      {"runtime.kernel.command_line", "kernel.command_line"},

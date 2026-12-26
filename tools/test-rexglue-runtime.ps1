@@ -142,7 +142,7 @@ try {
     Assert-That (@($windows | Where-Object { $_ -like '*.linux.patch' }).Count -eq 0 -and @($linux | Where-Object { $_ -like '*.windows.patch' }).Count -eq 0) 'each platform skips the other one''s patches'
     Assert-That (@(@($windows) + @($linux) | Sort-Object -Unique).Count -eq $all.Count) 'every patch is applied on at least one platform'
     $numbers = @($all | Sort-Object | ForEach-Object { [int]$_.Substring(0, 4) })
-    Assert-That (($numbers -join ',') -eq ((1..$all.Count) -join ',')) 'the patch numbers run from 1 without a gap'
+    Assert-That (@($numbers | Sort-Object -Unique).Count -eq $all.Count) 'every patch number is used once'
     foreach ($list in $windows, $linux) { Assert-That (($list -join "`n") -ceq ((@($list | Sort-Object { [int]$_.Substring(0, 4) })) -join "`n")) 'the patches are applied in number order' }
     foreach ($patch in Get-ChildItem $RealLayout.PatchDir -Filter '*.patch') {
         Assert-That (-not [IO.File]::ReadAllText($patch.FullName).Contains("`r")) "$($patch.Name) has LF endings"
@@ -152,6 +152,9 @@ try {
     foreach ($name in $all) {
         Assert-That ($name -match '^(\d{4})-(.+?)(\.(windows|linux))?\.patch$' -and $inventory.Contains("| $($Matches[1]) | $($Matches[2]) |")) "docs\rexglue-runtime-patch.md lists $name"
     }
+    # A dropped patch keeps its number, and the page says why it is gone.
+    $dropped = @([regex]::Matches($inventory, '(?m)^\| (\d{4}) \| [^|]+ \| (?:REMOVE|MERGE) \|') | ForEach-Object { [int]$_.Groups[1].Value })
+    Assert-That ((@($numbers + $dropped | Sort-Object) -join ',') -eq ((1..($numbers | Measure-Object -Maximum).Maximum) -join ',')) 'every number is a patch or a documented removal'
     Assert-That ($inventory.Contains("There are $($all.Count): $($windows.Count) apply on Windows and $($linux.Count) on Linux.")) 'docs\rexglue-runtime-patch.md counts the patches'
 
     # ---- One source of the version ---------------------------------------------------------------------------------
@@ -185,6 +188,15 @@ try {
     Assert-Throws { Get-RuntimePatchFiles $layout } 'is not named NNNN-name' 'an unknown platform suffix is refused'
     Remove-Item (Join-Path $layout.PatchDir '0004-name.macos.patch')
 
+    # ---- Build tools -----------------------------------------------------------------------------------------------
+
+    $kits = Join-Path $Work 'kits'
+    New-Item -ItemType Directory -Force (Join-Path $kits 'bin\10.0.99999.0\x64') | Out-Null
+    Assert-Throws { Get-ShaderCompilerPath $kits '' } 'fxc\.exe was not found' 'a Windows SDK without fxc is refused before the build'
+    foreach ($leaf in 'bin\10.0.9999.0\x64', 'bin\10.0.22621.0\x64', 'bin\10.0.22621.0\x86', 'chosen\x86') { Write-Text (Join-Path $kits "$leaf\fxc.exe") 'fxc' }
+    Assert-That ((Get-ShaderCompilerPath $kits '') -eq (Join-Path $kits 'bin\10.0.22621.0\x64\fxc.exe')) 'the newest Windows SDK that has fxc is used'
+    Assert-That ((Get-ShaderCompilerPath $kits (Join-Path $kits 'chosen')) -eq (Join-Path $kits 'chosen\x86\fxc.exe')) 'the Windows SDK of the environment comes first'
+
     # ---- SDK folder ------------------------------------------------------------------------------------------------
 
     Assert-Problem (Get-SdkIdentityProblems $layout) 'is not in' 'a missing SDK folder is reported'
@@ -193,7 +205,10 @@ try {
     Assert-That (-not (Test-Path "$($layout.SdkDir).new")) 'no half-extracted folder is left'
     foreach ($case in @(
             @(@('0.10.0'), "wrong ReXGlue version: .* holds 0\.10\.0", 'an SDK of another release'),
-            @(@('0.15.1'), 'wrong ReXGlue version', 'an SDK one release ahead'),
+            @(@('0.15.0'), "wrong ReXGlue version: .* holds 0\.15\.0", 'the SDK of the release before'),
+            @(@('99.0.0'), 'wrong ReXGlue version', 'an SDK of a later release'),
+            @(@($Version, $Version, '0.15.0'), 'mixed ReXGlue versions', '0.15 headers beside the pinned package'),
+            @(@('0.15.0', $Version, $Version), 'mixed ReXGlue versions', 'a 0.15 package file beside the pinned headers'),
             @(@($Version, $Version, '0.10.0'), 'mixed ReXGlue versions', '0.10 headers beside the pinned package'),
             @(@('0.10.0', $Version, $Version), 'mixed ReXGlue versions', 'a 0.10 package file beside the pinned headers'))) {
         $identity = $case[0]
@@ -252,6 +267,11 @@ try {
     New-FixturePatch '0004-new.windows.patch' 'include/rex/common.h'
     Assert-Problem (Test-PatchedRuntime $layout) '0004-new\.windows\.patch added' 'a new patch makes the runtime stale'
     Remove-Item (Join-Path $layout.PatchDir '0004-new.windows.patch')
+    $required = Join-Path $layout.PatchDir '0002-windows-only.windows.patch'
+    $requiredText = [IO.File]::ReadAllText($required)
+    Remove-Item -LiteralPath $required
+    Assert-Problem (Test-PatchedRuntime $layout) '0002-windows-only\.windows\.patch removed' 'a removed patch makes the runtime stale'
+    [IO.File]::WriteAllText($required, $requiredText)
     New-FixturePatch '0004-new.linux.patch' 'include/rex/other.h'
     Assert-That (@(Test-PatchedRuntime $layout).Count -eq 0) 'a Linux patch leaves the Windows runtime current'
     Remove-Item (Join-Path $layout.PatchDir '0004-new.linux.patch')
@@ -273,7 +293,7 @@ try {
     Write-Text (Join-Path $build 'rexapu.dll') 'stale'
     Assert-Problem (Test-StagedRuntime $layout $build) 'rexapu\.dll next to the executable is not the installed one' 'a stale module is reported'
     foreach ($name in 'rexruntime.dll', 'rexgpu-xenos.dll', 'rexkernelrd.dll', 'SDL3d.dll', 'TracyClient.dll', 'mine.dll') { Write-Text (Join-Path $build $name) 'x' }
-    Assert-Problem (Test-StagedRuntime $layout $build) 'rexruntime\.dll .* belongs to ReXGlue 0\.10' '0.10 beside 0.15 is reported'
+    Assert-Problem (Test-StagedRuntime $layout $build) 'rexruntime\.dll .* belongs to ReXGlue 0\.10' '0.10 beside the pinned runtime is reported'
     Assert-Problem (Test-StagedRuntime $layout $build) 'rexkernelrd\.dll .* belongs to another configuration' 'another configuration''s module is reported'
     Assert-That (@(Get-ForeignRuntimeDlls $layout $build) -notcontains 'mine.dll') 'an unrelated DLL is not called a runtime file'
     Sync-StagedRuntime $layout $build 6>$null
@@ -328,6 +348,29 @@ try {
         Write-Text (Join-Path $workspace.Path 'note.txt') 'x'
         Assert-That ((Resolve-SdkWorkspace $Work $layout.Baseline).Path -eq "$($workspace.Path)-2") 'a source folder that holds something else is left alone'
     } finally { $env:SSF2T_SDK_SOURCE = $saved }
+
+    # ---- Patches applied to the source ------------------------------------------------------------------------------
+
+    $tree = Join-Path $Work 'out\patched-source'
+    Write-Text (Join-Path $tree 'src\a.cpp') "a`n"
+    Write-Text (Join-Path $tree 'src\b.cpp') "a`n"
+    $identityOptions = '-c', 'user.name=fixture', '-c', 'user.email=fixture@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=none'
+    & git -C $tree init --quiet
+    & git -C $tree @identityOptions add -A
+    & git -C $tree @identityOptions commit --quiet -m fixture
+    $patches = @(Get-RuntimePatchFiles $layout)
+    $series = Get-SdkPatchSeriesStamp $layout.Baseline $patches
+    Assert-That (-not (Test-SdkWorkspacePatched $tree $series)) 'a source without a record is not patched'
+    Write-Text (Join-Path $tree 'src\a.cpp') "b`n"
+    Write-Text (Join-Path $tree 'src\b.cpp') "b`n"
+    Write-SdkWorkspaceStamp $tree $series
+    Assert-That (Test-SdkWorkspacePatched $tree $series) 'a source with every patch applied is accepted'
+    Write-Text (Join-Path $tree 'src\b.cpp') "a`n"
+    Assert-That (-not (Test-SdkWorkspacePatched $tree $series)) 'a source that lost one patched file is not patched'
+    Write-Text (Join-Path $tree 'src\b.cpp') "b`n"
+    Assert-That (-not (Test-SdkWorkspacePatched $tree (Get-SdkPatchSeriesStamp $layout.Baseline $patches[0]))) 'a source patched with another series is not patched'
+    [IO.File]::WriteAllText((Get-SdkWorkspaceStampPath $tree), 'incomplete')
+    Assert-That (-not (Test-SdkWorkspacePatched $tree $series)) 'a source whose patching was interrupted is not patched'
 
     # ---- Replay ----------------------------------------------------------------------------------------------------
 

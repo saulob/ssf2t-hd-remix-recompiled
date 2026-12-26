@@ -12,10 +12,10 @@ index 6413b7ead..3f7f526ae 100644
  
  }  // namespace rex::ui
 diff --git a/src/ui/imgui_host.cpp b/src/ui/imgui_host.cpp
-index b9161c455..8d78fb0f9 100644
+index f411610a4..dd988a20c 100644
 --- a/src/ui/imgui_host.cpp
 +++ b/src/ui/imgui_host.cpp
-@@ -364,8 +364,29 @@ bool ImGuiHost::NeedsContinuousPaint() const {
+@@ -370,8 +370,29 @@ bool ImGuiHost::NeedsContinuousPaint() const {
           });
  }
  
@@ -46,7 +46,7 @@ index b9161c455..8d78fb0f9 100644
      return nullptr;
    }
    ContextScope scope(context_);
-@@ -399,6 +420,9 @@ ImDrawData* ImGuiHost::BuildFrame() {
+@@ -405,6 +426,9 @@ ImDrawData* ImGuiHost::BuildFrame() {
    retired_.clear();
  
    ImGui::SetCurrentContext(context_);
@@ -93,10 +93,10 @@ index c7ccce947..37639973a 100644
    u32 display_height_ = 0;
    f32 content_scale_ = 1.0f;
 diff --git a/src/ui/sdl3/sdl3_ui_driver.cpp b/src/ui/sdl3/sdl3_ui_driver.cpp
-index febd5c3bc..71b00982a 100644
+index c22a5816f..fc47c88ec 100644
 --- a/src/ui/sdl3/sdl3_ui_driver.cpp
 +++ b/src/ui/sdl3/sdl3_ui_driver.cpp
-@@ -130,6 +130,10 @@ SDL_SystemCursor ToSystemCursor(CursorShape shape) {
+@@ -135,6 +135,10 @@ SDL_SystemCursor ToSystemCursor(CursorShape shape) {
        return SDL_SYSTEM_CURSOR_POINTER;
      case CursorShape::kNotAllowed:
        return SDL_SYSTEM_CURSOR_NOT_ALLOWED;
@@ -107,7 +107,7 @@ index febd5c3bc..71b00982a 100644
    }
    return SDL_SYSTEM_CURSOR_DEFAULT;
  }
-@@ -164,7 +168,7 @@ struct SDL3UIDriver::State {
+@@ -169,7 +173,7 @@ struct SDL3UIDriver::State {
    bool quit_requested = false;
    PointerMode pointer_mode = PointerMode::kFree;
    bool relative = false;
@@ -117,7 +117,7 @@ index febd5c3bc..71b00982a 100644
    IUIEventListener* listener = nullptr;
  #if REX_PLATFORM_MAC
 diff --git a/src/ui/ui_event.cpp b/src/ui/ui_event.cpp
-index fca804274..1ac123932 100644
+index a2d5b7f13..f3e0adc5e 100644
 --- a/src/ui/ui_event.cpp
 +++ b/src/ui/ui_event.cpp
 @@ -45,8 +45,7 @@ void UISystem::State::ApplyPointerMode(PointerMode mode) {
@@ -140,10 +140,10 @@ index fca804274..1ac123932 100644
      }
    }
 diff --git a/src/ui/ui_state.h b/src/ui/ui_state.h
-index 28dc8cc3e..05570ab2e 100644
+index 66ebff339..6755f8b9c 100644
 --- a/src/ui/ui_state.h
 +++ b/src/ui/ui_state.h
-@@ -142,6 +142,7 @@ struct UISystem::State {
+@@ -146,6 +146,7 @@ struct UISystem::State {
    f32 content_scale = 1.0f;
    PointerMode applied_pointer_mode = PointerMode::kFree;
    bool cursor_hidden_by_timeout = false;
@@ -152,7 +152,7 @@ index 28dc8cc3e..05570ab2e 100644
    std::atomic<bool> block_held{false};
    std::chrono::steady_clock::time_point last_pointer_motion;
 diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
-index 0664bbddb..9bbbe7302 100644
+index f5978c986..6be7959aa 100644
 --- a/src/ui/ui_system.cpp
 +++ b/src/ui/ui_system.cpp
 @@ -285,6 +285,12 @@ void UISystem::State::CreateImGui() {

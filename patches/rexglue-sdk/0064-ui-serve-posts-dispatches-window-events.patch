@@ -5,7 +5,7 @@ window was open the operating system's events for it were never dispatched and t
 went unanswered for the whole shutdown. ServePosts now waits on the window's event queue in slices of at most 10 ms and
 requests the close when the window reports it is gone. Shared.
 diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
-index 5a51725dd..8a0e57f21 100644
+index d2ea67599..04916a0a9 100644
 --- a/src/ui/ui_system.cpp
 +++ b/src/ui/ui_system.cpp
 @@ -248,7 +248,20 @@ bool UISystem::ServePosts(std::chrono::milliseconds timeout) {

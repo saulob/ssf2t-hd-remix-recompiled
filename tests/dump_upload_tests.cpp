@@ -38,7 +38,7 @@ struct Desk {
   BugReportPackage Package(bool include_dump) {
     const std::vector<GameLog> logs = FindGameLogs(log.parent_path(), {});
     if (logs.size() != 1) return {};
-    return BuildBugReport("It crashed after the first round", logs[0], {"0.4.1", "tu023", "Windows", "Windows 11", "0.15.0"}, {}, include_dump).package.value_or(BugReportPackage{});
+    return BuildBugReport("It crashed after the first round", logs[0], {"0.4.1", "tu023", "Windows", "Windows 11", "0.16.0"}, {}, include_dump).package.value_or(BugReportPackage{});
   }
   // As the page does once the player pressed Send.
   BugReportReceipt File(const BugReportPackage& package, int timeout_ms = 5000) {

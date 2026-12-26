@@ -755,6 +755,15 @@ foreach(_test log_scrubber bug_report)
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
 
+# What a shortened report still tells about the GPU, its loss included, and what it never tells. Headless.
+function(ssf2t_add_report_graphics_test name)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/report_graphics_tests.cpp ${ARGN})
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE ssf2t_report_service)
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_report_graphics_test(ssf2t_report_graphics_tests)
+
 # Online fight telemetry: the reporter, the guest reads on both images, the service queue and the wire message. Headless.
 add_executable(ssf2t_fight_telemetry_tests EXCLUDE_FROM_ALL tests/fight_telemetry_tests.cpp ${SSF2T_ONLINE_SOURCES})
 target_include_directories(ssf2t_fight_telemetry_tests PRIVATE src tests)
@@ -1023,6 +1032,16 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_input_latency_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_input_latency_tests)
 
+    # ReXGlue's code generator: arithmetic, kept registers and replayed fights on both recompiled images.
+    add_executable(ssf2t_guest_arithmetic_tests EXCLUDE_FROM_ALL tests/guest_arithmetic_tests.cpp src/guest_image.cpp)
+    target_include_directories(ssf2t_guest_arithmetic_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_guest_arithmetic_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_guest_arithmetic_tests)
+    target_link_libraries(ssf2t_guest_arithmetic_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_guest_arithmetic_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_guest_arithmetic_tests)
+
     # Issue #23: the game's own Character Select on both recompiled images, its drawing captured in memory.
     add_executable(ssf2t_select_screen_tests EXCLUDE_FROM_ALL tests/select_screen_tests.cpp
         src/character/akuma_portrait.cpp src/character/akuma_select.cpp src/character/evil_ryu_assets.cpp
@@ -1129,10 +1148,94 @@ ssf2t_add_sdk_component_test(audio_worker 0078
         rex/kernel/function_dispatcher.h rex/kernel/heap.h rex/kernel/object/kernel_thread.h
         rex/kernel/object/object.h rex/kernel/object/object_table.h rex/kernel/thread_registry.h
         rex/kernel/title_runtime.h)
-ssf2t_add_sdk_component_test(audio_driver 0079
+ssf2t_add_sdk_mutant_test(audio_worker stream_left_open src/kernel/apu.cpp "    audio_->CloseStream(client.stream);\n" "")
+ssf2t_add_sdk_component_test(audio_driver "0079;0082"
     FILES src/apu/sdl3/sdl3_audio_driver.cpp src/apu/sdl3/sdl3_audio_driver.h)
 # Bug report SSF2-PNZSUH: what the present policy of patch 0083 asks of the display, and again without the patch.
 ssf2t_add_sdk_component_test(present_latency 0083 FILES src/gpu/xenos/host/present_policy.h)
+ssf2t_add_sdk_mutant_test(present_latency vsync_off_waits src/gpu/xenos/host/present_policy.h
+    "return PresentSync{0, tearing_supported && !vsync};" "return PresentSync{vsync ? 0u : 1u, false};")
+# The key binds of the runtime with the left and right modifier keys that ReXGlue 0.16 reports.
+ssf2t_add_sdk_component_test(key_chord "" FILES src/base/key_chord.cpp)
+ssf2t_add_sdk_mutant_test(key_chord modifiers_ignored src/base/key_chord.cpp
+    "return chord.modifiers == (held & ~GetKeyModifier(chord.key));" "static_cast<void>(chord), static_cast<void>(held);\n  return true;")
+ssf2t_add_sdk_mutant_test(key_chord right_side_ignored src/base/key_chord.cpp
+    " || pressed == VirtualKey::kRControl;" ";")
+# What the runtime tells about the GPU at the start and when it is lost (patch 0084).
+ssf2t_add_sdk_component_test(gpu_diagnostics ""
+    FILES src/gpu/xenos/host/gpu_diagnostics.h src/gpu/xenos/host/vulkan/vulkan_device_fault.h
+    STUBS gpu/xenos/host/vulkan/api.h)
+set(_gpu_diagnostics src/gpu/xenos/host/gpu_diagnostics.h)
+ssf2t_add_sdk_mutant_test(gpu_diagnostics loss_not_kept ${_gpu_diagnostics} "if (loss_) {" "if (!loss_) {")
+ssf2t_add_sdk_mutant_test(gpu_diagnostics last_error_wins ${_gpu_diagnostics} "if (loss_) {" "if (false) {")
+ssf2t_add_sdk_mutant_test(gpu_diagnostics error_number_lost ${_gpu_diagnostics}
+    "return std::format(\"0x{:08X} {}\", reason, name);" "return std::string(name);")
+ssf2t_add_sdk_mutant_test(gpu_diagnostics every_failure_logged ${_gpu_diagnostics}
+    "std::ranges::find(failures_, code) != failures_.end()" "false")
+ssf2t_add_sdk_mutant_test(gpu_diagnostics every_size_logged ${_gpu_diagnostics} "policy.width = policy.height = 0;" "")
+ssf2t_add_sdk_mutant_test(gpu_diagnostics driver_text_unbounded ${_gpu_diagnostics} "if (out.size() == most) {" "if (false) {")
+
+# Issue #16: the guest's GPU waits, and the fence writes of the patched command processor (patches 0018 and 0038), whose
+# functions and the port's host block are copied into the test as they are.
+ssf2t_add_sdk_component_test(gpu_fence_wait ""
+    FILES src/gpu/xenos/command_processor.cpp src/gpu/xenos/guest_wake.cpp src/gpu/xenos/guest_wake.h
+        src/gpu/xenos/guest_endian.h src/xenos/physical_memory.h)
+if(SSF2T_SDK_COMPONENTS)
+    set(_root "${CMAKE_CURRENT_BINARY_DIR}/sdk_component/gpu_fence_wait/patched/src")
+    set(_processor "${_root}/gpu/xenos/command_processor.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu_fence_wait.h")
+    set(_code "")
+    ssf2t_sdk_excerpt(_code "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu_fence_wait.h"
+        "inline GpuBlockResult BlockWhileWordHolds(" "\n}\n" "\n}\n")
+    foreach(_function "void StoreReleaseHost(" "void StoreReleaseSwapped(" "u32 LoadAcquireSwapped("
+            "void CommandProcessor::PublishReadPointer(" "void CommandProcessor::StorePacketDword("
+            "bool CommandProcessor::ExecutePacketType3_REG_TO_MEM("
+            "bool CommandProcessor::ExecutePacketType3_MEM_WRITE("
+            "bool CommandProcessor::ExecutePacketType3_COND_WRITE("
+            "bool CommandProcessor::ExecutePacketType3_EVENT_WRITE("
+            "bool CommandProcessor::ExecutePacketType3_EVENT_WRITE_SHD("
+            "void CommandProcessor::WaitForRegisterOrMemory(" "void CommandProcessor::Shutdown() {")
+        ssf2t_sdk_excerpt(_code "${_processor}" "${_function}" "\n}\n" "\n}\n")
+    endforeach()
+    string(APPEND _code "void CommandProcessor::WriteRegister(u32 index, u32 value) {\n"
+        "  RegisterFile& regs = *register_file_;\n  regs.values[index] = value;\n")
+    ssf2t_sdk_excerpt(_code "${_processor}" "  if (index >= std::to_underlying(xenos::Register::SCRATCH_REG0) &&"
+        "\n  } else {\n    switch (index) {" "\n  }\n}\n")
+    string(APPEND _code "bool CommandProcessor::Dispatch(u32 opcode, memory::RingBuffer* reader, u32 packet, u32 count) {\n"
+        "  bool result = false;\n  switch (opcode) {\n")
+    ssf2t_sdk_excerpt(_code "${_processor}" "    case PM4_REG_TO_MEM:" "\n    case PM4_EVENT_WRITE_CFL:" "\n")
+    string(APPEND _code "  }\n  return result;\n}\n")
+    # The first is what a mutant changes; the second always stays as shipped.
+    foreach(_copy gpu_fence_packets.inc gpu_fence_packets_shipped.inc)
+        file(CONFIGURE OUTPUT "${_root}/${_copy}" CONTENT "${_code}" @ONLY)
+    endforeach()
+endif()
+ssf2t_add_sdk_mutant_test(gpu_fence_wait wake_removed src/gpu_fence_packets.inc
+    "  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, address & ~u32(3), sizeof(u32)));\n" "")
+ssf2t_add_sdk_mutant_test(gpu_fence_wait wake_before_store src/gpu_fence_packets.inc
+    "  StoreReleaseSwapped(physical_memory_, address, value);\n  OnPacketMemoryWrite(address & kPhysicalAddressMask & ~u32(3), sizeof(u32));\n  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, address & ~u32(3), sizeof(u32)));\n"
+    "  WakeGuestWordWaiters(GetPhysicalForRead(physical_memory_, address & ~u32(3), sizeof(u32)));\n  StoreReleaseSwapped(physical_memory_, address, value);\n  OnPacketMemoryWrite(address & kPhysicalAddressMask & ~u32(3), sizeof(u32));\n")
+ssf2t_add_sdk_mutant_test(gpu_fence_wait event_write_shd_ignored src/gpu_fence_packets.inc
+    "result = ExecutePacketType3_EVENT_WRITE_SHD(reader, packet, count);" "result = true;")
+ssf2t_add_sdk_mutant_test(gpu_fence_wait waiter_rereads src/gpu_fence_packets.inc
+    "uint32_t seen, uint32_t timeout_ms) {\n"
+    "uint32_t seen, uint32_t timeout_ms) {\n  seen = __atomic_load_n(word, __ATOMIC_ACQUIRE);\n")
+ssf2t_add_sdk_mutant_test(gpu_fence_wait shutdown_ignored src/gpu_fence_packets.inc
+    "if (!worker_running_) {" "if (false) {")
+if(SSF2T_SDK_COMPONENTS)
+    foreach(_name gpu_fence_wait gpu_fence_wait_wake_removed_mutant gpu_fence_wait_wake_before_store_mutant
+            gpu_fence_wait_event_write_shd_ignored_mutant gpu_fence_wait_waiter_rereads_mutant
+            gpu_fence_wait_shutdown_ignored_mutant)
+        set(_target ssf2t_${_name}_tests)
+        target_include_directories(${_target} PRIVATE src)
+        target_compile_definitions(${_target} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+            SSF2T_PATCHED_PROCESSOR="${_processor}")
+        target_link_libraries(${_target} PRIVATE Threads::Threads)
+        if(WIN32)
+            target_link_libraries(${_target} PRIVATE synchronization)
+        endif()
+    endforeach()
+endif()
 
 add_executable(ssf2t_guest_ui_tests EXCLUDE_FROM_ALL tests/guest_ui_tests.cpp)
 target_include_directories(ssf2t_guest_ui_tests PRIVATE src)
@@ -1224,7 +1327,7 @@ add_dependencies(ssf2t_runtime_tests ssf2t_guest_clock_tests)
 
 # Runtime patch tests: the patched logic modeled in isolation, and the patch text checked for the changes it must make.
 foreach(_test d3d12_transfer_short_circuit d3d12_sampler_memo shared_memory_fast_path
-        gpu_draw_state_memo d3d12_async_submission gpu_register_wake gpu_fence_wait)
+        gpu_draw_state_memo d3d12_async_submission gpu_register_wake)
     set(_name ssf2t_${_test}_tests)
     add_executable(${_name} EXCLUDE_FROM_ALL tests/${_test}_tests.cpp)
     target_include_directories(${_name} PRIVATE src)
@@ -1233,9 +1336,6 @@ foreach(_test d3d12_transfer_short_circuit d3d12_sampler_memo shared_memory_fast
     ssf2t_enable_thinlto(${_name})
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
-if(WIN32)
-    target_link_libraries(ssf2t_gpu_fence_wait_tests PRIVATE synchronization)
-endif()
 
 # Updater logic without the runtime: versions, release JSON, SHA-256, ZIP safety, staging, jobs and rollback.
 add_executable(ssf2t_update_tests EXCLUDE_FROM_ALL
@@ -1458,6 +1558,17 @@ function(ssf2t_report_mutant mutant suite source old new scenario)
         "SSF2T_HEALTHY_SUITE=\"$<TARGET_FILE:ssf2t_${suite}_tests>\"")
     add_dependencies(${_name} ssf2t_${suite}_tests)
 endfunction()
+
+function(ssf2t_report_graphics_mutant mutant old new)
+    ssf2t_mutant_source("report_graphics_${mutant}" bug_report.cpp "${old}" "${new}")
+    set(_name "ssf2t_report_graphics_${mutant}_mutant_tests")
+    ssf2t_add_report_graphics_test(${_name} "${CMAKE_CURRENT_BINARY_DIR}/mutants/report_graphics_${mutant}/bug_report.cpp")
+    target_compile_definitions(${_name} PRIVATE "SSF2T_MUTANT=\"${mutant}\"")
+endfunction()
+ssf2t_report_graphics_mutant(summary_lost "!gpu.empty() && gpu.size() <= kMostSummaryBytes" "false && gpu.empty()")
+ssf2t_report_graphics_mutant(summary_not_scrubbed "ScrubText(GraphicsSummary(head, kept), private_facts)" "GraphicsSummary(head, kept)")
+ssf2t_report_graphics_mutant(summary_far_from_the_end "kept.insert(FinalDiagnosticAt(kept), gpu)" "kept.insert(FinalDiagnosticAt({}), gpu)")
+ssf2t_report_graphics_mutant(summary_repeats "kept.find(\"] \" + std::string(kGraphicsMarks[i])) != std::string_view::npos" "kept.empty()")
 
 ssf2t_report_mutant(request_invisible report_tracker report_history.cpp
     "if (report.status != kAwaitingPlayerTest) return PlayerTest::kNone;"

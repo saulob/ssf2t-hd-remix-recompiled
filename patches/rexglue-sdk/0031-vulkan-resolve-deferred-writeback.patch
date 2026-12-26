@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
-index 9991e1ac3..4cc88e9e2 100644
+index d19e77a5e..f0df7cdc6 100644
 --- a/src/gpu/xenos/vulkan/command_processor.cpp
 +++ b/src/gpu/xenos/vulkan/command_processor.cpp
-@@ -935,6 +935,11 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -649,6 +649,11 @@ bool VulkanCommandProcessor::SetupContext() {
    if (!texture_cache_) {
      REXGPU_FAIL(false, "Failed to initialize the texture cache");
    }
@@ -14,7 +14,7 @@ index 9991e1ac3..4cc88e9e2 100644
  
    VkDescriptorPoolSize descriptor_pool_sizes[1];
    descriptor_pool_sizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-@@ -4171,6 +4176,9 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -3955,6 +3960,9 @@ bool VulkanCommandProcessor::IssueCopy() {
  
    ReadbackResolveMode readback_mode =
        GetReadbackResolveMode(GetVulkanSettings().readback_resolve.Get());
@@ -24,7 +24,7 @@ index 9991e1ac3..4cc88e9e2 100644
    if (readback_mode == ReadbackResolveMode::kDisabled) {
      u32 written_address, written_length;
      return render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
-@@ -5116,6 +5124,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -4937,6 +4945,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
      primitive_processor_->BeginFrame();
  
      texture_cache_->BeginFrame();
@@ -33,10 +33,10 @@ index 9991e1ac3..4cc88e9e2 100644
  
    return true;
 diff --git a/src/gpu/xenos/vulkan/render_target_cache.cpp b/src/gpu/xenos/vulkan/render_target_cache.cpp
-index 4a4061db7..e2246915d 100644
+index b539e3333..07f462b25 100644
 --- a/src/gpu/xenos/vulkan/render_target_cache.cpp
 +++ b/src/gpu/xenos/vulkan/render_target_cache.cpp
-@@ -919,6 +919,8 @@ void VulkanRenderTargetCache::Shutdown(bool from_destructor) {
+@@ -939,6 +939,8 @@ void VulkanRenderTargetCache::Shutdown(bool from_destructor) {
  
    // Must precede pool destruction, as ShutdownCommon runs too late from the destructor.
    DestroyAllRenderTargets();
@@ -45,7 +45,40 @@ index 4a4061db7..e2246915d 100644
  
    gpu::vulkan::objects::DestroyAndNullHandle(dfn.vkDestroyPipeline, device,
                                               resolve_fsi_clear_64bpp_pipeline_);
-@@ -1085,8 +1087,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
+@@ -1088,41 +1090,12 @@ void VulkanRenderTargetCache::EndSubmission() {
+   }
+ }
+ 
+-void VulkanRenderTargetCache::MarkResolvedAndCopyIntoTextures(
+-    const draw_state::ResolveRequest& resolve_info, draw_state::ResolveCopyShaderIndex copy_shader,
+-    VulkanTextureCache& texture_cache) {
+-  draw_state::ResolveTextureCopy texture_copy;
+-  RenderTarget* source_render_target = nullptr;
+-  const bool copy_into_textures =
+-      GetPath() == Path::kHostRenderTargets &&
+-      copy_shader == draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA &&
+-      PlanResolveTextureCopy(resolve_info, texture_copy, source_render_target) ==
+-          ResolveTextureCopyResult::kEligible &&
+-      texture_cache.PrepareResolveTextureCopies(
+-          texture_copy, GetColorVulkanFormat(source_render_target->GetKey().GetColorFormat()));
+-  texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+-                                    resolve_info.copy_dest_extent_length);
+-  if (copy_into_textures) {
+-    auto& source = *static_cast<VulkanRenderTarget*>(source_render_target);
+-    command_processor_.PushImageMemoryBarrier(
+-        source.GetImage(), gpu::vulkan::objects::BuildSubresourceRange(),
+-        source.GetCurrentStageMask(), VK_PIPELINE_STAGE_TRANSFER_BIT, source.GetCurrentAccessMask(),
+-        VK_ACCESS_TRANSFER_READ_BIT, source.GetCurrentLayout(),
+-        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+-    source.SetUsage(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+-                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+-    texture_cache.PerformResolveTextureCopies(texture_copy, source.GetImage());
+-  }
+-}
+-
+ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemory& shared_memory,
+                                       VulkanTextureCache& texture_cache, u32& written_address_out,
+                                       u32& written_length_out) {
    written_address_out = 0;
    written_length_out = 0;
  
@@ -54,7 +87,7 @@ index 4a4061db7..e2246915d 100644
    draw_state::ResolveRequest resolve_info;
    if (!draw_state::GetResolveInfo(GetXenosSettings(), GetRegisterFile(), memory,
                                    GetDrawResolutionScaleX(), GetDrawResolutionScaleY(),
-@@ -1099,9 +1099,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
+@@ -1135,9 +1108,6 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
      return true;
    }
  
@@ -64,40 +97,59 @@ index 4a4061db7..e2246915d 100644
    DeferredCommandBuffer& command_buffer = command_processor_.GetDeferredCommandBuffer();
  
    bool copied = false;
-@@ -1113,150 +1110,66 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
+@@ -1149,147 +1119,77 @@ bool VulkanRenderTargetCache::Resolve(IPhysicalMemory& memory, VulkanSharedMemor
                                     copy_shader_constants, copy_group_count_x, copy_group_count_y);
      REX_ASSERT(copy_group_count_x && copy_group_count_y);
      if (copy_shader != draw_state::ResolveCopyShaderIndex::kUnknown) {
 -      const draw_state::ResolveCopyShaderTraits& copy_shader_info =
 -          draw_state::kResolveCopyShaderInfo[static_cast<size_t>(copy_shader)];
+-      bool direct_resolved = false;
 -      if (GetPath() == Path::kHostRenderTargets) {
 -        u32 dump_base;
 -        u32 dump_row_length_used;
 -        u32 dump_rows;
 -        u32 dump_pitch;
 -        resolve_info.GetCopyEDRAMTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
--        if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
+-        PrepareResolveCopyStencilRestores(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+-        PerformStencilRestores();
+-        // Read the render targets straight into shared memory where the copy would not convert
+-        // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
+-        if (command_processor_.GetXenosSettings().direct_host_resolve.Get()) {
+-          if (GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
+-              DirectResolveEligibility::kEligible) {
+-            direct_resolved = DirectResolveRenderTargets(resolve_info, copy_shader_constants,
+-                                                         dump_base, dump_row_length_used,
+-                                                         dump_pitch, shared_memory, texture_cache);
+-          }
+-        }
+-        if (!direct_resolved &&
+-            !DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
+-          REXGPU_FAIL(false,
+-                      "VulkanRenderTargetCache: Failed to dump host render targets for resolve");
+-        }
+-      }
+-
+-      if (direct_resolved) {
+-        // The direct shaders only write the unscaled layout.
+-        MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+-        written_address_out = resolve_info.copy_dest_extent_start;
+-        written_length_out = resolve_info.copy_dest_extent_length;
 +      DeferredResolve writes = GetResolveWrites(resolve_info, copy_shader, copy_shader_constants,
 +                                                copy_group_count_x, copy_group_count_y);
 +      PrepareResolveDestination(writes);
 +
-+      // Textures sampling the destination must be found while they still match the memory.
 +      draw_state::ResolveTextureCopy texture_copy;
 +      RenderTarget* texture_copy_source = nullptr;
-+      ResolveTextureCopyResult texture_copy_result =
-+          GetPath() == Path::kHostRenderTargets
-+              ? PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source)
-+              : ResolveTextureCopyResult::kDisabled;
-+      if (texture_copy_result == ResolveTextureCopyResult::kEligible &&
-+          copy_shader != draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
-+        texture_copy_result = ResolveTextureCopyResult::kFormat;
-+      }
-+      u32 texture_copy_count = 0;
-+      if (texture_copy_result == ResolveTextureCopyResult::kEligible) {
-+        texture_copy_count = texture_cache.PrepareResolveTextureCopies(
-+            texture_copy, GetColorVulkanFormat(texture_copy_source->GetKey().GetColorFormat()));
-+      }
-+      TextureCache::DeferredResolveTexture deferred_texture =
++      const u32 texture_copy_count =
++          GetPath() == Path::kHostRenderTargets &&
++                  copy_shader == draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA &&
++                  PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source) ==
++                      ResolveTextureCopyResult::kEligible
++              ? texture_cache.PrepareResolveTextureCopies(
++                    texture_copy,
++                    GetColorVulkanFormat(texture_copy_source->GetKey().GetColorFormat()))
++              : 0;
++      const TextureCache::DeferredResolveTexture deferred_texture =
 +          texture_copy_count == 1 &&
 +                  CanDeferResolveWriteback(texture_copy, texture_cache,
 +                                           texture_cache.GetResolveCopyTexture(0))
@@ -105,37 +157,59 @@ index 4a4061db7..e2246915d 100644
 +              : nullptr;
 +
 +      if (deferred_texture) {
-+        copied = true;
-+      } else {
-+        if (GetPath() == Path::kHostRenderTargets &&
-+            !DumpRenderTargets(writes.dump_base, writes.dump_row_length_used, writes.dump_rows,
-+                               writes.dump_pitch)) {
-           REXGPU_FAIL(false,
-                       "VulkanRenderTargetCache: Failed to dump host render targets for resolve");
+         copied = true;
+       } else {
+-        u32 copy_dest_range_unscaled = resolve_info.copy_dest_extent_start -
+-                                       resolve_info.copy_dest_base +
+-                                       resolve_info.copy_dest_extent_length;
+-        u64 copy_dest_base = resolve_info.copy_dest_base;
+-        u64 copy_dest_range_length = copy_dest_range_unscaled;
+-        u64 copy_dest_use_start = resolve_info.copy_dest_extent_start;
+-        u64 copy_dest_use_length = resolve_info.copy_dest_extent_length;
+-        if (draw_resolution_scaled) {
+-          if (!texture_cache.GetScaledResolveRange(
+-                  resolve_info.copy_dest_base, copy_dest_range_unscaled,
+-                  copy_shader_info.dest_bpe_log2, copy_dest_base, copy_dest_range_length) ||
+-              !texture_cache.GetScaledResolveRange(
+-                  resolve_info.copy_dest_extent_start, resolve_info.copy_dest_extent_length,
+-                  copy_shader_info.dest_bpe_log2, copy_dest_use_start, copy_dest_use_length)) {
++        bool direct_resolved = false;
++        if (GetPath() == Path::kHostRenderTargets) {
++          PrepareResolveCopyStencilRestores(writes.dump_base, writes.dump_row_length_used,
++                                            writes.dump_rows, writes.dump_pitch);
++          PerformStencilRestores();
++          // Read the render targets straight into shared memory where the copy would not convert
++          // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
++          if (command_processor_.GetXenosSettings().direct_host_resolve.Get() &&
++              GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
++                  DirectResolveEligibility::kEligible) {
++            direct_resolved =
++                DirectResolveRenderTargets(resolve_info, copy_shader_constants, writes.dump_base,
++                                           writes.dump_row_length_used, writes.dump_pitch,
++                                           shared_memory, texture_cache);
++          }
++          if (!direct_resolved &&
++              !DumpRenderTargets(writes.dump_base, writes.dump_row_length_used, writes.dump_rows,
++                                 writes.dump_pitch)) {
+             REXGPU_FAIL(false,
+-                        "VulkanRenderTargetCache: Failed to map scaled resolve "
+-                        "destination range (base={:08X}, length={:08X})",
+-                        resolve_info.copy_dest_base, copy_dest_range_unscaled);
++                        "VulkanRenderTargetCache: Failed to dump host render targets for resolve");
+           }
          }
-+        copied = DispatchResolveCopy(&shared_memory, texture_cache, writes);
-       }
--
--      u32 copy_dest_range_unscaled = resolve_info.copy_dest_extent_start -
--                                     resolve_info.copy_dest_base +
--                                     resolve_info.copy_dest_extent_length;
--      u64 copy_dest_base = resolve_info.copy_dest_base;
--      u64 copy_dest_range_length = copy_dest_range_unscaled;
--      u64 copy_dest_use_start = resolve_info.copy_dest_extent_start;
--      u64 copy_dest_use_length = resolve_info.copy_dest_extent_length;
--      if (draw_resolution_scaled) {
--        if (!texture_cache.GetScaledResolveRange(
--                resolve_info.copy_dest_base, copy_dest_range_unscaled,
--                copy_shader_info.dest_bpe_log2, copy_dest_base, copy_dest_range_length) ||
--            !texture_cache.GetScaledResolveRange(
--                resolve_info.copy_dest_extent_start, resolve_info.copy_dest_extent_length,
--                copy_shader_info.dest_bpe_log2, copy_dest_use_start, copy_dest_use_length)) {
--          REXGPU_FAIL(false,
--                      "VulkanRenderTargetCache: Failed to map scaled resolve "
--                      "destination range (base={:08X}, length={:08X})",
--                      resolve_info.copy_dest_base, copy_dest_range_unscaled);
++        copied = direct_resolved || DispatchResolveCopy(&shared_memory, texture_cache, writes);
++      }
+ 
+-        bool copy_dest_committed;
+-        if (draw_resolution_scaled) {
+-          copy_dest_committed = texture_cache.CommitScaledResolveRange(
+-              resolve_info.copy_dest_base, copy_dest_range_unscaled,
+-              copy_shader_info.dest_bpe_log2);
+-        } else {
+-          copy_dest_committed = shared_memory.RequestRange(resolve_info.copy_dest_extent_start,
+-                                                           resolve_info.copy_dest_extent_length);
 +      if (copied) {
-+        // Invalidate textures and mark the range as scaled if needed.
 +        texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
 +                                          resolve_info.copy_dest_extent_length);
 +        if (texture_copy_count) {
@@ -143,122 +217,87 @@ index 4a4061db7..e2246915d 100644
 +          command_processor_.PushImageMemoryBarrier(
 +              source.GetImage(), gpu::vulkan::objects::BuildSubresourceRange(),
 +              source.GetCurrentStageMask(), VK_PIPELINE_STAGE_TRANSFER_BIT,
-+              source.GetCurrentAccessMask(), VK_ACCESS_TRANSFER_READ_BIT,
-+              source.GetCurrentLayout(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
++              source.GetCurrentAccessMask(), VK_ACCESS_TRANSFER_READ_BIT, source.GetCurrentLayout(),
++              VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 +          source.SetUsage(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
 +                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 +          texture_cache.PerformResolveTextureCopies(texture_copy, source.GetImage());
          }
--      }
--
--      bool copy_dest_committed;
--      if (draw_resolution_scaled) {
--        copy_dest_committed = texture_cache.CommitScaledResolveRange(
--            resolve_info.copy_dest_base, copy_dest_range_unscaled, copy_shader_info.dest_bpe_log2);
--      } else {
--        copy_dest_committed = shared_memory.RequestRange(resolve_info.copy_dest_extent_start,
--                                                         resolve_info.copy_dest_extent_length);
--      }
--      if (!copy_dest_committed) {
--        REXGPU_ERROR(
--            "VulkanRenderTargetCache: Failed to obtain the resolve destination "
--            "memory region");
--      } else {
--        bool dest_whole_shared_memory = UseWholeSharedMemoryDescriptor(
--            draw_resolution_scaled, texture_cache.GetSharedMemoryDescriptorSet() != VK_NULL_HANDLE);
--        VkDescriptorSet descriptor_set_dest =
--            dest_whole_shared_memory
--                ? texture_cache.GetSharedMemoryDescriptorSet()
--                : command_processor_.AllocateSingleTransientDescriptor(
--                      VulkanCommandProcessor::SingleTransientDescriptorLayout ::
--                          kStorageBufferCompute);
--        if (descriptor_set_dest != VK_NULL_HANDLE) {
--          if (!dest_whole_shared_memory) {
--            VkDescriptorBufferInfo write_descriptor_set_dest_buffer_info;
--            write_descriptor_set_dest_buffer_info.buffer =
--                draw_resolution_scaled ? texture_cache.GetScaledResolveBuffer()
--                                       : shared_memory.GetBuffer();
--            write_descriptor_set_dest_buffer_info.offset = copy_dest_base;
--            write_descriptor_set_dest_buffer_info.range = copy_dest_range_length;
--            VkWriteDescriptorSet write_descriptor_set_dest;
--            write_descriptor_set_dest.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
--            write_descriptor_set_dest.pNext = nullptr;
--            write_descriptor_set_dest.dstSet = descriptor_set_dest;
--            write_descriptor_set_dest.dstBinding = 0;
--            write_descriptor_set_dest.dstArrayElement = 0;
--            write_descriptor_set_dest.descriptorCount = 1;
--            write_descriptor_set_dest.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
--            write_descriptor_set_dest.pImageInfo = nullptr;
--            write_descriptor_set_dest.pBufferInfo = &write_descriptor_set_dest_buffer_info;
--            write_descriptor_set_dest.pTexelBufferView = nullptr;
--            dfn.vkUpdateDescriptorSets(device, 1, &write_descriptor_set_dest, 0, nullptr);
--          }
--
--          if (draw_resolution_scaled) {
--            texture_cache.UseScaledResolveBufferForWrite(copy_dest_use_start, copy_dest_use_length);
--          } else {
--            shared_memory.Use(VulkanSharedMemory::Usage::kComputeWrite,
--                              std::pair<u32, u32>(static_cast<u32>(copy_dest_use_start),
--                                                  static_cast<u32>(copy_dest_use_length)));
--          }
--          UseEDRAMBuffer(EDRAMBufferUsage::kComputeRead);
--          command_processor_.BindExternalComputePipeline(
--              resolve_copy_pipelines_[static_cast<size_t>(copy_shader)]);
--          VkDescriptorSet descriptor_sets[kResolveCopyDescriptorSetCount] = {};
--          descriptor_sets[kResolveCopyDescriptorSetEDRAM] = edram_storage_buffer_descriptor_set_;
--          descriptor_sets[kResolveCopyDescriptorSetDest] = descriptor_set_dest;
--          command_buffer.CmdVkBindDescriptorSets(
--              VK_PIPELINE_BIND_POINT_COMPUTE, resolve_copy_pipeline_layout_, 0,
--              static_cast<u32>(rex::CountOf(descriptor_sets)), descriptor_sets, 0, nullptr);
--          if (draw_resolution_scaled) {
--            command_buffer.CmdVkPushConstants(
--                resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
--                sizeof(copy_shader_constants.dest_relative), &copy_shader_constants.dest_relative);
--          } else {
--            // dest_base stays absolute with the whole buffer bound.
+-        if (!copy_dest_committed) {
+-          REXGPU_ERROR(
+-              "VulkanRenderTargetCache: Failed to obtain the resolve destination "
+-              "memory region");
+-        } else {
+-          bool dest_whole_shared_memory = UseWholeSharedMemoryDescriptor(
+-              draw_resolution_scaled,
+-              texture_cache.GetSharedMemoryDescriptorSet() != VK_NULL_HANDLE);
+-          VkDescriptorSet descriptor_set_dest =
+-              dest_whole_shared_memory
+-                  ? texture_cache.GetSharedMemoryDescriptorSet()
+-                  : command_processor_.AllocateSingleTransientDescriptor(
+-                        VulkanCommandProcessor::SingleTransientDescriptorLayout ::
+-                            kStorageBufferCompute);
+-          if (descriptor_set_dest != VK_NULL_HANDLE) {
 -            if (!dest_whole_shared_memory) {
--              copy_shader_constants.dest_base -= static_cast<u32>(copy_dest_base);
+-              VkDescriptorBufferInfo write_descriptor_set_dest_buffer_info;
+-              write_descriptor_set_dest_buffer_info.buffer =
+-                  draw_resolution_scaled ? texture_cache.GetScaledResolveBuffer()
+-                                         : shared_memory.GetBuffer();
+-              write_descriptor_set_dest_buffer_info.offset = copy_dest_base;
+-              write_descriptor_set_dest_buffer_info.range = copy_dest_range_length;
+-              VkWriteDescriptorSet write_descriptor_set_dest;
+-              write_descriptor_set_dest.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+-              write_descriptor_set_dest.pNext = nullptr;
+-              write_descriptor_set_dest.dstSet = descriptor_set_dest;
+-              write_descriptor_set_dest.dstBinding = 0;
+-              write_descriptor_set_dest.dstArrayElement = 0;
+-              write_descriptor_set_dest.descriptorCount = 1;
+-              write_descriptor_set_dest.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+-              write_descriptor_set_dest.pImageInfo = nullptr;
+-              write_descriptor_set_dest.pBufferInfo = &write_descriptor_set_dest_buffer_info;
+-              write_descriptor_set_dest.pTexelBufferView = nullptr;
+-              dfn.vkUpdateDescriptorSets(device, 1, &write_descriptor_set_dest, 0, nullptr);
 -            }
--            command_buffer.CmdVkPushConstants(
--                resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
--                sizeof(copy_shader_constants), &copy_shader_constants);
--          }
--          command_processor_.SubmitBarriers(true);
--          command_buffer.CmdVkDispatch(copy_group_count_x, copy_group_count_y, 1);
 -
--          // Textures sampling the destination must be found while they still match the memory.
--          draw_state::ResolveTextureCopy texture_copy;
--          RenderTarget* texture_copy_source = nullptr;
--          ResolveTextureCopyResult texture_copy_result =
--              GetPath() == Path::kHostRenderTargets
--                  ? PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source)
--                  : ResolveTextureCopyResult::kDisabled;
--          if (texture_copy_result == ResolveTextureCopyResult::kEligible &&
--              copy_shader != draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
--            texture_copy_result = ResolveTextureCopyResult::kFormat;
--          }
--          u32 texture_copy_count = 0;
--          if (texture_copy_result == ResolveTextureCopyResult::kEligible) {
--            texture_copy_count = texture_cache.PrepareResolveTextureCopies(
--                texture_copy, GetColorVulkanFormat(texture_copy_source->GetKey().GetColorFormat()));
--          }
+-            if (draw_resolution_scaled) {
+-              texture_cache.UseScaledResolveBufferForWrite(copy_dest_use_start,
+-                                                           copy_dest_use_length);
+-            } else {
+-              shared_memory.Use(VulkanSharedMemory::Usage::kComputeWrite,
+-                                std::pair<u32, u32>(static_cast<u32>(copy_dest_use_start),
+-                                                    static_cast<u32>(copy_dest_use_length)));
+-            }
+-            UseEDRAMBuffer(EDRAMBufferUsage::kComputeRead);
+-            command_processor_.BindExternalComputePipeline(
+-                resolve_copy_pipelines_[static_cast<size_t>(copy_shader)]);
+-            VkDescriptorSet descriptor_sets[kResolveCopyDescriptorSetCount] = {};
+-            descriptor_sets[kResolveCopyDescriptorSetEDRAM] = edram_storage_buffer_descriptor_set_;
+-            descriptor_sets[kResolveCopyDescriptorSetDest] = descriptor_set_dest;
+-            command_buffer.CmdVkBindDescriptorSets(
+-                VK_PIPELINE_BIND_POINT_COMPUTE, resolve_copy_pipeline_layout_, 0,
+-                static_cast<u32>(rex::CountOf(descriptor_sets)), descriptor_sets, 0, nullptr);
+-            if (draw_resolution_scaled) {
+-              command_buffer.CmdVkPushConstants(resolve_copy_pipeline_layout_,
+-                                                VK_SHADER_STAGE_COMPUTE_BIT, 0,
+-                                                sizeof(copy_shader_constants.dest_relative),
+-                                                &copy_shader_constants.dest_relative);
+-            } else {
+-              // dest_base stays absolute with the whole buffer bound.
+-              if (!dest_whole_shared_memory) {
+-                copy_shader_constants.dest_base -= static_cast<u32>(copy_dest_base);
+-              }
+-              command_buffer.CmdVkPushConstants(
+-                  resolve_copy_pipeline_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+-                  sizeof(copy_shader_constants), &copy_shader_constants);
+-            }
+-            command_processor_.SubmitBarriers(true);
+-            command_buffer.CmdVkDispatch(copy_group_count_x, copy_group_count_y, 1);
 -
--          texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
--                                            resolve_info.copy_dest_extent_length);
--          if (texture_copy_count) {
--            auto& source = *static_cast<VulkanRenderTarget*>(texture_copy_source);
--            command_processor_.PushImageMemoryBarrier(
--                source.GetImage(), gpu::vulkan::objects::BuildSubresourceRange(),
--                source.GetCurrentStageMask(), VK_PIPELINE_STAGE_TRANSFER_BIT,
--                source.GetCurrentAccessMask(), VK_ACCESS_TRANSFER_READ_BIT,
--                source.GetCurrentLayout(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
--            source.SetUsage(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT,
--                            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
--            texture_cache.PerformResolveTextureCopies(texture_copy, source.GetImage());
+-            MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+-            written_address_out = resolve_info.copy_dest_extent_start;
+-            written_length_out = resolve_info.copy_dest_extent_length;
+-            copied = true;
 -          }
--          written_address_out = resolve_info.copy_dest_extent_start;
--          written_length_out = resolve_info.copy_dest_extent_length;
--          copied = true;
 +        if (deferred_texture) {
 +          writes.source_key = texture_copy_source->GetKey();
 +          writes.texture = deferred_texture;
@@ -269,7 +308,7 @@ index 4a4061db7..e2246915d 100644
        }
      }
    } else {
-@@ -5878,6 +5791,219 @@ bool VulkanRenderTargetCache::ShrinkDumpDispatchToDirtyTiles(
+@@ -5325,6 +5225,219 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
    return true;
  }
  
@@ -399,7 +438,7 @@ index 4a4061db7..e2246915d 100644
 +    deferred_resolve_descriptor_sets_.pop_back();
 +  }
 +
-+  DumpPipelineKey pipeline_key;
++  EDRAMDumpShaderKey pipeline_key;
 +  pipeline_key.msaa_samples = xenos::MSAASamples::k1X;
 +  pipeline_key.resource_format = resolve.source_key.resource_format;
 +  pipeline_key.is_depth = false;
@@ -447,33 +486,33 @@ index 4a4061db7..e2246915d 100644
 +  command_buffer.CmdVkBindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE,
 +                                         dump_pipeline_layout_color_, kDumpDescriptorSetSource, 1,
 +                                         &descriptor_set_source, 0, nullptr);
-+  DumpPitches pitches;
++  EDRAMDumpPitches pitches;
 +  pitches.dest_pitch = resolve.dump_pitch;
 +  pitches.source_pitch = resolve.source_key.GetPitchTiles();
 +  command_buffer.CmdVkPushConstants(dump_pipeline_layout_color_, VK_SHADER_STAGE_COMPUTE_BIT,
-+                                    sizeof(u32) * kDumpPushConstantPitches, sizeof(pitches),
++                                    sizeof(u32) * kEDRAMDumpShaderPushConstantPitches, sizeof(pitches),
 +                                    &pitches);
 +  ResolveCopyDumpRectangle rectangle(nullptr, 0, resolve.dump_rows, 0,
 +                                     resolve.dump_row_length_used);
 +  ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
 +  u32 dispatch_count =
 +      rectangle.GetDispatches(resolve.dump_pitch, resolve.dump_row_length_used, dispatches);
-+  DumpOffsets offsets;
++  EDRAMDumpOffsets offsets;
 +  offsets.source_base_tiles = resolve.source_key.base_tiles;
 +  for (u32 i = 0; i < dispatch_count; ++i) {
 +    const ResolveCopyDumpRectangle::Dispatch& dispatch = dispatches[i];
 +    offsets.dispatch_first_tile = resolve.dump_base + dispatch.offset;
 +    command_buffer.CmdVkPushConstants(dump_pipeline_layout_color_, VK_SHADER_STAGE_COMPUTE_BIT,
-+                                      sizeof(u32) * kDumpPushConstantOffsets, sizeof(offsets),
++                                      sizeof(u32) * kEDRAMDumpShaderPushConstantOffsets, sizeof(offsets),
 +                                      &offsets);
 +    command_processor_.SubmitBarriers(true);
 +    command_buffer.CmdVkDispatch(
 +        (GetDrawResolutionScaleX() * xenos::kEDRAMTileWidthSamples * dispatch.width_tiles +
-+         (kDumpSamplesPerGroupX - 1)) /
-+            kDumpSamplesPerGroupX,
++         (kEDRAMDumpShaderSamplesPerGroupX - 1)) /
++            kEDRAMDumpShaderSamplesPerGroupX,
 +        (GetDrawResolutionScaleY() * xenos::kEDRAMTileHeightSamples * dispatch.height_tiles +
-+         (kDumpSamplesPerGroupY - 1)) /
-+            kDumpSamplesPerGroupY,
++         (kEDRAMDumpShaderSamplesPerGroupY - 1)) /
++            kEDRAMDumpShaderSamplesPerGroupY,
 +        1);
 +    // Not the render target's contents anymore.
 +    for (u32 row = 0; row < dispatch.height_tiles; ++row) {
@@ -488,15 +527,19 @@ index 4a4061db7..e2246915d 100644
 +
  bool VulkanRenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_length_used,
                                                  u32 dump_rows, u32 dump_pitch) {
-   REX_PROFILE_SCOPE("gpu");
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
 diff --git a/src/gpu/xenos/vulkan/render_target_cache.h b/src/gpu/xenos/vulkan/render_target_cache.h
-index 6687f3243..42bcc9968 100644
+index 979294e8c..5484139a5 100644
 --- a/src/gpu/xenos/vulkan/render_target_cache.h
 +++ b/src/gpu/xenos/vulkan/render_target_cache.h
-@@ -943,6 +943,19 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
-    */
-   bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
+@@ -732,10 +732,18 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
+       u32 dump_row_length_used, u32 dump_pitch, VulkanSharedMemory& shared_memory,
+       VulkanTextureCache& texture_cache);
  
+-  /** Invalidates the resolved range and refreshes the textures the source can be copied into. */
+-  void MarkResolvedAndCopyIntoTextures(const draw_state::ResolveRequest& resolve_info,
+-                                       draw_state::ResolveCopyShaderIndex copy_shader,
+-                                       VulkanTextureCache& texture_cache);
 +  /**
 +   * The resolve's write from edram_buffer_ to its memory. The shared memory is needed without
 +   * resolution scaling.
@@ -509,15 +552,14 @@ index 6687f3243..42bcc9968 100644
 +   * submission using them.
 +   */
 +  std::vector<std::pair<u64, size_t>> deferred_resolve_descriptor_sets_;
-+
-   bool gamma_render_target_as_unorm16_ = false;
  
-   bool depth_unorm24_vulkan_format_supported_ = false;
+   /**
+    * Writes the host render target contents inside the dump rectangles to edram_buffer_.
 diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
-index 1adb8845d..248fcd242 100644
+index 69f3b5556..238d50466 100644
 --- a/src/gpu/xenos/vulkan/texture_cache.cpp
 +++ b/src/gpu/xenos/vulkan/texture_cache.cpp
-@@ -1001,6 +1001,25 @@ u32 VulkanTextureCache::PrepareResolveTextureCopies(const draw_state::ResolveTex
+@@ -709,6 +709,25 @@ u32 VulkanTextureCache::PrepareResolveTextureCopies(const draw_state::ResolveTex
    return resolve_copy_texture_count_;
  }
  
@@ -543,7 +585,7 @@ index 1adb8845d..248fcd242 100644
  void VulkanTextureCache::PerformResolveTextureCopies(const draw_state::ResolveTextureCopy& copy,
                                                       VkImage source) {
    VkPipelineStageFlags dst_stage_mask;
-@@ -3194,6 +3213,11 @@ void VulkanTextureCache::GetTextureUsageMasks(VulkanTexture::Usage usage,
+@@ -2841,6 +2860,11 @@ void VulkanTextureCache::GetTextureUsageMasks(VulkanTexture::Usage usage,
        access_mask = VK_ACCESS_SHADER_READ_BIT;
        layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
        break;
@@ -556,10 +598,10 @@ index 1adb8845d..248fcd242 100644
  }
  
 diff --git a/src/gpu/xenos/vulkan/texture_cache.h b/src/gpu/xenos/vulkan/texture_cache.h
-index 0b82bfbf6..6c2ddce76 100644
+index 1fb0faade..1314ead38 100644
 --- a/src/gpu/xenos/vulkan/texture_cache.h
 +++ b/src/gpu/xenos/vulkan/texture_cache.h
-@@ -154,6 +154,14 @@ class VulkanTextureCache final : public TextureCache {
+@@ -159,6 +159,14 @@ class VulkanTextureCache final : public TextureCache {
    u32 PrepareResolveTextureCopies(const draw_state::ResolveTextureCopy& copy,
                                    VkFormat source_format);
    void PerformResolveTextureCopies(const draw_state::ResolveTextureCopy& copy, VkImage source);
@@ -574,7 +616,7 @@ index 0b82bfbf6..6c2ddce76 100644
    void UseScaledResolveBufferForRead();
    void UseScaledResolveBufferForWrite(u64 written_start_scaled, u64 written_length_scaled);
  
-@@ -210,6 +218,7 @@ class VulkanTextureCache final : public TextureCache {
+@@ -203,6 +211,7 @@ class VulkanTextureCache final : public TextureCache {
        kTransferDestination,
        kGuestShaderSampled,
        kSwapSampled,

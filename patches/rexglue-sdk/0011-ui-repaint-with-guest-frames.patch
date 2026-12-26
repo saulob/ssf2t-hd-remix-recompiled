@@ -77,10 +77,10 @@ index 582998937..8956e8ccb 100644
  
  }  // namespace rex::gpu
 diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
-index bbe01cfcf..172b41785 100644
+index 9d9ab84f5..fd4d6098f 100644
 --- a/src/gpu/xenos/host/presenter.cpp
 +++ b/src/gpu/xenos/host/presenter.cpp
-@@ -174,7 +174,13 @@ void Presenter::PaintFromUIThread(bool force_paint) {
+@@ -178,7 +178,13 @@ void Presenter::PaintFromUIThread(bool force_paint) {
      if (surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable) {
        SetPaintModeFromUIThread(PaintMode::kUIThreadOnRequest);
  

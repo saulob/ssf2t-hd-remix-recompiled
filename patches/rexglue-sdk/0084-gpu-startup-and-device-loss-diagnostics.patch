@@ -1,0 +1,664 @@
+One line describes the GPU, one the swap chain, and three the loss of the device.
+
+A report of a graphics crash said that the device was lost and little else. The line of the adapter now has its type,
+driver, API, memory and budget, and says whether fault reports are on. The line of the swap chain has the present mode and
+whether tearing was requested, supported and used, and comes again only when one of these changes. When the device is
+lost, the first failing operation and its code are kept, because later errors follow from it, and are written before the
+SDK stops, with the guest and presented frame, the time of the last present, the video memory and the swap chain. A
+repeated present failure is written once per code. The driver's own text is limited in length and holds no control
+characters, and nothing that identifies the machine is written. Values the driver does not report say unknown.
+
+Each frame costs two relaxed atomic additions and one clock read. Vulkan and the shared code; 0085 has Direct3D 12. Shared.
+
+diff --git a/src/gpu/xenos/host/gpu_diagnostics.h b/src/gpu/xenos/host/gpu_diagnostics.h
+new file mode 100644
+index 000000000..bcd5fd6a9
+--- /dev/null
++++ b/src/gpu/xenos/host/gpu_diagnostics.h
+@@ -0,0 +1,244 @@
++/**
++ * @file        gpu/xenos/host/gpu_diagnostics.h
++ * @brief       What a report needs about the GPU, one line at start and a few when it is lost
++ */
++
++#pragma once
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <format>
++#include <mutex>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <utility>
++#include <vector>
++
++#include <rex/types.h>
++
++namespace rex::gpu {
++
++/** Text a driver supplied, without control characters and not longer than a log line needs. */
++inline std::string DriverText(std::string_view text, size_t most = 128) {
++  std::string out;
++  for (const char c : text.substr(0, text.find('\0'))) {
++    if (out.size() == most) {
++      out += "...";
++      break;
++    }
++    const auto byte = static_cast<unsigned char>(c);
++    out += byte < 0x20 || byte == 0x7F ? ' ' : c;
++  }
++  return out;
++}
++
++enum class GPUKind { kUnknown, kIntegrated, kDedicated, kVirtual, kSoftware };
++
++/** Bytes of video memory. A value the driver does not report stays empty. */
++struct VideoMemory {
++  std::optional<u64> used;
++  std::optional<u64> budget;
++};
++
++struct GPUFacts {
++  std::string name;
++  u32 vendor_id = 0;
++  u32 device_id = 0;
++  GPUKind kind = GPUKind::kUnknown;
++  std::string driver;
++  std::string api;
++  std::optional<u64> dedicated_bytes;
++  std::optional<u64> shared_bytes;
++  std::optional<u64> budget_bytes;
++  bool fault_reports = false;
++};
++
++namespace gpu_diagnostics_detail {
++inline std::string Megabytes(const std::optional<u64>& bytes) {
++  return bytes ? std::format("{} MB", *bytes >> 20) : std::string("unknown");
++}
++inline std::string_view OrUnknown(std::string_view text) { return text.empty() ? "unknown" : text; }
++inline std::string_view YesNo(bool value) { return value ? "yes" : "no"; }
++}  // namespace gpu_diagnostics_detail
++
++inline std::string FormatGPU(const GPUFacts& gpu) {
++  using namespace gpu_diagnostics_detail;
++  constexpr std::string_view kKinds[] = {"unknown type", "integrated", "dedicated", "virtual",
++                                         "software"};
++  return std::format(
++      "{} (vendor 0x{:04X}, device 0x{:04X}) | {} | driver={} | api={} | dedicated memory={} | "
++      "shared memory={} | budget={} | fault reports={}",
++      OrUnknown(DriverText(gpu.name)), gpu.vendor_id, gpu.device_id,
++      kKinds[static_cast<size_t>(gpu.kind)], OrUnknown(DriverText(gpu.driver)), OrUnknown(gpu.api),
++      Megabytes(gpu.dedicated_bytes), Megabytes(gpu.shared_bytes), Megabytes(gpu.budget_bytes),
++      YesNo(gpu.fault_reports));
++}
++
++/** The reason ID3D12Device::GetDeviceRemovedReason gives. */
++inline std::string DescribeDeviceRemovedReason(u32 reason) {
++  const auto name = [reason]() -> std::string_view {
++    switch (reason) {
++      case 0x887A0005:
++        return "DXGI_ERROR_DEVICE_REMOVED (driver stopped, updated or unplugged)";
++      case 0x887A0006:
++        return "DXGI_ERROR_DEVICE_HUNG (a command took too long)";
++      case 0x887A0007:
++        return "DXGI_ERROR_DEVICE_RESET (a bad command)";
++      case 0x887A0020:
++        return "DXGI_ERROR_DRIVER_INTERNAL_ERROR";
++      case 0x887A0001:
++        return "DXGI_ERROR_INVALID_CALL";
++      case 0x8007000E:
++        return "E_OUTOFMEMORY";
++      default:
++        return "unknown";
++    }
++  }();
++  return std::format("0x{:08X} {}", reason, name);
++}
++
++/** A VkResult with its number, which is all an unlisted one has. */
++inline std::string DescribeVkResult(i32 result) {
++  const auto name = [result]() -> std::string_view {
++    switch (result) {
++      case -1:
++        return "VK_ERROR_OUT_OF_HOST_MEMORY";
++      case -2:
++        return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
++      case -3:
++        return "VK_ERROR_INITIALIZATION_FAILED";
++      case -4:
++        return "VK_ERROR_DEVICE_LOST";
++      case -1000000000:
++        return "VK_ERROR_SURFACE_LOST_KHR";
++      case -1000001004:
++        return "VK_ERROR_OUT_OF_DATE_KHR";
++      default:
++        return "VkResult";
++    }
++  }();
++  return std::format("{} {}", name, result);
++}
++
++struct SwapChainFacts {
++  u32 width = 0;
++  u32 height = 0;
++  u32 buffers = 0;
++  std::string format;
++  std::string present_mode;
++  bool vsync = false;
++  bool tearing_requested = false;
++  bool tearing_supported = false;
++  bool tearing = false;
++};
++
++inline std::string FormatSwapChain(const SwapChainFacts& chain) {
++  using gpu_diagnostics_detail::YesNo;
++  return std::format(
++      "{}x{} | buffers={} | format={} | present={} | vsync={} | tearing requested={} supported={} "
++      "effective={}",
++      chain.width, chain.height, chain.buffers, chain.format, chain.present_mode,
++      chain.vsync ? "on" : "off", YesNo(chain.tearing_requested), YesNo(chain.tearing_supported),
++      YesNo(chain.tearing));
++}
++
++/**
++ * What the presenter and the command processor saw last. The per frame calls are one relaxed
++ * atomic each and a clock read.
++ */
++class GPUDiagnostics {
++ public:
++  using Clock = std::chrono::steady_clock;
++
++  /** @return Whether to log it. A chain that differs only in size, as while resizing, is not. */
++  bool SetSwapChain(const SwapChainFacts& chain) {
++    SwapChainFacts policy = chain;
++    policy.width = policy.height = 0;
++    std::string logged = FormatSwapChain(policy);
++    std::lock_guard lock(mutex_);
++    swap_chain_ = FormatSwapChain(chain);
++    return std::exchange(logged_policy_, logged) != logged;
++  }
++
++  void OnGuestFrame() { guest_frames_.fetch_add(1, std::memory_order_relaxed); }
++
++  void OnPresented(Clock::time_point now = Clock::now()) {
++    last_present_.store(now.time_since_epoch().count(), std::memory_order_relaxed);
++    presented_.fetch_add(1, std::memory_order_relaxed);
++  }
++
++  /** @return True the first time a present fails with this code. */
++  bool ShouldLogPresentFailure(i64 code) {
++    constexpr size_t kMostCodes = 8;
++    std::lock_guard lock(mutex_);
++    if (failures_.size() == kMostCodes || std::ranges::find(failures_, code) != failures_.end()) {
++      return false;
++    }
++    failures_.push_back(code);
++    return true;
++  }
++
++  /** Keeps the first error, which later ones only follow from. Any thread. */
++  void RecordLoss(std::string_view operation, std::string error) {
++    const Clock::time_point now = Clock::now();
++    std::lock_guard lock(mutex_);
++    if (loss_) {
++      return;
++    }
++    loss_ = Loss{std::string(operation), std::move(error),
++                 guest_frames_.load(std::memory_order_relaxed),
++                 presented_.load(std::memory_order_relaxed), now};
++  }
++
++  /** The lines for the log, once the device is lost. */
++  std::vector<std::string> DescribeLoss(const VideoMemory& memory) const {
++    using gpu_diagnostics_detail::Megabytes;
++    std::lock_guard lock(mutex_);
++    const Loss loss = loss_.value_or(Loss{"unknown", "unknown",
++                                          guest_frames_.load(std::memory_order_relaxed),
++                                          presented_.load(std::memory_order_relaxed),
++                                          Clock::now()});
++    std::string last_present = "never";
++    if (loss.presented != 0) {
++      const Clock::time_point then{Clock::duration(last_present_.load(std::memory_order_relaxed))};
++      const auto since = std::chrono::duration_cast<std::chrono::milliseconds>(loss.when - then);
++      last_present = std::format("{} ms before", std::max<i64>(since.count(), 0));
++    }
++    return {std::format("GPU device lost: operation={} | error={}", loss.operation, loss.error),
++            std::format("GPU device lost: guest frame={} | presented frame={} | last present={} | "
++                        "video memory={} of {}",
++                        loss.guest_frame, loss.presented, last_present, Megabytes(memory.used),
++                        Megabytes(memory.budget)),
++            std::format("GPU device lost: swap chain={}",
++                        swap_chain_.empty() ? "none" : swap_chain_)};
++  }
++
++ private:
++  struct Loss {
++    std::string operation;
++    std::string error;
++    u64 guest_frame = 0;
++    u64 presented = 0;
++    Clock::time_point when;
++  };
++
++  std::atomic<u64> guest_frames_{0};
++  std::atomic<u64> presented_{0};
++  std::atomic<Clock::rep> last_present_{0};
++  mutable std::mutex mutex_;
++  std::vector<i64> failures_;
++  std::string swap_chain_;
++  std::string logged_policy_;
++  std::optional<Loss> loss_;
++};
++
++/** One per driver module, which has one device. */
++inline GPUDiagnostics& GetGPUDiagnostics() {
++  static GPUDiagnostics diagnostics;
++  return diagnostics;
++}
++
++}  // namespace rex::gpu
+diff --git a/src/gpu/xenos/host/graphics_provider.h b/src/gpu/xenos/host/graphics_provider.h
+index ae33cbd17..7b944f8ba 100644
+--- a/src/gpu/xenos/host/graphics_provider.h
++++ b/src/gpu/xenos/host/graphics_provider.h
+@@ -17,6 +17,7 @@
+ #include "gpu/xenos/host/presenter.h"
+ #include <rex/types.h>
+ #include <rex/utility.h>
++#include "gpu/xenos/host/gpu_diagnostics.h"
+ #include "gpu/xenos/xenos_export.h"
+ 
+ namespace rex {
+@@ -59,6 +60,9 @@ class REX_GPU_XENOS_API GraphicsProvider : public rex::NonCopyable {
+ 
+   virtual std::unique_ptr<OverlayDrawer> CreateImmediateDrawer() = 0;
+ 
++  /** Reads the video memory of this process. Slow, so not for every frame. */
++  virtual VideoMemory QueryVideoMemory() const { return {}; }
++
+  protected:
+   GraphicsProvider() = default;
+ };
+diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
+index 6348548de..70fe7e8f6 100644
+--- a/src/gpu/xenos/host/presenter.cpp
++++ b/src/gpu/xenos/host/presenter.cpp
+@@ -722,6 +722,7 @@ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
+   PaintResult result = DriverPaintAndPresent(execute_ui_drawers);
+   if (result == PaintResult::kPresented || result == PaintResult::kPresentedSuboptimal) {
+     REX_PROFILE_FRAME_NAMED("Presented frame");
++    GetGPUDiagnostics().OnPresented();
+   }
+   switch (result) {
+     case PaintResult::kPresented:
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_device_fault.h b/src/gpu/xenos/host/vulkan/vulkan_device_fault.h
+index 9d8a08c19..b7b764cb3 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_device_fault.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_device_fault.h
+@@ -17,6 +17,7 @@
+ #include <vector>
+ 
+ #include <rex/types.h>
++#include "gpu/xenos/host/gpu_diagnostics.h"
+ #include "gpu/xenos/host/vulkan/api.h"
+ 
+ namespace rex {
+@@ -45,6 +46,9 @@ inline const char* GetDeviceFaultAddressTypeName(const VkDeviceFaultAddressTypeE
+ }
+ 
+ namespace device_fault_detail {
++/** A driver may list many entries; the first ones name the fault. */
++inline constexpr u32 kMostEntries = 8;
++
+ /** A driver string, which may lack a terminator within its array. */
+ template <size_t N>
+ std::string_view BoundedString(const char (&text)[N]) {
+@@ -59,21 +63,24 @@ inline std::vector<std::string> FormatDeviceFaultReport(const VkDeviceFaultCount
+   using device_fault_detail::BoundedString;
+   const u32 address_count = info.pAddressInfos ? counts.addressInfoCount : 0;
+   const u32 vendor_count = info.pVendorInfos ? counts.vendorInfoCount : 0;
++  const u32 addresses_shown = std::min(address_count, device_fault_detail::kMostEntries);
++  const u32 vendor_shown = std::min(vendor_count, device_fault_detail::kMostEntries);
+   std::vector<std::string> lines;
+-  lines.reserve(1 + address_count + vendor_count);
++  lines.reserve(1 + addresses_shown + vendor_shown);
+   lines.push_back(std::format("VK_EXT_device_fault: \"{}\", {} address(es), {} vendor fault(s)",
+-                              BoundedString(info.description), address_count, vendor_count));
+-  for (u32 i = 0; i < address_count; ++i) {
++                              DriverText(BoundedString(info.description)), address_count,
++                              vendor_count));
++  for (u32 i = 0; i < addresses_shown; ++i) {
+     const VkDeviceFaultAddressInfoEXT& address = info.pAddressInfos[i];
+     lines.push_back(std::format("  fault address 0x{:016X} (precision 0x{:X}) {}",
+                                 address.reportedAddress, address.addressPrecision,
+                                 GetDeviceFaultAddressTypeName(address.addressType)));
+   }
+-  for (u32 i = 0; i < vendor_count; ++i) {
++  for (u32 i = 0; i < vendor_shown; ++i) {
+     const VkDeviceFaultVendorInfoEXT& vendor = info.pVendorInfos[i];
+     lines.push_back(std::format("  vendor fault code 0x{:X} data 0x{:016X} \"{}\"",
+                                 vendor.vendorFaultCode, vendor.vendorFaultData,
+-                                BoundedString(vendor.description)));
++                                DriverText(BoundedString(vendor.description))));
+   }
+   return lines;
+ }
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+index 34c335286..ff51b7a95 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_presenter.cpp
+@@ -18,6 +18,7 @@
+ #include <format>
+ #include <memory>
+ #include <string>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+@@ -26,6 +27,7 @@
+ #include <rex/math.h>
+ #include <rex/bit.h>
+ #include <rex/platform.h>
++#include "gpu/xenos/host/gpu_diagnostics.h"
+ #include "gpu/xenos/host/vulkan/vulkan_presenter.h"
+ #include "gpu/xenos/host/vulkan/vulkan_objects.h"
+ 
+@@ -43,6 +45,23 @@ namespace rex {
+ namespace gpu {
+ namespace vulkan {
+ 
++namespace {
++
++std::string_view DescribePresentMode(VkPresentModeKHR mode) {
++  switch (mode) {
++    case VK_PRESENT_MODE_IMMEDIATE_KHR:
++      return "immediate";
++    case VK_PRESENT_MODE_MAILBOX_KHR:
++      return "mailbox";
++    case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
++      return "fifo relaxed";
++    default:
++      return "fifo";
++  }
++}
++
++}  // namespace
++
+ namespace shaders {
+ #include "gpu/xenos/host/shaders/vulkan_spirv/guest_output_bilinear_dither_ps.h"
+ #include "gpu/xenos/host/shaders/vulkan_spirv/guest_output_bilinear_ps.h"
+@@ -871,13 +890,21 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
+   if (dfn.vkCreateSwapchainKHR(device, &swapchain_create_info, nullptr, &swapchain) != VK_SUCCESS) {
+     REXUI_FAIL(VK_NULL_HANDLE, "VulkanPresenter: Failed to create a swapchain");
+   }
+-  REXUI_INFO(
+-      "VulkanPresenter: Created {}x{} swapchain with format {}, color space "
+-      "{}, presentation mode {}",
+-      swapchain_create_info.imageExtent.width, swapchain_create_info.imageExtent.height,
+-      static_cast<u32>(swapchain_create_info.imageFormat),
+-      static_cast<u32>(swapchain_create_info.imageColorSpace),
+-      static_cast<u32>(swapchain_create_info.presentMode));
++  const SwapChainFacts chain{
++      .width = swapchain_create_info.imageExtent.width,
++      .height = swapchain_create_info.imageExtent.height,
++      .buffers = swapchain_create_info.minImageCount,
++      .format = std::format("Vk {}, color space {}",
++                            static_cast<u32>(swapchain_create_info.imageFormat),
++                            static_cast<u32>(swapchain_create_info.imageColorSpace)),
++      .present_mode = std::string(DescribePresentMode(swapchain_create_info.presentMode)),
++      .vsync = vsync,
++      .tearing_requested = settings.allow_present_mode_immediate.Get(),
++      .tearing_supported = has_present_mode(VK_PRESENT_MODE_IMMEDIATE_KHR),
++      .tearing = swapchain_create_info.presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR};
++  if (GetGPUDiagnostics().SetSwapChain(chain)) {
++    REXUI_INFO("Swap chain: {}", FormatSwapChain(chain));
++  }
+ #ifdef REXGLUE_ENABLE_PERF_COUNTERS
+   switch (swapchain_create_info.presentMode) {
+     case VK_PRESENT_MODE_IMMEDIATE_KHR:
+@@ -1055,6 +1082,7 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+     case VK_SUBOPTIMAL_KHR:
+       break;
+     case VK_ERROR_DEVICE_LOST:
++      GetGPUDiagnostics().RecordLoss("vkAcquireNextImageKHR", DescribeVkResult(acquire_result));
+       vulkan_device_->LogFaultInfo();
+       REXUI_FAIL(PaintResult::kGPULostResponsible,
+                  "VulkanPresenter: Failed to acquire the swapchain image as the "
+@@ -1069,7 +1097,8 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+       return PaintResult::kNotPresentedConnectionOutdated;
+     default:
+       REXUI_FAIL(PaintResult::kNotPresented,
+-                 "VulkanPresenter: Failed to acquire the swapchain image");
++                 "VulkanPresenter: Failed to acquire the swapchain image ({})",
++                 DescribeVkResult(acquire_result));
+   }
+ 
+ #ifdef REXGLUE_ENABLE_PROFILING
+@@ -1436,8 +1465,11 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+ #ifdef REXGLUE_ENABLE_PROFILING
+       profile_zones_.Stop();
+ #endif
+-      REXUI_ERROR("VulkanPresenter: Failed to submit command buffers");
++      REXUI_ERROR("VulkanPresenter: Failed to submit command buffers ({})",
++                  DescribeVkResult(submit_result));
+       if (submit_result == VK_ERROR_DEVICE_LOST) {
++        GetGPUDiagnostics().RecordLoss("vkQueueSubmit of the presenter",
++                                       DescribeVkResult(submit_result));
+         vulkan_device_->LogFaultInfo();
+       }
+       fence_acquisition.SubmissionFailedOrDiscarded();
+@@ -1473,6 +1505,7 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+     case VK_SUBOPTIMAL_KHR:
+       return PaintResult::kPresentedSuboptimal;
+     case VK_ERROR_DEVICE_LOST:
++      GetGPUDiagnostics().RecordLoss("vkQueuePresentKHR", DescribeVkResult(present_result));
+       vulkan_device_->LogFaultInfo();
+       REXUI_FAIL(PaintResult::kGPULostResponsible,
+                  "VulkanPresenter: Failed to present the swapchain image as the "
+@@ -1486,7 +1519,10 @@ Presenter::PaintResult VulkanPresenter::DriverPaintAndPresent(bool execute_ui_dr
+           "dropped as the swapchain or the surface has become outdated");
+       return PaintResult::kNotPresentedConnectionOutdated;
+     default:
+-      REXUI_ERROR("VulkanPresenter: Failed to present the swapchain image");
++      if (GetGPUDiagnostics().ShouldLogPresentFailure(present_result)) {
++        REXUI_ERROR("VulkanPresenter: Failed to present the swapchain image ({})",
++                    DescribeVkResult(present_result));
++      }
+       // An acquired image stays acquired, so request a new swapchain, not kNotPresented.
+       return PaintResult::kNotPresentedConnectionOutdated;
+   }
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+index bc97780d0..d729bde93 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
++++ b/src/gpu/xenos/host/vulkan/vulkan_provider.cpp
+@@ -11,6 +11,8 @@
+ 
+ #include <algorithm>
+ #include <cstdlib>
++#include <format>
++#include <string>
+ #include <vector>
+ 
+ #include <rex/logging/log_category.h>
+@@ -36,6 +38,52 @@ bool IsPhysicalDeviceSelectedByEnvironment() {
+   return false;
+ }
+ 
++GPUKind GetGPUKind(VkPhysicalDeviceType type) {
++  switch (type) {
++    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
++      return GPUKind::kIntegrated;
++    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
++      return GPUKind::kDedicated;
++    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
++      return GPUKind::kVirtual;
++    case VK_PHYSICAL_DEVICE_TYPE_CPU:
++      return GPUKind::kSoftware;
++    default:
++      return GPUKind::kUnknown;
++  }
++}
++
++GPUFacts DescribeDevice(const VulkanInstance::Functions& ifn, const VulkanDevice& device,
++                        const VideoMemory& memory) {
++  VkPhysicalDeviceProperties physical;
++  ifn.vkGetPhysicalDeviceProperties(device.GetPhysicalDevice(), &physical);
++  VkPhysicalDeviceMemoryProperties heaps;
++  ifn.vkGetPhysicalDeviceMemoryProperties(device.GetPhysicalDevice(), &heaps);
++  const VulkanDevice::Properties& properties = device.GetProperties();
++  GPUFacts gpu;
++  gpu.name = physical.deviceName;
++  gpu.vendor_id = physical.vendorID;
++  gpu.device_id = physical.deviceID;
++  gpu.kind = GetGPUKind(physical.deviceType);
++  const std::string name = DriverText(properties.driverName);
++  const std::string info = DriverText(properties.driverInfo);
++  gpu.driver = name.empty() ? std::format("0x{:X}", physical.driverVersion)
++                            : std::format("{} {} (0x{:X})", name, info, physical.driverVersion);
++  gpu.api = std::format("Vulkan {}.{}.{}", VK_VERSION_MAJOR(physical.apiVersion),
++                        VK_VERSION_MINOR(physical.apiVersion),
++                        VK_VERSION_PATCH(physical.apiVersion));
++  u64 dedicated = 0, shared = 0;
++  for (u32 i = 0; i < heaps.memoryHeapCount; ++i) {
++    const VkMemoryHeap& heap = heaps.memoryHeaps[i];
++    (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? dedicated : shared) += heap.size;
++  }
++  gpu.dedicated_bytes = dedicated;
++  gpu.shared_bytes = shared;
++  gpu.budget_bytes = memory.budget;
++  gpu.fault_reports = properties.deviceFault;
++  return gpu;
++}
++
+ u32 GetPhysicalDeviceTypeRank(VkPhysicalDeviceType type) {
+   switch (type) {
+     case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+@@ -163,11 +211,8 @@ std::unique_ptr<VulkanProvider> VulkanProvider::Create(const bool with_gpu_emula
+       return nullptr;
+     }
+   }
+-  VkPhysicalDeviceProperties chosen_properties;
+-  ifn.vkGetPhysicalDeviceProperties(provider->vulkan_device_->GetPhysicalDevice(),
+-                                    &chosen_properties);
+-  REXUI_INFO("Vulkan device: {} (type {})", chosen_properties.deviceName,
+-             static_cast<u32>(chosen_properties.deviceType));
++  REXUI_INFO("Vulkan device: {}",
++             FormatGPU(DescribeDevice(ifn, *provider->vulkan_device_, provider->QueryVideoMemory())));
+ 
+   if (with_presentation) {
+     provider->ui_samplers_ = UISamplerSet::Create(provider->vulkan_device_.get());
+@@ -185,6 +230,28 @@ std::unique_ptr<Presenter> VulkanProvider::CreatePresenter(
+                                  GetVulkanDevice(), GetUISamplers());
+ }
+ 
++VideoMemory VulkanProvider::QueryVideoMemory() const {
++  if (!vulkan_device_->GetExtensions().ext_EXT_memory_budget ||
++      !vulkan_instance_->GetExtensions().ext_1_1_KHR_get_physical_device_properties2) {
++    return {};
++  }
++  VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
++  budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
++  VkPhysicalDeviceMemoryProperties2 properties = {};
++  properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
++  properties.pNext = &budget;
++  vulkan_instance_->GetFunctions().vkGetPhysicalDeviceMemoryProperties2(
++      vulkan_device_->GetPhysicalDevice(), &properties);
++  VideoMemory memory{0, 0};
++  for (u32 i = 0; i < properties.memoryProperties.memoryHeapCount; ++i) {
++    if (properties.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
++      *memory.used += budget.heapUsage[i];
++      *memory.budget += budget.heapBudget[i];
++    }
++  }
++  return memory;
++}
++
+ std::unique_ptr<OverlayDrawer> VulkanProvider::CreateImmediateDrawer() {
+   return VulkanImmediateDrawer::Create(GetVulkanDevice(), GetUISamplers());
+ }
+diff --git a/src/gpu/xenos/host/vulkan/vulkan_provider.h b/src/gpu/xenos/host/vulkan/vulkan_provider.h
+index 2016fad1c..45d90b3de 100644
+--- a/src/gpu/xenos/host/vulkan/vulkan_provider.h
++++ b/src/gpu/xenos/host/vulkan/vulkan_provider.h
+@@ -55,6 +55,8 @@ class VulkanProvider : public GraphicsProvider {
+ 
+   std::unique_ptr<OverlayDrawer> CreateImmediateDrawer() override;
+ 
++  VideoMemory QueryVideoMemory() const override;
++
+  private:
+   std::unique_ptr<VulkanInstance> vulkan_instance_;
+ 
+diff --git a/src/gpu/xenos/vulkan/command_processor.cpp b/src/gpu/xenos/vulkan/command_processor.cpp
+index 7cd21e8c4..964609a60 100644
+--- a/src/gpu/xenos/vulkan/command_processor.cpp
++++ b/src/gpu/xenos/vulkan/command_processor.cpp
+@@ -14,6 +14,7 @@
+ #include <bit>
+ #include <cstdint>
+ #include <cstring>
++#include <format>
+ #include <iterator>
+ #include <mutex>
+ #include <span>
+@@ -4688,8 +4689,11 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+             device, chunk_size, submissions_in_flight_fences_.data() + fences_awaited, VK_TRUE,
+             UINT64_MAX);
+         if (wait_result != VK_SUCCESS) {
+-          REXGPU_ERROR("Failed to await submission completion Vulkan fences");
++          REXGPU_ERROR("Failed to await submission completion Vulkan fences ({})",
++                       DescribeVkResult(wait_result));
+           if (wait_result == VK_ERROR_DEVICE_LOST) {
++            GetGPUDiagnostics().RecordLoss("vkWaitForFences",
++                                           DescribeVkResult(wait_result));
+             device_lost_ = true;
+           }
+           break;
+@@ -4709,6 +4713,8 @@ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(u64 await_submiss
+         dfn.vkWaitForFences(device, 1, &submissions_in_flight_fences_[fences_awaited], VK_TRUE, 0);
+     if (fence_status != VK_SUCCESS) {
+       if (fence_status == VK_ERROR_DEVICE_LOST) {
++        GetGPUDiagnostics().RecordLoss("vkWaitForFences",
++                                       DescribeVkResult(fence_status));
+         device_lost_ = true;
+       }
+       break;
+@@ -5165,8 +5171,11 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+ #ifdef REXGLUE_ENABLE_PROFILING
+       gpu_profile_zones_->Stop();
+ #endif
+-      REXGPU_ERROR("Failed to submit a Vulkan command buffer");
++      REXGPU_ERROR("Failed to submit a Vulkan command buffer ({})",
++                   DescribeVkResult(submit_result));
+       if (submit_result == VK_ERROR_DEVICE_LOST && !device_lost_) {
++        GetGPUDiagnostics().RecordLoss(std::format("vkQueueSubmit {}", GetCurrentSubmission()),
++                                       DescribeVkResult(submit_result));
+         device_lost_ = true;
+         vulkan_device->LogFaultInfo();
+         if (graphics_system_) {
+diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+index 8453dbb32..87aab392e 100644
+--- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
++++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
+@@ -240,6 +240,10 @@ void XenosGraphicsDriverBase::OnHostGPULossFromAnyThread([[maybe_unused]] bool i
+   if (host_gpu_loss_reported_.test_and_set(std::memory_order_relaxed)) {
+     return;
+   }
++  const VideoMemory memory = provider_ ? provider_->QueryVideoMemory() : VideoMemory{};
++  for (const std::string& line : GetGPUDiagnostics().DescribeLoss(memory)) {
++    REXGPU_ERROR("{}", line);
++  }
+   REXGPU_FATAL("Graphics device lost (probably due to an internal error)");
+ }
+ 
+@@ -303,6 +307,7 @@ void XenosGraphicsDriverBase::NotifySwap() {
+     ++swap_count_;
+   }
+   log::AdvanceFrameNumber();
++  GetGPUDiagnostics().OnGuestFrame();
+   frame_signal_.notify_all();
+ }
+ 

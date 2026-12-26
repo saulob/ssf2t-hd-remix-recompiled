@@ -1,8 +1,8 @@
 diff --git a/src/kernel/memory.cpp b/src/kernel/memory.cpp
-index 28eda1945..48913f8f5 100644
+index c7c9e48bc..0d54dfe96 100644
 --- a/src/kernel/memory.cpp
 +++ b/src/kernel/memory.cpp
-@@ -2096,13 +2096,16 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
+@@ -2232,13 +2232,16 @@ bool PhysicalHeap::Release(u32 base_address, u32* out_region_size) {
    }
  
    std::lock_guard<std::recursive_mutex> heap_lock(heap_mutex_);

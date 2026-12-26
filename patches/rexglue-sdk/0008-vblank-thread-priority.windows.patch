@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
-index 4387c6e3f..35c5cf076 100644
+index c8249037c..3a6144b9d 100644
 --- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
 +++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
-@@ -155,6 +155,11 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+@@ -160,6 +160,11 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
  
    vsync_worker_running_ = true;
    auto thread = guest_interrupts_->StartHostThread("GPU VSync", [this](const std::stop_token&) {

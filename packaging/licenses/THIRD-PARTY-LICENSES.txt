@@ -1,13 +1,13 @@
 THIRD-PARTY LICENSES
 ====================
 
-Super Street Fighter II Turbo HD Remix PC port includes the components below, with ReXGlue SDK 0.15.0
-(https://github.com/rexglue/rexglue-sdk, tag v0.15.0, commit 0a5135f), whose license is in ReXGlue-LICENSE.txt.
+Super Street Fighter II Turbo HD Remix PC port includes the components below, with ReXGlue SDK 0.16.0
+(https://github.com/rexglue/rexglue-sdk, tag v0.16.0, commit f46d2b8), whose license is in ReXGlue-LICENSE.txt.
 The ReXGlue modules next to ssf2t_hd_remix.exe (rexapp, rexapu, rexapu-sdl3, rexbase, rexfilesystem, rexgpu,
 rexgpu-xenos-d3d12, rexgpu-xenos-null, rexgpu-xenos-vulkan, rexhid, rexhid-sdl3, rexhid-xinput, rexkernel, rexppc, rexui,
-rexui-sdl3, rexxam and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.15.0 source with this project's
+rexui-sdl3, rexxam and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.16.0 source with this project's
 compatibility and performance patches. Each SDK entry below names the modules that contain it. Commits are the versions
-that ReXGlue SDK 0.15.0 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL
+that ReXGlue SDK 0.16.0 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL
 PowerPC disassembler of the SDK's codegen tool.
 
 
@@ -190,6 +190,134 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+========================================================================
+Zstandard
+========================================================================
+
+Source: https://github.com/facebook/zstd (commit 916e8e7)
+License: BSD 3-Clause (Zstandard is also available under GPL-2.0)
+The decoder is compiled into rexbase.dll (librexbase.so on Linux).
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+========================================================================
+SMOL-V
+========================================================================
+
+Source: https://github.com/aras-p/smol-v (commit 6303e97)
+License: MIT or public domain, used here under the MIT license
+Compiled into the Xenos GPU modules (rexgpu-xenos-*.dll, librexgpu-xenos-*.so on Linux).
+
+Copyright (c) 2016-2018 Aras Pranckevicius
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+XenosRecomp
+========================================================================
+
+Source: https://github.com/hedge-dev/XenosRecomp
+License: MIT
+The shader container layout of the Xenos GPU modules (rexgpu-xenos-*.dll, librexgpu-xenos-*.so on Linux) derives from it.
+
+MIT License
+
+Copyright (c) 2025 hedge-dev and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+- The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+FXAA 3.11
+========================================================================
+
+Source: NVIDIA, license text as in ReXGlue docs/licenses/fxaa
+License: BSD 3-Clause
+Compiled into the FXAA shaders of the Direct3D 12 and Vulkan GPU modules.
+
+Copyright (c) 2014-2015, NVIDIA CORPORATION. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+ * Neither the name of NVIDIA CORPORATION nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
 stb_image 2.29
@@ -440,7 +568,7 @@ License: permission notice from the bundled source header
 glslang
 ========================================================================
 
-Source: https://github.com/KhronosGroup/glslang (commit f4f1d8a)
+Source: https://github.com/KhronosGroup/glslang (commit e1b562a)
 License: BSD-3-Clause and others, as listed below
 Compiled into rexgpu-xenos-vulkan.dll (librexgpu-xenos-vulkan.so on Linux).
 

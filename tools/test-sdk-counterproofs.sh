@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# The Linux half of tools/test-sdk-counterproofs.ps1: tools/test-rexglue-stack.sh must pass on a copy of the rules, and with
+# one rule disabled exactly the checks of that rule must fail. Nothing in the repository is changed.
+#
+#   tools/test-sdk-counterproofs.sh [CASE]
+set -uo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK:?}"' EXIT
+ONLY="${1:-}"
+
+copy_rules() {  # NAME
+  mkdir -p "$WORK/$1/tools" "$WORK/$1/patches" "$WORK/$1/docs"
+  cp "$REPO"/tools/*.sh "$WORK/$1/tools/"
+  cp -r "$REPO/patches/rexglue-sdk" "$WORK/$1/patches/"
+  cp "$REPO/docs/rexglue-runtime-patch.md" "$WORK/$1/docs/"
+}
+run_checks() {  # NAME
+  bash "$WORK/$1/tools/test-rexglue-stack.sh" >"$WORK/$1.log" 2>&1
+  echo $? >"$WORK/$1.code"
+}
+failed_checks() { sed -nE 's/^  FAIL //; T; s/ \((it was accepted|expected \/.*)\)$//; p' "$WORK/$1.log" | LC_ALL=C sort; }
+
+CASES=()
+declare -A WHAT CAUGHT
+counterproof() {  # NAME WHAT FILE OLD NEW CAUGHT: OLD is the text that enforces the rule; an empty one removes the file
+  [ -z "$ONLY" ] || [ "$ONLY" = "$1" ] || return 0
+  CASES+=("$1")
+  WHAT[$1]="$2"
+  CAUGHT[$1]="$(LC_ALL=C sort <<<"$6")"
+  copy_rules "$1"
+  if [ -z "$4" ]; then rm "$WORK/$1/"$3 || exit 1; return 0; fi
+  python3 -I - "$WORK/$1/$3" "$4" "$5" <<'PY' || exit 1
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+if text.count(old) != 1:
+    sys.exit(f"setup: {path} does not contain once: {old}")
+open(path, "w", encoding="utf-8", newline="\n").write(text.replace(old, new))
+PY
+}
+
+counterproof old-sdk-accepted 'an SDK of another version' tools/rexglue-stack.sh \
+  '[ -n "$versions" ] && [ "$versions" != "$want" ]' 'false' \
+  'an SDK of another release is refused
+an SDK of another release stops the preparation
+the SDK of the release before is refused
+the SDK of the release before stops the preparation'
+counterproof mixed-sdk-accepted 'headers and package files of two versions' tools/rexglue-stack.sh \
+  '[ "$(wc -l <<<"$versions")" -gt 1 ]' 'false' \
+  'a 0.10 header beside the pinned package is refused
+a 0.10 header beside the pinned package stops the preparation
+a 0.10 package file beside the pinned headers is refused
+a 0.10 package file beside the pinned headers stops the preparation
+a 0.15 header beside the pinned package is refused
+a 0.15 header beside the pinned package stops the preparation
+a 0.15 package file beside the pinned headers is refused
+a 0.15 package file beside the pinned headers stops the preparation'
+counterproof old-runtime-accepted 'the libraries of an old runtime in the SDK' tools/rexglue-stack.sh \
+  '  for name in librexruntime librexgpu-xenos; do' '  for name in; do' \
+  'librexgpu-xenos.so in the SDK is refused
+librexruntime.so in the SDK is refused'
+counterproof stock-runtime-accepted 'the stock runtime where the patched one is needed' tools/build-patched-rexruntime.sh \
+  'if is_patched_lib "$leaf" && [ "$actual" = "$(stock_sha "$leaf")" ]; then' 'if false; then' \
+  'one stock library in a patched runtime is refused
+Debug: stock libraries are named
+RelWithDebInfo: stock libraries are named
+Release: stock libraries are named'
+counterproof missing-record-accepted 'a runtime without its record' tools/build-patched-rexruntime.sh \
+  'problem "${stamp##*/} is missing:' ': "${stamp##*/} is missing:' \
+  'Debug: a stock SDK is refused
+RelWithDebInfo: a stock SDK is refused
+Release: a stock SDK is refused'
+counterproof fingerprint-ignored 'a runtime built from other inputs' tools/build-patched-rexruntime.sh \
+  'elif [ "$old" != "$inputs" ]; then' 'elif false; then' \
+  'a new patch makes the runtime stale
+an edited patch makes the runtime stale'
+counterproof plugin-of-another-build-accepted 'a library of another build' tools/build-patched-rexruntime.sh \
+  'elif [ "${recorded[$leaf]}" != "$actual" ]; then' 'elif false; then' \
+  "another build's include/rex/common.h is refused
+another build's lib/libSDL3.so.0 is refused
+another build's lib/librexgpu-xenos-vulkan.so is refused
+another build's lib/librexkernel.so is refused
+another build's lib/libtlsf.a is refused"
+counterproof patch-removed 'a series that lost a patch' 'patches/rexglue-sdk/0083-*' '' '' \
+  'docs/rexglue-runtime-patch.md counts the Linux patches'
+counterproof patch-partly-applied 'a source with half of the patches' tools/build-patched-rexruntime.sh \
+  '[ "$(cat "$SERIES_FILE")" = "$(series_state)" ]' 'true' \
+  'a source patched with another series is patched again
+a source that lost one patched file is patched again
+a source whose patching was interrupted is patched again'
+counterproof stale-codegen-accepted 'guest code of another generator' tools/check-guest-code.sh \
+  '[ "$actual" = "$expected" ] ||' 'true ||' \
+  'the Title Update image is refused in place of the base image
+base: a stamp of an older format is stale
+base: code generated by another ReXGlue is stale
+base: code of another generator is stale
+tu: a stamp of an older format is stale
+tu: code generated by another ReXGlue is stale
+tu: code of another generator is stale'
+
+[ "${#CASES[@]}" -gt 0 ] || { echo "Unknown case '$ONLY'" >&2; exit 2; }
+copy_rules healthy
+run_checks healthy
+if [ "$(cat "$WORK/healthy.code")" != 0 ]; then
+  echo "setup: test-rexglue-stack.sh does not pass with every rule in place:"
+  cat "$WORK/healthy.log"
+  exit 1
+fi
+echo "test-rexglue-stack.sh passes with every rule in place"
+for name in "${CASES[@]}"; do run_checks "$name" & done
+wait
+bad=0
+for name in "${CASES[@]}"; do
+  got="$(failed_checks "$name")"
+  if [ "$(cat "$WORK/$name.code")" = 1 ] && [ "$got" = "${CAUGHT[$name]}" ] && ! grep -q '^ERROR:' "$WORK/$name.log"; then
+    echo "caught: ${WHAT[$name]} ($name, $(wc -l <<<"$got") checks)"
+    continue
+  fi
+  bad=$((bad + 1))
+  echo "FAIL $name: ${WHAT[$name]} (exit $(cat "$WORK/$name.code"))"
+  diff <(echo "${CAUGHT[$name]}") <(echo "$got") | sed -n 's/^</  not caught by:/p; s/^>/  failed too:/p'
+done
+if [ "$bad" != 0 ]; then echo "$bad of ${#CASES[@]} counterproofs failed"; exit 1; fi
+echo "ReXGlue SDK rules (Linux): ${#CASES[@]} counterproofs caught"

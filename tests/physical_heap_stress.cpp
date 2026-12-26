@@ -1,5 +1,5 @@
 // Stress test for the ReXGlue physical heap release order (see patches/rexglue-sdk/0001-physical-release-order.patch).
-// Several threads allocate and release physical memory at once; with the stock v0.15.0 order,
+// Several threads allocate and release physical memory at once; with the stock order,
 // some releases fail because another thread's allocation lost its page-table entry.
 // Run: ssf2t_physical_heap_stress   (exit code 0 = no failed release)
 

@@ -34,6 +34,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "Language:",
     "DXGI adapter:",
     "Vulkan device:",
+    "Swap chain:",
     "Vulkan instance API version",
     "SDL video driver:",
     "Windows crash reporting enabled for current log.",

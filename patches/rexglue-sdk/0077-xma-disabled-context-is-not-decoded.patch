@@ -6,7 +6,7 @@ offsets and the valid flags of a context the title was already setting up for an
 the lock. Releasing a context also clears its enabled flag, which otherwise stayed set for the next title sound that got
 the same context. Shared.
 diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp
-index bc641a1..afd59c8 100644
+index bc641a121..afd59c809 100644
 --- a/src/kernel/xma/context.cpp
 +++ b/src/kernel/xma/context.cpp
 @@ -89,6 +89,10 @@ bool XMAContext::Work() {

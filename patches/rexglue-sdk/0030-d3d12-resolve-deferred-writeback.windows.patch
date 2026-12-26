@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index 3e1805e28..edf1a6d16 100644
+index 3cc9503d0..0aeecaa3d 100644
 --- a/src/gpu/xenos/d3d12/command_processor.cpp
 +++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -1117,6 +1117,9 @@ bool D3D12CommandProcessor::SetupContext() {
+@@ -1104,6 +1104,9 @@ bool D3D12CommandProcessor::SetupContext() {
    if (!texture_cache_) {
      REXGPU_FAIL(false, "Failed to initialize the texture cache");
    }
@@ -12,8 +12,8 @@ index 3e1805e28..edf1a6d16 100644
  
    pipeline_cache_ = std::make_unique<PipelineCache>(*this, *register_file_, *render_target_cache_,
                                                      bindless_resources_used_);
-@@ -2720,6 +2723,8 @@ bool D3D12CommandProcessor::IssueCopy() {
-   }
+@@ -2755,6 +2758,8 @@ bool D3D12CommandProcessor::IssueCopy() {
+   DebugMarkerScope debug_marker_scope{*this};
    ReadbackResolveMode readback_mode =
        GetReadbackResolveMode(GetD3D12Settings().readback_resolve.Get());
 +  render_target_cache_->SetResolveWritebackDeferralAllowed(readback_mode ==
@@ -21,7 +21,7 @@ index 3e1805e28..edf1a6d16 100644
    if (readback_mode == ReadbackResolveMode::kDisabled) {
      u32 written_address, written_length;
      return render_target_cache_->Resolve(physical_memory_, *shared_memory_, *texture_cache_,
-@@ -3204,6 +3209,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -3258,6 +3263,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
      primitive_processor_->BeginFrame();
  
      texture_cache_->BeginFrame();
@@ -30,10 +30,38 @@ index 3e1805e28..edf1a6d16 100644
  
    return true;
 diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
-index 9695e2896..fa49c1a77 100644
+index a44629d41..a610c58c1 100644
 --- a/src/gpu/xenos/d3d12/render_target_cache.cpp
 +++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
-@@ -1157,8 +1157,6 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
+@@ -1098,36 +1098,12 @@ void D3D12RenderTargetCache::WriteEDRAMUintPow2UAVDescriptor(D3D12_CPU_DESCRIPTO
+                                 D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+ }
+ 
+-void D3D12RenderTargetCache::MarkResolvedAndCopyIntoTextures(
+-    const draw_state::ResolveRequest& resolve_info, draw_state::ResolveCopyShaderIndex copy_shader,
+-    D3D12TextureCache& texture_cache) {
+-  draw_state::ResolveTextureCopy texture_copy;
+-  RenderTarget* source_render_target = nullptr;
+-  const bool copy_into_textures =
+-      GetPath() == Path::kHostRenderTargets &&
+-      copy_shader == draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA &&
+-      PlanResolveTextureCopy(resolve_info, texture_copy, source_render_target) ==
+-          ResolveTextureCopyResult::kEligible &&
+-      texture_cache.PrepareResolveTextureCopies(texture_copy);
+-  texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
+-                                    resolve_info.copy_dest_extent_length);
+-  if (copy_into_textures) {
+-    auto& source = *static_cast<D3D12RenderTarget*>(source_render_target);
+-    command_processor_.PushTransitionBarrier(
+-        source.GetResource(), source.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
+-        D3D12_RESOURCE_STATE_COPY_SOURCE);
+-    texture_cache.PerformResolveTextureCopies(texture_copy, source.GetResource());
+-  }
+-}
+-
+ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory& shared_memory,
+                                      D3D12TextureCache& texture_cache, u32& written_address_out,
+                                      u32& written_length_out) {
    written_address_out = 0;
    written_length_out = 0;
  
@@ -42,38 +70,40 @@ index 9695e2896..fa49c1a77 100644
    draw_state::ResolveRequest resolve_info;
    bool fixed_16_truncated_to_minus_1_to_1 = IsFixed16TruncatedToMinus1To1();
    if (!draw_state::GetResolveInfo(GetXenosSettings(), GetRegisterFile(), memory,
-@@ -1183,133 +1181,60 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
+@@ -1152,132 +1128,71 @@ bool D3D12RenderTargetCache::Resolve(IPhysicalMemory& memory, D3D12SharedMemory&
                                     copy_shader_constants, copy_group_count_x, copy_group_count_y);
      REX_ASSERT(copy_group_count_x && copy_group_count_y);
      if (copy_shader != draw_state::ResolveCopyShaderIndex::kUnknown) {
 -      const draw_state::ResolveCopyShaderTraits& copy_shader_info =
 -          draw_state::kResolveCopyShaderInfo[static_cast<size_t>(copy_shader)];
+-      bool direct_resolved = false;
 -      if (GetPath() == Path::kHostRenderTargets) {
 -        u32 dump_base;
 -        u32 dump_row_length_used;
 -        u32 dump_rows;
 -        u32 dump_pitch;
 -        resolve_info.GetCopyEDRAMTileSpan(dump_base, dump_row_length_used, dump_rows, dump_pitch);
--        if (!DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
+-        PrepareResolveCopyStencilRestores(dump_base, dump_row_length_used, dump_rows, dump_pitch);
+-        PerformStencilRestores();
+-        // Read the render targets straight into shared memory where the copy would not convert
+-        // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
+-        if (command_processor_.GetXenosSettings().direct_host_resolve.Get()) {
+-          if (GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
+-              DirectResolveEligibility::kEligible) {
 +      DeferredResolve writes = GetResolveWrites(resolve_info, copy_shader, copy_shader_constants,
 +                                                copy_group_count_x, copy_group_count_y);
 +      PrepareResolveDestination(writes);
 +
 +      draw_state::ResolveTextureCopy texture_copy;
 +      RenderTarget* texture_copy_source = nullptr;
-+      ResolveTextureCopyResult texture_copy_result =
-+          GetPath() == Path::kHostRenderTargets
-+              ? PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source)
-+              : ResolveTextureCopyResult::kDisabled;
-+      if (texture_copy_result == ResolveTextureCopyResult::kEligible &&
-+          copy_shader != draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
-+        texture_copy_result = ResolveTextureCopyResult::kFormat;
-+      }
-+      u32 texture_copy_count =
-+          texture_copy_result == ResolveTextureCopyResult::kEligible
++      const u32 texture_copy_count =
++          GetPath() == Path::kHostRenderTargets &&
++                  copy_shader == draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA &&
++                  PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source) ==
++                      ResolveTextureCopyResult::kEligible
 +              ? texture_cache.PrepareResolveTextureCopies(texture_copy)
 +              : 0;
-+      TextureCache::DeferredResolveTexture deferred_texture =
++      const TextureCache::DeferredResolveTexture deferred_texture =
 +          texture_copy_count == 1 &&
 +                  CanDeferResolveWriteback(texture_copy, texture_cache,
 +                                           texture_cache.GetResolveCopyTexture(0))
@@ -83,123 +113,58 @@ index 9695e2896..fa49c1a77 100644
 +      if (deferred_texture) {
 +        copied = true;
 +      } else {
-+        if (GetPath() == Path::kHostRenderTargets &&
-+            !DumpRenderTargets(writes.dump_base, writes.dump_row_length_used, writes.dump_rows,
-+                               writes.dump_pitch)) {
-           REXGPU_FAIL(false,
-                       "D3D12RenderTargetCache: Failed to dump host render targets for resolve");
++        bool direct_resolved = false;
++        if (GetPath() == Path::kHostRenderTargets) {
++          PrepareResolveCopyStencilRestores(writes.dump_base, writes.dump_row_length_used,
++                                            writes.dump_rows, writes.dump_pitch);
++          PerformStencilRestores();
++          // Read the render targets straight into shared memory where the copy would not convert
++          // anything, otherwise dump the ones owning the source to edram_buffer_ for the copy.
++          if (command_processor_.GetXenosSettings().direct_host_resolve.Get() &&
++              GetDirectResolveEligibility(resolve_info, copy_shader, dump_rectangles_) ==
++                  DirectResolveEligibility::kEligible) {
+             direct_resolved =
+-                DirectResolveRenderTargets(resolve_info, copy_shader_constants, dump_base,
+-                                           dump_row_length_used, dump_pitch, shared_memory);
++                DirectResolveRenderTargets(resolve_info, copy_shader_constants, writes.dump_base,
++                                           writes.dump_row_length_used, writes.dump_pitch,
++                                           shared_memory);
++          }
++          if (!direct_resolved &&
++              !DumpRenderTargets(writes.dump_base, writes.dump_row_length_used, writes.dump_rows,
++                                 writes.dump_pitch)) {
++            REXGPU_FAIL(false,
++                        "D3D12RenderTargetCache: Failed to dump host render targets for resolve");
+           }
          }
-+        copied = DispatchResolveCopy(&shared_memory, texture_cache, writes);
+-        if (!direct_resolved &&
+-            !DumpRenderTargets(dump_base, dump_row_length_used, dump_rows, dump_pitch)) {
+-          REXGPU_FAIL(false,
+-                      "D3D12RenderTargetCache: Failed to dump host render targets for resolve");
+-        }
++        copied = direct_resolved || DispatchResolveCopy(&shared_memory, texture_cache, writes);
        }
  
--      bool copy_dest_committed;
--      if (draw_resolution_scaled) {
--        // Commits from the extent start, while the bound buffer begins at the base.
--        copy_dest_committed =
--            texture_cache.CommitScaledResolveMemory(resolve_info.copy_dest_extent_start,
--                                                    resolve_info.copy_dest_extent_length) &&
--            texture_cache.UpdateScaledResolveRange(resolve_info.copy_dest_base,
--                                                   resolve_info.copy_dest_extent_start -
--                                                       resolve_info.copy_dest_base +
--                                                       resolve_info.copy_dest_extent_length);
+-      if (direct_resolved) {
+-        // The direct shaders only write the unscaled layout.
+-        MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+-        written_address_out = resolve_info.copy_dest_extent_start;
+-        written_length_out = resolve_info.copy_dest_extent_length;
+-        copied = true;
 -      } else {
--        copy_dest_committed = shared_memory.RequestRange(resolve_info.copy_dest_extent_start,
+-        bool copy_dest_committed;
+-        if (draw_resolution_scaled) {
+-          // Commits from the extent start, while the bound buffer begins at the base.
+-          copy_dest_committed =
+-              texture_cache.CommitScaledResolveMemory(resolve_info.copy_dest_extent_start,
+-                                                      resolve_info.copy_dest_extent_length) &&
+-              texture_cache.UpdateScaledResolveRange(resolve_info.copy_dest_base,
+-                                                     resolve_info.copy_dest_extent_start -
+-                                                         resolve_info.copy_dest_base +
 -                                                         resolve_info.copy_dest_extent_length);
--      }
--      if (copy_dest_committed) {
--        gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptor_dest;
--        gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptor_source;
--        gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptors[2];
--        if (command_processor_.RequestOneUseSingleViewDescriptors(
--                bindless_resources_used_ ? static_cast<u32>(draw_resolution_scaled) : 2,
--                descriptors)) {
--          if (bindless_resources_used_) {
--            if (draw_resolution_scaled) {
--              descriptor_dest = descriptors[0];
--            } else {
--              descriptor_dest = command_processor_.GetSharedMemoryUintPow2BindlessUAVHandlePair(
--                  copy_shader_info.dest_bpe_log2);
--            }
--            if (copy_shader_info.source_is_raw) {
--              descriptor_source = command_processor_.GetSystemBindlessViewHandlePair(
--                  D3D12CommandProcessor::SystemBindlessView::kEDRAMRawSRV);
--            } else {
--              descriptor_source = command_processor_.GetEDRAMUintPow2BindlessSRVHandlePair(
--                  copy_shader_info.source_bpe_log2);
--            }
--          } else {
--            descriptor_dest = descriptors[0];
--            if (!draw_resolution_scaled) {
--              shared_memory.WriteUintPow2UAVDescriptor(descriptor_dest.first,
--                                                       copy_shader_info.dest_bpe_log2);
--            }
--            descriptor_source = descriptors[1];
--            if (copy_shader_info.source_is_raw) {
--              WriteEDRAMRawSRVDescriptor(descriptor_source.first);
--            } else {
--              WriteEDRAMUintPow2SRVDescriptor(descriptor_source.first,
--                                              copy_shader_info.source_bpe_log2);
--            }
--          }
--          if (draw_resolution_scaled) {
--            texture_cache.CreateCurrentScaledResolveRangeUintPow2UAV(
--                descriptor_dest.first, copy_shader_info.dest_bpe_log2);
--            texture_cache.TransitionCurrentScaledResolveRange(
--                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
--          } else {
--            shared_memory.UseForWriting();
--          }
--          TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
--
--          command_list.D3DSetComputeRootSignature(resolve_copy_root_signature_);
--          command_list.D3DSetComputeRootDescriptorTable(2, descriptor_source.second);
--          command_list.D3DSetComputeRootDescriptorTable(1, descriptor_dest.second);
--          if (draw_resolution_scaled) {
--            command_list.D3DSetComputeRoot32BitConstants(
--                0, sizeof(copy_shader_constants.dest_relative) / sizeof(u32),
--                &copy_shader_constants.dest_relative, 0);
--          } else {
--            command_list.D3DSetComputeRoot32BitConstants(
--                0, sizeof(copy_shader_constants) / sizeof(u32), &copy_shader_constants, 0);
--          }
--          command_processor_.SetExternalPipeline(
--              resolve_copy_pipelines_[static_cast<size_t>(copy_shader)]);
--          command_processor_.SubmitBarriers();
--          command_list.D3DDispatch(copy_group_count_x, copy_group_count_y, 1);
--
--          if (draw_resolution_scaled) {
--            texture_cache.MarkCurrentScaledResolveRangeUAVWritesCommitNeeded();
--          } else {
--            shared_memory.MarkUAVWritesCommitNeeded();
--          }
--
--          draw_state::ResolveTextureCopy texture_copy;
--          RenderTarget* texture_copy_source = nullptr;
--          ResolveTextureCopyResult texture_copy_result =
--              GetPath() == Path::kHostRenderTargets
--                  ? PlanResolveTextureCopy(resolve_info, texture_copy, texture_copy_source)
--                  : ResolveTextureCopyResult::kDisabled;
--          if (texture_copy_result == ResolveTextureCopyResult::kEligible &&
--              copy_shader != draw_state::ResolveCopyShaderIndex::kFast32bpp1x2xMSAA) {
--            texture_copy_result = ResolveTextureCopyResult::kFormat;
--          }
--          u32 texture_copy_count =
--              texture_copy_result == ResolveTextureCopyResult::kEligible
--                  ? texture_cache.PrepareResolveTextureCopies(texture_copy)
--                  : 0;
--
--          texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
--                                            resolve_info.copy_dest_extent_length);
--          if (texture_copy_count) {
--            auto& source = *static_cast<D3D12RenderTarget*>(texture_copy_source);
--            command_processor_.PushTransitionBarrier(
--                source.GetResource(), source.SetResourceState(D3D12_RESOURCE_STATE_COPY_SOURCE),
--                D3D12_RESOURCE_STATE_COPY_SOURCE);
--            texture_cache.PerformResolveTextureCopies(texture_copy, source.GetResource());
--          }
--          written_address_out = resolve_info.copy_dest_extent_start;
--          written_length_out = resolve_info.copy_dest_extent_length;
--          copied = true;
+-        } else {
+-          copy_dest_committed = shared_memory.RequestRange(resolve_info.copy_dest_extent_start,
+-                                                           resolve_info.copy_dest_extent_length);
 +      if (copied) {
 +        texture_cache.MarkRangeAsResolved(resolve_info.copy_dest_extent_start,
 +                                          resolve_info.copy_dest_extent_length);
@@ -210,21 +175,93 @@ index 9695e2896..fa49c1a77 100644
 +              D3D12_RESOURCE_STATE_COPY_SOURCE);
 +          texture_cache.PerformResolveTextureCopies(texture_copy, source.GetResource());
          }
--      } else {
--        REXGPU_ERROR(
--            "D3D12RenderTargetCache: Failed to obtain the resolve destination "
--            "memory region");
+-        if (copy_dest_committed) {
+-          gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptor_dest;
+-          gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptor_source;
+-          gpu::d3d12::objects::DescriptorCPUGPUHandlePair descriptors[2];
+-          if (command_processor_.RequestOneUseSingleViewDescriptors(
+-                  bindless_resources_used_ ? static_cast<u32>(draw_resolution_scaled) : 2,
+-                  descriptors)) {
+-            if (bindless_resources_used_) {
+-              if (draw_resolution_scaled) {
+-                descriptor_dest = descriptors[0];
+-              } else {
+-                descriptor_dest = command_processor_.GetSharedMemoryUintPow2BindlessUAVHandlePair(
+-                    copy_shader_info.dest_bpe_log2);
+-              }
+-              if (copy_shader_info.source_is_raw) {
+-                descriptor_source = command_processor_.GetSystemBindlessViewHandlePair(
+-                    D3D12CommandProcessor::SystemBindlessView::kEDRAMRawSRV);
+-              } else {
+-                descriptor_source = command_processor_.GetEDRAMUintPow2BindlessSRVHandlePair(
+-                    copy_shader_info.source_bpe_log2);
+-              }
+-            } else {
+-              descriptor_dest = descriptors[0];
+-              if (!draw_resolution_scaled) {
+-                shared_memory.WriteUintPow2UAVDescriptor(descriptor_dest.first,
+-                                                         copy_shader_info.dest_bpe_log2);
+-              }
+-              descriptor_source = descriptors[1];
+-              if (copy_shader_info.source_is_raw) {
+-                WriteEDRAMRawSRVDescriptor(descriptor_source.first);
+-              } else {
+-                WriteEDRAMUintPow2SRVDescriptor(descriptor_source.first,
+-                                                copy_shader_info.source_bpe_log2);
+-              }
+-            }
+-            if (draw_resolution_scaled) {
+-              texture_cache.CreateCurrentScaledResolveRangeUintPow2UAV(
+-                  descriptor_dest.first, copy_shader_info.dest_bpe_log2);
+-              texture_cache.TransitionCurrentScaledResolveRange(
+-                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+-            } else {
+-              shared_memory.UseForWriting();
+-            }
+-            TransitionEDRAMBuffer(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+-
+-            command_list.D3DSetComputeRootSignature(resolve_copy_root_signature_);
+-            command_list.D3DSetComputeRootDescriptorTable(2, descriptor_source.second);
+-            command_list.D3DSetComputeRootDescriptorTable(1, descriptor_dest.second);
+-            if (draw_resolution_scaled) {
+-              command_list.D3DSetComputeRoot32BitConstants(
+-                  0, sizeof(copy_shader_constants.dest_relative) / sizeof(u32),
+-                  &copy_shader_constants.dest_relative, 0);
+-            } else {
+-              command_list.D3DSetComputeRoot32BitConstants(
+-                  0, sizeof(copy_shader_constants) / sizeof(u32), &copy_shader_constants, 0);
+-            }
+-            command_processor_.SetExternalPipeline(
+-                resolve_copy_pipelines_[static_cast<size_t>(copy_shader)]);
+-            command_processor_.SubmitBarriers();
+-            command_list.D3DDispatch(copy_group_count_x, copy_group_count_y, 1);
+-
+-            if (draw_resolution_scaled) {
+-              texture_cache.MarkCurrentScaledResolveRangeUAVWritesCommitNeeded();
+-            } else {
+-              shared_memory.MarkUAVWritesCommitNeeded();
+-            }
+-
+-            MarkResolvedAndCopyIntoTextures(resolve_info, copy_shader, texture_cache);
+-            written_address_out = resolve_info.copy_dest_extent_start;
+-            written_length_out = resolve_info.copy_dest_extent_length;
+-            copied = true;
+-          }
+-        } else {
+-          REXGPU_ERROR(
+-              "D3D12RenderTargetCache: Failed to obtain the resolve destination "
+-              "memory region");
 +        if (deferred_texture) {
 +          writes.source_key = texture_copy_source->GetKey();
 +          writes.texture = deferred_texture;
 +          AddDeferredResolve(writes, texture_cache);
-+        }
+         }
 +        written_address_out = resolve_info.copy_dest_extent_start;
 +        written_length_out = resolve_info.copy_dest_extent_length;
        }
      }
    } else {
-@@ -5084,6 +5009,174 @@ bool D3D12RenderTargetCache::ShrinkDumpDispatchToDirtyTiles(
+@@ -4606,6 +4521,174 @@ bool D3D12RenderTargetCache::DirectResolveRenderTargets(
    return true;
  }
  
@@ -325,7 +362,7 @@ index 9695e2896..fa49c1a77 100644
 +  const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
 +  ID3D12Device* device = provider.GetDevice();
 +
-+  DumpPipelineKey pipeline_key;
++  EDRAMDumpShaderKey pipeline_key;
 +  pipeline_key.msaa_samples = xenos::MSAASamples::k1X;
 +  pipeline_key.resource_format = resolve.source_key.resource_format;
 +  pipeline_key.is_depth = false;
@@ -366,7 +403,7 @@ index 9695e2896..fa49c1a77 100644
 +  command_list.D3DSetComputeRootSignature(dump_root_signature_color_);
 +  command_list.D3DSetComputeRootDescriptorTable(kDumpRootParameterColorEDRAM, descriptor_edram);
 +  command_list.D3DSetComputeRootDescriptorTable(kDumpRootParameterSource, descriptors[0].second);
-+  DumpPitches pitches;
++  EDRAMDumpPitches pitches;
 +  pitches.dest_pitch = resolve.dump_pitch;
 +  pitches.source_pitch = resolve.source_key.GetPitchTiles();
 +  command_list.D3DSetComputeRoot32BitConstants(kDumpRootParameterColorPitches,
@@ -376,7 +413,7 @@ index 9695e2896..fa49c1a77 100644
 +  ResolveCopyDumpRectangle::Dispatch dispatches[ResolveCopyDumpRectangle::kMaxDispatches];
 +  u32 dispatch_count =
 +      rectangle.GetDispatches(resolve.dump_pitch, resolve.dump_row_length_used, dispatches);
-+  DumpOffsets offsets;
++  EDRAMDumpOffsets offsets;
 +  offsets.source_base_tiles = resolve.source_key.base_tiles;
 +  for (u32 i = 0; i < dispatch_count; ++i) {
 +    const ResolveCopyDumpRectangle::Dispatch& dispatch = dispatches[i];
@@ -398,27 +435,30 @@ index 9695e2896..fa49c1a77 100644
 +
  bool D3D12RenderTargetCache::DumpRenderTargets(u32 dump_base, u32 dump_row_length_used,
                                                 u32 dump_rows, u32 dump_pitch) {
-   REX_PROFILE_SCOPE("gpu");
+   REX_ASSERT(GetPath() == Path::kHostRenderTargets);
 diff --git a/src/gpu/xenos/d3d12/render_target_cache.h b/src/gpu/xenos/d3d12/render_target_cache.h
-index bc4543e76..ed0439a94 100644
+index 1d18cf5a4..589a291de 100644
 --- a/src/gpu/xenos/d3d12/render_target_cache.h
 +++ b/src/gpu/xenos/d3d12/render_target_cache.h
-@@ -743,6 +743,10 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
-    */
-   bool DumpRenderTargets(u32 dump_base, u32 dump_row_length_used, u32 dump_rows, u32 dump_pitch);
+@@ -584,10 +584,9 @@ class D3D12RenderTargetCache final : public RenderTargetCache {
+       const draw_state::ResolveCopyShaderConstants& copy_shader_constants, u32 dump_base,
+       u32 dump_row_length_used, u32 dump_pitch, D3D12SharedMemory& shared_memory);
  
+-  /** Invalidates the resolved range and refreshes the textures the source can be copied into. */
+-  void MarkResolvedAndCopyIntoTextures(const draw_state::ResolveRequest& resolve_info,
+-                                       draw_state::ResolveCopyShaderIndex copy_shader,
+-                                       D3D12TextureCache& texture_cache);
 +  bool DispatchResolveCopy(D3D12SharedMemory* shared_memory, D3D12TextureCache& texture_cache,
 +                           const DeferredResolve& writes);
 +  bool MaterializeDeferredResolve(const DeferredResolve& resolve) override;
-+
-   bool use_stencil_reference_output_ = false;
  
-   bool gamma_render_target_as_unorm16_ = false;
+   /**
+    * Writes host render target contents within the rectangles from
 diff --git a/src/gpu/xenos/d3d12/texture_cache.cpp b/src/gpu/xenos/d3d12/texture_cache.cpp
-index 33ca69934..58ed452f9 100644
+index 4531e87b3..b815a40e5 100644
 --- a/src/gpu/xenos/d3d12/texture_cache.cpp
 +++ b/src/gpu/xenos/d3d12/texture_cache.cpp
-@@ -1340,6 +1340,16 @@ u32 D3D12TextureCache::PrepareResolveTextureCopies(const draw_state::ResolveText
+@@ -1019,6 +1019,16 @@ u32 D3D12TextureCache::PrepareResolveTextureCopies(const draw_state::ResolveText
    return resolve_copy_texture_count_;
  }
  
@@ -436,10 +476,10 @@ index 33ca69934..58ed452f9 100644
                                                      ID3D12Resource* source) {
    for (u32 i = 0; i < resolve_copy_texture_count_; ++i) {
 diff --git a/src/gpu/xenos/d3d12/texture_cache.h b/src/gpu/xenos/d3d12/texture_cache.h
-index 1eb5569b1..80db2fd16 100644
+index 793b9e778..0caf37052 100644
 --- a/src/gpu/xenos/d3d12/texture_cache.h
 +++ b/src/gpu/xenos/d3d12/texture_cache.h
-@@ -217,6 +217,10 @@ class D3D12TextureCache final : public TextureCache {
+@@ -220,6 +220,10 @@ class D3D12TextureCache final : public TextureCache {
    u32 PrepareResolveTextureCopies(const draw_state::ResolveTextureCopy& copy);
    void PerformResolveTextureCopies(const draw_state::ResolveTextureCopy& copy,
                                     ID3D12Resource* source);

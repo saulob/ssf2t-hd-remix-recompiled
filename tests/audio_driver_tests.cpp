@@ -59,6 +59,8 @@ std::vector<std::string> g_lines;  // what the driver writes to the log
 
 SDL_AudioStream* const kStream = reinterpret_cast<SDL_AudioStream*>(uintptr_t{0x10});
 constexpr SDL_AudioDeviceID kDevice = 7;
+constexpr char kDeviceName[] = "Living Room (Jane's headset)";
+constexpr char kNoDeviceName[] = "the log never names the device";
 
 }  // namespace
 
@@ -73,8 +75,10 @@ bool TestGetAudioDeviceFormat(SDL_AudioDeviceID device, SDL_AudioSpec* spec, int
   }
   if (!channels) return false;
   *spec = {SDL_AUDIO_F32, *channels, 48000};
+  if (frames) *frames = 512;
   return true;
 }
+const char* TestGetAudioDeviceName(SDL_AudioDeviceID device) { return g_sdl ? kDeviceName : SDL_GetAudioDeviceName(device); }
 SDL_AudioStream* TestOpenAudioDeviceStream(SDL_AudioDeviceID device, const SDL_AudioSpec* spec,
                                            SDL_AudioStreamCallback callback, void* userdata) {
   if (!g_sdl) return SDL_OpenAudioDeviceStream(device, spec, callback, userdata);
@@ -93,6 +97,7 @@ void TestDestroyAudioStream(SDL_AudioStream* stream) {
 }
 
 #define SDL_GetCurrentAudioDriver TestGetCurrentAudioDriver
+#define SDL_GetAudioDeviceName TestGetAudioDeviceName
 #define SDL_GetAudioDeviceFormat TestGetAudioDeviceFormat
 #define SDL_OpenAudioDeviceStream TestOpenAudioDeviceStream
 #define SDL_GetAudioStreamDevice TestGetAudioStreamDevice
@@ -104,6 +109,7 @@ void TestDestroyAudioStream(SDL_AudioStream* stream) {
 #define REXAPU_INFO(...) g_lines.push_back(std::format(__VA_ARGS__))
 #include "apu/sdl3/sdl3_audio_driver.cpp"
 #undef SDL_GetCurrentAudioDriver
+#undef SDL_GetAudioDeviceName
 #undef SDL_GetAudioDeviceFormat
 #undef SDL_OpenAudioDeviceStream
 #undef SDL_GetAudioStreamDevice
@@ -167,6 +173,8 @@ int Scripted() {
   return ssf2t::test::Finish("audio driver, scripted", {"PulseAudio stereo", "PulseAudio mono", "PipeWire stereo"});
 }
 
+constexpr char kDescribed[] = "every opening tells the backend, the channels and the downmix in one line";
+
 int Described() {
   struct Line {
     Output output;
@@ -175,25 +183,25 @@ int Described() {
   };
   const Line lines[] = {
       {{"wasapi", 2, 2}, 6,
-       "backend=wasapi | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+       "backend=wasapi | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=runtime"},
       {{"wasapi", 1, 1}, 6,
-       "backend=wasapi | requested=6 | opened=2 | device=1 (mono) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+       "backend=wasapi | requested=6 | opened=2 | device=1 (mono) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=runtime"},
       {{"wasapi", 3, 3}, 6,
-       "backend=wasapi | requested=6 | opened=6 | device=3 (2.1) 48000 Hz SDL_AUDIO_F32LE | downmix=system"},
+       "backend=wasapi | requested=6 | opened=6 | device=3 (2.1) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=system"},
       {{"wasapi", 4, 4}, 6,
-       "backend=wasapi | requested=6 | opened=6 | device=4 (quad) 48000 Hz SDL_AUDIO_F32LE | downmix=system"},
+       "backend=wasapi | requested=6 | opened=6 | device=4 (quad) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=system"},
       {{"wasapi", 6, 6}, 6,
-       "backend=wasapi | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+       "backend=wasapi | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=off"},
       {{"wasapi", 8, 8}, 6,
-       "backend=wasapi | requested=6 | opened=6 | device=8 (7.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+       "backend=wasapi | requested=6 | opened=6 | device=8 (7.1) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=off"},
       {{"wasapi", 2, 2}, 2,
-       "backend=wasapi | requested=2 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+       "backend=wasapi | requested=2 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=off"},
       {{"alsa", 2, 2}, 6,
-       "backend=alsa | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+       "backend=alsa | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=runtime"},
       {{"pulseaudio", 2, std::nullopt}, 6,
-       "backend=pulseaudio | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | downmix=runtime"},
+       "backend=pulseaudio | requested=6 | opened=2 | device=2 (stereo) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=runtime"},
       {{"pipewire", 8, std::nullopt}, 6,
-       "backend=pipewire | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | downmix=off"},
+       "backend=pipewire | requested=6 | opened=6 | device=6 (5.1) 48000 Hz SDL_AUDIO_F32LE | buffer=512 | downmix=off"},
       {{nullptr, std::nullopt, std::nullopt, false}, 6, "backend=unknown | requested=6 | opened=6 | device=unknown"},
   };
   for (const Line& line : lines) {
@@ -207,12 +215,13 @@ int Described() {
       const std::string got = g_lines.empty() ? "nothing" : g_lines.front();
       const bool right = g_lines.size() == 1 && got == "Audio output: " + line.wanted;
       if (!right) std::printf("  %zu lines, the first: %s\n", g_lines.size(), got.c_str());
-      Check(right, line.wanted.c_str());
+      Check(right, kDescribed);
+      Check(std::ranges::none_of(g_lines, [](const std::string& text) { return text.contains(kDeviceName); }), kNoDeviceName);
     }
     driver.CloseDevice();
     g_sdl = nullptr;
   }
-  return ssf2t::test::Finish("audio driver, described", {});
+  return ssf2t::test::Finish("audio driver, described", {kDescribed, kNoDeviceName});
 }
 
 #if defined(__linux__)

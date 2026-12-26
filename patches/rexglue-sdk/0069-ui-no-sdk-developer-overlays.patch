@@ -1,5 +1,5 @@
 diff --git a/src/ui/ui_system.cpp b/src/ui/ui_system.cpp
-index 8a0e57f21..03bfde751 100644
+index 04916a0a9..290ce1fdd 100644
 --- a/src/ui/ui_system.cpp
 +++ b/src/ui/ui_system.cpp
 @@ -35,13 +35,6 @@ namespace rex::ui {
@@ -16,7 +16,7 @@ index 8a0e57f21..03bfde751 100644
  void LogMessage(MessageType type, std::string_view title, std::string_view body) {
    switch (type) {
      case MessageType::kError:
-@@ -389,9 +382,6 @@ void UISystem::State::OpenWindow() {
+@@ -391,9 +384,6 @@ void UISystem::State::OpenWindow() {
        *console, *console_host, *log_capture, achievements, frame_stats});
    overlays = std::make_unique<ui::OverlayRegistry>(*imgui, binds, *overlay_context);
    overlays->SetChangeCallback([this] { SyncOverlayBlock(); });

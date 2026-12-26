@@ -143,8 +143,8 @@ struct BuildResult {
   BuildFailure failure = BuildFailure::kNone;
 };
 
-// Scrubs the log's text and bounds it. Nothing when the log cannot be read or holds nothing, or when the description is
-// too short once private details are taken out of it.
+// Scrubs the log's text and bounds it; a shortened log keeps what its start said about the GPU. Nothing when the log cannot
+// be read or holds nothing, or when the description is too short once private details are taken out of it.
 BuildResult BuildBugReport(std::string_view description, const GameLog& log, const ReportFacts& facts,
                            const PrivateFacts& private_facts, bool include_dump = false);
 

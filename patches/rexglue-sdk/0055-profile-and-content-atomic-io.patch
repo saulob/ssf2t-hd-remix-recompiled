@@ -1,8 +1,8 @@
 diff --git a/src/base/platform/file.cpp b/src/base/platform/file.cpp
-index 069a2e4b9..61553030e 100644
+index 5a217a143..2c79d3ea9 100644
 --- a/src/base/platform/file.cpp
 +++ b/src/base/platform/file.cpp
-@@ -137,7 +137,8 @@ Result<void> ReplaceWithData(const std::filesystem::path& path, std::span<const
+@@ -205,7 +205,8 @@ Result<void> ReplaceWithData(const std::filesystem::path& path, std::span<const
      remove_temp();
      return Err(IOError("cannot flush", temp));
    }

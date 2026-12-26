@@ -2,10 +2,10 @@ Adapted from patches/sdk/0024-gpu-draw-state-memo.patch in Unowa001/crackdown-re
 Copyright (c) 2026, Jerrod (Unowa001). BSD 3-Clause License, see packaging/licenses/THIRD-PARTY-LICENSES.txt.
 
 diff --git a/src/gpu/xenos/d3d12/command_processor.cpp b/src/gpu/xenos/d3d12/command_processor.cpp
-index be855db0c..317986a83 100644
+index f7f52ffe8..4177fc4f9 100644
 --- a/src/gpu/xenos/d3d12/command_processor.cpp
 +++ b/src/gpu/xenos/d3d12/command_processor.cpp
-@@ -1704,6 +1704,7 @@ void D3D12CommandProcessor::WriteRegister(u32 index, u32 value) {
+@@ -1695,6 +1695,7 @@ void D3D12CommandProcessor::WriteRegister(u32 index, u32 value) {
    } else if (index >= std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0) &&
               index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_31_5)) {
      cbuffer_binding_fetch_.up_to_date = false;
@@ -13,7 +13,7 @@ index be855db0c..317986a83 100644
      if (texture_cache_ != nullptr) {
        texture_cache_->TextureFetchConstantWritten(
            (index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0)) / 6);
-@@ -1783,6 +1784,7 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
+@@ -1778,6 +1779,7 @@ void D3D12CommandProcessor::WriteRegistersFromMem(u32 start_index, u32* base, u3
        end_index <= std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_31_5)) {
      memory::copy_and_swap(register_file_->values + start_index, base, num_registers);
      cbuffer_binding_fetch_.up_to_date = false;
@@ -21,7 +21,7 @@ index be855db0c..317986a83 100644
      u32 first_fetch_dword =
          start_index - std::to_underlying(xenos::Register::SHADER_CONSTANT_FETCH_00_0);
      u32 last_fetch_dword =
-@@ -3202,6 +3204,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -3258,6 +3260,7 @@ bool D3D12CommandProcessor::BeginSubmission(bool is_guest_command) {
      cbuffer_binding_float_pixel_.up_to_date = false;
      cbuffer_binding_bool_loop_.up_to_date = false;
      cbuffer_binding_fetch_.up_to_date = false;
@@ -29,7 +29,7 @@ index be855db0c..317986a83 100644
      current_shared_memory_binding_is_uav_.reset();
      if (bindless_resources_used_) {
        cbuffer_binding_descriptor_indices_vertex_.up_to_date = false;
-@@ -4162,7 +4165,13 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
+@@ -4190,7 +4193,13 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
        vertex_shader->GetSamplerBindingsAfterTranslation();
    size_t texture_count_vertex = textures_vertex.size();
    size_t sampler_count_vertex = samplers_vertex.size();
@@ -44,7 +44,7 @@ index be855db0c..317986a83 100644
      if (current_sampler_layout_uid_vertex_ != sampler_layout_uid_vertex) {
        current_sampler_layout_uid_vertex_ = sampler_layout_uid_vertex;
        cbuffer_binding_descriptor_indices_vertex_.up_to_date = false;
-@@ -4179,6 +4188,9 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
+@@ -4207,6 +4216,9 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
          current_samplers_vertex_[i] = parameters;
        }
      }
@@ -54,7 +54,7 @@ index be855db0c..317986a83 100644
    }
  
    size_t texture_layout_uid_pixel, sampler_layout_uid_pixel;
-@@ -4192,7 +4204,11 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
+@@ -4220,7 +4232,11 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
      texture_count_pixel = textures_pixel->size();
      samplers_pixel = &pixel_shader->GetSamplerBindingsAfterTranslation();
      sampler_count_pixel = samplers_pixel->size();
@@ -67,7 +67,7 @@ index be855db0c..317986a83 100644
        if (current_sampler_layout_uid_pixel_ != sampler_layout_uid_pixel) {
          current_sampler_layout_uid_pixel_ = sampler_layout_uid_pixel;
          cbuffer_binding_descriptor_indices_pixel_.up_to_date = false;
-@@ -4208,6 +4224,9 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
+@@ -4236,6 +4252,9 @@ bool D3D12CommandProcessor::UpdateBindings(const D3D12Shader* vertex_shader,
            bindful_samplers_written_pixel_ = false;
          }
        }
@@ -78,10 +78,10 @@ index be855db0c..317986a83 100644
    } else {
      texture_layout_uid_pixel = PipelineCache::kLayoutUIDEmpty;
 diff --git a/src/gpu/xenos/d3d12/command_processor.h b/src/gpu/xenos/d3d12/command_processor.h
-index 8148a1b54..afffdf70d 100644
+index 989607b23..3cf2ea16b 100644
 --- a/src/gpu/xenos/d3d12/command_processor.h
 +++ b/src/gpu/xenos/d3d12/command_processor.h
-@@ -742,6 +742,13 @@ class D3D12CommandProcessor : public CommandProcessor {
+@@ -759,6 +759,13 @@ class D3D12CommandProcessor : public CommandProcessor {
    std::vector<D3D12TextureCache::TextureSRVKey> current_texture_srv_keys_pixel_;
    std::vector<D3D12TextureCache::SamplerParameters> current_samplers_vertex_;
    std::vector<D3D12TextureCache::SamplerParameters> current_samplers_pixel_;
@@ -96,12 +96,12 @@ index 8148a1b54..afffdf70d 100644
    std::vector<u32> current_sampler_bindless_indices_pixel_;
  
 diff --git a/src/gpu/xenos/d3d12/render_target_cache.cpp b/src/gpu/xenos/d3d12/render_target_cache.cpp
-index cde6b08ad..e95121f8d 100644
+index adcbbcad0..5fe32abe0 100644
 --- a/src/gpu/xenos/d3d12/render_target_cache.cpp
 +++ b/src/gpu/xenos/d3d12/render_target_cache.cpp
-@@ -3476,6 +3476,19 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
-     bool depth_only_cutout) {
-   REX_PROFILE_SCOPE("gpu");
+@@ -3345,6 +3345,19 @@ void D3D12RenderTargetCache::PerformTransfersAndResolveClears(
+     const u64* render_target_resolve_clear_values,
+     const Transfer::Rectangle* resolve_clear_rectangle) {
    REX_ASSERT(GetPath() == Path::kHostRenderTargets);
 +  if (IsDrawStateMemoEnabled() &&
 +      !(render_target_resolve_clear_values && resolve_clear_rectangle)) {
@@ -116,6 +116,6 @@ index cde6b08ad..e95121f8d 100644
 +      return;
 +    }
 +  }
-   auto get_cutout = [&](u32 render_target_index, bool stencil) -> const Transfer::Rectangle* {
-     if (!(cutout_render_targets & (static_cast<u32>(1) << render_target_index)) ||
-         (stencil && depth_only_cutout)) {
+ 
+   const gpu::d3d12::D3D12Provider& provider = command_processor_.GetD3D12Provider();
+   ID3D12Device* device = provider.GetDevice();

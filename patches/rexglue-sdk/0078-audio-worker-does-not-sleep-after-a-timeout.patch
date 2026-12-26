@@ -5,7 +5,7 @@ pulling or an APC ran, the worker slept another 500 ms without looking at the cr
 of sound, so a device that resumed during that sleep played silence until its end. The wait already blocks, so the sleep
 is removed; the loop condition checks worker_running_ as before. Shared.
 diff --git a/src/kernel/apu.cpp b/src/kernel/apu.cpp
-index 370d87f..9046bfa 100644
+index 370d87f3f..9046bfa59 100644
 --- a/src/kernel/apu.cpp
 +++ b/src/kernel/apu.cpp
 @@ -95,7 +95,6 @@ void APU::WorkerMain() {

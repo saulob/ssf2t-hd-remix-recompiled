@@ -102,7 +102,7 @@ function Initialize-RuntimeSource($Workspace, $Patches) {
     New-Item -ItemType Directory -Force (Split-Path (Get-SdkWorkspaceStampPath $src)) | Out-Null
     [IO.File]::WriteAllText((Get-SdkWorkspaceStampPath $src), 'incomplete')
     Invoke-Native 'git checkout' { git -C $src checkout -- . }
-    # Some patches change files of the SDL3 and glslang submodules, which the checkout above does not reset.
+    # Some patches change files of the SDL3 submodule, which the checkout above does not reset.
     Invoke-Native 'git submodule update' { git -C $src submodule --quiet update --init --recursive --force --depth 1 }
     Invoke-Native 'git submodule clean' { git -C $src submodule foreach --quiet --recursive 'git clean -fdq' }
     Invoke-Native 'git clean' { git -C $src clean -fdq -e out }
@@ -177,6 +177,7 @@ Initialize-RexglueSdk $Layout
 if ($Restore) { Restore-StockRuntime; return }
 
 $inputs = Get-RuntimeInputs $Layout
+Write-Host "Shader compiler: $(Get-ShaderCompilerPath)"
 $patches = @(Get-RuntimePatchFiles $Layout)
 $workspace = Resolve-SdkWorkspace $Root $Baseline $WorkDir
 Write-Host "ReXGlue source: $($workspace.Path) ($($workspace.Origin), $($workspace.State))"

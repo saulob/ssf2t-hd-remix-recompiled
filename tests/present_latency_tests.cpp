@@ -1,5 +1,6 @@
 // Bug report SSF2-PNZSUH: the frames of a 60 Hz game through the runtime's own present policy, to a display simulated in
-// exact time. No GPU, no window, no real clock. The same source runs on the policy without patch 0083.
+// exact time. No GPU, no window, no real clock. The same source runs on the policy without patch 0083
+// and on one that waits with VSync Off.
 // Run: ssf2t_present_latency_tests [--defect=<name in kDefects>]
 
 #include <algorithm>
@@ -267,8 +268,8 @@ void RunTests() {
 
 int main(int argc, char** argv) {
   NoCrashDialogs();
-#if defined(SSF2T_WITHOUT_PATCH)
-  if (argc != 1) return SetupFailed("the suite without the patch takes no argument");
+#if defined(SSF2T_WITHOUT_PATCH) || defined(SSF2T_MUTANT)
+  if (argc != 1) return SetupFailed("the suite on a changed policy takes no argument");
   static_cast<void>(argv);
   g_defective = true;
   RunTests();

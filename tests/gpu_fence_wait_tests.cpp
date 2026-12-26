@@ -1,18 +1,110 @@
 // The Direct3D GPU waits: the sites and word arithmetic, the wait's state, and the host block. The generated code of
-// each image is read to prove the sites, because a wrong return address would quietly bring the spin back.
+// each image is read to prove the sites, because a wrong return address would quietly bring the spin back. The
+// runtime's fence writes and wakes are compiled from the patched command processor; see CMakeLists.txt.
 // Run: ssf2t_gpu_fence_wait_tests
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <span>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
+
+#include <rex/assert.h>
+#include <rex/guest.h>
+#include <rex/memory/stream.h>
+#include <rex/platform/perf.h>
+#include <rex/platform/sync.h>
+#include <rex/platform/thread.h>
+#include <rex/xenos/packet.h>
+#include <rex/xenos/register.h>
 
 #include "gpu_fence_wait.h"
+#include "sdk_component.h"
+
+#include "gpu/xenos/guest_endian.h"
+#include "gpu/xenos/guest_wake.cpp"
+#include "xenos/physical_memory.h"
+
+#undef REX_PERF_INC
+#define REX_PERF_INC(name)
+#undef REX_PROFILE_SCOPE
+#define REX_PROFILE_SCOPE(name)
+
+namespace {
+
+constexpr uint32_t kOldWord = 0x11111111;
+
+uint32_t LoadRaw(const void* word) {
+  return __atomic_load_n(static_cast<const uint32_t*>(word), __ATOMIC_ACQUIRE);
+}
+
+// Guest physical memory as the runtime's interface reads and writes it, big endian.
+class TestMemory final : public rex::IPhysicalMemory {
+ public:
+  void Reset() { words_.fill(kOldWord); }
+  uint32_t* Word(uint32_t address) { return &words_[address / sizeof(uint32_t)]; }
+
+  rex::Result<void> CopyFromPhysical(uint32_t, std::span<std::byte>) override { return Unused<void>(); }
+  rex::Result<void> CopyToPhysical(uint32_t, std::span<const std::byte>) override { return Unused<void>(); }
+  rex::Result<std::span<std::byte>> GetWritablePhysicalSpan(rex::PhysicalRange) override {
+    return Unused<std::span<std::byte>>();
+  }
+  rex::Result<std::span<const std::byte>> GetReadOnlyPhysicalSpan(rex::PhysicalRange range) override {
+    if (!Holds(range.address, range.length)) return Unused<std::span<const std::byte>>();
+    return std::as_bytes(std::span(words_)).subspan(range.address, range.length);
+  }
+  rex::Result<void> StoreRelease32(uint32_t address, uint32_t value) override {
+    if (!Holds(address, sizeof(value))) return Unused<void>();
+    __atomic_store_n(Word(address), rex::byte_swap(value), __ATOMIC_RELEASE);
+    return {};
+  }
+  rex::Result<uint32_t> LoadAcquire32(uint32_t address) override {
+    if (!Holds(address, sizeof(uint32_t))) return Unused<uint32_t>();
+    return rex::byte_swap(LoadRaw(Word(address)));
+  }
+
+ private:
+  template <typename T>
+  static rex::Result<T> Unused() {
+    return rex::Err<T>(rex::ErrorCategory::kMemory, "outside the test memory");
+  }
+  bool Holds(uint32_t address, uint32_t length) const { return uint64_t(address) + length <= sizeof(words_); }
+
+  std::array<uint32_t, 256> words_{};
+};
+
+TestMemory g_memory;
+
+}  // namespace
+
+namespace rex::gpu::shipped {
+#define SSF2T_FENCE_CODE "gpu_fence_packets_shipped.inc"
+#include "gpu_fence_probe.inc"
+#undef SSF2T_FENCE_CODE
+}  // namespace rex::gpu::shipped
+
+#if defined(SSF2T_MUTANT)
+namespace rex::gpu::mutant {
+#define SSF2T_FENCE_CODE "gpu_fence_packets.inc"
+#include "gpu_fence_probe.inc"
+#undef SSF2T_FENCE_CODE
+}  // namespace rex::gpu::mutant
+constexpr bool kCounterproof = true;
+#else
+constexpr bool kCounterproof = false;
+#endif
 
 namespace {
 
@@ -191,6 +283,28 @@ void TestBlockIsNotBusy() {
   CHECK(ProcessCpuSeconds() - cpu_start < 0.2);
 }
 
+// A store added to the command processor for the guest must come with its wake, as the ones the probe runs do.
+void CheckStoresAreWoken() {
+  std::istringstream code(ReadFile(SSF2T_PATCHED_PROCESSOR));
+  int stores = 0;
+  int unwoken = 0;
+  int lines_left = 0;
+  for (std::string line; std::getline(code, line);) {
+    if (lines_left && Has(line, "WakeGuestWordWaiters(")) {
+      lines_left = 0;
+    } else if (lines_left && --lines_left == 0) {
+      ++unwoken;
+    }
+    const bool definition = line.starts_with("void ");
+    if (!definition && (Has(line, "StoreReleaseHost(") || Has(line, "StoreReleaseSwapped("))) {
+      ++stores;
+      lines_left = 2;
+    }
+  }
+  CHECK(stores == 3);
+  CHECK(unwoken == 0);
+}
+
 void TestWiring() {
   const std::string hook = ReadSource("src/gpu_fence_wait.cpp");
   const size_t guard = hook.find("#if SSF2T_TITLE_UPDATE_IMAGE");
@@ -202,21 +316,48 @@ void TestWiring() {
   CHECK(!Has(hook, "GuestStore"));
 
   CHECK(Has(ReadSource("CMakeLists.txt"), "src/gpu_fence_wait.cpp"));
-  CHECK(Has(ReadSource("patches/rexglue-sdk/0018-guest-fence-wake.patch"), "ExecutePacketType3_EVENT_WRITE_SHD"));
+  CheckStoresAreWoken();
   CHECK(Has(ReadSource("patches/rexglue-sdk/0038-command-processor-progress-wake.patch"), "read_ptr_writeback_ptr_"));
 }
 
 }  // namespace
 
 int main() {
-  TestSites();
-  TestGeneratedCode();
-  TestHardwareAddress();
-  TestWordWait();
-  TestHealth();
-  TestBlock();
-  TestBlockIsNotBusy();
-  TestWiring();
-  std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  return g_failures ? 1 : 0;
+  const ssf2t::test::Watchdog watchdog{std::chrono::seconds(60)};
+  if (!kCounterproof) {
+    TestSites();
+    TestGeneratedCode();
+    TestHardwareAddress();
+    TestWordWait();
+    TestHealth();
+    TestBlock();
+    TestBlockIsNotBusy();
+    TestWiring();
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  }
+
+  rex::gpu::shipped::CheckFencePublication();
+#if defined(SSF2T_MUTANT)
+  if (!ssf2t::test::g_failed.empty()) {
+    for (const std::string& name : ssf2t::test::g_failed) std::printf("  FAIL (shipped code): %s\n", name.c_str());
+    return 2;
+  }
+  rex::gpu::mutant::CheckFencePublication();
+#endif
+  const int publication = ssf2t::test::Finish(
+      "gpu fence publication", {},
+      {{"wake_removed",
+        {"register to memory: the waiter is woken", "memory write: the waiter is woken",
+         "conditional write: the waiter is woken", "shader done fence: the waiter is woken",
+         "shader done counter: the waiter is woken"}},
+       {"wake_before_store",
+        {"register to memory: woken after the store", "memory write: woken after the store",
+         "conditional write: woken after the store", "shader done fence: woken after the store",
+         "shader done counter: woken after the store"}},
+       {"event_write_shd_ignored",
+        {"shader done fence: published", "shader done fence: the waiter is woken", "shader done counter: published",
+         "shader done counter: the waiter is woken"}},
+       {"waiter_rereads", {"a fence written before the block is not slept through"}},
+       {"shutdown_ignored", {"shutdown releases the command processor's fence wait"}}});
+  return g_failures || publication ? 1 : 0;
 }

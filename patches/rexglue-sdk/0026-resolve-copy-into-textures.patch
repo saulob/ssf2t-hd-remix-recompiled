@@ -1,10 +1,10 @@
 diff --git a/src/gpu/xenos/draw_state.h b/src/gpu/xenos/draw_state.h
-index 8a367f4a3..e0970af2b 100644
+index a0b697b20..9a2ae9c8d 100644
 --- a/src/gpu/xenos/draw_state.h
 +++ b/src/gpu/xenos/draw_state.h
-@@ -706,4 +706,43 @@ REX_GPU_XENOS_API bool GetResolveInfo(const XenosSettings& settings,
-                                       bool fixed_rgba16_truncated_to_minus_1_to_1,
-                                       ResolveRequest& info_out);
+@@ -1239,4 +1239,43 @@ REX_GPU_XENOS_API void CopyFloatConstants(const xenos::RegisterFile& regs,
+                                           xenos::ShaderType shader_type,
+                                           const u64 (&float_bitmap)[4], void* destination);
  
 +struct ResolveTextureCopy {
 +  u32 dest_base;
@@ -47,11 +47,11 @@ index 8a367f4a3..e0970af2b 100644
 +
  }  // namespace rex::gpu::draw_state
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.cpp b/src/gpu/xenos/pipeline/render_target/cache.cpp
-index 4684e3923..92c57eaa3 100644
+index 4c1f6f4e5..50b3b8b02 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.cpp
 +++ b/src/gpu/xenos/pipeline/render_target/cache.cpp
-@@ -1453,4 +1453,93 @@ void RenderTargetCache::ChangeOwnership(RenderTargetKey dest, u32 start_tiles_ba
-   }
+@@ -1591,4 +1591,93 @@ void RenderTargetCache::PrepareResolveCopyStencilRestores(u32 base, u32 row_leng
+   CollectStencilRestores(base, (rows - 1) * pitch + row_length);
  }
  
 +RenderTargetCache::ResolveTextureCopyResult RenderTargetCache::PlanResolveTextureCopy(
@@ -145,12 +145,12 @@ index 4684e3923..92c57eaa3 100644
 +
  }  // namespace rex::gpu
 diff --git a/src/gpu/xenos/pipeline/render_target/cache.h b/src/gpu/xenos/pipeline/render_target/cache.h
-index 70d467cf0..daf4a775d 100644
+index 22477cf50..0d901365c 100644
 --- a/src/gpu/xenos/pipeline/render_target/cache.h
 +++ b/src/gpu/xenos/pipeline/render_target/cache.h
-@@ -505,6 +505,19 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
-                                       std::vector<ResolveCopyDumpRectangle>& rectangles_out,
-                                       std::vector<ResolveCopyDispatch>& dispatches_out) const;
+@@ -568,6 +568,19 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+       draw_state::ResolveCopyShaderIndex copy_shader,
+       std::vector<ResolveCopyDumpRectangle>& rectangles_out) const;
  
 +  enum class ResolveTextureCopyResult : u8 {
 +    kEligible,
@@ -167,8 +167,8 @@ index 70d467cf0..daf4a775d 100644
 +
    /**
     * Prepares the render targets and transfers for clearing in a resolve. resolve_info comes from
-    * draw_state::GetResolveInfo.
-@@ -540,6 +553,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
+    * draw_state::GetResolveInfo. The stencil restores it collects precede the returned transfers.
+@@ -599,6 +612,8 @@ class REX_GPU_XENOS_API RenderTargetCache : public rex::NonCopyable {
    u32 draw_resolution_scale_x_;
    u32 draw_resolution_scale_y_;
  
@@ -178,10 +178,10 @@ index 70d467cf0..daf4a775d 100644
  
    struct OwnershipRange {
 diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
-index 8f921483c..3938d31b5 100644
+index 85f8f8b2a..9876f2cae 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.cpp
 +++ b/src/gpu/xenos/pipeline/texture/cache.cpp
-@@ -181,6 +181,20 @@ u32 TextureCache::GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle)
+@@ -435,6 +435,20 @@ u32 TextureCache::GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle)
    return host_swizzle;
  }
  
@@ -202,7 +202,7 @@ index 8f921483c..3938d31b5 100644
  bool TextureCache::PrepareTextureLoad(Texture& texture, PendingTextureLoad& pending_load_out,
                                        PendingSharedMemoryRange* pending_ranges_out,
                                        size_t& pending_range_count_out) {
-@@ -256,6 +270,9 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
+@@ -509,6 +523,9 @@ bool TextureCache::CommitPreparedTextureLoad(const PendingTextureLoad& pending_l
    REX_PERF_ADD("texture_load_bytes",
                 i64{pending_load.load_base ? texture.GetGuestBaseSize() : 0u} +
                     i64{pending_load.load_mips ? texture.GetGuestMipsSize() : 0u});
@@ -212,8 +212,8 @@ index 8f921483c..3938d31b5 100644
  
    // Scaled resolves are watched too, to detect CPU reuse of the memory.
    texture.UpdateAndWatch(GetSharedMemory().AcquireLock());
-@@ -275,6 +292,8 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
-   texture_bindings_outdated_check_ &= ~used_texture_mask;
+@@ -532,6 +549,8 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
+         texture_bindings_twos_complement_);
  
    u32 bindings_changed = 0;
 +  u32 textures_updated = 0;
@@ -221,7 +221,7 @@ index 8f921483c..3938d31b5 100644
    // Up to two textures per binding and two ranges per texture.
    PendingTextureLoad pending_texture_loads[2 * xenos::kTextureFetchConstantCount];
    size_t pending_texture_load_count = 0;
-@@ -311,6 +330,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+@@ -567,6 +586,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
        }
      }
      u32 textures_remaining = used_texture_mask & ~texture_bindings_in_sync_;
@@ -229,24 +229,24 @@ index 8f921483c..3938d31b5 100644
      while (rex::bit_scan_forward(textures_remaining, &index)) {
        u32 index_bit = UINT32_C(1) << index;
        textures_remaining &= ~index_bit;
-@@ -331,7 +351,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
-         binding.Reset();
+@@ -592,7 +612,7 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
          continue;
        }
+       texture_bindings_by_dimension_[std::to_underlying(GetFetchOpDimension(fetch))] |= index_bit;
 -      u32 old_host_swizzle = binding.host_swizzle;
 +      old_host_swizzles[index] = binding.host_swizzle;
        binding.host_swizzle = GuestToHostSwizzle(fetch.swizzle, GetHostFormatSwizzle(binding.key));
-       binding.integer_scale_bits = GetIntegerScaleBits(
-           fetch.format, fetch.num_format, binding.host_swizzle, binding.swizzled_signs);
-@@ -342,7 +362,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+       TextureKey signed_swizzle_key = binding.key;
+       signed_swizzle_key.linear_components = 0;
+@@ -626,7 +646,6 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
        bool any_sign_is_not_signed = xenos::HasNonSignedComponent(binding.swizzled_signs);
        bool any_sign_is_signed = xenos::HasSignedComponent(binding.swizzled_signs);
-       if (key_changed || binding.integer_scale_bits != old_integer_scale_bits ||
+       if (key_changed || binding.conversion_bits != old_conversion_bits ||
 -          binding.host_swizzle != old_host_swizzle ||
            any_sign_is_not_signed != any_sign_was_not_signed ||
            any_sign_is_signed != any_sign_was_signed) {
          bindings_changed |= index_bit;
-@@ -419,11 +438,81 @@ void TextureCache::RequestTextures(u32 used_texture_mask) {
+@@ -699,6 +718,23 @@ void TextureCache::RequestTextures(u32 used_texture_mask, u32 forced_filtering_t
        }
      }
    }
@@ -259,10 +259,9 @@ index 8f921483c..3938d31b5 100644
 +      continue;
 +    }
 +    if (binding.texture && binding.texture->IsContentRedBlueSwapped()) {
++      // Red and blue have the same width in the copied formats, so the conversion bits stay.
 +      binding.host_swizzle = SwapRedBlueSwizzle(binding.host_swizzle);
-+      xenos::TextureFetch fetch = regs.GetTextureFetch(index);
-+      binding.integer_scale_bits = GetIntegerScaleBits(fetch.format, fetch.num_format,
-+                                                       binding.host_swizzle, binding.swizzled_signs);
++      binding.host_swizzle_signed = SwapRedBlueSwizzle(binding.host_swizzle_signed);
 +    }
 +    if (binding.host_swizzle != old_host_swizzles[index]) {
 +      bindings_changed |= UINT32_C(1) << index;
@@ -270,6 +269,8 @@ index 8f921483c..3938d31b5 100644
 +  }
    if (bindings_changed) {
      UpdateHostTextureBindings(bindings_changed);
+   }
+@@ -725,6 +761,59 @@ void TextureCache::WriteDimensionMismatches(u32 mismatched_texture_mask,
    }
  }
  
@@ -288,7 +289,8 @@ index 8f921483c..3938d31b5 100644
 +    if (key.base_page != dest_page || key.format != copy.format ||
 +        key.endianness != copy.endian || !key.tiled ||
 +        key.dimension != xenos::DataDimension::k2DOrStacked || key.depth_or_array_size_minus_1 ||
-+        key.mip_max_level || key.signed_separate || static_cast<bool>(key.scaled_resolve) != scaled ||
++        key.mip_max_level || key.signed_separate || key.linear_components ||
++        static_cast<bool>(key.scaled_resolve) != scaled ||
 +        (static_cast<u32>(key.pitch) << xenos::kTextureTileWidthHeightLog2) != copy.dest_pitch_texels ||
 +        key.GetWidth() > copy.width || key.GetHeight() > copy.height ||
 +        key.GetWidth() * GetDrawResolutionScaleX() <= copy.fill_x ||
@@ -329,18 +331,18 @@ index 8f921483c..3938d31b5 100644
    switch (dimension) {
      case xenos::DataDimension::k1D:
 diff --git a/src/gpu/xenos/pipeline/texture/cache.h b/src/gpu/xenos/pipeline/texture/cache.h
-index 0e68e2df3..9fa12dcad 100644
+index d82ff146f..e4b887564 100644
 --- a/src/gpu/xenos/pipeline/texture/cache.h
 +++ b/src/gpu/xenos/pipeline/texture/cache.h
-@@ -24,6 +24,7 @@
- #include <rex/utility.h>
+@@ -25,6 +25,7 @@
  #include <rex/xenos/texture.h>
  #include <rex/xenos/register.h>
+ #include "gpu/xenos/pipeline/texture/host_extent.h"
 +#include "gpu/xenos/draw_state.h"
  #include "gpu/xenos/shared_memory.h"
  #include "gpu/xenos/xenos_settings.h"
  #include <rex/xenos/fetch.h>
-@@ -85,6 +86,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -88,6 +89,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
    }
  
    static u32 GuestToHostSwizzle(u32 guest_swizzle, u32 host_format_swizzle);
@@ -348,7 +350,7 @@ index 0e68e2df3..9fa12dcad 100644
  
    void TextureFetchConstantWritten(u32 index) { TextureFetchConstantsWritten(index, index); }
    void TextureFetchConstantsWritten(u32 first_index, u32 last_index) {
-@@ -213,6 +215,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -250,6 +252,9 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
  
      void WatchCallback(bool is_mip);
  
@@ -358,7 +360,7 @@ index 0e68e2df3..9fa12dcad 100644
      /** Updates the last usage and moves the texture to the end of the LRU usage queue. */
      void MarkAsUsed();
  
-@@ -242,6 +247,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -280,6 +285,7 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
      Texture* used_next_;
      bool in_usage_list_;
      bool force_load_3d_tiling_ = false;
@@ -366,7 +368,7 @@ index 0e68e2df3..9fa12dcad 100644
  
      // Accessed within the global critical region to synchronize with shared memory.
      bool base_outdated_ = false;
-@@ -463,6 +469,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
+@@ -694,6 +700,11 @@ class REX_GPU_XENOS_API TextureCache : public rex::NonCopyable {
    /** Called when a texture binding changes, for the implementation to update dependent state. */
    virtual void UpdateHostTextureBindings(u32 /*fetch_constant_mask*/) {}
  
@@ -376,13 +378,13 @@ index 0e68e2df3..9fa12dcad 100644
 +  void EndResolveCopyIntoTexture(Texture& texture, bool red_blue_swapped);
 +
   private:
-   // Trivial, so the request arrays are not cleared on each call.
-   struct PendingTextureLoad {
+   /** Writes the lines of LogDimensionMismatches for the fetch constants of the mask. */
+   void WriteDimensionMismatches(u32 mismatched_texture_mask,
 diff --git a/src/gpu/xenos/xenos_settings.h b/src/gpu/xenos/xenos_settings.h
-index 35273eb46..006341598 100644
+index 458f736b8..08fd7f3ee 100644
 --- a/src/gpu/xenos/xenos_settings.h
 +++ b/src/gpu/xenos/xenos_settings.h
-@@ -105,6 +105,9 @@ class XenosSettings : public SettingOwner {
+@@ -117,6 +117,9 @@ class XenosSettings : public SettingOwner {
                "Use full range for SNORM16 render targets");
    REX_SETTING(bool, direct_host_resolve, true,
                "Resolve from host render targets to shared memory when possible");
@@ -390,5 +392,5 @@ index 35273eb46..006341598 100644
 +              "Copy resolved single-sampled render targets straight into the textures that "
 +              "sample the result instead of loading them again from the resolved memory");
    REX_SETTING(bool, texture_3d_to_2d, true, "Sample 3D textures as 2D textures");
- 
-  protected:
+   REX_SETTING(bool, draw_resolution_scaled_texture_offsets, true,
+               "With draw resolution scaling, take the texture fetch offsets and getWeights of "

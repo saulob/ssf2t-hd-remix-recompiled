@@ -7,9 +7,10 @@ Vulkan and SDL_GPU drivers stay out. The system's graphics libraries are loaded 
 import, and the SDK's own windows and presenters do not change.
 
 diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
+index 25bb63fbe..7f4219301 100644
 --- a/thirdparty/CMakeLists.txt
 +++ b/thirdparty/CMakeLists.txt
-@@ -222,7 +222,8 @@ set(SDL_TEST_LIBRARY OFF)
+@@ -288,7 +288,8 @@ set(SDL_TEST_LIBRARY OFF)
  set(SDL_UNIX_CONSOLE_BUILD ON)
  
  # Video provides the windowing/event layer; presenters create their own
@@ -19,7 +20,7 @@ diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
  set(SDL_VIDEO ON)
  if (APPLE)
    # macOS uses SDL for windowing + Metal/Vulkan surface creation.
-@@ -238,7 +239,12 @@ else ()
+@@ -304,7 +305,12 @@ else ()
      set(SDL_VULKAN OFF)
    endif ()
  endif ()
@@ -33,7 +34,7 @@ diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
  set(SDL_HAPTIC OFF)
  set(SDL_SENSOR OFF)
  set(SDL_POWER OFF)
-@@ -250,9 +256,14 @@ set(SDL_DIALOG ON)
+@@ -316,9 +322,14 @@ set(SDL_DIALOG ON)
  set(SDL_TRAY OFF)
  set(SDL_CAMERA OFF)
  

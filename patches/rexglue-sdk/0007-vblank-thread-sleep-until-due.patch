@@ -1,8 +1,8 @@
 diff --git a/src/gpu/xenos/xenos_graphics_driver_base.cpp b/src/gpu/xenos/xenos_graphics_driver_base.cpp
-index 0a70a47c3..4387c6e3f 100644
+index f16dd7775..c8249037c 100644
 --- a/src/gpu/xenos/xenos_graphics_driver_base.cpp
 +++ b/src/gpu/xenos/xenos_graphics_driver_base.cpp
-@@ -176,11 +176,14 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
+@@ -181,11 +181,14 @@ Result<void> XenosGraphicsDriverBase::AttachTitle(const TitleInfo& info, IPhysic
            [this] { MarkVblank(); }, [this] { return vsync_worker_running_.load(); });
        const u64 current_time = Clock::QueryGuestTickCount();
        const u64 next_time = last_frame_time + interval_ticks;

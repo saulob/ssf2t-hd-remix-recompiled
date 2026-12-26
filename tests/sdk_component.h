@@ -5,13 +5,14 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 
 // Support for the tests that compile one source file of the patched runtime (ssf2t_sdk_source in cmake/). The same test
-// also runs on that file without the patch, and must then fail exactly the checks it names.
+// also runs on that file without a patch or with one defect, and must then fail exactly the checks it names.
 namespace ssf2t::test {
 
 inline int g_checks = 0;
@@ -23,8 +24,11 @@ inline void Check(bool ok, const char* name) {
   g_failed.insert(name);
 }
 
-inline int Finish(const char* suite, [[maybe_unused]] const std::set<std::string>& failures_without_patch) {
-#if defined(SSF2T_WITHOUT_PATCH)
+inline int Finish(const char* suite, [[maybe_unused]] const std::set<std::string>& failures_without_patch,
+                  [[maybe_unused]] const std::map<std::string, std::set<std::string>>& failures_of_mutants = {}) {
+#if defined(SSF2T_MUTANT)
+  const std::set<std::string> expected = failures_of_mutants.at(SSF2T_MUTANT);
+#elif defined(SSF2T_WITHOUT_PATCH)
   const std::set<std::string>& expected = failures_without_patch;
 #else
   const std::set<std::string> expected;
