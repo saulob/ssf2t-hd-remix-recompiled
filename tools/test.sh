@@ -564,6 +564,24 @@ SUITES=(
   "bug report graphics counterproof: lines far from the failure are caught|ssf2t_report_graphics_summary_far_from_the_end_mutant_tests|$A_CORE;$A_CRASH"
   "bug report graphics counterproof: lines repeated in a whole log are caught|ssf2t_report_graphics_summary_repeats_mutant_tests|$A_CORE;$A_CRASH"
   "SSF2-CJUTR7: counterproof: a shortened log that loses the processors and the sound is caught|ssf2t_report_graphics_processor_and_sound_lost_mutant_tests|$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: the fight area from the settings file to the log, a crash report and a bug report|ssf2t_arena_log_tests|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a start that does not name the fight area is caught|ssf2t_arena_log_defect_tests --defect=startup_line_lost|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: an unknown value logged as Fill 16:9 is caught|ssf2t_arena_log_defect_tests --defect=always_on|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a fight area deduced from the aspect ratio is caught|ssf2t_arena_log_defect_tests --defect=from_the_aspect_ratio|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: the presentation taken for the aspect ratio is caught|ssf2t_arena_log_defect_tests --defect=presentation_for_aspect|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: the setting logged as what the renderer did is caught|ssf2t_arena_log_defect_tests --defect=wish_as_effect|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a setting changed while the game runs and logged with its old value is caught|ssf2t_arena_log_defect_tests --defect=old_settings_kept|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: the stage before in the line of the arena is caught|ssf2t_arena_log_defect_tests --defect=old_stage_kept|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a line with every frame is caught|ssf2t_arena_log_defect_tests --defect=line_every_frame|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a fight that ended shown as the current one is caught|ssf2t_arena_log_defect_tests --defect=never_left|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a shortened report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=lost_when_shortened|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a shortened report with an old arena is caught|ssf2t_arena_log_defect_tests --defect=only_the_start_searched|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a shortened report without the GPU and the processor is caught|ssf2t_arena_log_defect_tests --defect=other_lines_lost|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a shortened report that does not know the lines of today's logger is caught|ssf2t_arena_log_defect_tests --defect=new_lines_unread|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a preview that is not what is sent is caught|ssf2t_arena_log_defect_tests --defect=preview_differs|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught|ssf2t_arena_log_defect_tests --defect=not_scrubbed|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a crash report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=crash_field_lost|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught|ssf2t_arena_log_defect_tests --defect=console_flood|$A_SET;$A_CORE;$A_CRASH"
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
   "launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)|ssf2t_launcher_lifecycle_tests|$A_CORE;$A_SET"
   "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
@@ -1013,6 +1031,51 @@ for image in base013 tu023; do
     step "ssf2_pnzsuh_$image${defect:+_$defect}" "SSF2-PNZSUH: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 0 \
       "~build_suites" ssf2t_input_latency_tests suite_run ssf2t_input_latency_tests "$image" ${defect:+"--defect=$defect"}
   done
+  for case in "|the sixteen stages at every camera position, ten resolutions, supers, and a real fight with rollbacks" \
+    "ground_ends_early|the ground of 0.4.0, which ends inside the picture, is caught" \
+    "ground_one_column_short|a ground one column short is caught" \
+    "ground_stretched|a stretched ground is caught" \
+    "ground_repeats|a ground that repeats its last column is caught" \
+    "ground_bends|a ground that bends at its old end is caught" \
+    "stage_ends_uncovered|a stage that ends before the last column is caught" \
+    "far_layer_ends|a sky that ends inside the picture is caught" \
+    "far_layer_drifts|a sky too far from its place is caught" \
+    "layers_dropped|a layer dropped while it is still visible is caught" \
+    "layer_misplaced|a layer in the wrong place is caught" \
+    "window_stretched|a stretched picture is caught" \
+    "wrong_way|a window that slides the wrong way is caught" \
+    "option_ignored|Original that fills as well is caught" \
+    "everywhere|a window that slides outside the scene is caught" \
+    "camera_moved|a changed camera of the game is caught" \
+    "wish_logged|a state that repeats the setting is caught" \
+    "stage_not_logged|a state with the wrong stage is caught" \
+    "far_wall_late|a wall that arrives late between two old samples of the camera is caught" \
+    "far_layer_jumps|a sky that jumps is caught" \
+    "far_layer_bends|a sky that changes its speed at once is caught" \
+    "clamp_jumps|a window that snaps to the camera limit is caught" \
+    "ground_misaligned|a ground whose added part is misaligned is caught" \
+    "super_framed|side bars that come back during a super alone are caught" \
+    "super_unslid|a window that changes during a super alone is caught" \
+    "hole_moved|a hole that moved with the same number of pixels is caught" \
+    "hole_compensated|a new hole made up for elsewhere is caught" \
+    "line_across|a horizontal line of one pixel is caught" \
+    "line_down|a vertical line of one pixel is caught" \
+    "between_positions|a hole at a single camera position is caught" \
+    "lower_layer_gone|a missing lower layer is caught" \
+    "interior_changed|a changed colour inside the original framing is caught" \
+    "fractional_scale|a column missing at fractional scales alone is caught" \
+    "transparency_opens|transparency taken for a hole is caught" \
+    "black_art_opens|black art taken for a hole is caught" \
+    "rollback_incomplete|a position a rollback does not take back is caught"; do
+    defect="${case%%|*}"
+    suite="ssf2t_arena_coverage${defect:+_defect}_tests"
+    step "ssf2_amzhp5_$image${defect:+_$defect}" "SSF2-AMZHP5: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_DISP" 600 0 \
+      "~build_suites" "$suite" suite_run "$suite" "$image" ${defect:+"--defect=$defect"}
+  done
+  if [ "$image" = tu023 ]; then
+    step ssf2_amzhp5_tu023_update_left_out "SSF2-AMZHP5: a fix that leaves out the Title Update is caught (tu023)" "$build_area;$A_HOOK;$A_DISP" 600 0 \
+      "~build_suites" ssf2t_arena_coverage_defect_tests suite_run ssf2t_arena_coverage_defect_tests tu023 --defect=update_left_out
+  fi
   for case in "|the generated code on the recompiled game (arithmetic bit by bit, kept registers, flush mode, a fight replayed)" \
     "register-corrupted|a call that does not keep a register is caught" \
     "one-bit-off|a floating point result one bit off is caught" \

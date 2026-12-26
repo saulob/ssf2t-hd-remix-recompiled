@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -59,6 +60,11 @@ inline constexpr uint32_t kSidePanelDrawWords[] = {
     0x2F0B0002, 0x419A0014, 0x81610190, 0x2F0B0009, 0x419A0008, 0x48000028, 0x3D6083BE,
 };
 
+inline constexpr uint32_t kGroundDrawWords[] = {
+    0x7D8802A6, 0x9181FFF8, 0xFBC1FFE8, 0xFBE1FFF0, 0xDBE1FFE0,
+    0x9421FCB0, 0x90610364, 0x9081036C, 0x90A10374, 0x90C1037C,
+};
+
 inline constexpr uint32_t kTextureHeaderWords[] = {0x38630004, 0x4E800020};
 
 inline constexpr uint32_t kBindSampler0Words[] = {0x7C641B78, 0x38600000, 0x4BFFD560};
@@ -82,6 +88,7 @@ struct Base013Fight {
   static constexpr uint32_t kWidescreenDisplayFlag = 0x83C1A828;
   static constexpr uint32_t kWidescreenMode = 0x83E37F68;
   static constexpr uint32_t kFightActiveFlag = 0x83E09DB0;
+  static constexpr uint32_t kFightStyle = 0x83A3876D;  // 0 is Classic, 1 is HD Remix
   static constexpr uint32_t kFightCameraX = 0x83E384D8;
 
   static constexpr uint32_t kSceneDraw = 0x82181AA8;
@@ -103,6 +110,15 @@ struct Base013Fight {
       {kProjectionSetup, kProjectionSetupWords},
       {kOrtho, kOrthoWords},
       {kFightRender, kFightRenderWords},
+  };
+
+  // Draws a stage's ground, and the ceiling of E. Honda's stage: a trapezoid as wide as the original framing.
+  static constexpr uint32_t kGroundDraw = 0x821750F0;
+  // Draws one flat layer of a stage, unless it lies outside the 1920x1080 picture of the original framing.
+  static constexpr uint32_t kLayerDraw = 0x823EF0B0;
+  static constexpr uint32_t kLayerDrawWords[] = {
+      0x7D8802A6, 0x9181FFF8, 0x9421FF00, 0x90610114, 0xD021011C, 0xD0410124, 0xD061012C,
+      0xD0810134, 0x9101013C, 0x99210147, 0xC001011C, 0x3D608201, 0xC1ABD9F4, 0xFF006800,
   };
 
   // Outside fights the mask quads still show at the edges of the wider non-fight projection. VS is told apart by the
@@ -220,6 +236,7 @@ struct TitleUpdate023Fight {
   static constexpr uint32_t kWidescreenDisplayFlag = 0x83C1A8A8;
   static constexpr uint32_t kWidescreenMode = 0x83E38480;
   static constexpr uint32_t kFightActiveFlag = 0x83E0A2C8;
+  static constexpr uint32_t kFightStyle = 0x83A387E5;
   static constexpr uint32_t kFightCameraX = 0x83E389F8;
 
   static constexpr uint32_t kSceneDraw = 0x82181AB8;
@@ -241,6 +258,13 @@ struct TitleUpdate023Fight {
       {kProjectionSetup, kProjectionSetupWords},
       {kOrtho, kOrthoWords},
       {kFightRender, kFightRenderWords},
+  };
+
+  static constexpr uint32_t kGroundDraw = 0x82175110;
+  static constexpr uint32_t kLayerDraw = 0x823EF820;
+  static constexpr uint32_t kLayerDrawWords[] = {
+      0x7D8802A6, 0x9181FFF8, 0x9421FF00, 0x90610114, 0xD021011C, 0xD0410124, 0xD061012C,
+      0xD0810134, 0x9101013C, 0x99210147, 0xC001011C, 0x3D608201, 0xC1ABDA5C, 0xFF006800,
   };
 
   static constexpr uint32_t kGameRam = 0x83E0A1D8;
@@ -354,6 +378,7 @@ inline bool IsFightMaskDrawer(const uint8_t* code) {
 
 inline constexpr uint32_t kWidescreenAspect = 0x83A21350;
 inline constexpr float kFightCanvasWidth = 640.0f;
+inline constexpr float kFightLayerWidth = 1920.0f;
 inline constexpr float kFightFillMargin = 16.0f;
 
 // Fill needs the widescreen fight projection (the projection setup branch that keeps a 640-unit width) and a usable camera.
@@ -370,15 +395,83 @@ inline bool FightFillActive(bool fill, const uint8_t* base) {
                          std::bit_cast<float>(LoadBE32(base, G::kFightCameraX)));
 }
 
-// Canvas units to slide the visible window: +16 at the left camera limit, -16 at the right one.
-constexpr float FightShift(float camera_x) {
+// Canvas units of a stage whose picture ends short of the camera's limit, where the original side bars hid it.
+struct EdgeTrim {
+  float left = 0.0f;
+  float right = 0.0f;
+};
+
+// The game's HD stages in its own order. kHdStage holds the loaded one, and all bits set before the first.
+inline constexpr uint32_t kHdStage = 0x83A21308;
+
+// A far layer whose end shows in the wider picture before a nearer one hides it. Fill moves it by `at_start` units of 1920
+// at the left camera limit and by `at_end` from the camera position `end` on, where it has its own speed again.
+struct LayerShift {
+  int32_t x = 0;  // the layer's own place and depth, which no other layer of the stage shares
+  uint32_t depth = 0;
+  float at_start = 0.0f;
+  float at_end = 0.0f;
+  float end = 1.0f;
+};
+
+struct Stage {
+  const char* name;
+  EdgeTrim trim;
+  LayerShift shift = {};
+};
+
+inline constexpr Stage kStages[] = {
+    {"Ryu", {0.25f, 0.0f}},
+    {"E. Honda", {0.0f, 0.5f}},
+    {"Blanka", {}},
+    {"Guile", {1.25f, 0.0f}},
+    {"Ken", {}},
+    {"Chun-Li", {0.25f, 0.25f}},
+    {"Zangief", {}},
+    {"Dhalsim", {}},
+    {"M. Bison", {0.0f, 1.5f}},
+    {"Sagat", {}},
+    {"Balrog", {}},
+    {"Vega", {0.25f, 2.0f}, {2306, 3200, -180.0f, 0.0f, 130.0f / 384.0f}},
+    {"Cammy", {}, {47, 2400, 0.0f, 72.0f}},
+    {"T. Hawk", {}},
+    {"Fei Long", {}},
+    {"Dee Jay", {}},
+};
+
+constexpr const Stage* FindStage(uint32_t id) {
+  return id < std::size(kStages) ? &kStages[id] : nullptr;
+}
+
+constexpr EdgeTrim StageTrim(uint32_t id) {
+  const Stage* stage = FindStage(id);
+  return stage ? stage->trim : EdgeTrim{};
+}
+
+// How far this layer stands to the right of its place in the original framing, in units of 1920.
+constexpr float LayerOffset(uint32_t stage_id, int32_t x, uint32_t depth, float camera_x) {
+  const Stage* stage = FindStage(stage_id);
+  if (!stage || stage->shift.depth != depth || stage->shift.x != x) {
+    return 0.0f;
+  }
+  const LayerShift& shift = stage->shift;
+  const float left = camera_x < 0.0f ? 1.0f : (camera_x < shift.end ? 1.0f - camera_x / shift.end : 0.0f);
+  return shift.at_end + (shift.at_start - shift.at_end) * left * left;
+}
+
+// Canvas units to slide the visible window: +16 at the left camera limit, -16 at the right one, and the stage's trim.
+constexpr float FightShift(float camera_x, EdgeTrim trim = {}) {
   const float t = camera_x < 0.0f ? 0.0f : (camera_x > 1.0f ? 1.0f : camera_x);
-  return kFightFillMargin - 2.0f * kFightFillMargin * t;
+  return kFightFillMargin + trim.left - (2.0f * kFightFillMargin + trim.left + trim.right) * t;
 }
 
 // The same slide in the units of an ortho that is `right - left` wide.
-constexpr float OrthoShift(float left, float right, float camera_x) {
-  return FightShift(camera_x) * (right - left) / kFightCanvasWidth;
+constexpr float OrthoShift(float left, float right, float camera_x, EdgeTrim trim = {}) {
+  return FightShift(camera_x, trim) * (right - left) / kFightCanvasWidth;
+}
+
+inline EdgeTrim LoadedStageTrim(const uint8_t* base) {
+  return StageTrim(LoadBE32(base, kHdStage));
 }
 
 inline bool MatchesWords(const uint8_t* base, const FightRenderFunction& function) {
@@ -404,6 +497,63 @@ inline bool FightRenderPathMatches(const uint8_t* base) {
     }
   }
   return true;
+}
+
+template <typename G>
+inline bool GroundDrawMatches(const uint8_t* base) {
+  return MatchesWords(base, {G::kGroundDraw, kGroundDrawWords});
+}
+
+// The ground between its far and near edges, in canvas units, with the texture it spans.
+struct GroundSpan {
+  float far_left, far_right;
+  float near_left, near_right;
+  float u_left, u_right;
+  float texture_width;
+  float column_width;  // the game draws it in columns of so many texels
+};
+
+enum class GroundSide { kLeft, kRight };
+
+// The part of the same ground between its own edge and the edge of the slid window, in whole columns: the texture goes on
+// at the same scale, so the ground of the original framing stays as it is. False when the window does not reach past it.
+constexpr bool GroundExtension(const GroundSpan& ground, GroundSide side, float window_left, GroundSpan& extension) {
+  const bool left = side == GroundSide::kLeft;
+  const float missing = left ? ground.far_left - window_left : window_left + kFightCanvasWidth - ground.far_right;
+  const float width = ground.far_right - ground.far_left;
+  if (!(missing > 0.0f) || !(width > 0.0f) || !(ground.texture_width > 0.0f) || !(ground.column_width > 0.0f)) {
+    return false;
+  }
+  const float column = width * ground.column_width / ground.texture_width;
+  float columns = float(int(missing / column));
+  if (columns * column < missing) {
+    columns += 1.0f;
+  }
+  const float far_part = columns * column;
+  const float share = far_part / width;
+  const float near_part = share * (ground.near_right - ground.near_left);
+  const float u_part = share * (ground.u_right - ground.u_left);
+  const float texture_part = share * ground.texture_width;
+  extension = left ? GroundSpan{ground.far_left - far_part, ground.far_left,
+                                ground.near_left - near_part, ground.near_left,
+                                ground.u_left - u_part, ground.u_left, texture_part, ground.column_width}
+                   : GroundSpan{ground.far_right, ground.far_right + far_part,
+                                ground.near_right, ground.near_right + near_part,
+                                ground.u_right, ground.u_right + u_part, texture_part, ground.column_width};
+  return true;
+}
+
+template <typename G>
+inline bool LayerDrawMatches(const uint8_t* base) {
+  return MatchesWords(base, {G::kLayerDraw, G::kLayerDrawWords});
+}
+
+inline constexpr uint32_t kLayerX = 4, kLayerDepth = 36;  // in the game's layer
+
+// The game leaves out a layer that only shows in the part of the slid window the original framing does not have.
+constexpr bool LeftOutInWindow(float x, float width, float window_left) {
+  const bool left_out = x > kFightLayerWidth || x + width < 0.0f;
+  return left_out && x < window_left + kFightLayerWidth && x + width > window_left;
 }
 
 inline constexpr uint32_t kMainModeOffset = 0x0;

@@ -685,7 +685,7 @@ function Complete-Validation($V, [switch]$Interrupted) {
         Write-ValidationSummary $V $state
     }
     $lines = @(Get-ValidationFinalLines $V $state $(if ($terminal) { [Math]::Max(20, (Get-ValidationConsoleSize $V)[0] - 1) } else { 110 }))
-    if ($V.ShowFailures) { $lines += @(Get-ValidationFailureList $V) }
+    if ($V.ShowFailures -and ($failures = @(Get-ValidationFailureList $V))) { $lines = @($lines | Select-Object -SkipLast 1) + $failures + '' + $lines[-1] }
     if ($terminal) { $lines[0] = "$([char]27)[$(@{ PASSED = 32; PARTIAL = 33 }[$state] ?? 31)m$($lines[0])$([char]27)[0m" }
     foreach ($line in $lines) { [Console]::WriteLine($line) }
     try { [Console]::OutputEncoding = $V.Encoding } catch { $null = $_ }

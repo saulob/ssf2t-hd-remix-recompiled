@@ -10,6 +10,7 @@
 #include "crash_dump_file.h"
 #include "crash_dump_writer.h"
 #include "crash_text.h"
+#include "fight_area_state.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -81,6 +82,9 @@ void FillRuntimeState(CrashReport& report) {
   CrashWriter audio(report.runtime_audio, sizeof(report.runtime_audio));
   WriteAudioProgress(audio, g_audio_progress, AudioClockMs());
   audio.Finish();
+  CrashWriter fight_area(report.runtime_fight_area, sizeof(report.runtime_fight_area));
+  WriteFightArea(fight_area, g_fight_area_state);
+  fight_area.Finish();
 }
 
 #if defined(_WIN32)
@@ -768,7 +772,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
 
   const bool has_runtime_state =
       report.runtime_gpu[0] != '\0' || report.runtime_display[0] != '\0' || report.runtime_timing[0] != '\0' ||
-      report.runtime_renderer[0] != '\0' || report.runtime_audio[0] != '\0';
+      report.runtime_renderer[0] != '\0' || report.runtime_audio[0] != '\0' || report.runtime_fight_area[0] != '\0';
   if (has_runtime_state) {
     Prefix(writer, report);
     writer.Text("Last runtime state:\n");
@@ -788,6 +792,7 @@ size_t FormatCrashReport(const CrashReport& report, char* buffer, size_t size) {
     field("timing", report.runtime_timing);
     field("renderer", report.runtime_renderer);
     field("audio", report.runtime_audio);
+    field("fight area", report.runtime_fight_area);
   }
 
   Separator(writer, report);

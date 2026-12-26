@@ -57,6 +57,7 @@ inline GuestHeap g_heap;
 inline bool g_fight = false;  // past the game's boot
 inline bool g_loading = false;  // in the game's loader, whose files are not read
 inline uint32_t g_loader_runs = 0;  // the byte that keeps the loader's thread alive
+inline uint32_t (*g_load_texture)(PPCContext& ctx, uint8_t* base) = nullptr;  // for the loader of a stage
 inline bool g_first_akuma_table = false;  // the defect of a counterproof: the table no selected Akuma animates from
 
 inline void Allocate(PPCContext& ctx) {
@@ -137,7 +138,7 @@ NOT_WHILE_LOADING(base013_sub_823E15B0, 0)
 NOT_WHILE_LOADING(base013_sub_823EE3E0, 0)
 NOT_WHILE_LOADING(base013_sub_823FE630, 0)
 NOT_WHILE_LOADING(base013_sub_821774E0, 0)
-NOT_WHILE_LOADING(base013_sub_823E1DF8, 0)
+NOT_WHILE_LOADING(base013_sub_823E1DF8, ssf2t::test::g_load_texture ? ssf2t::test::g_load_texture(ctx, base) : 0)
 NOT_WHILE_LOADING(base013_sub_82176FE0, 0)
 NOT_WHILE_LOADING(base013_sub_823B5290, 0)
 NOT_WHILE_LOADING(base013_sub_823D4AF0, 0)
@@ -148,7 +149,7 @@ NOT_WHILE_LOADING(tu023_sub_823E1C78, 0)
 NOT_WHILE_LOADING(tu023_sub_823EEB40, 0)
 NOT_WHILE_LOADING(tu023_sub_823FECE0, 0)
 NOT_WHILE_LOADING(tu023_sub_82177500, 0)
-NOT_WHILE_LOADING(tu023_sub_823E24D0, 0)
+NOT_WHILE_LOADING(tu023_sub_823E24D0, ssf2t::test::g_load_texture ? ssf2t::test::g_load_texture(ctx, base) : 0)
 NOT_WHILE_LOADING(tu023_sub_82177000, 0)
 NOT_WHILE_LOADING(tu023_sub_823B52C0, 0)
 NOT_WHILE_LOADING(tu023_sub_823D51C0, 0)

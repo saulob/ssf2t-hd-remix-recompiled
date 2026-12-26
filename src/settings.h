@@ -46,7 +46,7 @@ void ApplyLanguage(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 // Sets kernel.local_player_N_name from ssf2t.player_N_name.
 void ApplyPlayerNames(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
 
-// Sets the guest hook for ssf2t.fight_area.
+// Sets the guest hook and the log's state for ssf2t.fight_area.
 void ApplyFightArea();
 
 // Sets the guest timer hook from ssf2t.infinite_time, which is ignored while ssf2t.online_enabled is on.

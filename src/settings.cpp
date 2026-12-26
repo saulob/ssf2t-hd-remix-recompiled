@@ -30,6 +30,7 @@
 #include "crash_report.h"
 #include "diagnostics.h"
 #include "fight_area.h"
+#include "fight_area_state.h"
 #include "game_files.h"
 #include "graphics_adapters.h"
 #include "infinite_time.h"
@@ -101,6 +102,27 @@ std::vector<std::string> GameSettingKeys() {
 }
 
 const std::vector<std::string> kGameSettingKeys = GameSettingKeys();
+
+std::string SizeText(int width, int height) { return std::to_string(width) + "x" + std::to_string(height); }
+
+const char* SettingSourceText(rex::SettingLayer layer) {
+  switch (layer) {
+    case rex::SettingLayer::kDefault:
+      return "default";
+    case rex::SettingLayer::kTitle:
+      return "ssf2t_hd_remix.toml";
+    case rex::SettingLayer::kFile:
+      return "settings.toml";
+    case rex::SettingLayer::kEnvironment:
+      return "environment";
+    case rex::SettingLayer::kCommandLine:
+      return "command line";
+    case rex::SettingLayer::kRuntime:
+    case rex::SettingLayer::kLock:
+      break;
+  }
+  return "launcher";
+}
 
 std::string TomlValue(std::string_view key, const std::string& value) {
   const std::optional<SettingTraits> traits = DescribeSetting(key);
@@ -392,7 +414,14 @@ void ApplyPlayerNames(rex::SettingLayer layer) {
   REXLOG_INFO("Local player names (Local Match only): {}", names);
 }
 
-void ApplyFightArea() { SetFightAreaFill(FightAreaFills(Settings().fight_area.Get())); }
+void ApplyFightArea() {
+  const std::string value = Settings().fight_area.Get();
+  SetFightAreaFill(FightAreaFills(value));
+  g_fight_area_state.Configure([&](FightAreaSettings& fight_area) {
+    fight_area.request = ReadFightAreaRequest(value);
+    fight_area.source = SettingSourceText(Settings().fight_area.GetLayer());
+  });
+}
 
 void ApplyInfiniteTime() {
   SetInfiniteTimeEnabled(InfiniteTimeActive(Settings().infinite_time.Get(), Settings().online_enabled.Get()));
@@ -487,6 +516,8 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
       OnOff(settings.GetBool("ssf2t_show_render_resolution", false));
   diagnostics.launcher_gameplay.frame_counter =
       settings.GetBool("ssf2t_show_frame_counter", false) ? "Shown" : "Hidden";
+  diagnostics.launcher_gameplay.fight_area =
+      FightAreaRequestText(ReadFightAreaRequest(settings.Get(kFightAreaSetting, kDefaultFightArea)));
 
   diagnostics.launcher_graphics.graphics_card = selected_card;
   diagnostics.launcher_graphics.render_resolution =
@@ -577,6 +608,15 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
   for (const std::string& line : FormatStartupDiagnostics(diagnostics)) {
     REXLOG_INFO("{}", line);
   }
+  g_fight_area_state.Configure([&](FightAreaSettings& fight_area) {
+    fight_area.aspect = diagnostics.launcher_display.aspect_ratio;
+    fight_area.presentation = SettingText(kLetterboxSetting) == "false" ? "Stretch" : "Letterbox";
+    fight_area.guest = game.guest == GuestVersion::kTitleUpdate023 ? "TU023" : "Base013";
+    fight_area.guest_size = SizeText(diagnostics.graphics.guest_width, diagnostics.graphics.guest_height);
+    fight_area.internal_size = SizeText(diagnostics.graphics.render_width, diagnostics.graphics.render_height);
+  });
+  g_fight_area_state.SetOutput(window.output_width, window.output_height);
+  REXLOG_INFO("{}", FightAreaLine(g_fight_area_state.settings(), g_fight_area_state.view().use));
   SetCrashRuntimeState(diagnostics.gpu.resolved_known ? diagnostics.gpu.resolved.c_str() : "unknown",
                        (std::to_string(display.width) + "x" + std::to_string(display.height) + " | window=" +
                         std::to_string(window.configured_width) + "x" + std::to_string(window.configured_height) +

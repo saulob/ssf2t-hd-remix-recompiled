@@ -825,6 +825,26 @@ function(ssf2t_mutant_source mutant source old new)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
 endfunction()
 
+# Copies src/<source> into mutants/<directory> with every "old" "new" pair replaced. The copies hold several defects, which
+# DEFECT(name) of tests/defect_switch.h turns on one at a time.
+function(ssf2t_defective_source directory source)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
+    math(EXPR _last "${ARGC} - 1")
+    foreach(_old_at RANGE 2 ${_last} 2)
+        math(EXPR _new_at "${_old_at} + 1")
+        set(_old "${ARGV${_old_at}}")
+        set(_new "${ARGV${_new_at}}")
+        string(FIND "${_text}" "${_old}" _first)
+        string(FIND "${_text}" "${_old}" _again REVERSE)
+        if(_first EQUAL -1 OR NOT _first EQUAL _again)
+            message(FATAL_ERROR "defects of ${directory}: src/${source} must hold this once: ${_old}")
+        endif()
+        string(REPLACE "${_old}" "${_new}" _text "${_text}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${directory}/${source}" CONTENT "${_text}" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
+endfunction()
+
 # Issues #19 and #26 mutation checks: each reintroduces one defect and its suite must then fail.
 ssf2t_mutant_source(fix_removed game_license.h "" "")
 ssf2t_mutant_source(fix_removed game_license.cpp "const bool applied = SetSettingText(kLicenseSetting, wanted, rex::SettingLayer::kRuntime) &&"
@@ -1062,6 +1082,53 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_input_latency_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_input_latency_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_input_latency_tests)
+
+    # Bug report SSF2-AMZHP5: every stage of the game drawn on both recompiled images, and what of the picture it covers.
+    ssf2t_defective_source(arena fight_area.h
+        "if (!(missing > 0.0f) ||" "if (DEFECT(before) || DEFECT(ground_ends_early) || !(missing > 0.0f) ||"
+        "if (columns * column < missing) {" "if (columns * column < missing && !DEFECT(ground_one_column_short)) {"
+        "const float near_part = share" "const float near_part = (DEFECT(ground_bends) ? 0.5f : 1.0f) * share"
+        "const float u_part = share" "const float u_part = (DEFECT(ground_repeats) ? 0.0f : 1.0f) * share"
+        "return stage ? stage->trim" "return stage && !DEFECT(before) && !DEFECT(stage_ends_uncovered) ? stage->trim"
+        "if (!stage || stage->shift.depth" "if (DEFECT(before) || DEFECT(far_layer_ends) || DEFECT(far_wall_late) || !stage || stage->shift.depth"
+        "return shift.at_end + (shift.at_start - shift.at_end) * left * left;"
+        "return shift.at_end + (shift.at_start - shift.at_end) * (DEFECT(far_layer_jumps) ? (left > 0.73f ? 1.0f : 0.0f) : DEFECT(far_layer_bends) ? (left > 0.55f ? (left - 0.55f) / 0.45f : 0.0f) : DEFECT(far_layer_drifts) ? 3.0f * left - 2.0f : left * left);"
+        "(2.0f * kFightFillMargin + trim.left + trim.right) * t;"
+        "(2.0f * kFightFillMargin + trim.left + trim.right) * (DEFECT(clamp_jumps) && t > 0.97f ? 1.0f : t);"
+        "ground.u_left - u_part, ground.u_left, texture_part"
+        "ground.u_left - u_part + (DEFECT(ground_misaligned) ? 0.01f : 0.0f), ground.u_left + (DEFECT(ground_misaligned) ? 0.01f : 0.0f), texture_part"
+        "return left_out && x <" "return !DEFECT(before) && !DEFECT(layers_dropped) && left_out && x <")
+    ssf2t_defective_source(arena fight_area_hook.cpp
+        "g_fill.load(std::memory_order_relaxed) && RenderPathMatches<G>"
+        "(DEFECT(option_ignored) || g_fill.load(std::memory_order_relaxed)) && RenderPathMatches<G>"
+        "if (g_scene_depth > 0 && g_in_projection_setup" "if (!(DEFECT(super_unslid) && ssf2t::GuestHost(base, ssf2t::LoadBE32(base, G::kGameRam))[46] != 0) && (DEFECT(everywhere) || g_scene_depth > 0) && g_in_projection_setup"
+        "if (FillActive<G>(base) || pre_fight) {"
+        "if ((FillActive<G>(base) && !(DEFECT(super_framed) && ssf2t::GuestHost(base, ssf2t::LoadBE32(base, G::kGameRam))[46] != 0)) || pre_fight) {"
+        "const float shift = ssf2t::OrthoShift(" "const float shift = (DEFECT(wrong_way) ? -1.0f : 1.0f) * ssf2t::OrthoShift("
+        "double(right + shift)" "double(right + (DEFECT(window_stretched) ? -shift : shift))"
+        "g_window_slid = true;" "g_window_slid = true; if (DEFECT(camera_moved)) ssf2t::StoreBE16(ssf2t::GuestHost(base, ssf2t::LoadBE32(base, G::kGameRam)), 52, 300);"
+        "vertex.x += offset;" "vertex.x += DEFECT(layer_misplaced) ? 0.0f : offset;"
+        "draw(ground);" "draw(DEFECT(ground_stretched) ? ssf2t::GroundSpan{window_left, window_left + ssf2t::kFightCanvasWidth, x(2), x(3), ground.u_left, ground.u_right, ground.texture_width, ground.column_width} : ground);"
+        "GroundDraw<ssf2t::TitleUpdate023Fight>(ctx, base, __imp__tu023_sub_82175110);"
+        "if (DEFECT(update_left_out)) return __imp__tu023_sub_82175110(ctx, base); GroundDraw<ssf2t::TitleUpdate023Fight>(ctx, base, __imp__tu023_sub_82175110);"
+        ": g_window_slid                ? Use::kFill" ": g_window_slid || DEFECT(wish_logged) ? Use::kFill"
+        ".stage = ssf2t::FindStage(stage)" ".stage = DEFECT(stage_not_logged) ? uint8_t(0) : ssf2t::FindStage(stage)")
+    ssf2t_mutant_source(arena fight_area_state.h "" "")
+    function(ssf2t_add_arena_coverage_test name sources)
+        add_executable(${name} EXCLUDE_FROM_ALL tests/arena_coverage_tests.cpp "${sources}/fight_area_hook.cpp"
+            src/guest_image.cpp src/netplay/rollback_core.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+        target_include_directories(${name} PRIVATE "${sources}" src tests)
+        target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${name})
+        target_link_libraries(${name} PRIVATE ${SSF2T_GUEST_IMAGES})
+        ssf2t_enable_thinlto(${name})
+        add_dependencies(ssf2t_runtime_tests ${name})
+    endfunction()
+    ssf2t_add_arena_coverage_test(ssf2t_arena_coverage_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ssf2t_add_arena_coverage_test(ssf2t_arena_coverage_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/arena")
+    target_compile_definitions(ssf2t_arena_coverage_defect_tests PRIVATE SSF2T_HAS_DEFECTS)
+    target_compile_options(ssf2t_arena_coverage_defect_tests PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
 
     # ReXGlue's code generator: arithmetic, kept registers and replayed fights on both recompiled images.
     add_executable(ssf2t_guest_arithmetic_tests EXCLUDE_FROM_ALL tests/guest_arithmetic_tests.cpp src/guest_image.cpp)
@@ -1610,6 +1677,53 @@ function(ssf2t_report_mutant mutant suite source old new scenario)
     add_dependencies(${_name} ssf2t_${suite}_tests)
 endfunction()
 
+# Bug report SSF2-AMZHP5: the fight area from the settings file to the log, a crash report and a bug report. Headless.
+ssf2t_defective_source(arena_log fight_area_state.h
+    "return FightAreaFills(setting) " "return DEFECT(always_on) || FightAreaFills(setting) "
+    "const FightAreaSettings settings = state.settings();"
+    "static const FightAreaSettings first = state.settings(); const FightAreaSettings settings = DEFECT(old_settings_kept) ? first : state.settings();"
+    "if (in_arena_ && view == view_" "if (!DEFECT(line_every_frame) && in_arena_ && view == view_"
+    "lines.push_back(FightAreaLine(settings, view.use));"
+    "lines.push_back(FightAreaLine(settings, !DEFECT(wish_as_effect) ? view.use : settings.request == FightAreaRequest::kFill ? FightAreaUse::kFill : FightAreaUse::kOriginal));"
+    "lines.push_back(ArenaLine(settings, view, output));"
+    "lines.push_back(ArenaLine(settings, DEFECT(old_stage_kept) && in_arena_ ? view_ : view, output));"
+    "return in_arena_ && ++idle_frames_" "return !DEFECT(never_left) && in_arena_ && ++idle_frames_")
+ssf2t_defective_source(arena_log settings.cpp
+    "fight_area.request = ReadFightAreaRequest(value);"
+    "fight_area.request = ReadFightAreaRequest(DEFECT(from_the_aspect_ratio) ? (Settings().aspect_ratio.Get() == \"16:9\" ? \"fill_16_9\" : \"original\") : value);"
+    "fight_area.aspect = diagnostics.launcher_display.aspect_ratio;"
+    "fight_area.aspect = DEFECT(presentation_for_aspect) ? diagnostics.launcher_display.presentation : diagnostics.launcher_display.aspect_ratio;"
+    "REXLOG_INFO(\"{}\", FightAreaLine(" "if (!DEFECT(startup_line_lost)) REXLOG_INFO(\"{}\", FightAreaLine(")
+ssf2t_defective_source(arena_log bug_report.cpp
+    "text.ends_with(\"] \")) return true;" "text.ends_with(\"] \")) return true; if (DEFECT(new_lines_unread)) return false;"
+    "if (size > kSessionHeadBytes) {" "if (size > kSessionHeadBytes && !DEFECT(only_the_start_searched)) {"
+    "if (found[i].empty() ||"
+    "if (DEFECT(lost_when_shortened) && kGraphicsMarks[i].ends_with(\"rea:\")) continue; if (DEFECT(other_lines_lost) && kGraphicsMarks[i].ends_with(\"PU:\")) continue; if (found[i].empty() ||"
+    "ScrubText(GraphicsSummary(log.path, size, kept), private_facts)"
+    "(DEFECT(not_scrubbed) ? GraphicsSummary(log.path, size, kept) : ScrubText(GraphicsSummary(log.path, size, kept), private_facts))"
+    "\":\\n\" + field.value + \"\\n\";"
+    "\":\\n\" + (DEFECT(preview_differs) ? field.value.substr(0, field.value.size() / 2) : field.value) + \"\\n\";")
+ssf2t_defective_source(arena_log crash_report.cpp
+    "field(\"fight area\", report.runtime_fight_area);" "if (!DEFECT(crash_field_lost)) field(\"fight area\", report.runtime_fight_area);")
+function(ssf2t_add_arena_log_test name sources)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/arena_log_tests.cpp "${sources}/bug_report.cpp"
+        "${sources}/crash_report.cpp" "${sources}/settings.cpp" src/crash_dump_writer.cpp src/diagnostics.cpp
+        src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+        src/localization/ui_text.cpp src/log_filter.cpp src/port_settings.cpp src/setting_access.cpp)
+    target_include_directories(${name} PRIVATE "${sources}" src tests)
+    target_compile_definitions(${name} PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}" SSF2T_BUILD_CONFIG="RelWithDebInfo")
+    ssf2t_link_test_runtime(${name})
+    target_link_libraries(${name} PRIVATE ssf2t_report_service trg::launcher)
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE shell32)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_arena_log_test(ssf2t_arena_log_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+ssf2t_add_arena_log_test(ssf2t_arena_log_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/arena_log")
+target_compile_options(ssf2t_arena_log_defect_tests PRIVATE
+    "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr")
+
 function(ssf2t_report_graphics_mutant mutant old new)
     ssf2t_mutant_source("report_graphics_${mutant}" bug_report.cpp "${old}" "${new}")
     set(_name "ssf2t_report_graphics_${mutant}_mutant_tests")
@@ -1618,9 +1732,10 @@ function(ssf2t_report_graphics_mutant mutant old new)
 endfunction()
 ssf2t_report_graphics_mutant(summary_lost "!gpu.empty() && gpu.size() <= kMostSummaryBytes" "false && gpu.empty()")
 ssf2t_report_graphics_mutant(processor_and_sound_lost "\"Runtime CPU:\",   \"Audio output:\", \"Audio engine:\"" "\"none:\"")
-ssf2t_report_graphics_mutant(summary_not_scrubbed "ScrubText(GraphicsSummary(head, kept), private_facts)" "GraphicsSummary(head, kept)")
+ssf2t_report_graphics_mutant(summary_not_scrubbed "ScrubText(GraphicsSummary(log.path, size, kept), private_facts)"
+    "GraphicsSummary(log.path, size, kept)")
 ssf2t_report_graphics_mutant(summary_far_from_the_end "kept.insert(FinalDiagnosticAt(kept), gpu)" "kept.insert(FinalDiagnosticAt({}), gpu)")
-ssf2t_report_graphics_mutant(summary_repeats "kept.find(\"] \" + std::string(kGraphicsMarks[i])) != std::string_view::npos" "kept.empty()")
+ssf2t_report_graphics_mutant(summary_repeats "!shown[i].empty()" "kept.empty()")
 
 ssf2t_report_mutant(request_invisible report_tracker report_history.cpp
     "if (report.status != kAwaitingPlayerTest) return PlayerTest::kNone;"

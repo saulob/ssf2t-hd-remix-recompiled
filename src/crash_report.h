@@ -67,6 +67,7 @@ struct CrashReport {
   char runtime_timing[128] = {};
   char runtime_renderer[160] = {};
   char runtime_audio[96] = {};
+  char runtime_fight_area[224] = {};
 };
 
 // Last runtime state shown in the crash report. Written once the startup diagnostics are logged.

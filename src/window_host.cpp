@@ -33,6 +33,7 @@
 
 #include "aspect_ratio.h"
 #include "cursor_input.h"
+#include "fight_area_state.h"
 #include "input_activity.h"
 #include "netplay_runtime.h"
 #include "overlay_rules.h"
@@ -86,6 +87,8 @@ void RefreshTitle() {
 
 void ShowFps(double fps) {
   if (g_active.load(std::memory_order_relaxed)) {
+    const DrawableSize output = CurrentDrawableSize(*g_ui.load());
+    ssf2t::g_fight_area_state.SetOutput(output.width, output.height);
     g_title_fps = fps;
     RefreshTitle();
   }

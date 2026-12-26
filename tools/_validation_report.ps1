@@ -197,15 +197,16 @@ function Get-ValidationGroupText($Group, [int]$Width = 0) {
     return "$lead$(Get-ValidationFit $Group.Text $(if ($Width -gt 0) { $room } else { 0 }))$tail"
 }
 
-# The files a run left, as full paths, in the order they are shown. A single failed step adds its own log.
+# The files a run left, as full paths, in the order they are shown: the whole log last. A single failed step adds its own.
 function Get-ValidationArtifacts($V) {
     $paths = [ordered]@{ 'Logs' = $V.Directory }
-    foreach ($file in @(@('Summary', 'summary.txt'), @('Failures', 'failures.txt'), @('JSON', 'summary.json'), @('Full log', 'validation.log'))) {
+    foreach ($file in @(@('Summary', 'summary.txt'), @('Failures', 'failures.txt'), @('JSON', 'summary.json'))) {
         $paths[$file[0]] = Join-Path $V.Directory $file[1]
     }
     if (-not (Test-Path -LiteralPath $paths['Failures'] -PathType Leaf)) { $paths.Remove('Failures') }
     $failed = @($V.Steps.Values | Where-Object { $_.Status -in $script:ValidationFailed })
     if ($failed.Count -eq 1) { $paths['Failed suite log'] = $failed[0].Log }
+    $paths['Log'] = Join-Path $V.Directory 'validation.log'
     return $paths
 }
 
@@ -261,7 +262,7 @@ function Get-ValidationProblemLines($Step, [int]$Shown) {
     "        Log: $($Step.Log)"
 }
 
-# -ShowFailures: every failure on the terminal, once, after the summary.
+# -ShowFailures: every failure on the terminal, once, between the summary and the line of the whole log.
 function Get-ValidationFailureList($V) {
     $failed = @($V.Steps.Values | Where-Object { $_.Status -in $script:ValidationFailed })
     if (-not $failed.Count) { return }

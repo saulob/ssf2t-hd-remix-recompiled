@@ -1,6 +1,7 @@
 #include "bug_report.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -29,13 +30,19 @@ constexpr std::string_view kLauncherClosedMark = "Launcher closed";
 constexpr std::string_view kCrashPrefix = "[error] [core] [t";
 constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
-// What the log says once about the GPU, how it shows frames, the processor and the sound. A shortened log would lose it.
+// What the log says once about the GPU, how it shows frames, the processor, the sound and the fight area. A shortened log
+// would lose it.
 constexpr std::string_view kGraphicsMarks[] = {
     "Build:",          "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
-    "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:"};
+    "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:",
+    "Launcher Display:", "Launcher Gameplay:", "Runtime fight area:", "Runtime arena:"};
+// These change while the game runs, so an old line would pass for the last one.
+constexpr std::string_view kFightAreaMarks[] = {"Runtime fight area:", "Runtime arena:"};
 constexpr std::string_view kDeviceLostMark = "GPU device lost:";
-constexpr std::string_view kSummaryTitle = "GPU, processor and sound, from the start of this log:";
+constexpr std::string_view kSummaryTitle =
+    "GPU, processor, sound and fight area, the last lines of the part of this log that was left out:";
 constexpr size_t kMostSummaryLine = 512, kMostSummaryBytes = 8 * 1024;
+constexpr uintmax_t kMostSearchedBytes = 16 * 1024 * 1024;
 
 constexpr char kDescriptionKey[] = "description";
 constexpr char kLogTextKey[] = "log_text";
@@ -92,26 +99,54 @@ bool HoldsCrashReport(std::string_view text) {
   return false;
 }
 
-// Where the message that starts with `mark` begins in a line of the log, behind its time, level, category and thread.
-size_t MessageAt(std::string_view line, std::string_view mark) {
-  const size_t at = line.find(mark);
-  return at != std::string_view::npos && line.substr(0, at).ends_with("] ") ? at : std::string_view::npos;
+// Whether `text` ends in the thread's column: "[info] [core] [t42] " before ReXGlue 0.15, "I core       t42 " since then.
+bool EndsInThreadColumn(std::string_view text) {
+  if (text.ends_with("] ")) return true;
+  if (!text.ends_with(' ')) return false;
+  text.remove_suffix(1);
+  const size_t last = text.find_last_not_of("0123456789");
+  return last != std::string_view::npos && last + 1 < text.size() && text.substr(0, last + 1).ends_with(" t");
 }
 
-// The last line of each mark in `head` that `kept` does not have.
-std::string GraphicsSummary(std::string_view head, std::string_view kept) {
-  std::string_view found[std::size(kGraphicsMarks)];
-  for (size_t start = 0, end; (end = head.find('\n', start)) != std::string_view::npos; start = end + 1) {
-    const std::string_view line = head.substr(start, end - start);
+// Where the message that starts with `mark` begins in a line of the log.
+size_t MessageAt(std::string_view line, std::string_view mark) {
+  const size_t at = line.find(mark);
+  return at != std::string_view::npos && EndsInThreadColumn(line.substr(0, at)) ? at : std::string_view::npos;
+}
+
+using GraphicsLines = std::array<std::string, std::size(kGraphicsMarks)>;
+
+void FindGraphicsLines(std::string_view text, GraphicsLines& found) {
+  for (size_t start = 0, end; (end = text.find('\n', start)) != std::string_view::npos; start = end + 1) {
+    const std::string_view line = text.substr(start, end - start);
     if (line.size() > kMostSummaryLine) continue;
     for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
       if (const size_t at = MessageAt(line, kGraphicsMarks[i]); at != std::string_view::npos) found[i] = line.substr(at);
     }
   }
+}
+
+// The last line of each mark in the log that `kept`, its end, does not have.
+std::string GraphicsSummary(const fs::path& log, uintmax_t size, std::string_view kept) {
+  GraphicsLines found;
+  FindGraphicsLines(ReadPart(log, 0, kSessionHeadBytes), found);
+  if (size > kSessionHeadBytes) {
+    const uintmax_t from = std::max<uintmax_t>(kSessionHeadBytes, size > kMostSearchedBytes ? size - kMostSearchedBytes : 0);
+    if (from > kSessionHeadBytes) {
+      for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
+        if (std::ranges::find(kFightAreaMarks, kGraphicsMarks[i]) != std::end(kFightAreaMarks)) found[i].clear();
+      }
+    }
+    // One line further back, which may be cut in two at the end of the head.
+    const uintmax_t start = from - kMostSummaryLine;
+    FindGraphicsLines(ReadPart(log, start, size_t(size - start)), found);
+  }
+  GraphicsLines shown;
+  FindGraphicsLines(kept, shown);
   std::string summary;
   for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
-    if (found[i].empty() || kept.find("] " + std::string(kGraphicsMarks[i])) != std::string_view::npos) continue;
-    summary += "  " + std::string(found[i]) + "\n";
+    if (found[i].empty() || !shown[i].empty()) continue;
+    summary += "  " + found[i] + "\n";
   }
   return summary.empty() ? summary : std::string(kSummaryTitle) + "\n" + summary;
 }
@@ -349,9 +384,8 @@ BuildResult BuildBugReport(std::string_view description, const GameLog& log, con
   if (text.find_first_not_of(" \t\n") == std::string::npos) return {std::nullopt, BuildFailure::kLogUnreadable};
   const bool clipped = offset > 0 || text.size() < scrubbed.size();
   if (clipped) {
-    const std::string head = ReadPart(log.path, 0, kSessionHeadBytes);
     std::string kept = LastBytes(scrubbed, kMostLogBytes - kMostSummaryBytes);
-    const std::string gpu = ScrubText(GraphicsSummary(head, kept), private_facts);
+    const std::string gpu = ScrubText(GraphicsSummary(log.path, size, kept), private_facts);
     if (!gpu.empty() && gpu.size() <= kMostSummaryBytes) text = kept.insert(FinalDiagnosticAt(kept), gpu);
   }
 

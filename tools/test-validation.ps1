@@ -120,7 +120,7 @@ function New-CrashReport([string]$Module, [long]$Offset, [string]$Guest, [string
     return @($lines + '==== end of crash report ====' | ForEach-Object { "$Prefix$_" })
 }
 
-$script:PathLine = '^(Logs|Summary|Failures|JSON|Full log|Failed suite log): (.+)$'
+$script:PathLine = '^(Logs|Summary|Failures|JSON|Failed suite log|Log): (.+)$'
 
 function Remove-PathLines([string]$Text) { return (@($Text -split "`n" | Where-Object { $_.TrimEnd("`r") -notmatch $script:PathLine }) -join "`n") }
 
@@ -129,7 +129,9 @@ function Test-PathLines([string]$What, [string]$Output, [string]$Directory, [str
     $found = [ordered]@{}
     foreach ($line in Get-OutputLines $Output) { if ($line -match $script:PathLine) { $found[$Matches[1]] = $Matches[2] } }
     Check "${What}: the path lines are $($Labels -join ', ') (got $($found.Keys -join ', '))" (($found.Keys -join '|') -ceq ($Labels -join '|'))
-    $names = @{ 'Summary' = 'summary.txt'; 'Failures' = 'failures.txt'; 'JSON' = 'summary.json'; 'Full log' = 'validation.log' }
+    $names = @{ 'Summary' = 'summary.txt'; 'Failures' = 'failures.txt'; 'JSON' = 'summary.json'; 'Log' = 'validation.log' }
+    $last = @(Get-OutputLines $Output | Where-Object { $_ })[-1]
+    Check "${What}: the last line is the path of the whole log" ($last -ceq "Log: $(Join-Path $Directory 'validation.log')")
     foreach ($label in @($found.Keys)) {
         $expected = if ($label -eq 'Logs') { $Directory } elseif ($label -eq 'Failed suite log') { $SuiteLog } else { Join-Path $Directory $names[$label] }
         $kind = if ($label -eq 'Logs') { 'Container' } else { 'Leaf' }
@@ -196,7 +198,7 @@ try {
     $report = Get-Content -LiteralPath (Join-Path $result.Run.Directory 'failures.txt') -Raw
     Check 'failures.txt has each failed step, its reason and its log' ($report.Contains($steps[1].Log) -and $report.Contains('FAIL: the synthetic assertion') -and
         $report.Contains($steps[3].Log) -and $report.Contains('synthetic exception'))
-    Test-PathLines 'several failures' $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
+    Test-PathLines 'several failures' $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Log')
     Check 'the terminal does not repeat passing output' (-not $result.Output.Contains('out line'))
     $bad = Get-Content -LiteralPath $steps[1].Log -Raw
     foreach ($text in 'Command:', '-Command', 'Platform:  Windows', '[stderr] to stderr', 'Exit code: exit code 3 (0x00000003)', 'Duration:', 'Status:    FAIL') {
@@ -418,13 +420,13 @@ try {
         if ($Clean) { New-ScriptedStep 'windows/launcher_lifecycle' } else {
             New-ScriptedStep 'windows/launcher_lifecycle' 'FAIL' @('  FAIL restart: the game keeps running without the launcher') 1 'exit code 1 (0x00000001)' }
     }
-    $plain = @('Logs', 'Summary', 'JSON', 'Full log')
+    $plain = @('Logs', 'Summary', 'JSON', 'Log')
     $longest = 0
     foreach ($size in @(120, 30), @(80, 25), @(42, 14), @(30, 6)) {
         $gate = @(New-GateSteps)
         $result = Invoke-ScriptedRun $gate $size
         $screen = Get-FakeScreen ("earlier 1`nearlier 2`n" + (Remove-PathLines $result.Output)) $size[0] $size[1]
-        Test-PathLines "run_033, $($size[0]) columns" $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
+        Test-PathLines "run_033, $($size[0]) columns" $result.Output $result.Run.Directory @('Logs', 'Summary', 'Failures', 'JSON', 'Log')
         $where = "$($size[0]) columns"
         Check "run_033, ${where}: 428 steps, 347 passed, 13 failed, 68 crashed" ($gate.Count -eq 428 -and
             @('Completed: 428/428', 'Passed: 347', 'Failed: 13', 'Crashed: 68' | Where-Object { $screen.Rows -cnotcontains $_ }).Count -eq 0)
@@ -454,7 +456,8 @@ try {
     $listed = Invoke-ScriptedRun @(New-GateSteps) -ShowFailures
     $shown = Get-OutputLines $listed.Output
     Check '-ShowFailures lists each failed step once, after the summary' (@($shown -clike 'CRASH  *').Count -eq 68 -and @($shown -clike 'FAIL  *').Count -eq 13 -and
-        [Array]::IndexOf($shown, 'Failures:') -gt [Array]::IndexOf($shown, "Full log: $(Join-Path $listed.Run.Directory 'validation.log')"))
+        [Array]::IndexOf($shown, 'Failures:') -gt [Array]::IndexOf($shown, "JSON: $(Join-Path $listed.Run.Directory 'summary.json')") -and
+        @($shown | Where-Object { $_ })[-1] -ceq "Log: $(Join-Path $listed.Run.Directory 'validation.log')")
     $logs = @($shown -like '      *' | ForEach-Object { $_.Trim() })
     Check '-ShowFailures gives each log as a whole path' ($logs.Count -eq 81 -and @($logs | Where-Object {
                 -not [IO.Path]::IsPathFullyQualified($_) -or -not (Test-Path -LiteralPath $_ -PathType Leaf) }).Count -eq 0)
@@ -510,7 +513,7 @@ try {
         'Unicode' = Join-Path $Work 'Ω 日本語 ✓ — Ünïcode'
         'long' = Join-Path $Work "$('longa-' * 14)\$('caminho-' * 11)\$('muito-' * 14)"
     }
-    $broken = @('Logs', 'Summary', 'Failures', 'JSON', 'Full log')
+    $oneBroken = @('Logs', 'Summary', 'Failures', 'JSON', 'Failed suite log', 'Log')
     foreach ($case in $folders.Keys) {
         foreach ($size in $null, @(50, 20), @(100, 30), @(260, 50)) {
             $where = "$case folder, $(if ($size) { "$($size[0]) columns" } else { 'redirected' })"
@@ -520,7 +523,7 @@ try {
             $single = New-ScriptedStep 'linux/title_thread_shutdown' 'FAIL' @('FAIL: never-waiting thread: forced before the timeout (exit code 5, expected 0)',
                 'FAIL: 1 of 6 shutdowns failed') 1 'exit code 1 (0x00000001)'
             $one = Invoke-ScriptedRun @((New-ScriptedStep 'windows/one'), $single) $size -In $folders[$case]
-            Test-PathLines "$where, one failure" $one.Output $one.Run.Directory ($broken + 'Failed suite log') $single.Log
+            Test-PathLines "$where, one failure" $one.Output $one.Run.Directory $oneBroken $single.Log
         }
     }
     Check "the long folder is past 260 characters" ($folders['long'].Length -gt 260)
@@ -535,7 +538,7 @@ try {
     Test-PathLines 'interrupted' $interrupted.Output $interrupted.Run.Directory $plain
     $first = New-FakeStep 'first' 'exit 1'
     $stop = Invoke-FakeRun @($first, (New-FakeStep 'second' "'never'")) -Jobs 1 -FailFast
-    Test-PathLines 'fail fast' $stop.Output $stop.Run.Directory ($broken + 'Failed suite log') $first.Log
+    Test-PathLines 'fail fast' $stop.Output $stop.Run.Directory $oneBroken $first.Log
 
     # A process of its own whose output goes to a file, from a relative run folder.
     $probe = Join-Path $Work 'redirect.ps1'
@@ -702,7 +705,7 @@ exit (Complete-Validation $run)
     Check 'one issue is named on a line of its own, with each platform' (@('Issue: #2 - Linux file picker', 'Windows: PASSED', 'Linux: PASSED', 'Completed: 3/3' |
                 Where-Object { $single.Lines -cnotcontains $_ }).Count -eq 0)
     Check 'a passing issue run has nothing skipped or partial' (-not ($single.Output -match 'Skipped|PARTIAL'))
-    Test-PathLines 'an issue run' $single.Output $single.Run.Directory @('Logs', 'Summary', 'JSON', 'Full log')
+    Test-PathLines 'an issue run' $single.Output $single.Run.Directory @('Logs', 'Summary', 'JSON', 'Log')
     Check 'summary.json records the issue' ($single.Json.issues.Count -eq 1 -and $single.Json.issues[0].number -eq 2 -and $single.Json.issues[0].result -eq 'PASS')
 
     foreach ($status in 'FAIL', 'CRASH', 'TIMEOUT', 'BLOCKED', 'NOT RUN') {
@@ -768,6 +771,11 @@ exit (Complete-Validation $run)
             'audio_progress_stall_unseen_mutant', 'report_graphics_processor_and_sound_lost_mutant', 'xma_context' |
                 Where-Object { $selectSound.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($selectSound.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_cjutr7_|audio_(pass|progress|worker)|thread_processor|xma_context|diagnostics$|crash_report$|log_filter$|report_graphics|guest_parity|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $edges = Invoke-Gate '-Filter', 'SSF2-AMZHP5', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-AMZHP5 selects the report's steps and what they rest on alone ($($edges.Ids.Count))" ($edges.Code -eq 0 -and
+        @('ssf2_amzhp5_base013', 'ssf2_amzhp5_tu023', 'ssf2_amzhp5_base013_ground_ends_early', 'ssf2_amzhp5_tu023_update_left_out', 'arena_log', 'arena_log_defect_--defect=always_on',
+            'report_graphics' | Where-Object { $edges.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($edges.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_amzhp5_|arena_log|report_graphics)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $latency = Invoke-Gate '-Filter', 'SSF2-PNZSUH', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-PNZSUH selects the report's steps and what they rest on alone ($($latency.Ids.Count))" ($latency.Code -eq 0 -and
         @('ssf2_pnzsuh_base013', 'ssf2_pnzsuh_tu023', 'ssf2_pnzsuh_tu023_waits-twice', 'input_source_latency', 'online_latency', 'online_latency_delay_twice_mutant_--expect=delay-twice',

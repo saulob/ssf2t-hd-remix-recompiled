@@ -6,6 +6,7 @@
 #include <rex/ppc/hook.h>
 
 #include "audio_progress.h"
+#include "fight_area_state.h"
 #include "guest_memory.h"
 
 namespace {
@@ -24,10 +25,18 @@ void WatchAudio() {
   }
 }
 
+void WatchFightArea() {
+  static ssf2t::FightAreaWatch watch;
+  for (const std::string& line : watch.Frame(ssf2t::g_fight_area_state)) {
+    REXLOG_INFO("{}", line);
+  }
+}
+
 void Synchronize(PPCContext& ctx, uint8_t* base, uint32_t frame_return, PPCFunc* original, PPCFunc* reset_bin_mask) {
   t_waiting_device = 0;
   if (uint32_t(ctx.lr) == frame_return) {
     WatchAudio();
+    WatchFightArea();
   }
   if (uint32_t(ctx.lr) != frame_return || WaitsAtTheFlip(base, ctx.r3.u32)) {
     original(ctx, base);

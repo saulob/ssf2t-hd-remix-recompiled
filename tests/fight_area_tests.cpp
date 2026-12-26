@@ -1251,14 +1251,16 @@ void TestWiring() {
   };
   const char* const symbols[] = {"base013_sub_82177590", "base013_sub_823F5118", "base013_sub_823EBB28",
                                  "base013_sub_82181AA8", "base013_sub_823ED578", "base013_sub_823F75D8",
+                                 "base013_sub_821750F0", "base013_sub_823EF0B0",
                                  "tu023_sub_821775B0",    "tu023_sub_823F5888",    "tu023_sub_823EC218",
-                                 "tu023_sub_82181AB8",    "tu023_sub_823EDC68",    "tu023_sub_823F7D48"};
+                                 "tu023_sub_82181AB8",    "tu023_sub_823EDC68",    "tu023_sub_823F7D48",
+                                 "tu023_sub_82175110",    "tu023_sub_823EF820"};
   for (const char* symbol : symbols) {
     CHECK(hook.find(std::string("REX_HOOK_RAW(") + symbol + ")") != std::string::npos);
     CHECK(hook.find(std::string("REX_EXTERN(__imp__") + symbol + ")") != std::string::npos);
     CHECK(hook.find(std::string("__imp__") + symbol) != std::string::npos);
   }
-  CHECK(count(hook, "REX_HOOK_RAW(") == 12);
+  CHECK(count(hook, "REX_HOOK_RAW(") == 16);
   CHECK(hook.find("REX_HOOK_RAW(sub_") == std::string::npos);
   CHECK(hook.find("__imp__sub_") == std::string::npos);
   CHECK(hook.find("REX_HOOK_RAW(base013_sub_82174F20)") == std::string::npos);
@@ -1270,7 +1272,7 @@ void TestWiring() {
   CHECK(hook.find("REX_EXTERN(__imp__tu023_sub_82173910)") != std::string::npos);
 
   // Each tree's hooks call that tree's own originals and traits.
-  CHECK(hook.find("InScene(ctx, base, __imp__base013_sub_82181AA8)") != std::string::npos);
+  CHECK(hook.find("Scene<ssf2t::Base013Fight>(ctx, base, __imp__base013_sub_82181AA8)") != std::string::npos);
   CHECK(hook.find("InScene(ctx, base, __imp__base013_sub_823ED578)") != std::string::npos);
   CHECK(hook.find("InProjectionSetup(ctx, base, __imp__base013_sub_823EBB28)") != std::string::npos);
   CHECK(hook.find("Ortho<ssf2t::Base013Fight>(ctx, base, __imp__base013_sub_823F5118)") != std::string::npos);
@@ -1278,7 +1280,7 @@ void TestWiring() {
   CHECK(hook.find("QuadDraw<ssf2t::Base013Fight>(") != std::string::npos);
   CHECK(hook.find("{__imp__base013_sub_823F75D8, __imp__base013_sub_821738A0, __imp__base013_sub_821738F0}") !=
         std::string::npos);
-  CHECK(hook.find("InScene(ctx, base, __imp__tu023_sub_82181AB8)") != std::string::npos);
+  CHECK(hook.find("Scene<ssf2t::TitleUpdate023Fight>(ctx, base, __imp__tu023_sub_82181AB8)") != std::string::npos);
   CHECK(hook.find("InScene(ctx, base, __imp__tu023_sub_823EDC68)") != std::string::npos);
   CHECK(hook.find("InProjectionSetup(ctx, base, __imp__tu023_sub_823EC218)") != std::string::npos);
   CHECK(hook.find("Ortho<ssf2t::TitleUpdate023Fight>(ctx, base, __imp__tu023_sub_823F5888)") != std::string::npos);
@@ -1341,16 +1343,12 @@ void TestWiring() {
         std::string::npos);
   CHECK(hook.find("kBackgroundRect") == std::string::npos);
   CHECK(hook.find("sub_823F5948") == std::string::npos);
-  size_t f1_writes = 0;
-  for (size_t at = hook.find("ctx.f1.f64 ="); at != std::string::npos; at = hook.find("ctx.f1.f64 =", at + 1)) {
-    ++f1_writes;
-  }
-  CHECK(f1_writes == 1);
   const std::string header = ReadSource("fight_area.h");
   CHECK(header.find("flow = ReadMatchFlow(GuestHost(base, ram));") != std::string::npos);
   const size_t fight_block = hook.find("  if (g_scene_depth > 0 && g_in_projection_setup && FillActive<G>(base)) {");
   const std::string fight_ortho = hook.substr(fight_block, hook.find("\n  }", fight_block) - fight_block);
   CHECK(fight_block != std::string::npos);
+  CHECK(count(fight_ortho, "ctx.f1.f64 =") == 1);
   CHECK(fight_ortho.find("ctx.f3") == std::string::npos && fight_ortho.find("ctx.f4") == std::string::npos);
   CHECK(fight_ortho.find("ssf2t::OrthoShift(left, right,") != std::string::npos);
   CHECK(fight_ortho.find("G::kFightCameraX") != std::string::npos);
