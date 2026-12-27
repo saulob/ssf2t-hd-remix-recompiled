@@ -1084,7 +1084,7 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_online_access_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
 
-    # Bug reports SSF2-28576Y, SSF2-3HBC4R and SSF2-EU6TA6: the game's own menu engine on both recompiled images. The
+    # Bug reports SSF2-28576Y, SSF2-3HBC4R, SSF2-EU6TA6 and SSF2-7365LS: the game's own menu engine on both recompiled images. The
     # test includes player_match_hook.cpp and purchase_guard_hook.cpp.
     add_executable(ssf2t_menu_engine_tests EXCLUDE_FROM_ALL tests/menu_engine_tests.cpp
         src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
@@ -1802,7 +1802,7 @@ ssf2t_add_arena_log_test(ssf2t_arena_log_defect_tests "${CMAKE_CURRENT_BINARY_DI
 target_compile_options(ssf2t_arena_log_defect_tests PRIVATE
     "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr")
 
-# Bug report SSF2-EU6TA6: the log the Bug Report page offers, chooses and shortens. Headless.
+# Bug reports SSF2-EU6TA6 and SSF2-7365LS: the log the Bug Report page offers, chooses and shortens. Headless.
 ssf2t_defective_source(report_log bug_report.cpp
     "if (std::ranges::any_of(kGameplayMarks, holds))"
     "if (DEFECT(old_mark_only) ? holds(\"Guest memory arena mapped\") : std::ranges::any_of(kGameplayMarks, holds))"
@@ -1814,7 +1814,7 @@ ssf2t_defective_source(report_log bug_report.cpp
     "!scan->newest && kept != logs_.end()" "!DEFECT(choice_lost) && !scan->newest && kept != logs_.end()"
     "FindCrashDump(candidate.path)" "FindCrashDump(DEFECT(dump_of_another_log) ? candidates.back().path : candidate.path)"
     "if (found[i].empty() ||"
-    "if (DEFECT(refusal_lost) && kGraphicsMarks[i].ends_with(\"refused\")) continue; if (found[i].empty() ||"
+    "if (DEFECT(refusal_lost) && kGraphicsMarks[i].ends_with(\"refused\")) continue; if (DEFECT(ending_lost) && kGraphicsMarks[i].ends_with(\"ended\")) continue; if (found[i].empty() ||"
     "\":\\n\" + field.value + \"\\n\";"
     "\":\\n\" + (DEFECT(preview_differs) ? field.value.substr(0, field.value.size() / 2) : field.value) + \"\\n\";")
 function(ssf2t_add_report_log_test name bug_report)
@@ -1834,6 +1834,32 @@ endfunction()
 ssf2t_add_report_log_test(ssf2t_report_log_tests src/bug_report.cpp)
 ssf2t_add_report_log_test(ssf2t_report_log_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/report_log/bug_report.cpp")
 ssf2t_enable_defects(ssf2t_report_log_defect_tests)
+
+# Bug report SSF2-7365LS: from the launcher's Connection test to Online Match in the game's own process. Headless.
+ssf2t_defective_source(online_restart settings.cpp
+    "for (const auto& [key, value] : values) {"
+    "if (DEFECT(old_settings_dropped)) { std::error_code gone; std::filesystem::remove(player_file_, gone); file = OpenPlayerFile(player_file_); } for (const auto& [key, value] : DEFECT(test_not_saved) ? SettingValues{} : values) {")
+ssf2t_defective_source(online_restart online/connection_test.cpp
+    "const bool relay = f.identity_ok" "const bool relay = !DEFECT(relay_ignored) && f.identity_ok"
+    "r.ready = service_ok && port_open && ("
+    "r.ready = service_ok && port_open && !(DEFECT(nat_taken_for_refusal) && !f.same_mapping) && !(DEFECT(upnp_required) && !router_opened) && ("
+    "\"peer: direct UDP is only proven by a match's punch; without it the match is relayed\""
+    "(DEFECT(stun_taken_for_direct) ? \"peer: direct UDP works\" : \"peer: direct UDP is only proven by a match's punch; without it the match is relayed\")")
+function(ssf2t_add_online_restart_test name settings connection_test)
+    set(_online ${SSF2T_ONLINE_SOURCES})
+    list(REMOVE_ITEM _online src/online/connection_test.cpp)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/online_restart_tests.cpp "${settings}" "${connection_test}"
+        src/diagnostics.cpp src/path_text.cpp src/port_settings.cpp src/setting_access.cpp ${_online})
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    ssf2t_link_test_runtime(${name})
+    target_link_libraries(${name} PRIVATE trg::launcher ${SSF2T_ONLINE_LIBS})
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_online_restart_test(ssf2t_online_restart_tests src/settings.cpp src/online/connection_test.cpp)
+ssf2t_add_online_restart_test(ssf2t_online_restart_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_restart/settings.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_restart/online/connection_test.cpp")
+ssf2t_enable_defects(ssf2t_online_restart_defect_tests)
 
 function(ssf2t_report_graphics_mutant mutant old new)
     ssf2t_mutant_source("report_graphics_${mutant}" bug_report.cpp "${old}" "${new}")

@@ -598,6 +598,14 @@ SUITES=(
   "SSF2-AMZHP5: counterproof: a shortened report without the GPU and the processor is caught|ssf2t_arena_log_defect_tests --defect=other_lines_lost|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a shortened report that does not know the lines of today's logger is caught|ssf2t_arena_log_defect_tests --defect=new_lines_unread|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a preview that is not what is sent is caught|ssf2t_arena_log_defect_tests --defect=preview_differs|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-7365LS: from the Connection test to Online Match in a new process (the PC of the report, settings of 0.4.0, folders with accents and other scripts)|ssf2t_online_restart_tests|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: a relay the Connection test ignores is caught|ssf2t_online_restart_defect_tests --defect=relay_ignored|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: another public port taken for a refusal is caught|ssf2t_online_restart_defect_tests --defect=nat_taken_for_refusal|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: a router without UPnP that blocks online play is caught|ssf2t_online_restart_defect_tests --defect=upnp_required|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: a STUN answer reported as a direct connection is caught|ssf2t_online_restart_defect_tests --defect=stun_taken_for_direct|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: a finished test lost with the restart is caught|ssf2t_online_restart_defect_tests --defect=test_not_saved|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: settings of 0.4.0 lost with the finished test are caught|ssf2t_online_restart_defect_tests --defect=old_settings_dropped|$A_PM;$A_SET;$A_RELAY;$A_CORE"
+  "SSF2-7365LS: counterproof: a shortened report without how Online Match ended is caught|ssf2t_report_log_defect_tests --defect=ending_lost|$A_PM;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught|ssf2t_arena_log_defect_tests --defect=not_scrubbed|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a crash report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=crash_field_lost|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught|ssf2t_arena_log_defect_tests --defect=console_flood|$A_SET;$A_CORE;$A_CRASH"
@@ -995,6 +1003,18 @@ for image in base013 tu023; do
     option="--defect=$defect"
     [ "$defect" != menus ] || option="--report=SSF2-EU6TA6"
     step "ssf2_eu6ta6_${image}_$defect" "SSF2-EU6TA6: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "$option"
+  done
+  for case in "menus|why each visit to Online Match ended, ten visits, a lost sign-in, the offer after an allowed sign-in" \
+    "offer-after-sign-in|an offer after an allowed sign-in is caught" \
+    "accepted-stays-closed|an allowed sign-in that never opens Online Match is caught" \
+    "live-ignored|an online service the menus ignore is caught" \
+    "returns-by-itself|an Online Match that closes by itself is caught" \
+    "return-reason-lost|a return without its reason in the log is caught"; do
+    defect="${case%%|*}"
+    option="--defect=$defect"
+    [ "$defect" != menus ] || option="--report=SSF2-7365LS"
+    step "ssf2_7365ls_${image}_$defect" "SSF2-7365LS: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "$option"
   done
   for case in "no-memory-sells|a menu file left as shipped when the guest has no memory is caught" \

@@ -12,6 +12,7 @@
 #include "character/versus_cpu.h"
 #include "guest_memory.h"
 #include "menu_documents.h"
+#include "online_match_visit.h"
 #include "online_menu.h"
 #include "player_match_guest.h"
 #include "skip_intro.h"
@@ -139,6 +140,7 @@ struct OnlineMenuHooks {
       LogMultiplayerItems(G::kName);
     }
     g_in_multiplayer = in_multiplayer;
+    ssf2t::NoteMenuScreen(in_multiplayer, G::kName);
     const uint32_t lobby = ssf2t::HelpTextScreenText(base + G::kHelpTextTable, ssf2t::kGameLobbyScreen);
     const bool in_lobby = lobby && ctx.r3.u32 == lobby;
     if (in_lobby != g_in_game_lobby) {

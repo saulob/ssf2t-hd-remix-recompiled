@@ -750,6 +750,7 @@ void TestLeaderboardInfrastructureIsKept() {
   const std::string menu = ReadSource("online_menu.cpp");
   CHECK(Has(menu, "kMainMenuScreen") && !Has(menu, "tid_mmLeaderboards") && !Has(menu, "LEADERBOARDS_L"));
   const std::string hook = ReadSource("online_menu_hook.cpp");
+  CHECK(Has(hook, "ssf2t::NoteMenuScreen(in_multiplayer, G::kName);"));
   CHECK(Has(hook, "leaderboards menu entry removed main={} pause={} training_pause={}"));
   CHECK(Has(hook, "leaderboards menu help rows main={} pause={} training_pause={}"));
 }

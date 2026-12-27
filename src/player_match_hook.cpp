@@ -20,6 +20,7 @@
 #include "invite_lifecycle.h"
 #include "localization/ui_text.h"
 #include "match_input.h"
+#include "online_match_visit.h"
 #include "online_runtime.h"
 #include "player_match.h"
 #include "player_match_guest.h"
@@ -136,6 +137,7 @@ void ForcePlayerMatchSlots(uint8_t* base) {
 
 // The popup the guest raised during the current sign-in gate (SetError code), 0 for none.
 uint32_t g_gate_error = 0;
+ssf2t::OnlineMatchVisit g_visit;
 
 std::atomic<uint32_t> g_live_user{0};
 std::mutex g_invite_mutex;
@@ -205,6 +207,15 @@ std::string PopupName(uint32_t code) {
   if (code == 0) return "none";
   if (code == ssf2t::kConnectionRequiredError) return "connection_required";
   return "error_" + std::to_string(code);
+}
+
+void EndVisit(bool to_main_menu, const char* guest) {
+  if (!g_visit.active()) return;
+  REXLOG_INFO("online_match ended reason={} last_error={} service={} find={} create={} license={} guest={}",
+              g_visit.Reason(to_main_menu), PopupName(g_visit.error()),
+              ssf2t::online::ConnectionName(ssf2t::Online().snapshot().connection), g_visit.find(), g_visit.create(),
+              ssf2t::SettingText(ssf2t::kLicenseSetting), guest);
+  g_visit.End();
 }
 
 template <typename G>
@@ -287,6 +298,8 @@ struct PlayerMatchHooks {
     const bool online = ssf2t::Settings().online_enabled.Get();
     const bool live = CurrentLive().available;
     if (argument == 1 && !confirm) {
+      EndVisit(false, G::kName);
+      g_visit.Begin();
       REXLOG_INFO("online_match selected guest={}", G::kName);
       REXLOG_INFO("online_match gate begin online={} live={} user={} live_user={}", online, live,
                   int32_t(LoadBE32(base, G::kUserIndex)), LiveUser<G>(base));
@@ -333,6 +346,7 @@ struct PlayerMatchHooks {
                   ssf2t::OnlineRefusalReason(gate, g_gate_error),
                   ssf2t::online::ConnectionName(ssf2t::Online().snapshot().connection),
                   ssf2t::SettingText(ssf2t::kLicenseSetting), G::kName);
+      g_visit.End();
       // The menus retry a pending invite every frame, which would reopen the refusal popup after each dismissal.
       if (!confirm && AcceptedInviteFlag<G>(base)) {
         DeclineAcceptedInvite(ctx, base, decline_invite);
@@ -461,7 +475,10 @@ struct PlayerMatchHooks {
     const uint32_t caller = uint32_t(ctx.lr);
     const bool shown = level > int32_t(LoadBE32(base, G::kErrorLevel));
     original(ctx, base);
-    if (shown) g_gate_error = code;
+    if (shown) {
+      g_gate_error = code;
+      g_visit.Error(code);
+    }
     if (shown && ssf2t::Settings().online_enabled.Get()) {
       const int32_t owner = ssf2t::MatchInputUser();
       if (OnlineErrorPopup(code) && ssf2t::ValidUser(owner)) GiveMenusTo(base, owner);
@@ -496,15 +513,25 @@ struct PlayerMatchHooks {
     const bool active_match = ssf2t::Online().Assignment().has_value();
     REXLOG_INFO("player_match online zone={} active_match={} teardown=false", entering, active_match);
     if (entering) {
+      g_visit.Open();
       REXLOG_INFO("online_match enter player_match_fsm guest={}", G::kName);
       return;
     }
     if (active_match) return;
+    EndVisit(LoadBE32(base, G::kExitToMainMenu) != 0, G::kName);
     ssf2t::Online().CancelPlayerMatch();
     ssf2t::Online().SetPlayerMatchSearch(false);
   }
 
+  static void FindMatch(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+    g_visit.Find();
+    REXLOG_INFO("online_match find_match selected guest={}", G::kName);
+    original(ctx, base);
+  }
+
   static void CreateMatchDefaults(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+    g_visit.Create();
+    REXLOG_INFO("online_match create_match selected guest={}", G::kName);
     original(ctx, base);
     ForcePlayerMatchSlots<G>(base);
   }
@@ -653,6 +680,10 @@ using Update = PlayerMatchHooks<ssf2t::TitleUpdate023PlayerMatch>;
 
 namespace ssf2t {
 
+void NoteMenuScreen(bool multiplayer_menu, const char* guest) {
+  if (g_visit.EndsAt(multiplayer_menu)) EndVisit(false, guest);
+}
+
 void SetInvitePickerOpener(std::function<void()> open) {
   std::lock_guard<std::mutex> lock(g_invite_mutex);
   g_open_invite_picker = std::move(open);
@@ -724,6 +755,7 @@ REX_EXTERN(__imp__base013_sub_839C1E18);
 REX_EXTERN(__imp__base013_sub_823C6DF8);
 REX_EXTERN(__imp__base013_sub_823C6AD8);
 REX_EXTERN(__imp__base013_sub_839C5180);
+REX_EXTERN(__imp__base013_sub_823C7490);
 REX_EXTERN(__imp__base013_sub_823C8958);
 REX_EXTERN(__imp__base013_sub_823CCA10);
 REX_EXTERN(__imp__base013_sub_823CCB00);
@@ -757,6 +789,7 @@ REX_HOOK_RAW(base013_sub_839C2E38) { Base::InviteAcceptedInfo(ctx, base, __imp__
 REX_HOOK_RAW(base013_sub_823EAEE8) { Base::SetError(ctx, base, __imp__base013_sub_823EAEE8); }
 REX_HOOK_RAW(base013_sub_823C6AD8) { Base::SetInOnlineZone(ctx, base, __imp__base013_sub_823C6AD8); }
 REX_HOOK_RAW(base013_sub_839C5180) { Base::PadPoll(ctx, base, __imp__base013_sub_839C5180); }
+REX_HOOK_RAW(base013_sub_823C7490) { Base::FindMatch(ctx, base, __imp__base013_sub_823C7490); }
 REX_HOOK_RAW(base013_sub_823C8958) { Base::CreateMatchDefaults(ctx, base, __imp__base013_sub_823C8958); }
 REX_HOOK_RAW(base013_sub_823CCA10) { Base::CreateMatchNumPlayers(ctx, base, __imp__base013_sub_823CCA10); }
 REX_HOOK_RAW(base013_sub_823CCB00) { Base::CreateMatchNumPlayers(ctx, base, __imp__base013_sub_823CCB00); }
@@ -797,6 +830,7 @@ REX_EXTERN(__imp__tu023_sub_839C2578);
 REX_EXTERN(__imp__tu023_sub_823C73F0);
 REX_EXTERN(__imp__tu023_sub_823C7100);
 REX_EXTERN(__imp__tu023_sub_839C58E0);
+REX_EXTERN(__imp__tu023_sub_823C7A88);
 REX_EXTERN(__imp__tu023_sub_823C8F50);
 REX_EXTERN(__imp__tu023_sub_823CCFF0);
 REX_EXTERN(__imp__tu023_sub_823CD0E0);
@@ -830,6 +864,7 @@ REX_HOOK_RAW(tu023_sub_839C3598) { Update::InviteAcceptedInfo(ctx, base, __imp__
 REX_HOOK_RAW(tu023_sub_823EB5D8) { Update::SetError(ctx, base, __imp__tu023_sub_823EB5D8); }
 REX_HOOK_RAW(tu023_sub_823C7100) { Update::SetInOnlineZone(ctx, base, __imp__tu023_sub_823C7100); }
 REX_HOOK_RAW(tu023_sub_839C58E0) { Update::PadPoll(ctx, base, __imp__tu023_sub_839C58E0); }
+REX_HOOK_RAW(tu023_sub_823C7A88) { Update::FindMatch(ctx, base, __imp__tu023_sub_823C7A88); }
 REX_HOOK_RAW(tu023_sub_823C8F50) { Update::CreateMatchDefaults(ctx, base, __imp__tu023_sub_823C8F50); }
 REX_HOOK_RAW(tu023_sub_823CCFF0) { Update::CreateMatchNumPlayers(ctx, base, __imp__tu023_sub_823CCFF0); }
 REX_HOOK_RAW(tu023_sub_823CD0E0) { Update::CreateMatchNumPlayers(ctx, base, __imp__tu023_sub_823CD0E0); }

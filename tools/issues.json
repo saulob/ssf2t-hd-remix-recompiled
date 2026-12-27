@@ -151,6 +151,14 @@
       "*/ssf2_3hbc4r_*_purchase-flows-left", "*/ssf2_3hbc4r_*_marketplace-after-sign-in", "*/ssf2_3hbc4r_*_online-error-sells",
       "global_feature_parity"
     ],
+    "SSF2-7365LS": [
+      "SSF2-7365LS", "*/report_log", "*/log_filter", "*/game_license", "*/online_menu", "*/online_setting", "*/online_connection",
+      "*/online_service", "*/online_integration", "*/player_match", "player_match_online_off_mutant", "*/relaunch",
+      "*/ssf2_28576y_base013", "*/ssf2_28576y_tu023", "*/ssf2_28576y_*_menus", "*/ssf2_28576y_*_held-button-reopens",
+      "*/ssf2_28576y_*_refusal-outlives-reconnection", "*/ssf2_28576y_*_cancel-blocks-retry", "*/ssf2_28576y_*_refused-invite-stays",
+      "*/ssf2_3hbc4r_*_marketplace-after-sign-in", "*/ssf2_3hbc4r_*_online-error-sells", "*/ssf2_3hbc4r_*_license-lost",
+      "global_feature_parity"
+    ],
     "issues-19-26": [
       "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",

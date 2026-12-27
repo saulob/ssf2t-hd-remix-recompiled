@@ -31,6 +31,7 @@ constexpr std::string_view kEssentialInfo[] = {
     "Title Update",
     "network smoothing row",
     "online_match refused",
+    "online_match ended",
     "Graphics card:",
     "Audio output:",
     "Internal render resolution:",

@@ -315,7 +315,7 @@ inline constexpr Feature kFeatures[] = {
     {"Connection Test", "", "", "", "kConnectionTestSetting", "", "", "",
      "src/online/connection_test.cpp,src/online/stun.cpp,src/online/upnp.cpp,src/online/local_addresses.cpp,"
      "src/online/net_addr.cpp,src/connection_test_gate.h",
-     "", "", "", "", "tests/online_connection_tests.cpp"},
+     "", "", "", "", "tests/online_connection_tests.cpp,tests/online_restart_tests.cpp"},
     {"Direct UDP, STUN and hole punching", "", "", "", "", "", "", "",
      "src/online/rendezvous.cpp,src/online/establishment.h,src/netplay/udp_transport.cpp", "", "", "", "",
      "tests/online_rendezvous_tests.cpp,tests/netplay_online_game_socket_tests.cpp"},
@@ -325,12 +325,13 @@ inline constexpr Feature kFeatures[] = {
     {"Online sign-in and profile",
      "PlayerMatch::kRequestOnlineSignIn,PlayerMatch::kSetInOnlineZone,PlayerMatch::kUserIndex,"
      "PlayerMatch::kSigninState,PlayerMatch::kCheckPrivilege,PlayerMatch::kSigninInfo,PlayerMatch::kGetXuid,"
-     "PlayerMatch::kTitleXnAddr,PlayerMatch::kRefreshLocalUsers,PlayerMatch::kGameMode,PlayerMatch::kInputGetState",
+     "PlayerMatch::kTitleXnAddr,PlayerMatch::kRefreshLocalUsers,PlayerMatch::kGameMode,PlayerMatch::kInputGetState,"
+     "PlayerMatch::kExitToMainMenu",
      "PlayerMatch::kRequestOnlineSignIn,PlayerMatch::kSetInOnlineZone,PlayerMatch::kSigninState,"
      "PlayerMatch::kCheckPrivilege,PlayerMatch::kSigninInfo,PlayerMatch::kGetXuid,PlayerMatch::kTitleXnAddr,"
      "PlayerMatch::kInputGetState",
-     "", "", "", "", "", "src/player_match_hook.cpp,src/player_match.cpp", "", "", "", "",
-     "tests/player_match_tests.cpp"},
+     "", "", "", "", "", "src/player_match_hook.cpp,src/player_match.cpp,src/online_match_visit.h", "", "", "", "",
+     "tests/player_match_tests.cpp,tests/menu_engine_tests.cpp"},
     {"Online error popups", "PlayerMatch::kSetError,PlayerMatch::kErrorTitle,PlayerMatch::kErrorMessage,"
                             "PlayerMatch::kErrorLevel",
      "PlayerMatch::kSetError", "", "", "", "", "", "src/player_match.h", "", "", "", "",
@@ -341,8 +342,9 @@ inline constexpr Feature kFeatures[] = {
      "PlayerMatch::kCreateMatchSetDefaults,PlayerMatch::kCreateMatchIncNumPlayers,PlayerMatch::kCreateMatchDecNumPlayers,"
      "PlayerMatch::kCreateLobby",
      "", "", "", "", "", "src/player_match_guest.h", "", "", "", "", "tests/player_match_tests.cpp"},
-    {"Find Match", "PlayerMatch::kSessionSearchEx,PlayerMatch::kHelpTextTable", "PlayerMatch::kSessionSearchEx", "", "",
-     "", "", "", "src/menu_text.h", "", "", "", "", "tests/menu_text_tests.cpp,tests/online_menu_tests.cpp"},
+    {"Find Match", "PlayerMatch::kQuickMatchUnranked,PlayerMatch::kSessionSearchEx,PlayerMatch::kHelpTextTable",
+     "PlayerMatch::kQuickMatchUnranked,PlayerMatch::kSessionSearchEx", "", "", "", "", "", "src/menu_text.h", "", "", "", "",
+     "tests/menu_text_tests.cpp,tests/online_menu_tests.cpp,tests/menu_engine_tests.cpp"},
     {"Invite",
      "PlayerMatch::kShowGameInviteUi,PlayerMatch::kInviteAcceptedInfo,PlayerMatch::kJoinLobbyFromInvite,"
      "PlayerMatch::kDeclineAcceptedInvite,PlayerMatch::kInviteConfirmSignInReturn",

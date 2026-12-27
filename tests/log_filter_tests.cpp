@@ -110,6 +110,8 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "User data: portable path selected"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Player settings: settings.toml"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Game files: valid (default.xex, size 12955648, CRC32 3DF903B9)"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "online_match ended reason=player last_error=none service=online"));
+  CHECK(!ssf2t::ShouldLogInMinimalMode(info, "core", "online_match find_match selected guest=base013"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Purchase screens: removed from the 6 menu flows guest=base013"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Title Update removed: yes"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "network smoothing row removed=true reason=the port's rollback sets its own delay guest=base013"));

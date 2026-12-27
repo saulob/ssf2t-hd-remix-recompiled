@@ -32,14 +32,15 @@ constexpr std::string_view kCrashPrefix = "[error] [core] [t";
 constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
 // What the log says once about the game's files, the GPU, how it shows frames, the processor, the sound, the fight area and
-// a refused Online Match. A shortened log would lose it.
+// how the last Online Match ended. A shortened log would lose it.
 constexpr std::string_view kGraphicsMarks[] = {
     "Build:",          "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
     "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:",
     "Launcher Display:", "Launcher Gameplay:", "Runtime fight area:", "Runtime arena:",
-    "Game files:",     "Game license:",     "online_match refused"};
+    "Game files:",     "Game license:",     "online_match refused", "online_match ended"};
 // These change while the game runs, so an old line would pass for the last one.
-constexpr std::string_view kChangingMarks[] = {"Runtime fight area:", "Runtime arena:", "online_match refused"};
+constexpr std::string_view kChangingMarks[] = {"Runtime fight area:", "Runtime arena:", "online_match refused",
+                                               "online_match ended"};
 constexpr std::string_view kDeviceLostMark = "GPU device lost:";
 constexpr std::string_view kSummaryTitle =
     "Game, GPU, processor, sound, fight area and Online Match, the last lines of the part of this log that was left out:";

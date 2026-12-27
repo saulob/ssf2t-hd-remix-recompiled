@@ -415,6 +415,14 @@ $Suites = @(
     @('SSF2-AMZHP5: counterproof: a shortened report without the GPU and the processor is caught', 'arena_log_defect --defect=other_lines_lost', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a shortened report that does not know the lines of today''s logger is caught', 'arena_log_defect --defect=new_lines_unread', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a preview that is not what is sent is caught', 'arena_log_defect --defect=preview_differs', 'Settings', 'Core runtime', 'Saves / user data'),
+    @('SSF2-7365LS: from the Connection test to Online Match in a new process (the PC of the report, settings of 0.4.0, folders with accents and other scripts)', 'online_restart', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: a relay the Connection test ignores is caught', 'online_restart_defect --defect=relay_ignored', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: another public port taken for a refusal is caught', 'online_restart_defect --defect=nat_taken_for_refusal', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: a router without UPnP that blocks online play is caught', 'online_restart_defect --defect=upnp_required', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: a STUN answer reported as a direct connection is caught', 'online_restart_defect --defect=stun_taken_for_direct', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: a finished test lost with the restart is caught', 'online_restart_defect --defect=test_not_saved', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: settings of 0.4.0 lost with the finished test are caught', 'online_restart_defect --defect=old_settings_dropped', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
+    @('SSF2-7365LS: counterproof: a shortened report without how Online Match ended is caught', 'report_log_defect --defect=ending_lost', 'Player Match', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught', 'arena_log_defect --defect=not_scrubbed', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a crash report without the fight area is caught', 'arena_log_defect --defect=crash_field_lost', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught', 'arena_log_defect --defect=console_flood', 'Settings', 'Core runtime', 'Saves / user data'),
@@ -849,6 +857,18 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/ssf2_eu6ta6_${image}_$defect" -Name "SSF2-EU6TA6: $title ($image)" `
                 -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
                 -SuiteArgs @($image, $(if ($defect -eq 'menus') { '--report=SSF2-EU6TA6' } else { "--defect=$defect" })))
+    }
+    foreach ($case in @(
+            @('menus', 'why each visit to Online Match ended, ten visits, a lost sign-in, the offer after an allowed sign-in'),
+            @('offer-after-sign-in', 'an offer after an allowed sign-in is caught'),
+            @('accepted-stays-closed', 'an allowed sign-in that never opens Online Match is caught'),
+            @('live-ignored', 'an online service the menus ignore is caught'),
+            @('returns-by-itself', 'an Online Match that closes by itself is caught'),
+            @('return-reason-lost', 'a return without its reason in the log is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_7365ls_${image}_$defect" -Name "SSF2-7365LS: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
+                -SuiteArgs @($image, $(if ($defect -eq 'menus') { '--report=SSF2-7365LS' } else { "--defect=$defect" })))
     }
     foreach ($case in @(
             @('no-memory-sells', 'a menu file left as shipped when the guest has no memory is caught'),

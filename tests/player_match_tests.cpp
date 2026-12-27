@@ -344,13 +344,13 @@ std::set<uint32_t> CodeAddresses() {
           G::kSessionLeaveRemote, G::kSessionArbitrationRegister, G::kSessionStart, G::kSessionEnd,
           G::kSessionSearchEx, G::kSessionWriteStats, G::kSessionMigrateHost, G::kRefreshLocalUsers,
           G::kShowGameInviteUi, G::kInviteAcceptedInfo, G::kInputGetState, G::kJoinLobbyFromInvite,
-          G::kDeclineAcceptedInvite};
+          G::kDeclineAcceptedInvite, G::kQuickMatchUnranked};
 }
 
 void TestEachImageHasItsOwnAddresses() {
   const std::set<uint32_t> base = CodeAddresses<Base013PlayerMatch>();
   const std::set<uint32_t> update = CodeAddresses<TitleUpdate023PlayerMatch>();
-  CHECK(base.size() == 32 && update.size() == 32);
+  CHECK(base.size() == 33 && update.size() == 33);
   CHECK(Base013PlayerMatch::kJoinLobbyFromInvite == 0x823C7AB0 &&
         TitleUpdate023PlayerMatch::kJoinLobbyFromInvite == 0x823C80A8);
   CHECK(Base013PlayerMatch::kDeclineAcceptedInvite == 0x824206A8 &&
@@ -358,6 +358,9 @@ void TestEachImageHasItsOwnAddresses() {
   CHECK(Base013PlayerMatch::kInviteConfirmSignInReturn == 0x823EC49C &&
         TitleUpdate023PlayerMatch::kInviteConfirmSignInReturn == 0x823ECB8C);
   CHECK(kAcceptedInviteOffset == 0x227F8);
+  CHECK(Base013PlayerMatch::kQuickMatchUnranked == 0x823C7490 && TitleUpdate023PlayerMatch::kQuickMatchUnranked == 0x823C7A88);
+  CHECK(TitleUpdate023PlayerMatch::kExitToMainMenu - Base013PlayerMatch::kExitToMainMenu ==
+        TitleUpdate023PlayerMatch::kHelpTextTable - Base013PlayerMatch::kHelpTextTable);
   CHECK(Base013PlayerMatch::kCreateLobby == 0x823BD588 && TitleUpdate023PlayerMatch::kCreateLobby == 0x823BD540);
   CHECK(kCreateMatchPrivateSlotsOffset == 16 && kCreateMatchPlayersOffset == 12);
   CHECK(Base013PlayerMatch::kInputGetState == 0x839C5180 && TitleUpdate023PlayerMatch::kInputGetState == 0x839C58E0);

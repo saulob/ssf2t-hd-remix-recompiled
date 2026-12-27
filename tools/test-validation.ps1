@@ -784,6 +784,13 @@ exit (Complete-Validation $run)
             'ssf2_28576y_tu023_menus', 'ssf2_3hbc4r_base013_purchase-flows-left' | Where-Object { $news.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($news.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_eu6ta6_|ssf2_28576y_|ssf2_3hbc4r_|report_(log|graphics|tracker|page)|bug_report$|arena_log|dump_upload$|log_filter$|game_license$|player_match$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
         @(@($noSale.Ids) + $buyScreen.Ids + $licenses.Ids | Where-Object { $_ -match 'ssf2_eu6ta6_|report_log' }).Count -eq 0)
+    $visits = Invoke-Gate '-Filter', 'SSF2-7365LS', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-7365LS selects the report's steps and what they rest on alone ($($visits.Ids.Count))" ($visits.Code -eq 0 -and
+        @('ssf2_7365ls_base013_menus', 'ssf2_7365ls_tu023_menus', 'ssf2_7365ls_base013_offer-after-sign-in', 'ssf2_7365ls_tu023_return-reason-lost',
+            'online_restart', 'online_restart_defect_--defect=relay_ignored', 'online_restart_defect_--defect=test_not_saved', 'report_log_defect_--defect=ending_lost',
+            'online_connection', 'online_integration', 'ssf2_28576y_base013', 'ssf2_3hbc4r_tu023_license-lost' | Where-Object { $visits.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($visits.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_7365ls_|ssf2_28576y_|ssf2_3hbc4r_|online_(restart|menu$|setting$|connection$|service$|integration$)|report_log$|report_log_defect_--defect=ending_lost$|log_filter$|game_license$|player_match(_online_off_mutant)?$|relaunch$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        @(@($news.Ids) + $noSale.Ids + $buyScreen.Ids + $licenses.Ids | Where-Object { $_ -match 'ssf2_7365ls_|online_restart|ending_lost' }).Count -eq 0)
     $sides = Invoke-Gate '-Filter', 'SSF2-8DAU7J', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |

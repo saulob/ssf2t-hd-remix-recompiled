@@ -1,5 +1,6 @@
-// Bug report SSF2-EU6TA6: which log the Bug Report page offers, chooses and shortens. The sessions are written by the port's
-// own license, diagnostics and log code, or are lines of older versions. Nothing is sent and no window opens.
+// Bug reports SSF2-EU6TA6 and SSF2-7365LS: which log the Bug Report page offers, chooses and shortens. The sessions are
+// written by the port's own license, diagnostics and log code, or are lines of older versions. Nothing is sent and no
+// window opens.
 //
 // Run: ssf2t_report_log_tests
 //      ssf2t_report_log_defect_tests --defect=<name>
@@ -20,40 +21,20 @@
 #include <rex/logging/logger.h>
 #include <rex/settings_registry.h>
 
-#include "aspect_ratio.h"
 #include "bug_report.h"
 #include "defect_switch.h"
-#include "fight_area_state.h"
 #include "game_files.h"
 #include "game_license.h"
-#include "graphics_adapters.h"
-#include "infinite_time.h"
 #include "log_filter.h"
 #include "log_scrubber.h"
 #include "native_checks.h"
-#include "platform.h"
 #include "port_settings.h"
 #include "setting_access.h"
 #include "settings.h"
+#include "settings_machine.h"
 #include "synthetic_dump.h"
-#include "system_info.h"
 
 namespace fs = std::filesystem;
-
-// The machine and the game's hooks, which the settings code also talks to.
-namespace ssf2t {
-void ApplyAspectRatio(rex::SettingLayer) {}
-void SetFightAreaFill(bool) {}
-void SetInfiniteTimeEnabled(bool) {}
-std::vector<GraphicsAdapter> ListGraphicsAdapters() { return {}; }
-GraphicsAdapterDetails EffectiveGraphicsAdapter(int) { return {.index = 0, .name = "Test card", .known = true}; }
-GameCheck CheckGameFiles(const fs::path&) { return {.state = GameFiles::kReady, .guest = GuestVersion::kTitleUpdate023}; }
-std::string OsDescription() { return "Test system"; }
-std::string CpuDescription() { return "Test processor"; }
-int LogicalProcessorCount() { return 8; }
-int UsableProcessorCount() { return 8; }
-const char* GraphicsBackendName() { return "Test"; }
-}  // namespace ssf2t
 
 using namespace ssf2t;
 using namespace ssf2t::test;
@@ -67,6 +48,7 @@ constexpr char kRunning[] = "a game that ended in this launcher's own log is the
 constexpr char kManual[] = "the log the player chose stays chosen, and every listed log can be";
 constexpr char kDump[] = "a crash dump belongs to the log it is offered with, and goes only when asked";
 constexpr char kRefusal[] = "a shortened report keeps the last refused Online Match and the state of the game's files";
+constexpr char kEnding[] = "a shortened report keeps how the last visit to Online Match ended";
 constexpr char kPreview[] = "what the player reads before sending is what is sent, without private data";
 
 const DefectCase<const char*> kDefects[] = {
@@ -77,6 +59,7 @@ const DefectCase<const char*> kDefects[] = {
     {"choice_lost", "choice_lost", {kManual}},
     {"dump_of_another_log", "dump_of_another_log", {kDump}},
     {"refusal_lost", "refusal_lost", {kRefusal}},
+    {"ending_lost", "ending_lost", {kEnding}},
     {"preview_differs", "preview_differs", {kPreview}},
 };
 const DefectCase<const char*>* g_case = nullptr;
@@ -283,6 +266,8 @@ void ShortenedReport() {
       REXLOG_INFO("Player settings: loaded from C:\\Users\\SauloB\\settings.toml");
       REXLOG_INFO("online_match refused reason=online_off service=offline license=1 guest=tu023");
       REXLOG_INFO("online_match refused reason=service_unavailable service=waiting license=1 guest=tu023");
+      REXLOG_INFO("online_match ended reason=player last_error=none service=online find=1 create=0 license=1 guest=base013");
+      REXLOG_INFO("online_match ended reason=not_opened last_error=none service=online find=0 create=0 license=0 guest=base013");
       REXLOG_INFO("a routine line");
     });
     {
@@ -307,6 +292,7 @@ void ShortenedReport() {
     const std::string& text = built.package->Value("log_text");
     Expect(built.package->Value("log_clipped") == "yes" && text.size() <= kMostLogBytes, kRefusal, where + ", the size");
     Expect(Has(text, "online_match refused reason=service_unavailable") && !Has(text, "reason=online_off"), kRefusal, where);
+    Expect(Has(text, "online_match ended reason=not_opened") && !Has(text, "ended reason=player"), kEnding, where);
     Expect(Has(text, "Game files:") && Has(text, "Game license:"), kRefusal, where + ", the files and the license");
     Expect(Has(BugReportPreviewText(*built.package), text) && !Has(text, "SauloB"), kPreview, where);
   }
@@ -319,7 +305,7 @@ void RunTests() {
   };
   for (const Test& test : {Test{KnownSessions, {kKnown}}, {LauncherSessions, {kLauncherOnly}}, {CrowdedFolder, {kCrowd}},
                            {RunningLog, {kRunning}}, {ManualChoice, {kManual}}, {DumpOfItsLog, {kDump}},
-                           {ShortenedReport, {kRefusal, kPreview}}}) {
+                           {ShortenedReport, {kRefusal, kEnding, kPreview}}}) {
     if (Needs(g_case, test.checks)) test.run();
   }
 }

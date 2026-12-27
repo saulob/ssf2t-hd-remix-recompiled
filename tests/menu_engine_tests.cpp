@@ -1,7 +1,7 @@
-// Bug reports SSF2-28576Y, SSF2-3HBC4R and SSF2-EU6TA6 on a recompiled image: the game's own menu flows, natives and pad
-// reading, with the port's hooks and the SDK's input system. The screens, the lobby's sessions and the online service are
-// stand-ins in this process. No window, sound or network. Exits 77 without the game files.
-// Run: ssf2t_menu_engine_tests base013|tu023 [--defect=<name in kCounterproofs> | --report=SSF2-EU6TA6]
+// Bug reports SSF2-28576Y, SSF2-3HBC4R, SSF2-EU6TA6 and SSF2-7365LS on a recompiled image: the game's own menu flows,
+// natives and pad reading, with the port's hooks and the SDK's input system. The screens, the lobby's sessions and the
+// online service are stand-ins in this process. No window, sound or network. Exits 77 without the game files.
+// Run: ssf2t_menu_engine_tests base013|tu023 [--defect=<name in kCounterproofs> | --report=SSF2-EU6TA6|SSF2-7365LS]
 
 #include <algorithm>
 #include <array>
@@ -16,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,7 @@
 #include <rex/kernel/object/kernel_thread.h>
 #include <rex/kernel/title_paths.h>
 #include <rex/kernel/title_runtime.h>
+#include <rex/logging/logger.h>
 #include <rex/module.h>
 #include <rex/platform/file.h>
 #include <rex/ppc/hook.h>
@@ -104,6 +106,11 @@ enum class Defect {
   kMarketplaceAfterSignIn,
   kOnlineErrorSells,
   kLocalMatchStillSells,
+  kOfferAfterSignIn,
+  kAcceptedStaysClosed,
+  kLiveIgnored,
+  kReturnsByItself,
+  kReturnReasonLost,
 };
 Defect g_defect = Defect::kNone;
 bool Has(Defect defect) { return g_defect == defect; }
@@ -119,6 +126,7 @@ bool g_refused = false;
 bool g_guest_memory = true;
 int g_unsafe_menus = 0;
 int g_exits = 0;  // times the game was left for the dashboard
+bool g_license_goes = false;  // the license is gone once the next sign-in is allowed
 std::atomic<int> g_marketplace{0};
 std::atomic<int> g_commands{0};
 std::atomic<uint32_t> g_net_start_result{0};
@@ -280,6 +288,7 @@ void RunInsteadOfTheGame(PPCContext& ctx, uint8_t* base);
 void OpenLobby(PPCContext& ctx, uint8_t* base);
 void LeaveLobby(PPCContext& ctx, uint8_t* base);
 void JoinLobby(PPCContext& ctx, uint8_t* base);
+void NoSearch(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 0; }
 
 constexpr uint32_t kBackButton = 5;  // the scripts' BUTTON2
 constexpr uint32_t kEmptyText = 0x8200354B;  // the name of an empty slot, in both images
@@ -364,7 +373,6 @@ LEFT_OUT(823D8DE0, 823D94A8)
 LEFT_OUT(82422E78, 82423668)
 ON_BOTH(82422B68, 82423358, ctx.r3.u64 = g_net_start_result.load())
 ON_BOTH(823C4348, 823C4950, LeaveLobby(ctx, base))
-LEFT_OUT(823C7490, 823C7A88)  // Find Match's search
 // The profile the menus sign in with is read from a device.
 ON_BOTH(823CBAC8, 823CC0A8, Answer(ctx, true))
 BLANK(823C74E0, 823C7AD8)  // and its default difficulty
@@ -398,7 +406,8 @@ static void ParseFlow(PPCContext& ctx, uint8_t* base, PPCFunc* original, const c
   const std::string_view flow = ssf2t::MenuFlowName(head);
   const bool as_shipped = g_session == Session::kShipped || Has(Defect::kPurchaseFlowsLeft) ||
                           (Has(Defect::kExitStillSells) && flow == "upsell_fsm") ||
-                          (Has(Defect::kLocalMatchStillSells) && (flow == "upsell_fsm" || flow == "versus_mode_fsm"));
+                          (Has(Defect::kLocalMatchStillSells) && (flow == "upsell_fsm" || flow == "versus_mode_fsm")) ||
+                          (Has(Defect::kOfferAfterSignIn) && (flow == "upsell_fsm" || flow == "multiplayer_game_fsm"));
   if (as_shipped || !ssf2t::ParseMenuFlow(ctx, base, original, guest)) original(ctx, base);
 }
 #define PARSE_XML(name, guest)  \
@@ -458,6 +467,7 @@ struct Build {
   PPCFunc *session_create, *session_leave, *session_delete;
   PPCFunc *raise_error, *refresh_users, *buy_full_version;  // without the port's hooks
   uint32_t flow_stack, message_queue, ui_input, error_title, net_manager;  // the first three point to their objects
+  uint32_t full_version;  // the answer the game keeps once it is yes
 };
 
 const Build kBase013{
@@ -471,7 +481,7 @@ const Build kBase013{
     base013_sub_839C23E0, base013_sub_839C2790, base013_sub_839C2590,
     __imp__base013_sub_823EAEE8, __imp__base013_sub_8242B7E8, __imp__base013_sub_823C96C8,
     0x83C1A880, 0x8480BD80, ssf2t::Base013PlayerMatch::kUiInputPointer, ssf2t::Base013PlayerMatch::kErrorTitle,
-    ssf2t::Base013PlayerMatch::kNetManager};
+    ssf2t::Base013PlayerMatch::kNetManager, 0x83E37F60};
 const Build kTitleUpdate023{
     ssf2t::TitleUpdate023PlayerMatch::kName, ssf2t::GuestVersion::kTitleUpdate023, online::kGuestTu023,
     {{{tu023_sub_823BCAE8, 0}, {tu023_sub_823BBBD8, 0}, {tu023_sub_823BBAC8, 0}, {tu023_sub_823BC728, 1},
@@ -483,7 +493,7 @@ const Build kTitleUpdate023{
     tu023_sub_839C2B40, tu023_sub_839C2EF0, tu023_sub_839C2CF0,
     __imp__tu023_sub_823EB5D8, __imp__tu023_sub_8242BF48, __imp__tu023_sub_823C9CC0,
     0x83C1A900, 0x8480C2A0, ssf2t::TitleUpdate023PlayerMatch::kUiInputPointer,
-    ssf2t::TitleUpdate023PlayerMatch::kErrorTitle, ssf2t::TitleUpdate023PlayerMatch::kNetManager};
+    ssf2t::TitleUpdate023PlayerMatch::kErrorTitle, ssf2t::TitleUpdate023PlayerMatch::kNetManager, 0x83E38478};
 const Build* g_build = nullptr;
 rex::kernel::TitleRuntime* g_runtime = nullptr;
 
@@ -543,6 +553,8 @@ void OnRequestOnlineSignIn(PPCFunc* port, PPCFunc* original, PPCContext& ctx, ui
     port(ctx, base);
   }
   if (online_match) g_refused = ctx.r3.u32 == 0;
+  if (online_match && !g_refused && g_license_goes) base[g_build->full_version] = 0;
+  if (online_match && Has(Defect::kAcceptedStaysClosed)) ctx.r3.u64 = 0;
   if (online_match && !g_refused && Has(Defect::kMarketplaceAfterSignIn)) {
     CallGuest(ctx, base, g_build->buy_full_version);
   }
@@ -574,7 +586,11 @@ void Gate(uint32_t address, PPCFunc* port, PPCFunc* original, PPCContext& ctx, u
     case G::kInputGetState: return OnPadRead(port, ctx, base);
     case G::kCreateLobby: ++g_commands; return Hooks::CreateLobby(ctx, base, OpenLobby);
     case G::kJoinLobbyFromInvite: ++g_commands; return Hooks::JoinLobbyFromInvite(ctx, base, JoinLobby);
+    case G::kQuickMatchUnranked: return Hooks::FindMatch(ctx, base, NoSearch);
+    case G::kSigninState: return (Has(Defect::kLiveIgnored) ? original : port)(ctx, base);
     case G::kSetInOnlineZone:
+      if (Has(Defect::kReturnReasonLost) && ctx.r3.u32 == 0) g_visit.End();
+      [[fallthrough]];
     case G::kSessionDelete: return (Has(Defect::kCancelBlocksRetry) ? original : port)(ctx, base);
     default: return port(ctx, base);
   }
@@ -748,6 +764,35 @@ void StartService() {
   g_service = std::make_unique<online::OnlineService>(std::move(config));
 }
 
+// ---- What the port logs --------------------------------------------------------------------------------------------
+
+class LogLines final : public rex::log::ILogSink {
+ public:
+  void Write(const rex::log::Message& message) override {
+    std::lock_guard<std::mutex> lock(mutex_);
+    lines_.emplace_back(message.text);
+  }
+  void Flush() override {}
+
+  void Clear() {
+    REX_LOGGER().Flush();
+    std::lock_guard<std::mutex> lock(mutex_);
+    lines_.clear();
+  }
+  std::vector<std::string> With(std::string_view start) {
+    REX_LOGGER().Flush();
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::string> found;
+    std::ranges::copy_if(lines_, std::back_inserter(found), [start](const std::string& line) { return line.starts_with(start); });
+    return found;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::string> lines_;
+};
+LogLines g_log;
+
 // ---- The player's devices, on the SDK's input system --------------------------------------------------------------
 
 struct Controller {
@@ -890,9 +935,17 @@ constexpr char kOfferShown[] = "the shipped menus lead from Multiplayer to the s
 constexpr char kOfferReturns[] = "Y on that screen returns to the menu before, which opens it again";
 constexpr char kNoOffer[] = "nothing on the way online shows that screen";
 constexpr char kYDoesNothing[] = "Y does nothing on the way online, pressed, held or on another device";
+constexpr char kStays[] = "Online Match stays open for 15 seconds without a button";
+constexpr char kReasonLogged[] = "the log says once how each visit to Online Match ended";
+constexpr char kNothingPrivate[] = "the lines about Online Match name no player";
+constexpr char kOfferAllowed[] = "without the license the shipped menus show the offer right after an allowed sign-in";
+constexpr char kReportLog[] = "that offer leaves the log lines of the report, with no Online Match entered";
+constexpr char kOfferWaits[] = "the offer has no time limit";
+constexpr char kOfferLeaves[] = "A and B lead from the offer to Multiplayer without a purchase";
 constexpr char kWindowCloses[] = "closing the window with a popup open ends the game";
 
 constexpr int kQuietFrames = 600;
+constexpr int kWaitFrames = 900;  // longer than the 12.5 seconds of report SSF2-7365LS
 constexpr double kStep = 1.0 / 60;
 constexpr uint32_t kMaskA = 128, kMaskB = 256;
 
@@ -918,6 +971,8 @@ struct Menus {
   const char* choice = "";  // the item of the menu that A takes
   bool key_down = false;
   int invites = 0;
+  uint32_t shown = 0;   // the screen the help bar was written for
+  int inside = 0;       // frames in Online Match, for a defect
 
   uint32_t Word(uint32_t address) const { return LoadBE32(GuestHost(base, address), 0); }
   uint32_t Call(PPCFunc* function, std::initializer_list<uint32_t> args = {}, double seconds = 0.0) const {
@@ -990,9 +1045,17 @@ struct Menus {
     const uint32_t ui = Word(build.ui_input);
     Call(build.run_screens, {ui}, kStep);
     AnswerButtons(ui);
+    WriteHelpBar();
+    if (Has(Defect::kReturnsByItself) && In("player_match_fsm") && ++inside == kQuietFrames) Signal("go_back");
   }
   void Frames(int count) {
     for (int i = 0; i < count; ++i) Frame();
+  }
+
+  void WriteHelpBar() {
+    if (!Top() || Top() == shown) return;
+    shown = Top();
+    ssf2t::NoteMenuScreen(shown == kMultiplayerGame, build.name);
   }
 
   // What the scripts of the top screen do with A and B.
@@ -1572,6 +1635,146 @@ struct Menus {
     return Check(g_offers == offers, kNoOffer, "ten visits") && Quiet("ten visits with Y");
   }
 
+  // ---- What the log says about a visit to Online Match ----
+
+  bool Enters(Device device, const std::string& where) {
+    g_log.Clear();
+    Press(kA, device, "accept_PlayerMatch");
+    return Check(In("player_match_fsm") && Top() == kPlayerMatch, kReached, where) &&
+           Check(g_log.With("online_match enter ").size() == 1 && g_log.With("online_match ended ").empty(), kReasonLogged,
+                 where + ", entered");
+  }
+  bool Ended(const std::string& how, const std::string& where) const {
+    const std::vector<std::string> ended = g_log.With("online_match ended ");
+    const bool told = ended.size() == 1 && ended[0].starts_with("online_match ended " + how) && ended[0].ends_with(build.name);
+    if (!Check(told, kReasonLogged, where + ": " + (ended.empty() ? "no line" : ended.back()))) return false;
+    const std::string code = g_service->Profile().friend_code;
+    const std::vector<std::string> lines = g_log.With("online_match ");
+    return Check(std::ranges::none_of(lines, [&code](const std::string& line) { return !code.empty() && line.contains(code); }),
+                 kNothingPrivate, where);
+  }
+
+  // No friends, nobody else in the lobby and no router that opens a port, as on the PC of the report.
+  bool VisitsAreExplained() {
+    for (const Device device : kDevices) {
+      const std::string where = std::string("visit, ") + NameOf(device);
+      if (!OpenMultiplayer(device, where) || !Enters(device, where)) return false;
+      const Place player_match = At();
+      const int popups = g_popups;
+      Frames(kWaitFrames);
+      if (!Check(At() == player_match && g_popups == popups, kStays, where)) return false;
+      Press(kB, device);
+      const Place multiplayer = At();
+      if (!Check(In("multiplayer_game_fsm") && Top() == kMultiplayerGame, kReturns, where)) return false;
+      if (!Ended("reason=player last_error=none service=online find=0 create=0 license=1 ", where)) return false;
+
+      if (!Enters(device, where + ", both items")) return false;
+      Press(kA, device, "accept_QuickMatch");
+      if (!Check(Top() == kQuickMatch, kFindMatch, where)) return false;
+      Press(kB, device);
+      Press(kA, device, "accept_CreatePlayerMatch");
+      if (!Check(Top() == kCreatePlayerMatch, kReached, where + ", Create Match")) return false;
+      if (!BackTo(multiplayer, device, where + ", both items")) return false;
+      if (!Ended("reason=player last_error=none service=online find=1 create=1 license=1 ", where + ", both items")) return false;
+
+      if (!Enters(device, where + ", an error")) return false;
+      Call(build.set_error, {ssf2t::kNetErrorCode, ssf2t::kPopupErrorLevel});
+      Frames(40);
+      if (!Check(In("error_message_fsm"), kErrorsShown, where)) return false;
+      Press(kA, device);
+      if (!BackTo(multiplayer, device, where + ", an error")) return false;
+      if (!Ended("reason=player last_error=error_1 service=online ", where + ", an error")) return false;
+
+      if (!Enters(device, where + ", the service goes")) return false;
+      if (!Refuse(Refusal::kServiceAway, true)) return false;
+      Frames(60);
+      if (!BackTo(multiplayer, device, where + ", the service goes")) return false;
+      const std::vector<std::string> away = g_log.With("online_match ended reason=player last_error=none ");
+      if (!Check(away.size() == 1 && !away[0].contains("service=online"), kReasonLogged, where + ", the service goes")) return false;
+      if (!RefusedOnce(device, multiplayer, where)) return false;
+      if (!Check(g_log.With("online_match refused ").size() == 1 && g_log.With("online_match ended ").size() == 1, kReasonLogged,
+                 where + ", refused")) {
+        return false;
+      }
+      if (!Refuse(Refusal::kServiceAway, false) || !Enters(device, where + ", the service is back")) return false;
+      if (!BackTo(multiplayer, device, where)) return false;
+
+      if (!Opens(kVersusModeSelect, device, "accept_VersusModeSelect", where) || !BackTo(multiplayer, device, where)) return false;
+      if (!Ended("reason=player ", where + ", Local Match after it") || !BackTo(main, device, where)) return false;
+    }
+    return true;
+  }
+
+  bool TenVisitsAreExplained() {
+    g_log.Clear();
+    return ManyVisits() && Check(g_log.With("online_match ended reason=player last_error=none ").size() == 10 &&
+                                     g_log.With("online_match ended ").size() == 10,
+                                 kReasonLogged, "ten visits");
+  }
+
+  // An error that takes the player out of the online menus.
+  bool ThrownOutIsExplained() {
+    const Device device = Device::kKeyboard;
+    constexpr uint32_t kLeaveLevel = 300;
+    if (!OpenMultiplayer(device, "thrown out") || !Enters(device, "thrown out")) return false;
+    Call(build.set_error, {ssf2t::kNetErrorCode, kLeaveLevel});
+    Frames(40);
+    Press(kA, device);
+    for (int i = 0; i < kQuietFrames && !In("gameflow_fsm"); ++i) Frame();
+    return Check(In("gameflow_fsm"), kErrorsShown, "thrown out") &&
+           Ended("reason=main_menu last_error=error_1 service=online ", "thrown out");
+  }
+
+  // The license is there when the sign-in is allowed and gone right after it.
+  void TakeOnlineMatchAndLoseTheLicense(Device device) {
+    g_log.Clear();
+    base[build.full_version] = 1;
+    g_license_goes = true;
+    Press(kA, device, "accept_PlayerMatch");
+    g_license_goes = false;
+  }
+  bool AllowedAndNotEntered() const {
+    return g_log.With("online sign-in request branch=allow").size() == 1 && g_log.With("online sign-in request popup=none").size() == 1 &&
+           g_log.With("online_match enter ").empty();
+  }
+
+  bool OfferAfterAnAllowedSignIn() {
+    for (const Device device : kDevices) {
+      const std::string where = std::string("shipped menus, ") + NameOf(device);
+      if (!OpenMultiplayer(device, where)) return false;
+      const Place multiplayer = At();
+      for (const Button& button : {kB, kA}) {
+        const std::string visit = where + ", " + button.name;
+        TakeOnlineMatchAndLoseTheLicense(device);
+        if (!Check(In("upsell_fsm") && Top() == kUpsell, kOfferAllowed, visit)) return false;
+        if (!Check(AllowedAndNotEntered(), kReportLog, visit) || !Ended("reason=not_opened last_error=none service=online ", visit)) return false;
+        const Place offer = At();
+        const int popups = g_popups, commands = Commands();
+        Frames(kWaitFrames);
+        if (!Check(At() == offer, kOfferWaits, visit)) return false;
+        Press(button, device);
+        if (!Check(At() == multiplayer && g_popups == popups && Commands() == commands && g_marketplace == 0, kOfferLeaves, visit)) return false;
+      }
+      if (!BackTo(main, device, where)) return false;
+    }
+    return true;
+  }
+
+  // The same with the menus of today, which never get this far: the port starts nothing without a license.
+  bool NoOfferAfterAnAllowedSignIn() {
+    for (const Device device : kDevices) {
+      const std::string where = std::string("the license goes, ") + NameOf(device);
+      if (!OpenMultiplayer(device, where)) return false;
+      const Place multiplayer = At();
+      const int offers = g_offers, popups = g_popups;
+      TakeOnlineMatchAndLoseTheLicense(device);
+      if (!Check(g_offers == offers && g_popups == popups, kNoOffer, where)) return false;
+      if (!Check(At() == multiplayer && AllowedAndNotEntered(), kReturns, where) || !BackTo(main, device, where)) return false;
+      if (!Ended("reason=not_opened last_error=none service=online ", where)) return false;
+    }
+    return true;
+  }
+
   // The items of the menus that need a license leave the player where they are.
   bool NothingForSale() {
     for (const Device device : kDevices) {
@@ -1758,7 +1961,20 @@ constexpr Scenario kOffer{"Y on the screen that lists what the full game adds", 
 constexpr Scenario kPlainY{"Y on the way online", &Menus::YOnTheWayOnline};
 constexpr Scenario kUnsoldY{"no license, Y on the way online", &Menus::YOnTheWayOnline, Session::kUnlicensed};
 constexpr Scenario kNewsReport[] = {kPlainY, kUnsoldY, kOffer};
-constexpr char kNewsReportOption[] = "--report=SSF2-EU6TA6";
+
+constexpr Scenario kExplained{"what the log says of a visit", &Menus::VisitsAreExplained};
+constexpr Scenario kTenExplained{"what the log says of ten visits", &Menus::TenVisitsAreExplained};
+constexpr Scenario kThrownOut{"what the log says when an error ends the visit", &Menus::ThrownOutIsExplained};
+constexpr Scenario kLicenseGoes{"the license goes after the sign-in", &Menus::NoOfferAfterAnAllowedSignIn, Session::kUnlicensed};
+constexpr Scenario kOfferAllowedIn{"the offer after an allowed sign-in", &Menus::OfferAfterAnAllowedSignIn, Session::kShipped};
+constexpr Scenario kOnlineReport[] = {kExplained, kTenExplained, kThrownOut, kLicenseGoes, kOfferAllowedIn};
+
+struct Report {
+  const char* option;
+  const char* folder;
+  std::span<const Scenario> scenarios;
+};
+constexpr Report kReports[] = {{"--report=SSF2-EU6TA6", "news", kNewsReport}, {"--report=SSF2-7365LS", "online", kOnlineReport}};
 std::span<const Scenario> g_scenarios = kScenarios;
 
 // A walk ends at its first failed check, which has to be the one named here.
@@ -1785,6 +2001,11 @@ const Counterproof kCounterproofs[] = {
     {{Defect::kPurchasePopupReturns, "news-popup-returns", {kOfferReturns}, {}}, kOffer},
     {{Defect::kLocalMatchStillSells, "news-returns", {kNoOffer}, {}}, kUnsoldY, true},
     {{Defect::kRefusalOutlivesReconnection, "online-stays-closed", {kReached}, {}}, kPlainY},
+    {{Defect::kOfferAfterSignIn, "offer-after-sign-in", {kNoOffer}, {}}, kLicenseGoes, true},
+    {{Defect::kAcceptedStaysClosed, "accepted-stays-closed", {kReached}, {}}, kExplained},
+    {{Defect::kLiveIgnored, "live-ignored", {kReached}, {}}, kExplained},
+    {{Defect::kReturnsByItself, "returns-by-itself", {kStays}, {}}, kExplained},
+    {{Defect::kReturnReasonLost, "return-reason-lost", {kReasonLogged}, {}}, kExplained},
 };
 const Counterproof* g_case = nullptr;
 int g_baseline_failures = 0;
@@ -1953,10 +2174,13 @@ int main(int argc, char** argv) {
     if (option == std::string(kDefectOption) + known.proof.name) g_case = &known;
   }
   if (option.starts_with(kWindowOption)) g_facts = option.substr(std::strlen(kWindowOption));
-  const bool window_closes = !g_facts.empty(), one_report = option == kNewsReportOption;
-  if (one_report) g_scenarios = kNewsReport;
+  const bool window_closes = !g_facts.empty();
+  const auto report = std::ranges::find_if(kReports, [&option](const Report& known) { return option == known.option; });
+  const bool one_report = report != std::end(kReports);
+  if (one_report) g_scenarios = report->scenarios;
   if (!g_build || argc > 3 || (argc > 2 && !g_case && !window_closes && !one_report)) {
-    std::printf("usage: %s base013|tu023 [%s | %s<name>], where <name> is one of:\n", argv[0], kNewsReportOption, kDefectOption);
+    std::printf("usage: %s base013|tu023 [%s | %s | %s<name>], where <name> is one of:\n", argv[0], kReports[0].option,
+                kReports[1].option, kDefectOption);
     for (const Counterproof& known : kCounterproofs) std::printf("  %s\n", known.proof.name);
     return 2;
   }
@@ -1971,9 +2195,10 @@ int main(int argc, char** argv) {
   InputApp app("ssf2t_menu_engine_tests");
   if (!app.Start() || !rex::ppc::AddRecompiledCode(REX_RECOMPILED_CODE())) return SetupFailed("runtime modules");
   g_input = &app.input();
+  const auto log_guard = REX_LOGGER().AddSink(g_log);
   StartService();
   const fs::path folder = rex::platform::GetExecutableFolder() / "menu-engine-tmp";
-  const fs::path install = folder / (mode + "-" + (g_case ? g_case->proof.name : window_closes ? "window" : one_report ? "news" : "none"));
+  const fs::path install = folder / (mode + "-" + (g_case ? g_case->proof.name : window_closes ? "window" : one_report ? report->folder : "none"));
 
   FailIfStuck(std::chrono::seconds(window_closes ? 150 : 540));
   for (const Session session : {Session::kLicensed, Session::kOtherLayout, Session::kUnlicensed, Session::kShipped}) {

@@ -18,6 +18,7 @@ struct Base013PlayerMatch {
   static constexpr uint32_t kXmlDocumentParse = 0x82416E80;
   static constexpr uint32_t kHelpTextLoad = 0x823D4150;
   static constexpr uint32_t kGetScreenMainText = 0x823D44F8;
+  static constexpr uint32_t kQuickMatchUnranked = 0x823C7490;
 
   static constexpr uint32_t kUserIndex = 0x83A38770;
   static constexpr uint32_t kUiInputPointer = 0x8480BD30;
@@ -27,6 +28,7 @@ struct Base013PlayerMatch {
   static constexpr uint32_t kErrorMessage = 0x83E37CD0;
   static constexpr uint32_t kErrorLevel = 0x83E37F74;
   static constexpr uint32_t kHelpTextTable = 0x83C28140;
+  static constexpr uint32_t kExitToMainMenu = 0x83C27564;
 
   static constexpr uint32_t kSigninState = 0x839C34D0;
   static constexpr uint32_t kCheckPrivilege = 0x839C34E0;
@@ -96,6 +98,7 @@ struct TitleUpdate023PlayerMatch {
   static constexpr uint32_t kXmlDocumentParse = 0x82417548;
   static constexpr uint32_t kHelpTextLoad = 0x823D4820;
   static constexpr uint32_t kGetScreenMainText = 0x823D4BC8;
+  static constexpr uint32_t kQuickMatchUnranked = 0x823C7A88;
 
   static constexpr uint32_t kUserIndex = 0x83A387E8;
   static constexpr uint32_t kUiInputPointer = 0x8480C250;
@@ -105,6 +108,7 @@ struct TitleUpdate023PlayerMatch {
   static constexpr uint32_t kErrorMessage = 0x83E381E8;
   static constexpr uint32_t kErrorLevel = 0x83E3848C;
   static constexpr uint32_t kHelpTextTable = 0x83C284B8;
+  static constexpr uint32_t kExitToMainMenu = 0x83C278DC;
 
   static constexpr uint32_t kSigninState = 0x839C3C30;
   static constexpr uint32_t kCheckPrivilege = 0x839C3C40;
