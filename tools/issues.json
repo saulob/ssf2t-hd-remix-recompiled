@@ -115,6 +115,8 @@
     }
   ],
   "filters": {
+    "runner-log-throughput": ["runner_log", "validation_runner", "gate_self_test"],
+    "runner-log-benchmark": ["runner_log_benchmark"],
     "rexglue-0160": [
       "rexglue_runtime", "rexglue_stack", "rexglue_counterproofs", "*/guest_code", "*/runtime_check", "*/release_check", "policy_self_test", "*/production",
       "guest_arithmetic", "physical_heap_stress", "*/dispatch_shutdown", "*/title_thread_shutdown", "*/runtime_modules", "*/guest_clock",

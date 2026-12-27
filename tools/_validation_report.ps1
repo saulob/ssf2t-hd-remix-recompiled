@@ -4,26 +4,27 @@
 $script:ValidationFailed = 'FAIL', 'CRASH', 'TIMEOUT'
 $script:ValidationCountOnly = '^(\d+ checks?, )?\d+ failures?\b|^# fail \d+|^TARGET \S+ FAIL|^FAIL(ED)?:? \d+|\sFAIL\s{4,}|: FAIL$'
 
+function Read-ValidationText([string]$Path) {
+    $reader = [IO.StreamReader]::new([IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite'), $script:ValidationUtf8)
+    try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+}
+
+# What a step printed; of a very long output the crash report in it and the end.
 function Read-ValidationBody([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
-    $body = $false
-    foreach ($line in (Read-ValidationText $Path) -split "`r?`n") {
-        if (-not $body) { $body = $line -eq '--- output ---'; continue }
-        if ($line -eq '---') { return }
-        $line
-    }
+    return [Ssf2tLogText]::Body($Path, 4000)
 }
 
 function Get-ValidationFailureLines([string]$Path, [int]$Max = 40) {
     $pattern = 'PARITY FAIL|\bFAIL(ED|URE)?\b|^(\[stderr\] )?not ok\b|^\s*✖|(?i:\b(fatal )?error( [A-Z]+\d+)?:)|^(\[stderr\] )?ERROR\b|' +
         'Exception:|Assertion .*fail|^TIMEOUT\b|\b[1-9]\d* failures?\b|^# fail [1-9]|went unnoticed|broke more than it should'
-    return @(Read-ValidationBody $Path | Where-Object { $_ -cmatch $pattern } | ForEach-Object { $_.Trim() } | Select-Object -Unique | Select-Object -First $Max)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
+    return [Ssf2tLogText]::Find($Path, $pattern, $Max)
 }
 
 # A runner that ends before reporting any step says why on stderr.
 function Get-ValidationFailureCause([string]$Summary, [string]$Path, [int]$Count = 3) {
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $Summary }
-    $errors = @((Read-ValidationText $Path) -split "`r?`n" | ForEach-Object { if ($_ -match '^\[stderr\] (.*\S)') { $Matches[1] } } | Select-Object -Last $Count)
+    $errors = @(Read-ValidationBody $Path | ForEach-Object { if ($_ -match '^\[stderr\] (.*\S)') { $Matches[1] } } | Select-Object -Last $Count)
     if (-not $errors.Count) { return $Summary }
     return "$($Summary): $($errors -join ' / ')"
 }
@@ -397,15 +398,15 @@ function Get-ValidationCompileErrors($V) {
     return @($found.Values)
 }
 
-# While the run goes on the files are at most a few seconds old; the final call always writes them.
+# While the run goes on the files are a few seconds old, more when writing them takes long; the final call always writes them.
 function Write-ValidationSummary($V, [string]$State) {
     $now = $V.Clock.Elapsed.TotalSeconds
-    if ($State -eq 'RUNNING' -and $now - $V.LastSummary -lt 5) { return }
+    if ($State -eq 'RUNNING' -and $now - $V.LastSummary -lt [Math]::Max(5, 20 * $V.SummarySeconds)) { return }
     $totals = [ordered]@{ total = $V.Steps.Count }
     $counts = (Get-ValidationTotals $V).ByStatus
     foreach ($status in $counts.Keys) { $totals[$status] = $counts[$status] }
     $groups = @(Get-ValidationGroups $V)
-    $names = @('summary.txt', 'summary.json', 'validation.log')
+    $names = @('summary.txt', 'summary.json')
     if ($State -ne 'RUNNING') {
         Remove-Item -LiteralPath (Join-Path $V.Latest 'failures.txt') -ErrorAction SilentlyContinue
         if ($groups.Count) {
@@ -430,5 +431,9 @@ function Write-ValidationSummary($V, [string]$State) {
         try { [IO.File]::WriteAllText((Join-Path $V.Latest $name), (Read-ValidationText (Join-Path $V.Directory $name)), $script:ValidationUtf8) }
         catch { $null = $_ }
     }
+    $V.Log.Flush()
+    if ($State -ne 'RUNNING') { $V.LatestLog = 0L }
+    try { $V.LatestLog = [Ssf2tLogText]::Follow((Join-Path $V.Directory 'validation.log'), (Join-Path $V.Latest 'validation.log'), $V.LatestLog) } catch { $V.LatestLog = 0L }
     $V.LastSummary = $V.Clock.Elapsed.TotalSeconds
+    $V.SummarySeconds = $V.LastSummary - $now
 }

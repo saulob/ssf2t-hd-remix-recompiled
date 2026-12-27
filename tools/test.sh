@@ -90,8 +90,9 @@ kill_step() {  # pid signal
   kill "-$2" -- "-$1" 2>/dev/null || kill "-$2" "$1" 2>/dev/null
 }
 cleanup() {
-  local pid
+  local pid id
   for pid in "${PIDS[@]}"; do kill_step "$pid" KILL; done
+  for id in "${!PIDS[@]}"; do publish_output "$id"; done
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -194,6 +195,8 @@ scripts_parse() {
 rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
 rexglue_counterproofs() { bash "$SRC/tools/test-sdk-counterproofs.sh"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
+
+runner_log() { bash "$ROOT/tools/test-runner-log.sh" "$@"; }
 
 gate_self_test() {
   local BUILD="$TMP" REFUSED="" DETAIL="" state expected
@@ -882,6 +885,12 @@ step codegen_selftest "codegen scanner self-test" "$A_CORE" 900 0 "" "" codegen_
 step guest_code "generated guest code matches config/guest" "$A_B13;$A_TU" 900 0 "" "" guest_code
 step rexglue_stack "ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale libraries, patch series, guest images)" "$A_BDIR;$A_PKG;$A_B13;$A_TU" 900 0 "" "" rexglue_stack
 step rexglue_counterproofs "ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, library, patches, guest code)" "$A_BDIR;$A_PKG;$A_HOOK" 900 0 "" "" rexglue_counterproofs
+step runner_log_producer "runner output: build the producer of synthetic logs" "$A_GATE" 300 0 "" "" runner_log --compile "$TMP/log_producer"
+step runner_log "runner output: every byte in the log folder, the copy while a step runs, limits, a stopped run, a folder that cannot be written" "$A_GATE" 600 0 \
+  "runner_log_producer" "" runner_log "$TMP/log_producer"
+while IFS='|' read -r name _ what _; do
+  step "runner_log_defect_--defect=$name" "runner output: counterproof: $what is caught" "$A_GATE" 300 0 "runner_log_producer" "" runner_log "$TMP/log_producer" "--defect=$name"
+done < <(bash "$ROOT/tools/test-runner-log.sh" --list-defects)
 step scripts_parse "Linux scripts parse (tools/*.sh, AppRun)" "$A_PKG" 900 0 "" "" scripts_parse
 step gate_self_test "gate self-test: a suite a failed build left out is BLOCKED, not FAIL" "$A_GATE" 900 0 "" "" gate_self_test
 step appimage_pins "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG" 900 0 "" "" appimage_pins
@@ -1358,14 +1367,44 @@ PROD_OK=0
 [ -z "$LOG_DIR" ] || mkdir -p "$LOG_DIR"
 DONE=0
 
-step_output() {  # id stream
-  if [ -n "$LOG_DIR" ]; then echo "$LOG_DIR/$1.$2"; else echo "$TMP/$1.$2"; fi
+step_output() { echo "$TMP/$1.$2"; }  # id stream
+
+# Steps print to the Linux disk: a folder under /mnt takes hundreds of times longer for each write. What is new goes to
+# the log folder in large blocks, every few seconds and when the step ends.
+declare -A SENT=()
+publish_output() {  # id
+  local stream from to size sent
+  [ -n "$LOG_DIR" ] || return 0
+  for stream in out err; do
+    from="$(step_output "$1" "$stream")" to="$LOG_DIR/$1.$stream"
+    [ -f "$from" ] || continue
+    size="$(stat -c %s "$from")" sent="${SENT[$1.$stream]:-0}"
+    [ "$size" -gt "$sent" ] || continue
+    dd if="$from" of="$to" bs=1M iflag=skip_bytes,count_bytes skip="$sent" count="$((size - sent))" oflag=append conv=notrunc status=none || return 1
+    SENT[$1.$stream]="$size"
+  done
+}
+
+# After the last part the log folder must hold every byte; a copy that went wrong is made once more as a whole.
+output_kept() {  # id
+  local stream from to
+  [ -n "$LOG_DIR" ] || return 0
+  publish_output "$1" 2>/dev/null
+  for stream in out err; do
+    from="$(step_output "$1" "$stream")" to="$LOG_DIR/$1.$stream"
+    [ -f "$from" ] || continue
+    [ "$(stat -c %s "$from")" = "$(stat -c %s "$to" 2>/dev/null)" ] || cp -T -- "$from" "$to" 2>/dev/null || return 1
+  done
 }
 
 finish() {  # id status code seconds detail
   local id="$1" status="$2" code="$3" seconds="$4" detail="$5" out err kind what areas entry target area own=0
   out="$(step_output "$id" out)"
   err="$(step_output "$id" err)"
+  if ! output_kept "$id"; then
+    [ "$status" != PASS ] || status=FAIL
+    detail="${detail:+$detail; }its output could not be copied to $LOG_DIR"
+  fi
   STATUS[$id]="$status"
   DONE=$((DONE + 1))
   [ "$id" != production ] || [ "$status" != PASS ] || PROD_OK=1
@@ -1413,6 +1452,8 @@ start() {  # id
   err="$(step_output "$id" err)"
   echo "@@BEGIN $id"
   T0[$id]=$SECONDS
+  [ -z "$LOG_DIR" ] || rm -f -- "$LOG_DIR/$id.out" "$LOG_DIR/$id.err"
+  [ -z "$LOG_DIR" ] || : >"$LOG_DIR/$id.err"
   command_line "$id" >"$out"
   set -m
   ( set +m; REC="$TMP/$id.rec"; eval "${S_CMD[$id]}" ) >>"$out" 2>"$err" </dev/null &
@@ -1432,7 +1473,7 @@ exe_ready() {  # id; sets REFUSED and DETAIL
 }
 
 run_steps() {
-  local queue=("${SELECTED[@]}") index id need name waiting broken alone_running other limit elapsed code status
+  local queue=("${SELECTED[@]}") index id need name waiting broken alone_running other limit elapsed code status published=0
   while [ "${#queue[@]}" -gt 0 ] || [ "${#PIDS[@]}" -gt 0 ]; do
     index=0
     while [ "$index" -lt "${#queue[@]}" ]; do
@@ -1463,6 +1504,10 @@ run_steps() {
       return
     fi
     sleep 0.2
+    if [ $((SECONDS - published)) -ge 3 ]; then
+      for id in "${!PIDS[@]}"; do publish_output "$id" 2>/dev/null; done
+      published=$SECONDS
+    fi
     for id in "${!PIDS[@]}"; do
       elapsed=$((SECONDS - T0[$id]))
       limit="${S_LIMIT[$id]}"

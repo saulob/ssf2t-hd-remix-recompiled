@@ -97,7 +97,7 @@ function Invoke-ScriptedRun([object[]]$Steps, [int[]]$Size, [switch]$ShowFailure
         foreach ($step in $Steps) {
             $step.Clock = [Diagnostics.Stopwatch]::StartNew()
             Set-ValidationStage $run $step.Stage
-            Open-ValidationStepLog $run $step
+            if ($step.Data.Status -ne 'SKIPPED') { Open-ValidationStepLog $run $step }
             foreach ($line in $step.Data.Output) { Add-ValidationLine $run $step $line }
             Complete-ValidationStep $run $step $step.Data.Status $step.Data.Detail $step.Data.Code 1
         }
@@ -629,7 +629,7 @@ exit (Complete-Validation $run)
         $gate = @{ Arguments = @() }
         $console = [Console]::Out
         [Console]::SetOut([IO.StringWriter]::new())
-        try { Invoke-LinuxGate $gate } finally { [Console]::SetOut($console) }
+        try { Invoke-LinuxGate $gate } finally { [Console]::SetOut($console); $script:Run.Log.Dispose() }
         @{ Only = $gate.Arguments[[Array]::IndexOf($gate.Arguments, '--only') + 1]; Peers = @($remote | Where-Object Status -eq 'BLOCKED') }
     }
     Check "no Windows vectors: the peer steps are not sent ($($sent.Only))" ($sent.Only -eq 'wire_vectors')
@@ -754,6 +754,11 @@ exit (Complete-Validation $run)
         @('node_dumps', 'node_dump_counterproofs', 'crash_dump', 'crash_dump_handled_as_crash_mutant', 'crash_dump_file', 'dump_upload', 'dump_page', 'crash_report' |
                 Where-Object { $dumps.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($dumps.Ids | Where-Object { $_ -match '^windows/(netplay|select_grid|launcher_|node_reports|report_page)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $output = Invoke-Gate '-Filter', 'runner-log-throughput', '-List', '-Platform', 'Windows'
+    Check "-Filter runner-log-throughput selects the runner's own steps alone, no build and no benchmark ($($output.Ids.Count))" ($output.Code -eq 0 -and
+        @('validation_runner', 'runner_log_producer', 'runner_log_reference', 'runner_log_interrupt', 'runner_log_engine_powershell51', 'runner_log_defect_--defect=block-per-redraw' |
+                Where-Object { $output.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($output.Ids | Where-Object { $_ -notmatch '^windows/(validation_runner$|runner_log_)' -or $_ -like '*benchmark*' -or $gate.Ids -notcontains $_ }).Count -eq 0)
     $buyScreen = Invoke-Gate '-Filter', 'SSF2-28576Y', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-28576Y selects the report's steps and what they rest on alone ($($buyScreen.Ids.Count))" ($buyScreen.Code -eq 0 -and
         @('ssf2_28576y_base013', 'ssf2_28576y_base013_menus', 'ssf2_28576y_tu023_refused-invite-stays', 'online_access_base013', 'game_license' |
@@ -867,7 +872,7 @@ switch -Wildcard ($Case) {
         $Plan.Add((New-Child 'windows/ok' $(if ($Case -eq 'failed') { 'exit 1' } else { "'fine'" })))
         if ($Case -eq 'partial') { $Plan.Add((New-Child 'windows/left_out' "'never'")) }
         # The footer is written with the reports, after the last step: it holds them until the Ctrl+C is there.
-        if ($Case -eq 'report') { $ParityFooter = { Set-Content -LiteralPath $ready -Value x; for ($i = 0; $i -lt 600 -and -not [Ssf2tValidationInterrupt]::Requested; $i++) { Start-Sleep -Milliseconds 100 } } }
+        if ($Case -eq 'report') { $ParityFooter = { Set-Content -LiteralPath $ready -Value x; for ($i = 0; $i -lt 600 -and -not [Ssf2tValidationInterrupt2]::Requested; $i++) { Start-Sleep -Milliseconds 100 } } }
     }
 }
 $selected = [Collections.Generic.HashSet[string]]::new([string[]]@($Plan | ForEach-Object Id | Where-Object { $_ -ne 'windows/left_out' }))
@@ -1044,15 +1049,15 @@ chmod +x "$bin/node"
         $linuxFixture = "$(& wsl.exe -d $distro --exec wslpath -a $fixture)".Trim()
         $linuxRoot = "$(& wsl.exe -d $distro --exec wslpath -a $Root)".Trim()
         $linuxCaptures = "$(& wsl.exe -d $distro --exec wslpath -a $captures)".Trim()
-        $work = "/tmp/ssf2t-validation-$marker"
-        & wsl.exe -d $distro --exec bash "$linuxFixture/setup.sh" $work
+        $linuxWork = "/tmp/ssf2t-validation-$marker"
+        & wsl.exe -d $distro --exec bash "$linuxFixture/setup.sh" $linuxWork
         if ($LASTEXITCODE) { throw 'the Linux fixture could not be created' }
         try {
             $ids = 'guest_code', 'codegen_selftest', 'appimage_pins', 'node_service', 'node_recent', 'node_abuse'
             $remote = @($ids | ForEach-Object { New-ValidationStep -Id "linux/$_" -Name "linux $_" -Platform 'Linux' -External })
             $gate = New-ValidationStep -Id 'linux/gate' -Name 'fixture gate' -Platform 'Linux' -File 'wsl.exe' -Distro $distro -Timeout 120 -Alone `
-                -Arguments @('-d', $distro, '--exec', 'env', 'UB_RUN_ID=validation-selftest', "PATH=$work/bin:/usr/local/bin:/usr/bin:/bin", 'bash',
-                    "$linuxRoot/tools/test.sh", '--build-dir', "$work/build", '--only', ($ids -join ','), '--jobs', '3', '--timeout', '6', '--log-dir', $linuxCaptures) `
+                -Arguments @('-d', $distro, '--exec', 'env', 'UB_RUN_ID=validation-selftest', "PATH=$linuxWork/bin:/usr/local/bin:/usr/bin:/bin", 'bash',
+                    "$linuxRoot/tools/test.sh", '--build-dir', "$linuxWork/build", '--only', ($ids -join ','), '--jobs', '3', '--timeout', '6', '--log-dir', $linuxCaptures) `
                 -OnLine { param($line) if ($line -match '^@@(BEGIN|END) ') { Read-ValidationRemoteLine $script:fixtureRun $line 'linux/' $script:captures 'Linux suites' } } `
                 -OnStop { param($step, $hostStatus) Close-ValidationRemote $script:fixtureRun 'linux/' $script:captures $hostStatus }
             $console = [Console]::Out
@@ -1081,14 +1086,14 @@ chmod +x "$bin/node"
             $encoding = [Console]::OutputEncoding
             try {
                 [Console]::OutputEncoding = $script:ValidationUtf8
-                $said = @(& wsl.exe -d $distro --exec env UB_RUN_ID=validation-selftest "PATH=$work/bin:/usr/local/bin:/usr/bin:/bin" bash "$linuxRoot/tools/test.sh" `
-                        --build-dir "$work/build" --only appimage_pins --log-dir $spaced 2>&1 | ForEach-Object { "$_" })
+                $said = @(& wsl.exe -d $distro --exec env UB_RUN_ID=validation-selftest "PATH=$linuxWork/bin:/usr/local/bin:/usr/bin:/bin" bash "$linuxRoot/tools/test.sh" `
+                        --build-dir "$linuxWork/build" --only appimage_pins --log-dir $spaced 2>&1 | ForEach-Object { "$_" })
             } finally { [Console]::OutputEncoding = $encoding }
             Check 'test.sh names the one failed log with its full path, spaces and accents included' ($said -ccontains "Logs: $spaced" -and
                 $said -ccontains "Failed suite log: $spaced/appimage_pins.out" -and $said -ccontains "Failed suite errors: $spaced/appimage_pins.err" -and
                 (Test-Path -LiteralPath (Join-Path $captures 'uma falha só\appimage_pins.out')))
         } finally {
-            & wsl.exe -d $distro --exec rm -rf $work
+            & wsl.exe -d $distro --exec rm -rf $linuxWork
         }
 
         # Every id test.ps1 can send must be one the real tools/test.sh accepts, with and without the Windows vectors.
@@ -1116,7 +1121,11 @@ chmod +x "$bin/node"
     }
 } finally {
     $env:SSF2T_PROGRESS = $savedProgress
-    Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+    for ($turn = 0; $turn -lt 20 -and (Test-Path -LiteralPath $Work); $turn++) {
+        if ($turn) { Start-Sleep -Milliseconds 500 }
+        Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Check "nothing keeps the temporary folder: $Work" (-not (Test-Path -LiteralPath $Work))
 }
 
 Write-Host "validation runner: $($script:Checks) checks, $($script:Failures) failures"

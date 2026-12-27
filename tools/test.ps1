@@ -124,6 +124,7 @@ if ($PSBoundParameters.ContainsKey('Issue')) {
 }
 $CpuMatrix = $Filter -contains 'issue-17-matrix'
 $AkumaMatrix = $Filter -contains 'issue-13-matrix'
+$LogBenchmark = $Filter -contains 'runner-log-benchmark'
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
 $JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
@@ -504,6 +505,36 @@ function Add-ScriptStep([string]$Id, [string]$Name, [string[]]$In, [string]$Scri
 }
 
 Add-ScriptStep 'windows/validation_runner' 'validation runner (run folders, statuses, filters, parallel steps, timeouts)' @('Validation runner') 'test-validation.ps1' -Alone
+
+# What the runner does with the output of its steps, over a producer that is built from one source file.
+function Add-LogStep([string]$Id, [string]$Name, [string[]]$Arguments, [int]$Limit = 900, [switch]$Alone) {
+    $needs = @(if ($Id -ne 'producer') { 'windows/runner_log_producer' })
+    Add-Step (New-ValidationStep -Id "windows/runner_log_$Id" -Name "runner output: $Name" -Stage 'Scripts and Worker' -Areas 'Validation runner' -Directory $Root -File $Pwsh `
+            -Timeout $Limit -Alone:$Alone -Needs $needs -Data @{ Requires = $needs } `
+            -Arguments (@('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-runner-log.ps1')) + $Arguments))
+}
+Add-LogStep 'producer' 'build the producer of synthetic logs' @('-Build')
+foreach ($case in @(
+        @('reference', 'run_088 again, 20 times (15,000 lines, a plan of 1,700 steps, a slow terminal)', 20), @('streams', 'stdout and stderr at the same time, 10 times', 10),
+        @('parallel', '1, 2, 4 and 8 loud steps at once, 10 times', 10), @('quick-end', 'a burst and the end right behind it, 10 times', 10),
+        @('lines', 'every kind of line, writing and line end', 1), @('unicode', 'characters cut by the blocks', 1), @('last-line', 'the end of the output, exit codes and reports', 1),
+        @('volume', '1 KB to 64 MB in bounded memory', 1), @('held-screen', 'a terminal that takes nothing', 1), @('slow-screen', 'a terminal that takes 10 to 250 ms for each text', 1),
+        @('slots', 'short steps beside a loud one', 1), @('queue', 'lines the runner acts on', 1), @('limits', 'time limits', 1), @('held-pipe', 'a pipe somebody else holds', 1),
+        @('orphans', 'descendants of a step that ran out of time', 1), @('disk', 'logs and reports that cannot be written', 1), @('captures', 'captures of the Linux gate', 1), @('old-session', 'a terminal that ran an earlier runner', 1),
+        @('interrupt', 'Ctrl+C in seven situations, three times', 3), @('leaks', 'handles, threads and memory after many runs', 1), @('engine', 'the reading alone', 1))) {
+    Add-LogStep $case[0] $case[1] @('-Scenario', $case[0], '-Repeat', "$($case[2])") -Alone:($case[0] -in 'volume', 'leaks')
+}
+$WindowsPowerShell = "$((Get-Command powershell.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)"
+Add-Step (New-ValidationStep -Id 'windows/runner_log_engine_powershell51' -Name 'runner output: the reading alone, in Windows PowerShell 5.1' -Stage 'Scripts and Worker' `
+        -Areas 'Validation runner' -File $WindowsPowerShell -Directory $Root -Timeout 300 -Needs 'windows/runner_log_producer' -Precheck $HasFile `
+        -Data @{ Tool = 'powershell.exe'; Requires = @('windows/runner_log_producer') } `
+        -Arguments @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'test-runner-log.ps1'), '-Scenario', 'engine'))
+. (Join-Path $PSScriptRoot '_runner_log_defects.ps1')
+foreach ($case in $RunnerLogDefects.Values) {
+    Add-LogStep "defect_--defect=$($case.Name)" "counterproof: $($case.What) is caught" @('-Defect', $case.Name) -Alone:($case.Scenario -eq 'leaks')
+}
+if ($LogBenchmark) { Add-LogStep 'benchmark' 'times and memory for each volume, terminal and number of processes' @('-Benchmark') 3600 -Alone }
+
 Add-Step (New-ValidationStep -Id 'windows/codegen_selftest' -Name 'codegen scanner self-test' -Stage 'Scripts and Worker' -Areas 'Core runtime' `
         -File $Python -Arguments @('-I', $Scanner, '--self-test') -Directory $Root -Timeout 900 -Precheck $HasFile -Data @{ Tool = 'python'; Requires = @() })
 Add-Step (New-ValidationStep -Id 'windows/codegen_verify' -Name 'codegen scanner verify (TU023 image)' -Stage 'Scripts and Worker' `
@@ -1260,6 +1291,9 @@ if ($IncludeLinux) {
                 -Platform 'Linux' -Areas 'Linux environment', 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Alone -Timeout 3600 `
                 -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--prepare') -OnLine $ReadLinuxLine `
                 -OnStop $CheckPrepared -Data @{ Requires = @() })
+        Add-Step (New-ValidationStep -Id 'linux/runner_log_interrupt' -Name 'runner output: Ctrl+C while a Linux step prints, three times' -Stage 'Linux prepare' `
+                -Platform 'Linux' -Areas 'Linux test.sh gate' -File $Pwsh -Directory $Root -Timeout 300 -Data @{ Requires = @() } `
+                -Arguments @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-runner-log.ps1'), '-Scenario', 'interrupt-wsl', '-Distro', $found.Name, '-Repeat', '3'))
         Add-Step (New-ValidationStep -Id 'linux/inventory' -Name 'Linux step ids: tools/test.sh accepts every id the gate can send' -Stage 'Linux prepare' `
                 -Platform 'Linux' -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Timeout 600 `
                 -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--check-ids', '--only', (@($linuxPlan | ForEach-Object { $_.Id }) -join ',')) `
@@ -1398,7 +1432,7 @@ if ($List) {
     if ($LinuxWork.Error) { Write-Host "Linux steps cannot be listed: $($LinuxWork.Error)" -ForegroundColor Yellow }
     foreach ($entry in $IssueList) { Write-Host "Issue #$($entry.Number) - $($entry.Title): $($entry.Tests.Count) tests" }
     Write-Host "$($selected.Count) steps"
-    $listed = if ([Ssf2tValidationInterrupt]::Requested) { 1 } else { 0 }
+    $listed = if ([Ssf2tValidationInterrupt2]::Requested) { 1 } else { 0 }
     Stop-ValidationInterrupt
     exit $listed
 }
@@ -1509,7 +1543,7 @@ $ResolveSymbols = {
     return $names
 }
 
-if ([Ssf2tValidationInterrupt]::Requested) {
+if ([Ssf2tValidationInterrupt2]::Requested) {
     Write-Host 'SSF2T VALIDATION INTERRUPTED (before the run started; nothing was executed)' -ForegroundColor Red
     Stop-ValidationInterrupt
     exit 1
