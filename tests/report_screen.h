@@ -178,7 +178,11 @@ class Screen {
     StopTyping();
   }
   // Waits for the first list of logs and the first check, then opens the report the notice is about.
-  bool Show() { return Until(Tr("1. Report the problem")) && Until(Tr("Show")) && Activate("Show", -1, Notice()); }
+  // "Show" alone is also in the preview's row, which is there before the service answers.
+  bool Show() {
+    return Until(Tr("1. Report the problem")) && WaitFor([&] { return Has(Text(), Tr(Notice())); }, [] {}) &&
+           Activate("Show", -1, Notice());
+  }
   const char* Notice() { return Has(Text(), Tr("A report has a new reply")) ? "A report has a new reply" : "A report has an update"; }
 
   TempTree tree;

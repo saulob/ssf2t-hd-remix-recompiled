@@ -308,7 +308,8 @@ inline constexpr Feature kFeatures[] = {
      "src/bug_report.cpp,src/bug_report_page.cpp,src/log_scrubber.cpp,src/report_history.cpp,src/report_tracker.cpp,"
      "src/online/incident_client.cpp",
      "", "", "", "",
-     "tests/bug_report_tests.cpp,tests/log_scrubber_tests.cpp,tests/report_tracker_tests.cpp,tests/report_page_tests.cpp"},
+     "tests/bug_report_tests.cpp,tests/log_scrubber_tests.cpp,tests/report_tracker_tests.cpp,tests/report_page_tests.cpp,"
+     "tests/report_log_tests.cpp"},
     {"Ping display", "", "", "kOnlinePingSetting", "", "", "", "F3=src/ssf2t_hd_remix_app.h", "src/ping_display.cpp", "", "",
      "", "", "tests/online_setting_tests.cpp", "kOnlinePingLabel"},
     {"Connection Test", "", "", "", "kConnectionTestSetting", "", "", "",

@@ -23,25 +23,27 @@ constexpr size_t kSessionHeadBytes = 128 * 1024;
 // More than the report keeps, so that scrubbing cannot leave it short.
 constexpr size_t kLogTailBytes = 256 * 1024;
 
-// The game process writes this when its guest memory is mapped; the launcher writes the other when it closes.
-constexpr std::string_view kGameplayMark = "Guest memory arena mapped";
+// Only a session that starts the game writes one of these: the port's own lines, which Minimal logging keeps, and the one
+// of ReXGlue before 0.15. The launcher writes the other when it closes.
+constexpr std::string_view kGameplayMarks[] = {"Game license:", "Runtime configuration:", "Guest memory arena mapped"};
 constexpr std::string_view kLauncherClosedMark = "Launcher closed";
 // The header of the block src/crash_report.cpp adds to the log of the session that crashed.
 constexpr std::string_view kCrashPrefix = "[error] [core] [t";
 constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 
-// What the log says once about the GPU, how it shows frames, the processor, the sound and the fight area. A shortened log
-// would lose it.
+// What the log says once about the game's files, the GPU, how it shows frames, the processor, the sound, the fight area and
+// a refused Online Match. A shortened log would lose it.
 constexpr std::string_view kGraphicsMarks[] = {
     "Build:",          "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
     "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:",
-    "Launcher Display:", "Launcher Gameplay:", "Runtime fight area:", "Runtime arena:"};
+    "Launcher Display:", "Launcher Gameplay:", "Runtime fight area:", "Runtime arena:",
+    "Game files:",     "Game license:",     "online_match refused"};
 // These change while the game runs, so an old line would pass for the last one.
-constexpr std::string_view kFightAreaMarks[] = {"Runtime fight area:", "Runtime arena:"};
+constexpr std::string_view kChangingMarks[] = {"Runtime fight area:", "Runtime arena:", "online_match refused"};
 constexpr std::string_view kDeviceLostMark = "GPU device lost:";
 constexpr std::string_view kSummaryTitle =
-    "GPU, processor, sound and fight area, the last lines of the part of this log that was left out:";
-constexpr size_t kMostSummaryLine = 512, kMostSummaryBytes = 8 * 1024;
+    "Game, GPU, processor, sound, fight area and Online Match, the last lines of the part of this log that was left out:";
+constexpr size_t kMostSummaryLine = 512, kMostSummaryBytes = 10 * 1024;
 constexpr uintmax_t kMostSearchedBytes = 16 * 1024 * 1024;
 
 constexpr char kDescriptionKey[] = "description";
@@ -84,7 +86,7 @@ struct Session {
 Session ReadSession(const fs::path& file) {
   const std::string head = ReadPart(file, 0, kSessionHeadBytes);
   const auto holds = [&](std::string_view mark) { return head.find(mark) != std::string::npos; };
-  if (holds(kGameplayMark)) return {LogActivity::kGameplay, false};
+  if (std::ranges::any_of(kGameplayMarks, holds)) return {LogActivity::kGameplay, false};
   return {LogActivity::kLauncher, holds(kLauncherClosedMark)};
 }
 
@@ -134,7 +136,7 @@ std::string GraphicsSummary(const fs::path& log, uintmax_t size, std::string_vie
     const uintmax_t from = std::max<uintmax_t>(kSessionHeadBytes, size > kMostSearchedBytes ? size - kMostSearchedBytes : 0);
     if (from > kSessionHeadBytes) {
       for (size_t i = 0; i < std::size(kGraphicsMarks); ++i) {
-        if (std::ranges::find(kFightAreaMarks, kGraphicsMarks[i]) != std::end(kFightAreaMarks)) found[i].clear();
+        if (std::ranges::find(kChangingMarks, kGraphicsMarks[i]) != std::end(kChangingMarks)) found[i].clear();
       }
     }
     // One line further back, which may be cut in two at the end of the head.
@@ -249,9 +251,15 @@ std::vector<GameLog> FindGameLogs(const fs::path& folder, const fs::path& runnin
   std::vector<GameLog> logs;
   std::vector<Candidate> candidates = LogCandidates(folder, running_log);
   if (candidates.size() > kLogsLookedAt) candidates.resize(kLogsLookedAt);
+  bool played = false;
   for (const Candidate& candidate : candidates) {
-    if (logs.size() == most) break;
+    const bool full = logs.size() == most;
+    // Launcher sessions never crowd out the last gameplay session, which takes the place of the oldest of them.
+    if (full && (played || logs.empty() || logs.back().role == LogRole::kCurrent)) break;
     const Session session = ReadSession(candidate.path);
+    if (full && session.activity != LogActivity::kGameplay) continue;
+    if (full) logs.pop_back();
+    played = played || (session.activity == LogActivity::kGameplay && !candidate.running);
     // A session that ended without closing the launcher stays: that is what a launcher crash leaves.
     if (session.closed_in_launcher && !candidate.running) continue;
     logs.push_back({candidate.path, candidate.name, SystemTimeOf(candidate.written), candidate.bytes, session.activity,
@@ -263,9 +271,7 @@ std::vector<GameLog> FindGameLogs(const fs::path& folder, const fs::path& runnin
 }
 
 size_t DefaultGameLog(const std::vector<GameLog>& logs) {
-  const auto played = std::find_if(logs.begin(), logs.end(), [](const GameLog& log) {
-    return log.activity == LogActivity::kGameplay && log.role != LogRole::kCurrent;
-  });
+  const auto played = std::find_if(logs.begin(), logs.end(), [](const GameLog& log) { return log.activity == LogActivity::kGameplay; });
   if (played != logs.end()) return size_t(played - logs.begin());
   const auto earlier = std::find_if(logs.begin(), logs.end(), [](const GameLog& log) { return log.role != LogRole::kCurrent; });
   return earlier == logs.end() ? 0 : size_t(earlier - logs.begin());

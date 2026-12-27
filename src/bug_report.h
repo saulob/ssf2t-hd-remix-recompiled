@@ -30,7 +30,7 @@ inline constexpr size_t kMostMetadataCharacters = 64;
 // Matches INCIDENT.logBytes in server/ssf2t-lobby/src/incidents.js: the service refuses more.
 inline constexpr size_t kMostLogBytes = 64 * 1024;
 
-// kGameplay: the session reached the game's own code. kLauncher: it never left the launcher.
+// kGameplay: the session started the game, or was refused while it did. kLauncher: it never left the launcher.
 enum class LogActivity { kLauncher, kGameplay };
 
 enum class LogRole { kNone, kCurrent, kLastGameplay, kGameplay, kLauncherOnly };
@@ -50,12 +50,12 @@ struct GameLog {
 bool IsGameLogName(std::string_view name);
 
 // The logs in `folder`: `running_log` (this launcher's own session) first, then newest first. Left out: other files, empty
-// files and sessions that closed in the launcher without starting the game.
+// files and sessions that closed in the launcher without starting the game. The last gameplay session is always among them.
 std::vector<GameLog> FindGameLogs(const std::filesystem::path& folder, const std::filesystem::path& running_log,
                                   size_t most = kMostGameLogs);
 
-// The log a report is most likely about: the newest gameplay session that is not the running one, else the newest log
-// that is not the running one, else the first.
+// The log a report is most likely about: the newest gameplay session, else the newest log that is not the running one, else
+// the first. The running log is a gameplay session when the game went back to the launcher, which goes on in the same log.
 size_t DefaultGameLog(const std::vector<GameLog>& logs);
 
 // The logs the page offers and the one chosen. They are listed on a thread of their own: a folder can hold many.

@@ -601,6 +601,15 @@ SUITES=(
   "SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught|ssf2t_arena_log_defect_tests --defect=not_scrubbed|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a crash report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=crash_field_lost|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught|ssf2t_arena_log_defect_tests --defect=console_flood|$A_SET;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: the log a report starts with (sessions of every version, crowded folders, the running log, dumps, shortened reports)|ssf2t_report_log_tests|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a game session of today's runtime taken for the launcher is caught|ssf2t_report_log_defect_tests --defect=old_mark_only|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a launcher session taken for the game is caught|ssf2t_report_log_defect_tests --defect=everything_is_gameplay|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: launcher sessions that push the last game off the list are caught|ssf2t_report_log_defect_tests --defect=crowded_out|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a game that ended in the launcher's own log and is passed over is caught|ssf2t_report_log_defect_tests --defect=running_game_ignored|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a log the player chose and the page changes is caught|ssf2t_report_log_defect_tests --defect=choice_lost|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a crash dump offered with another log is caught|ssf2t_report_log_defect_tests --defect=dump_of_another_log|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a shortened report without the refused Online Match is caught|ssf2t_report_log_defect_tests --defect=refusal_lost|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-EU6TA6: counterproof: a preview that is not what is sent is caught|ssf2t_report_log_defect_tests --defect=preview_differs|$A_PM;$A_CORE;$A_CRASH"
   "lifecycle|ssf2t_lifecycle_tests|$A_CORE"
   "launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)|ssf2t_launcher_lifecycle_tests|$A_CORE;$A_SET"
   "launcher lifecycle: the old exit ends the process here, no library code runs|ssf2t_launcher_lifecycle_tests --defect=old-exit|$A_CORE"
@@ -977,6 +986,16 @@ for image in base013 tu023; do
     defect="${case%%|*}"
     step "ssf2_3hbc4r_${image}_$defect" "SSF2-3HBC4R: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "--defect=$defect"
+  done
+  for case in "menus|Y on the way online, the screen that lists what the full game adds, ten visits with each license" \
+    "news-popup-returns|a purchase popup after Y on that screen is caught" \
+    "news-returns|a Local Match that opens that screen again is caught" \
+    "online-stays-closed|an Online Match that stays closed after the service is back is caught"; do
+    defect="${case%%|*}"
+    option="--defect=$defect"
+    [ "$defect" != menus ] || option="--report=SSF2-EU6TA6"
+    step "ssf2_eu6ta6_${image}_$defect" "SSF2-EU6TA6: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "$option"
   done
   for case in "no-memory-sells|a menu file left as shipped when the guest has no memory is caught" \
     "unsafe-menu-runs|a game that runs on after an unsafe menu file is caught"; do

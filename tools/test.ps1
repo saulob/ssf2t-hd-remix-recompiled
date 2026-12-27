@@ -418,6 +418,15 @@ $Suites = @(
     @('SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught', 'arena_log_defect --defect=not_scrubbed', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a crash report without the fight area is caught', 'arena_log_defect --defect=crash_field_lost', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught', 'arena_log_defect --defect=console_flood', 'Settings', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: the log a report starts with (sessions of every version, crowded folders, the running log, dumps, shortened reports)', 'report_log', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a game session of today''s runtime taken for the launcher is caught', 'report_log_defect --defect=old_mark_only', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a launcher session taken for the game is caught', 'report_log_defect --defect=everything_is_gameplay', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: launcher sessions that push the last game off the list are caught', 'report_log_defect --defect=crowded_out', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a game that ended in the launcher''s own log and is passed over is caught', 'report_log_defect --defect=running_game_ignored', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a log the player chose and the page changes is caught', 'report_log_defect --defect=choice_lost', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a crash dump offered with another log is caught', 'report_log_defect --defect=dump_of_another_log', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a shortened report without the refused Online Match is caught', 'report_log_defect --defect=refusal_lost', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-EU6TA6: counterproof: a preview that is not what is sent is caught', 'report_log_defect --defect=preview_differs', 'Player Match', 'Core runtime', 'Saves / user data'),
     @('lifecycle', 'lifecycle', 'Core runtime'),
     @('launcher lifecycle: the launcher process ends, the game goes on (real processes, headless)', 'launcher_lifecycle', 'Core runtime', 'Launcher controls', 'Settings'),
     @('launcher lifecycle: the exit that left the launcher running is caught', 'launcher_lifecycle --defect=old-exit', 'Core runtime', 'Launcher controls'),
@@ -830,6 +839,16 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/ssf2_3hbc4r_${image}_$defect" -Name "SSF2-3HBC4R: $title ($image)" `
                 -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
                 -SuiteArgs @($image, "--defect=$defect"))
+    }
+    foreach ($case in @(
+            @('menus', 'Y on the way online, the screen that lists what the full game adds, ten visits with each license'),
+            @('news-popup-returns', 'a purchase popup after Y on that screen is caught'),
+            @('news-returns', 'a Local Match that opens that screen again is caught'),
+            @('online-stays-closed', 'an Online Match that stays closed after the service is back is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_eu6ta6_${image}_$defect" -Name "SSF2-EU6TA6: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
+                -SuiteArgs @($image, $(if ($defect -eq 'menus') { '--report=SSF2-EU6TA6' } else { "--defect=$defect" })))
     }
     foreach ($case in @(
             @('no-memory-sells', 'a menu file left as shipped when the guest has no memory is caught'),

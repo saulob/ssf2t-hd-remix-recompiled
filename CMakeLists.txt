@@ -1084,8 +1084,8 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_online_access_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
 
-    # Bug reports SSF2-28576Y and SSF2-3HBC4R: the game's own menu engine on both recompiled images. The test includes
-    # player_match_hook.cpp and purchase_guard_hook.cpp.
+    # Bug reports SSF2-28576Y, SSF2-3HBC4R and SSF2-EU6TA6: the game's own menu engine on both recompiled images. The
+    # test includes player_match_hook.cpp and purchase_guard_hook.cpp.
     add_executable(ssf2t_menu_engine_tests EXCLUDE_FROM_ALL tests/menu_engine_tests.cpp
         src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
         src/menu_documents.cpp src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp
@@ -1801,6 +1801,39 @@ ssf2t_add_arena_log_test(ssf2t_arena_log_tests "${CMAKE_CURRENT_SOURCE_DIR}/src"
 ssf2t_add_arena_log_test(ssf2t_arena_log_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/arena_log")
 target_compile_options(ssf2t_arena_log_defect_tests PRIVATE
     "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr")
+
+# Bug report SSF2-EU6TA6: the log the Bug Report page offers, chooses and shortens. Headless.
+ssf2t_defective_source(report_log bug_report.cpp
+    "if (std::ranges::any_of(kGameplayMarks, holds))"
+    "if (DEFECT(old_mark_only) ? holds(\"Guest memory arena mapped\") : std::ranges::any_of(kGameplayMarks, holds))"
+    "return {LogActivity::kLauncher, holds(kLauncherClosedMark)};"
+    "return {DEFECT(everything_is_gameplay) ? LogActivity::kGameplay : LogActivity::kLauncher, holds(kLauncherClosedMark)};"
+    "if (full && (played ||" "if (full && (DEFECT(crowded_out) || played ||"
+    "return log.activity == LogActivity::kGameplay; });"
+    "return log.activity == LogActivity::kGameplay && !(DEFECT(running_game_ignored) && log.role == LogRole::kCurrent); });"
+    "!scan->newest && kept != logs_.end()" "!DEFECT(choice_lost) && !scan->newest && kept != logs_.end()"
+    "FindCrashDump(candidate.path)" "FindCrashDump(DEFECT(dump_of_another_log) ? candidates.back().path : candidate.path)"
+    "if (found[i].empty() ||"
+    "if (DEFECT(refusal_lost) && kGraphicsMarks[i].ends_with(\"refused\")) continue; if (found[i].empty() ||"
+    "\":\\n\" + field.value + \"\\n\";"
+    "\":\\n\" + (DEFECT(preview_differs) ? field.value.substr(0, field.value.size() / 2) : field.value) + \"\\n\";")
+function(ssf2t_add_report_log_test name bug_report)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/report_log_tests.cpp "${bug_report}" src/crash_report.cpp
+        src/crash_dump_writer.cpp src/diagnostics.cpp src/game_license.cpp src/localization/game_text.cpp
+        src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp src/log_filter.cpp
+        src/port_settings.cpp src/setting_access.cpp src/settings.cpp)
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_definitions(${name} PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}" SSF2T_BUILD_CONFIG="RelWithDebInfo")
+    ssf2t_link_test_runtime(${name})
+    target_link_libraries(${name} PRIVATE ssf2t_report_service trg::launcher)
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE shell32)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_report_log_test(ssf2t_report_log_tests src/bug_report.cpp)
+ssf2t_add_report_log_test(ssf2t_report_log_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/report_log/bug_report.cpp")
+ssf2t_enable_defects(ssf2t_report_log_defect_tests)
 
 function(ssf2t_report_graphics_mutant mutant old new)
     ssf2t_mutant_source("report_graphics_${mutant}" bug_report.cpp "${old}" "${new}")

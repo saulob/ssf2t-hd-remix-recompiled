@@ -141,6 +141,18 @@ void TestOpeningOne() {
   Check(Has(screen.Text(), "A report has a new reply"), "and announced");
 }
 
+void TestSlowCheck() {
+  Screen screen({Report(kA, 1000)});
+  screen.service->held = true;
+  screen.service->Statuses(Awaiting(kA, 2000));
+  std::thread answers([&screen] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    screen.service->held = false;
+  });
+  Check(screen.Show(), "a report opens however late the service answers");
+  answers.join();
+}
+
 void TestStatusOnly() {
   Screen screen({Report(kA, 1000)});
   screen.service->Statuses(StatusJson(Status(kA, "investigating", 3000)));
@@ -223,6 +235,7 @@ int main() {
       {"new report", TestNewReport},
       {"typing", TestTyping},
       {"opening one", TestOpeningOne},
+      {"slow check", TestSlowCheck},
       {"status only", TestStatusOnly},
       {"removed", TestRemoved},
       {"no connection", TestNoConnection},

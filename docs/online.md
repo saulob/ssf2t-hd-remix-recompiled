@@ -257,7 +257,8 @@ leaves your PC before you can read it.
   reports already listed in **My reports**, sending only their receipts (see below), never a new log.
 - **Choosing the log.** The page lists the newest five `ssf2t_hd_remix_<number>.log` files of the logs folder (the one
   **Open logs folder** on About opens): this launcher's own session first, then newest first. Sessions that only opened and
-  closed the launcher are left out. The newest earlier session that reached the game is chosen for you; pick another if the
+  closed the launcher are left out, and the last session that started the game is always listed, however many times the
+  launcher was opened after it. That session is chosen for you, also when it is this launcher's own; pick another if the
   problem was in a different run. With **Detailed logging** off, only sessions that crashed keep a log.
 - **Preview.** **Open preview** shows exactly what will be sent: the report is built once, and the preview and the request
   both read that same text. Change the description or the log and the preview closes, so it can never be out of date.

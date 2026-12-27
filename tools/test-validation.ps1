@@ -777,6 +777,13 @@ exit (Complete-Validation $run)
                 Where-Object { $noSale.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($noSale.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_3hbc4r_|ssf2_28576y_|online_(access_|menu$|setting$)|game_license|game_files|purchase_menus|play_page$|unsafe_menus|skip_intro$|player_match$|log_filter$|localization_source$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
         $noSale.Ids.Count -eq @($noSale.Ids | Sort-Object -Unique).Count)
+    $news = Invoke-Gate '-Filter', 'SSF2-EU6TA6', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-EU6TA6 selects the report's steps and what they rest on alone ($($news.Ids.Count))" ($news.Code -eq 0 -and
+        @('ssf2_eu6ta6_base013_menus', 'ssf2_eu6ta6_tu023_menus', 'ssf2_eu6ta6_base013_news-popup-returns', 'ssf2_eu6ta6_tu023_news-returns', 'ssf2_eu6ta6_tu023_online-stays-closed',
+            'report_log', 'report_log_defect_--defect=old_mark_only', 'report_log_defect_--defect=crowded_out', 'report_log_defect_--defect=preview_differs', 'bug_report',
+            'ssf2_28576y_tu023_menus', 'ssf2_3hbc4r_base013_purchase-flows-left' | Where-Object { $news.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($news.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_eu6ta6_|ssf2_28576y_|ssf2_3hbc4r_|report_(log|graphics|tracker|page)|bug_report$|arena_log|dump_upload$|log_filter$|game_license$|player_match$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        @(@($noSale.Ids) + $buyScreen.Ids + $licenses.Ids | Where-Object { $_ -match 'ssf2_eu6ta6_|report_log' }).Count -eq 0)
     $sides = Invoke-Gate '-Filter', 'SSF2-8DAU7J', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |

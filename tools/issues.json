@@ -143,6 +143,14 @@
       "*/ssf2_28576y_*_refused-invite-stays", "*/game_files", "game_files_trial_package_mutant", "*/online_menu", "*/online_setting",
       "*/skip_intro", "*/player_match", "*/log_filter", "*/localization_source", "global_feature_parity"
     ],
+    "SSF2-EU6TA6": [
+      "SSF2-EU6TA6", "*/bug_report", "report_tracker", "*/report_page", "report_graphics", "*/arena_log",
+      "*/arena_log_defect_--defect=lost_when_shortened", "*/arena_log_defect_--defect=only_the_start_searched", "*/dump_upload",
+      "*/log_filter", "*/game_license", "*/player_match", "*/ssf2_28576y_base013", "*/ssf2_28576y_tu023", "*/ssf2_28576y_*_menus",
+      "*/ssf2_28576y_*_held-button-reopens", "*/ssf2_28576y_*_refusal-outlives-reconnection", "*/ssf2_28576y_*_cancel-blocks-retry",
+      "*/ssf2_3hbc4r_*_purchase-flows-left", "*/ssf2_3hbc4r_*_marketplace-after-sign-in", "*/ssf2_3hbc4r_*_online-error-sells",
+      "global_feature_parity"
+    ],
     "issues-19-26": [
       "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",
