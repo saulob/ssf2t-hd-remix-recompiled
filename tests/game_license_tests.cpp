@@ -1,6 +1,7 @@
 // Issues #19 and #26: verified files run as the full game unless their record says otherwise, and every purchase screen
 // needs a missing license. The real game documents are checked when they are on this machine. Headless.
 // Run: ssf2t_game_license_tests
+//      ssf2t_game_license_defect_tests --defect=refusal_ignored
 
 #include <algorithm>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <random>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -19,6 +21,7 @@
 #include <rex/init.h>
 #include <rex/settings_registry.h>
 
+#include "defect_proof.h"
 #include "game_license.h"
 #include "menu_flow.h"
 #include "online/connection_test.h"
@@ -39,12 +42,14 @@ constexpr bool kExpectFailure = false;
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
@@ -73,7 +78,8 @@ void ClearLicense() {
 void TestLicenseFollowsTheVerifiedFiles() {
   std::printf("license follows the verified game files\n");
   for (const GameFiles invalid :
-       {GameFiles::kMissing, GameFiles::kUnsupported, GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly}) {
+       {GameFiles::kMissing, GameFiles::kUnsupported, GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly,
+        GameFiles::kUnlicensed}) {
     ClearLicense();
     CHECK(ssf2t::ApplyGameLicense(invalid));
     CHECK(Effective() == "0");
@@ -84,7 +90,7 @@ void TestLicenseFollowsTheVerifiedFiles() {
   CHECK(Effective() == "1");
 }
 
-// Ready files alone are not the proof: a record of an unlicensed package keeps the trial.
+// Ready files alone are not the proof: the record of an unlicensed package refuses the full game.
 void TestTheLicenseRecordDecides() {
   std::printf("the package license on record decides; installs without one keep the full game\n");
   for (const auto& [record, licensed] : {std::pair{std::optional<uint32_t>(), true},
@@ -137,6 +143,33 @@ void TestSettingsLoadFromAccentedFolders(const fs::path& dir) {
   ClearLicense();
 }
 
+// What StartTitle did with an install: the license the game would read, or that the start was refused.
+std::string Started(const fs::path& install) {
+  return ssf2t::StartTitle(install, [] { return Effective(); }, [](const ssf2t::GameCheck&) { return std::string("refused"); });
+}
+
+// No settings file or missing piece gets an install that is not ready into the game, not even as a trial.
+void TestAnInstallThatIsNotReadyNeverStarts(const fs::path& dir) {
+  std::printf("an install that is not ready never starts\n");
+  const auto folder = [&dir](const char* name) {
+    fs::create_directories(dir / name);
+    return dir / name;
+  };
+  const auto write = [](const fs::path& file, const char* text) { std::ofstream(file, std::ios::binary) << text; };
+  folder("empty");
+  write(folder("other_game") / "default.xex", "another executable");
+  write(folder("update_only") / ssf2t::kTitleUpdateFile, "an update without its game");
+  for (const char* name : {"empty", "other_game", "update_only", "not there"}) {
+    for (const char* license : {"0", "1"}) {
+      ClearLicense();
+      CHECK(ssf2t::SetSettingText(ssf2t::kLicenseSetting, license, rex::SettingLayer::kFile));
+      CHECK(Started(dir / name) == "refused");
+      CHECK(Effective() == "0");
+    }
+  }
+  ClearLicense();
+}
+
 void TestAnInstallInAnAccentedFolderKeepsItsLicense(const fs::path& dir) {
   std::printf("an install in a folder with accents keeps its license\n");
   const fs::path xex = Root() / "game/extracted/default.xex";
@@ -157,7 +190,8 @@ void TestAnInstallInAnAccentedFolderKeepsItsLicense(const fs::path& dir) {
                                          std::pair{std::optional<uint32_t>(0u), false}}) {
     ClearLicense();
     if (record) std::ofstream(install / ssf2t::kLicenseRecord, std::ios::binary) << "license_mask=" << *record << '\n';
-    CHECK(ssf2t::StartTitle(install, [] { return Effective(); }) == (licensed ? "1" : "0"));
+    CHECK(ssf2t::CheckGameFiles(install).state == (licensed ? GameFiles::kReady : GameFiles::kUnlicensed));
+    CHECK(Started(install) == (licensed ? "1" : "refused"));
   }
   ClearLicense();
 }
@@ -168,9 +202,21 @@ void TestLicenseIsAppliedBeforeEveryLaunch() {
   // The app needs a window, so only its one way into the title is checked here; StartTitle itself runs in the
   // online access tests.
   const size_t launch = app.find("LaunchTitle()");
-  CHECK(Has(app, "StartTitle(game_data_root_, [this] { return LaunchTitle(); })"));
+  CHECK(Has(app, "StartTitle(game_data_root_, [this] { return LaunchTitle(); },"));
+  CHECK(Has(app, "[this](const GameCheck& check) { return RefuseStart(check); })"));
   CHECK(launch != std::string::npos && app.find("LaunchTitle()", launch + 1) == std::string::npos);
   CHECK(!Has(ReadText(Root() / "config/ssf2t_hd_remix.toml"), "license_mask"));
+}
+
+void TestTheProgramEndsForUnsafeMenus() {
+  std::printf("the program ends the game when its menu files are not safe to run\n");
+  const std::string app = ReadText(Root() / "src/ssf2t_hd_remix_app.h");
+  // The app needs a window, so only its wiring is checked here; the unsafe menu tests run what it calls.
+  CHECK(Has(app, "WatchForUnsafeMenus([this](auto end) { GetUI().PostTask(std::move(end)); }, [this] { EndForUnsafeMenus(); });"));
+  CHECK(Has(app, "SetUnsafeMenuHandler({});"));
+  const size_t end = app.find("void EndForUnsafeMenus() {");
+  const std::string body = end == std::string::npos ? std::string() : app.substr(end, app.find("\n  }", end) - end);
+  CHECK(Has(body, "EndForUnsafeMenuFiles(") && Has(body, "ShowMessageBox(") && Has(body, "ReturnToLauncher();"));
 }
 
 void TestRefusalsAreNamed() {
@@ -343,7 +389,13 @@ void TestBothGamesReadTheLicenseBit() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+#if !defined(SSF2T_HAS_DEFECTS)
+  if (argc > 1) {
+    std::printf("usage: %s\n", argv[0]);
+    return 2;
+  }
+#endif
   // The mutant builds of this suite run at the same time, so each process needs its own folder.
   const std::string name = "ssf2t_game_license_tests_" + std::to_string(std::random_device{}());
   const fs::path root = fs::temp_directory_path() / name;
@@ -355,12 +407,24 @@ int main() {
   const fs::path dir = root / "files";
   std::error_code ec;
   fs::create_directories(dir, ec);
+#if defined(SSF2T_HAS_DEFECTS)
+  const ssf2t::test::DefectProof proof{"refusal_ignored", {"Started(dir / name) == \"refused\""}};
+  const int result = argc == 2 && std::string(argv[1]) == "--defect=refusal_ignored"
+                         ? ssf2t::test::ProveDefect(proof, [&dir] { TestAnInstallThatIsNotReadyNeverStarts(dir); }, g_failed)
+                         : 2;
+  app.Shutdown();
+  rex::Shutdown();
+  fs::remove_all(root, ec);
+  return result;
+#endif
   TestLicenseFollowsTheVerifiedFiles();
   TestTheLicenseRecordDecides();
   TestNoSettingsFileCanLockTheGame(dir);
   TestSettingsLoadFromAccentedFolders(dir);
+  TestAnInstallThatIsNotReadyNeverStarts(dir / "not ready");
   TestAnInstallInAnAccentedFolderKeepsItsLicense(dir);
   TestLicenseIsAppliedBeforeEveryLaunch();
+  TestTheProgramEndsForUnsafeMenus();
   TestRefusalsAreNamed();
   TestARetryAfterReconnectingIsAllowed();
   TestPurchaseScreenNeedsAMissingLicense();

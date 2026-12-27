@@ -246,6 +246,7 @@ InstallResult InstallGame(stfs::Package& pkg, const std::filesystem::path& targe
   switch (staged.state) {
     case GameFiles::kReady:
     case GameFiles::kUpdateUnsupported:
+    case GameFiles::kUnlicensed:  // the package's own license is recorded below
       break;
     case GameFiles::kUnsupported: {
       InstallResult failure = Failure(InstallStatus::kWrongVersion);
@@ -415,9 +416,11 @@ GameCheck CheckGameFiles(const std::filesystem::path& game_dir) {
     check.state = GameFiles::kMissing;
     return check;
   }
+  const std::optional<uint32_t> license = ReadLicenseRecord(game_dir);
+  const GameFiles verified = !license || (*license & kFullLicense) ? GameFiles::kReady : GameFiles::kUnlicensed;
   const auto patch = game_dir / kTitleUpdateFile;
   if (!std::filesystem::is_regular_file(patch, ec)) {
-    check.state = GameFiles::kReady;
+    check.state = verified;
     check.guest = GuestVersion::kBase013;
     return check;
   }
@@ -426,7 +429,7 @@ GameCheck CheckGameFiles(const std::filesystem::path& game_dir) {
   if (!FileMatches(patch, kXexpSize, kXexpCrc32, check.xexp_crc32)) {
     return check;
   }
-  check.state = GameFiles::kReady;
+  check.state = verified;
   check.guest = GuestVersion::kTitleUpdate023;
   return check;
 }
@@ -454,18 +457,29 @@ std::string DescribeLoadedVersionMismatch(GuestVersion selected, const std::stri
          Tr(". Reinstall the game package from the launcher's Play page.");
 }
 
+bool HasLicenseRecord(const std::filesystem::path& game_dir) {
+  std::error_code ec;
+  return std::filesystem::exists(game_dir / kLicenseRecord, ec);
+}
+
 std::optional<uint32_t> ReadLicenseRecord(const std::filesystem::path& game_dir) {
+  constexpr size_t kMostBytes = 4096;
   std::ifstream in(game_dir / kLicenseRecord, std::ios::binary);
-  std::string line;
-  if (!std::getline(in, line) || !line.starts_with(kLicenseKey)) {
-    return std::nullopt;
+  std::string text(kMostBytes, '\0');
+  in.read(text.data(), std::streamsize(text.size()));
+  text.resize(size_t(in.gcount()));
+  // An editor may have saved it again with spaces, capitals or as UTF-16.
+  std::erase_if(text, [](char c) { return c == ' ' || c == '\t' || c == '\0'; });
+  std::ranges::transform(text, text.begin(), [](char c) { return char(std::tolower(uint8_t(c))); });
+
+  std::optional<uint32_t> license;
+  for (size_t at = text.find(kLicenseKey); at != std::string::npos; at = text.find(kLicenseKey, at + 1)) {
+    uint32_t mask = 0;
+    const char* value = text.data() + at + std::strlen(kLicenseKey);
+    if (std::from_chars(value, text.data() + text.size(), mask).ec != std::errc()) continue;
+    if (!license || !(mask & kFullLicense)) license = mask;
   }
-  uint32_t mask = 0;
-  const char* value = line.data() + std::strlen(kLicenseKey);
-  if (std::from_chars(value, line.data() + line.size(), mask).ec != std::errc()) {
-    return std::nullopt;
-  }
-  return mask;
+  return license;
 }
 
 std::string GameFilesLogText(const GameCheck& check) {
@@ -490,6 +504,9 @@ std::string GameFilesLogText(const GameCheck& check) {
     case GameFiles::kUpdateUnsupported:
       state = "unsupported Title Update";
       break;
+    case GameFiles::kUnlicensed:
+      state = "without a full game license";
+      break;
     case GameFiles::kUpdateOnly:
     case GameFiles::kMissing:
       break;
@@ -501,8 +518,8 @@ std::string GameFilesLogText(const GameCheck& check) {
   if (check.xex_crc32 != 0) {
     text += ", CRC32 " + Hex32(check.xex_crc32);
   }
-  if ((check.state == GameFiles::kReady && check.guest == GuestVersion::kTitleUpdate023) ||
-      check.state == GameFiles::kUpdateUnsupported) {
+  const bool verified = check.state == GameFiles::kReady || check.state == GameFiles::kUnlicensed;
+  if ((verified && check.guest == GuestVersion::kTitleUpdate023) || check.state == GameFiles::kUpdateUnsupported) {
     text += std::string("; ") + kTitleUpdateFile;
     if (!check.xexp_version.empty()) {
       text += " to " + check.xexp_version;
@@ -541,6 +558,9 @@ std::string DescribeGameFilesProblem(const GameCheck& check, HostGuests host) {
       return Tr("This port requires your own Super Street Fighter II Turbo HD Remix Xbox Live Arcade game package, "
                 "installed with Install Game. Title Update #1 is optional and is installed with Install Title "
                 "Update.");
+    case GameFiles::kUnlicensed:
+      return Tr("The installed game files come from a package without a full game license. Click Reinstall Game and "
+                "select the full game package you own.");
     case GameFiles::kReady:
       if (check.guest == GuestVersion::kTitleUpdate023 && !host.title_update) {
         return std::string(Tr("This copy of the program cannot run the installed Title Update. Click Remove Title "
@@ -575,6 +595,9 @@ PlayCardText DescribePlayCard(const GameCheck& check, HostGuests host) {
               std::string(Tr("TITLE UPDATE ")) +
                   (check.xexp_version.empty() ? std::string(Tr("unknown")) : check.xexp_version) +
                   Tr(" \xC2\xB7 TARGET ") + kTitleUpdateVersion};
+    case GameFiles::kUnlicensed:
+      return {Tr("Full game license needed"),
+              std::string(Tr("GAME VER ")) + GuestExecutableVersion(check.guest) + Tr(" \xC2\xB7 TITLE ID ") + title_id};
     case GameFiles::kMissing:
       break;
   }
@@ -587,6 +610,7 @@ GameButtons DescribeGameButtons(const GameCheck& check, HostGuests host) {
     case GameFiles::kReady:
     case GameFiles::kUpdateUnsupported:
     case GameFiles::kUnsupported:
+    case GameFiles::kUnlicensed:
       buttons.game_installed = true;
       break;
     case GameFiles::kMissing:
@@ -595,6 +619,7 @@ GameButtons DescribeGameButtons(const GameCheck& check, HostGuests host) {
   }
   switch (check.state) {
     case GameFiles::kReady:
+    case GameFiles::kUnlicensed:
       buttons.update_installed = check.guest == GuestVersion::kTitleUpdate023;
       break;
     case GameFiles::kUpdateOnly:
@@ -740,6 +765,7 @@ InstallMessage DescribeInstalled(const InstallResult& result, GameFiles files) {
       return {title, Tr("Now install the Xbox Live Arcade game package the same way.")};
     case GameFiles::kUnsupported:
     case GameFiles::kUpdateUnsupported:
+    case GameFiles::kUnlicensed:
       break;
   }
   return {title, Tr("See the Play page for the files that are still needed.")};
@@ -749,7 +775,7 @@ RemoveResult RemoveTitleUpdate(const std::filesystem::path& game_dir) {
   RemoveResult result;
   const GameCheck before = CheckGameFiles(game_dir);  // normalizes default.xexp's case and confirms it is the TU
   if (before.state == GameFiles::kReady || before.state == GameFiles::kUpdateOnly ||
-      before.state == GameFiles::kUpdateUnsupported) {
+      before.state == GameFiles::kUpdateUnsupported || before.state == GameFiles::kUnlicensed) {
     std::error_code ec;
     result.removed = std::filesystem::remove(game_dir / kTitleUpdateFile, ec) && !ec;
   }

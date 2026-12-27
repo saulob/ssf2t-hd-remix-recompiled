@@ -328,6 +328,10 @@ Ready to play · Title Update #1	Pronto para jogar · Title Update #1
 Ready to play	Pronto para jogar
 GAME VER 	VERSÃO DO JOGO 
 Game package needed	Pacote do jogo necessário
+Full game license needed	Licença do jogo completo necessária
+The installed game files come from a package without a full game license. Click Reinstall Game and select the full game package you own.	Os arquivos do jogo instalados vêm de um pacote sem a licença do jogo completo. Clique em Reinstalar Jogo e selecione o pacote do jogo completo que você possui.
+The menu files of the installed game are not the ones this program supports. Click Reinstall Game and select the game package.	Os arquivos de menu do jogo instalado não são os que este programa aceita. Clique em Reinstalar Jogo e selecione o pacote do jogo.
+The license of the installed game could not be applied. Restart the program and try again.	A licença do jogo instalado não pôde ser aplicada. Reinicie o programa e tente novamente.
 Title Update #1 installed · GAME VER target 	Title Update #1 instalado · VERSÃO ALVO DO JOGO 
 Different Title Update	Title Update diferente
 TITLE UPDATE 	TITLE UPDATE 

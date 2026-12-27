@@ -159,8 +159,10 @@ inline constexpr Feature kFeatures[] = {
     {"Fight Area Fill 16:9",
      "Fight::kFightMaskDrawer,Fight::kWidescreenDisplayFlag,Fight::kWidescreenMode,Fight::kFightActiveFlag,"
      "Fight::kFightCameraX,Fight::kSceneDraw,Fight::kProjectionSetup,Fight::kOrtho,Fight::kFightRender,"
-     "Fight::kGameRam,Fight::kMainModeDispatch,Fight::kGameModeDispatch,Fight::kMatchStepDispatch",
-     "Fight::kFightMaskDrawer,Fight::kSceneDraw,Fight::kProjectionSetup,Fight::kOrtho,Fight::kFightRender",
+     "Fight::kGameRam,Fight::kMainModeDispatch,Fight::kGameModeDispatch,Fight::kMatchStepDispatch,"
+     "Fight::kFightStyle,Fight::kGroundDraw,Fight::kLayerDraw",
+     "Fight::kFightMaskDrawer,Fight::kSceneDraw,Fight::kProjectionSetup,Fight::kOrtho,Fight::kFightRender,"
+     "Fight::kGroundDraw,Fight::kLayerDraw",
      "kFightAreaSetting", "", "", "", "", "src/fight_area_hook.cpp", "", "", "", "", "tests/fight_area_tests.cpp", "kFightAreaLabel"},
     {"Character Select, VS and side panel fill",
      "Fight::kHdBackgroundDraw,Fight::kQuadDraw,Fight::kCharacterSelectBackgroundDraw,Fight::kScrollingBackgroundDraw,"
@@ -329,7 +331,7 @@ inline constexpr Feature kFeatures[] = {
      "", "", "", "", "", "src/player_match_hook.cpp,src/player_match.cpp", "", "", "", "",
      "tests/player_match_tests.cpp"},
     {"Online error popups", "PlayerMatch::kSetError,PlayerMatch::kErrorTitle,PlayerMatch::kErrorMessage,"
-                            "PlayerMatch::kErrorLevel,PlayerMatch::kPurchaseRefusalReturn",
+                            "PlayerMatch::kErrorLevel",
      "PlayerMatch::kSetError", "", "", "", "", "", "src/player_match.h", "", "", "", "",
      "tests/player_match_tests.cpp,tests/menu_engine_tests.cpp"},
     {"Create Match",
@@ -351,6 +353,9 @@ inline constexpr Feature kFeatures[] = {
      "PlayerMatch::kXmlDocumentParse,PlayerMatch::kHelpTextLoad,PlayerMatch::kGetScreenMainText",
      "PlayerMatch::kXmlDocumentParse,PlayerMatch::kHelpTextLoad,PlayerMatch::kGetScreenMainText", "", "", "", "", "",
      "src/online_menu_hook.cpp,src/online_menu.cpp", "", "", "", "", "tests/online_menu_tests.cpp"},
+    {"Purchase screens removed", "PurchaseMenus::kBuyFullVersion", "PurchaseMenus::kBuyFullVersion", "", "", "", "", "",
+     "src/purchase_menus.cpp,src/purchase_guard_hook.cpp,src/menu_documents.cpp", "", "", "", "",
+     "tests/purchase_menus_tests.cpp,tests/menu_engine_tests.cpp,tests/play_page_tests.cpp"},
     {"Player Match sessions",
      "PlayerMatch::kSessionCreate,PlayerMatch::kSessionDelete,PlayerMatch::kSessionJoinLocal,"
      "PlayerMatch::kSessionJoinRemote,PlayerMatch::kSessionLeaveLocal,PlayerMatch::kSessionLeaveRemote,"

@@ -393,6 +393,22 @@ SUITES=(
   "issues 19 and 26 mutation: ignoring Online play off is caught|ssf2t_player_match_online_off_mutant_tests|$A_B13;$A_TU;$A_PM"
   "issues 19 and 26 mutation: ignoring the license record is caught|ssf2t_game_license_record_ignored_mutant_tests|$A_B13;$A_TU;$A_SET"
   "issues 19 and 26 mutation: installing a trial package is caught|ssf2t_game_files_trial_package_mutant_tests|$A_B13;$A_TU"
+  "SSF2-3HBC4R: the purchase flows leave the game's own menu files, and nothing else does|ssf2t_purchase_menus_tests|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: purchase flows left in the menus are caught|ssf2t_purchase_menus_defect_tests --defect=flows_left|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu that is never shown is caught|ssf2t_purchase_menus_defect_tests --defect=menu_not_shown|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu file edited by half is caught|ssf2t_purchase_menus_defect_tests --defect=half_edited|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a Network Smoothing row that does nothing is caught|ssf2t_purchase_menus_defect_tests --defect=smoothing_left|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu file of another layout left as it was is caught|ssf2t_purchase_menus_defect_tests --defect=offers_left|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu file of another layout that traps the player is caught|ssf2t_purchase_menus_defect_tests --defect=dead_end|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu file that starts on an offer and runs is caught|ssf2t_purchase_menus_defect_tests --defect=starts_on_an_offer|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu file that loses its Exit Game and runs is caught|ssf2t_purchase_menus_defect_tests --defect=exit_game_lost|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: an unlicensed install that starts is caught|ssf2t_game_license_defect_tests --defect=refusal_ignored|$A_B13;$A_TU;$A_SET"
+  "SSF2-3HBC4R counterproof: an unlicensed install shown as ready is caught|ssf2t_game_files_defect_tests --defect=unlicensed_accepted|$A_B13;$A_TU;$A_SET"
+  "SSF2-3HBC4R counterproof: a license lost with the Title Update is caught|ssf2t_game_files_defect_tests --defect=update_removal_drops_license|$A_B13;$A_TU;$A_SET"
+  "SSF2-3HBC4R counterproof: a trial's license record written another way and missed is caught|ssf2t_game_files_defect_tests --defect=trial_record_missed|$A_B13;$A_TU;$A_SET"
+  "SSF2-3HBC4R: menus without guest memory and the end of the game an unsafe menu causes (headless processes, English and pt-BR)|ssf2t_unsafe_menus_tests|$A_B13;$A_TU;$A_HOOK;$A_PM"
+  "SSF2-3HBC4R counterproof: a menu text written past the guest's own buffer is caught|ssf2t_unsafe_menus_defect_tests --defect=in_place_overflow|$A_B13;$A_TU;$A_HOOK"
+  "SSF2-3HBC4R: the Play page for every state of the install (keyboard, controller, scales, pt-BR)|ssf2t_play_page_tests|$A_CTRL;$A_SET;$A_LOC"
   "akuma bug fixes (setting, Remix frame patches on both builds, Classic and online safety, rejection)|ssf2t_akuma_bug_fixes_tests|$A_B13;$A_TU;$A_HOOK;$A_SET"
   "versus cpu (opponent model, lobby patches, guest AI path on both images, hooks)|ssf2t_versus_cpu_tests|$A_B13;$A_TU;$A_HOOK"
   "character moves page, winner quotes and legacy text lines|ssf2t_character_moves_tests|$A_B13;$A_TU"
@@ -662,7 +678,7 @@ SUITES=(
   "SSF2-CJUTR7: counterproof: processors the game may not use counted as usable are caught|ssf2t_audio_progress_processors_all_usable_mutant_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
-ALONE_SUITES=' achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
+ALONE_SUITES=' unsafe_menus unsafe_menus_defect achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait input_source_latency d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker
@@ -954,6 +970,23 @@ for image in base013 tu023; do
     step "ssf2_28576y_${image}_$defect" "SSF2-28576Y: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" $([ "$defect" = menus ] || echo "--defect=$defect")
   done
+  for case in "purchase-flows-left|purchase flows left in the running menus are caught" \
+    "exit-still-sells|an Exit Game that opens the purchase screen is caught" \
+    "marketplace-after-sign-in|a Marketplace call after a good sign-in is caught" \
+    "online-error-sells|an online error shown as a purchase is caught"; do
+    defect="${case%%|*}"
+    step "ssf2_3hbc4r_${image}_$defect" "SSF2-3HBC4R: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "--defect=$defect"
+  done
+  for case in "no-memory-sells|a menu file left as shipped when the guest has no memory is caught" \
+    "unsafe-menu-runs|a game that runs on after an unsafe menu file is caught"; do
+    defect="${case%%|*}"
+    step "ssf2_3hbc4r_${image}_$defect" "SSF2-3HBC4R: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 1 \
+      "~build_suites" ssf2t_unsafe_menus_defect_tests suite_run ssf2t_unsafe_menus_defect_tests "$image" "--defect=${defect//-/_}"
+  done
+  step "ssf2_3hbc4r_${image}_license-lost" "SSF2-3HBC4R: a license lost while the game runs is caught ($image)" \
+    "$build_area;$A_PM;$A_NET;$A_RELAY;$A_SET" 600 1 "~build_suites" ssf2t_online_access_tests \
+    with_lobby ssf2t_online_access_tests "$image" --report=SSF2-28576Y --defect=license-lost
   for case in "|the game's sounds, heard (levels, sides, first plays, selection, music, stability)" \
     "original|the game's own first-play defect is caught" "volume-before-voice|a volume set before the voice exists is caught" \
     "selection-fades|selection sounds that lose volume round after round are caught" \

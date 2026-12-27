@@ -365,6 +365,28 @@ understand them.
 - Friend Player Matches only: no public matchmaking, Ranked Match, Tournament Match or Quarter Match. Because Ranked
   Match is not offered, the four achievements that need online ranked matches cannot be earned.
 
+## Purchase screens
+
+The game's trial mode, "Buy the Game" and Marketplace screens are not part of this port. The launcher refuses
+an install that comes from a package without a full game license before the game starts, and the port removes the states that
+opened those screens from the menu files as the game reads them. The player's files are not changed. The confirmation of Exit
+Game used the same menu flow and stays.
+Problems with Online play show the game's own connection messages, never an offer to buy.
+
+In a menu file with another layout, the port finds every screen that sells the game by what it does, closes it and removes the
+ways into it. If the menu could then not start or lose Exit Game, the file is left as it is, the game ends with a message and
+the player returns to the launcher.
+
+The installer keeps the license of the package beside the game. An install whose record says trial never starts, however the
+record is written. An install without a record, or with one that cannot be read, starts when its game files are the known ones,
+because older versions of the port wrote no record. The log names both cases.
+
+If a menu still asked for the purchase screen, the port would refuse, open nothing and write one `Purchase screens:` line to
+the log.
+
+The Network Smoothing option is removed from Game Settings. The game only stored its value, and the port's rollback sets its
+own input delay, so the option had no effect.
+
 ## Fight telemetry
 
 From v0.3.1 the host of an online match reports, anonymously, each fight to the lobby service: the two internal character

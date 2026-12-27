@@ -357,8 +357,6 @@ void TestEachImageHasItsOwnAddresses() {
         TitleUpdate023PlayerMatch::kDeclineAcceptedInvite == 0x82420E68);
   CHECK(Base013PlayerMatch::kInviteConfirmSignInReturn == 0x823EC49C &&
         TitleUpdate023PlayerMatch::kInviteConfirmSignInReturn == 0x823ECB8C);
-  CHECK(Base013PlayerMatch::kPurchaseRefusalReturn == 0x823C9728 &&
-        TitleUpdate023PlayerMatch::kPurchaseRefusalReturn == 0x823C9D20);
   CHECK(kAcceptedInviteOffset == 0x227F8);
   CHECK(Base013PlayerMatch::kCreateLobby == 0x823BD588 && TitleUpdate023PlayerMatch::kCreateLobby == 0x823BD540);
   CHECK(kCreateMatchPrivateSlotsOffset == 16 && kCreateMatchPlayersOffset == 12);

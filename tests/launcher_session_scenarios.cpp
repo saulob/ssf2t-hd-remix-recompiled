@@ -120,8 +120,9 @@ void PlayFlow(Result& result) {
   result.Check(InOrder(Body(app, "void RunSession("), {"if (returning_) {", "return;", "LauncherChoice::kPlay", "StartTitle(", "ReturnToLauncher();"}),
                "a game that did not load brings the launcher back");
   result.Check(Has(Body(app, "void ReportGameGraphicsFailure("), "ReturnToLauncher();"), "and so do graphics that did not start");
-  const std::string back = Body(app, "bool ReturnToLauncher(");
-  result.Check(InOrder(back, {"if (returning_) {", "RelaunchSelf(L\"--launcher\")", "LimitShutdown("}) && !Has(back, "HardExit("),
+  const std::string back = Body(Source("unsafe_menus_end.h"), "inline bool OpenLauncherAgain(");
+  result.Check(Has(app, "return OpenLauncherAgain(returning_, kRestartShutdownLimit);") &&
+                   InOrder(back, {"if (returning) {", "RelaunchSelf(L\"--launcher\")", "LimitShutdown("}) && !Has(back, "HardExit("),
                "once, in a new process, with an orderly end of this one");
 }
 

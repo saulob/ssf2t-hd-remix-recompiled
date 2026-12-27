@@ -272,6 +272,7 @@ set(SSF2T_SOURCES
     src/game_license.cpp
     src/log_filter.cpp
     src/match_end_fade_hook.cpp
+    src/menu_documents.cpp
     src/modal_dialog.cpp
     src/netplay_hook.cpp
     src/online_menu.cpp
@@ -289,6 +290,8 @@ set(SSF2T_SOURCES
     src/platform.cpp
     src/port_folder.cpp
     src/port_settings.cpp
+    src/purchase_guard_hook.cpp
+    src/purchase_menus.cpp
     src/relaunch.cpp
     src/session_log.cpp
     src/setting_access.cpp
@@ -845,6 +848,13 @@ function(ssf2t_defective_source directory source)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
 endfunction()
 
+# Force-includes tests/defect_switch.h, so that the target's copies of ssf2t_defective_source can turn a defect on.
+function(ssf2t_enable_defects target)
+    target_compile_definitions(${target} PRIVATE SSF2T_HAS_DEFECTS)
+    target_compile_options(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
+endfunction()
+
 # Issues #19 and #26 mutation checks: each reintroduces one defect and its suite must then fail.
 ssf2t_mutant_source(fix_removed game_license.h "" "")
 ssf2t_mutant_source(fix_removed game_license.cpp "const bool applied = SetSettingText(kLicenseSetting, wanted, rex::SettingLayer::kRuntime) &&"
@@ -863,6 +873,73 @@ foreach(_mutant fix_removed trial_unlocked record_ignored)
     ssf2t_link_test_runtime(${_name})
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
+
+# Bug report SSF2-3HBC4R: an install that is not ready must not start, and the Title Update must not touch the license.
+ssf2t_defective_source(install_license game_license.h
+    "if (!applied || LicenseFor(check.state, record) != kFullLicense) return refuse(check);"
+    "if (!DEFECT(refusal_ignored) && (!applied || LicenseFor(check.state, record) != kFullLicense)) return refuse(check);")
+ssf2t_mutant_source(install_license game_license.cpp "" "")
+ssf2t_defective_source(install_license game_files.cpp
+    "std::erase_if(text, [](char c) { return c == ' ' || c == '\\t' || c == '\\0'; });"
+    "if (!DEFECT(trial_record_missed)) std::erase_if(text, [](char c) { return c == ' ' || c == '\\t' || c == '\\0'; });"
+    "const GameFiles verified = !license ||" "const GameFiles verified = DEFECT(unlicensed_accepted) || !license ||"
+    "result.removed = std::filesystem::remove(game_dir / kTitleUpdateFile, ec) && !ec;"
+    "result.removed = std::filesystem::remove(game_dir / kTitleUpdateFile, ec) && !ec; if (DEFECT(update_removal_drops_license)) std::filesystem::remove(game_dir / kLicenseRecord, ec);")
+set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/install_license")
+add_executable(ssf2t_game_license_defect_tests EXCLUDE_FROM_ALL tests/game_license_tests.cpp "${_dir}/game_license.cpp"
+    ${SSF2T_LICENSE_TEST_SOURCES})
+target_include_directories(ssf2t_game_license_defect_tests PRIVATE "${_dir}" src tests)
+ssf2t_link_test_runtime(ssf2t_game_license_defect_tests)
+add_executable(ssf2t_game_files_defect_tests EXCLUDE_FROM_ALL tests/game_files_tests.cpp "${_dir}/game_files.cpp" src/stfs.cpp
+    src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+    src/localization/ui_text.cpp)
+target_include_directories(ssf2t_game_files_defect_tests PRIVATE src tests)
+
+# Bug report SSF2-3HBC4R: the menu flows of the game without their purchase screens.
+set(SSF2T_PURCHASE_TEST_SOURCES src/player_match.cpp src/player_match_net.cpp src/online/protocol.cpp src/updater/json.cpp
+    src/updater/third_party/miniz/miniz.c src/localization/game_text.cpp src/localization/pt_br_game_text.cpp
+    src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
+ssf2t_defective_source(purchase_menus purchase_menus.cpp
+    "if (name.empty()) return PurchaseRemoval::kNone;" "if (DEFECT(flows_left) || name.empty()) return PurchaseRemoval::kNone;"
+    "if (!action.empty()) {" "if (!action.empty() && !DEFECT(menu_not_shown)) {"
+    "if (!known) edited = xml;" "if (!known) { if (DEFECT(half_edited)) xml = edited; edited = xml; }"
+    "if (!offers) return PurchaseRemoval::kUnsafeLayout;"
+    "if (!offers || (!known && DEFECT(offers_left))) return DEFECT(offers_left) ? PurchaseRemoval::kNone : PurchaseRemoval::kUnsafeLayout;"
+    "return automatic && (node.kind == \"ChoiceNode\" || !certain);"
+    "return !DEFECT(dead_end) && automatic && (node.kind == \"ChoiceNode\" || !certain);"
+    "if (node.kind == \"EmptyNode\") return std::nullopt;"
+    "if (node.kind == \"EmptyNode\" && !DEFECT(starts_on_an_offer)) return std::nullopt;"
+    "if (exit.signal == \"accept_returntoarcade\") return std::nullopt;"
+    "if (exit.signal == \"accept_returntoarcade\" && !DEFECT(exit_game_lost)) return std::nullopt;")
+ssf2t_defective_source(purchase_menus online_menu.cpp
+    "patch.network_smoothing = PatchScreen(patch.xml, kGameSettingsScreen, PatchGameSettings);"
+    "patch.network_smoothing = !DEFECT(smoothing_left) && PatchScreen(patch.xml, kGameSettingsScreen, PatchGameSettings);")
+set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/purchase_menus")
+add_executable(ssf2t_purchase_menus_tests EXCLUDE_FROM_ALL tests/purchase_menus_tests.cpp src/purchase_menus.cpp
+    src/online_menu.cpp ${SSF2T_PURCHASE_TEST_SOURCES})
+add_executable(ssf2t_purchase_menus_defect_tests EXCLUDE_FROM_ALL tests/purchase_menus_tests.cpp "${_dir}/purchase_menus.cpp"
+    "${_dir}/online_menu.cpp" ${SSF2T_PURCHASE_TEST_SOURCES})
+foreach(_name ssf2t_purchase_menus_tests ssf2t_purchase_menus_defect_tests)
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(${_name} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall>" "$<$<COMPILE_LANGUAGE:CXX>:-Wextra>")
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+ssf2t_enable_defects(ssf2t_purchase_menus_defect_tests)
+foreach(_name ssf2t_game_license_defect_tests ssf2t_game_files_defect_tests)
+    target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    ssf2t_enable_defects(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# Bug report SSF2-3HBC4R: the Play page for every state of the installed game. Headless.
+add_executable(ssf2t_play_page_tests EXCLUDE_FROM_ALL tests/play_page_tests.cpp src/game_files.cpp src/stfs.cpp
+    src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp
+    src/localization/ui_text.cpp)
+target_include_directories(ssf2t_play_page_tests PRIVATE src)
+ssf2t_link_test_runtime(ssf2t_play_page_tests)
+target_link_libraries(ssf2t_play_page_tests PRIVATE trg::launcher)
+add_dependencies(ssf2t_runtime_tests ssf2t_play_page_tests)
 
 ssf2t_mutant_source(online_off_ignored player_match.h "if (!online_enabled) return OnlineGate::kOnlineOff;"
     "if (!online_enabled) return OnlineGate::kOriginal;")
@@ -996,7 +1073,8 @@ ssf2t_select_grid_mutant(arcade_title_stays "{546, 553, {0, -140}}" "{546, 553, 
 if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     add_executable(ssf2t_online_access_tests EXCLUDE_FROM_ALL tests/online_access_tests.cpp
         src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/player_match.cpp src/player_match_hook.cpp
-        src/player_match_lobby.cpp src/path_text.cpp src/player_match_net.cpp src/port_settings.cpp src/setting_access.cpp src/stfs.cpp
+        src/player_match_lobby.cpp src/path_text.cpp src/player_match_net.cpp src/port_settings.cpp
+        src/purchase_guard_hook.cpp src/purchase_menus.cpp src/setting_access.cpp src/stfs.cpp
         src/updater/third_party/miniz/miniz.c ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
     target_include_directories(ssf2t_online_access_tests PRIVATE src tests)
     target_compile_definitions(ssf2t_online_access_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -1006,10 +1084,12 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_enable_thinlto(ssf2t_online_access_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
 
-    # Bug report SSF2-28576Y: the game's own menu engine on both recompiled images. The test includes player_match_hook.cpp.
+    # Bug reports SSF2-28576Y and SSF2-3HBC4R: the game's own menu engine on both recompiled images. The test includes
+    # player_match_hook.cpp and purchase_guard_hook.cpp.
     add_executable(ssf2t_menu_engine_tests EXCLUDE_FROM_ALL tests/menu_engine_tests.cpp
         src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
-        src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp src/player_match_net.cpp src/port_settings.cpp
+        src/menu_documents.cpp src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp
+        src/player_match_net.cpp src/port_settings.cpp src/purchase_menus.cpp
         src/relaunch.cpp src/session_log.cpp src/setting_access.cpp src/stfs.cpp src/updater/third_party/miniz/miniz.c
         ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
     target_include_directories(ssf2t_menu_engine_tests PRIVATE src tests)
@@ -1126,9 +1206,7 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     endfunction()
     ssf2t_add_arena_coverage_test(ssf2t_arena_coverage_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
     ssf2t_add_arena_coverage_test(ssf2t_arena_coverage_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/arena")
-    target_compile_definitions(ssf2t_arena_coverage_defect_tests PRIVATE SSF2T_HAS_DEFECTS)
-    target_compile_options(ssf2t_arena_coverage_defect_tests PRIVATE
-        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
+    ssf2t_enable_defects(ssf2t_arena_coverage_defect_tests)
 
     # ReXGlue's code generator: arithmetic, kept registers and replayed fights on both recompiled images.
     add_executable(ssf2t_guest_arithmetic_tests EXCLUDE_FROM_ALL tests/guest_arithmetic_tests.cpp src/guest_image.cpp)
@@ -2025,6 +2103,27 @@ add_executable(ssf2t_launcher_lifecycle_tests EXCLUDE_FROM_ALL tests/launcher_li
 target_include_directories(ssf2t_launcher_lifecycle_tests PRIVATE src tests)
 ssf2t_link_test_runtime(ssf2t_launcher_lifecycle_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_launcher_lifecycle_tests)
+
+# Bug report SSF2-3HBC4R: menu files that cannot be read safely, and the end of the game they cause. Headless.
+ssf2t_defective_source(unsafe_menus menu_documents.cpp
+    "if (!owned && size > original_size + 1) return false;"
+    "if (!owned && (size > original_size + 1 + DEFECT(in_place_overflow) || DEFECT(no_memory_sells))) return false;")
+ssf2t_defective_source(unsafe_menus unsafe_menus_end.h
+    "rex::app::RequestShutdown(1);" "if (!DEFECT(unsafe_menu_runs)) rex::app::RequestShutdown(1);")
+set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/unsafe_menus")
+set(SSF2T_UNSAFE_MENU_SOURCES tests/unsafe_menus_tests.cpp src/active_log.cpp src/log_filter.cpp src/log_path.cpp
+    src/path_text.cpp src/port_settings.cpp src/purchase_menus.cpp src/relaunch.cpp src/session_log.cpp
+    src/setting_access.cpp src/localization/game_text.cpp src/localization/pt_br_game_text.cpp
+    src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
+add_executable(ssf2t_unsafe_menus_tests EXCLUDE_FROM_ALL ${SSF2T_UNSAFE_MENU_SOURCES} src/menu_documents.cpp)
+target_include_directories(ssf2t_unsafe_menus_tests PRIVATE src tests)
+add_executable(ssf2t_unsafe_menus_defect_tests EXCLUDE_FROM_ALL ${SSF2T_UNSAFE_MENU_SOURCES} "${_dir}/menu_documents.cpp")
+target_include_directories(ssf2t_unsafe_menus_defect_tests PRIVATE "${_dir}" src tests)
+ssf2t_enable_defects(ssf2t_unsafe_menus_defect_tests)
+foreach(_name ssf2t_unsafe_menus_tests ssf2t_unsafe_menus_defect_tests)
+    ssf2t_link_test_runtime(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
 
 # The launcher's loop, renderer choice, window host and handover to the game: tests/launcher_*_scenarios.cpp. Headless, on
 # SDL's dummy video driver. `dir` holds the copies a counterproof changed and comes before src.

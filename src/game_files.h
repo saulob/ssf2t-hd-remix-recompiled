@@ -34,8 +34,8 @@ inline constexpr char kAssetArchive[] = "flog_x360.fpg";
 inline constexpr uint64_t kAssetArchiveSize = 378257408;
 
 // kReady: the supported default.xex, with or without the supported default.xexp. A build without the Title Update
-// image treats any default.xexp as unsupported.
-enum class GameFiles { kReady, kMissing, kUnsupported, kUpdateUnsupported, kUpdateOnly };
+// image treats any default.xexp as unsupported. kUnlicensed: the same files, from a package without the full game.
+enum class GameFiles { kReady, kMissing, kUnsupported, kUpdateUnsupported, kUpdateOnly, kUnlicensed };
 
 // The recompiled image that runs the installed files.
 enum class GuestVersion { kBase013, kTitleUpdate023 };
@@ -46,7 +46,7 @@ constexpr const char* GuestExecutableVersion(GuestVersion guest) {
 
 struct GameCheck {
   GameFiles state = GameFiles::kMissing;
-  GuestVersion guest = GuestVersion::kBase013;  // meaningful when state is kReady
+  GuestVersion guest = GuestVersion::kBase013;  // meaningful when state is kReady or kUnlicensed
   uint32_t xex_crc32 = 0;   // set when default.xex was read
   uint32_t xexp_crc32 = 0;  // set when default.xexp was read
   std::string xex_version;   // from the XEX headers, empty when unreadable
@@ -76,7 +76,9 @@ std::string ExecutableVersion(const std::filesystem::path& file);
 // The one readiness check: launcher state, install verification and the clean-start decision all use it.
 GameCheck CheckGameFiles(const std::filesystem::path& game_dir);
 
-// Empty when there is no readable record, as in installs that predate it.
+// The license of the package that was installed. Empty when no record can be read; the installer writes one only for the full
+// game, so that means an older install or a lost write. A record that names a license without the full game always counts.
+bool HasLicenseRecord(const std::filesystem::path& game_dir);
 std::optional<uint32_t> ReadLicenseRecord(const std::filesystem::path& game_dir);
 
 // A support log line about the game files that carries no folder: names, versions, sizes, CRC32s and state.

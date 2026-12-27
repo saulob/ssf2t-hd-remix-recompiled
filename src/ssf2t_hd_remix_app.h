@@ -66,8 +66,10 @@
 #include "launcher_arguments.h"
 #include "launcher_services.h"
 #include "launcher_session.h"
+#include "localization/ui_text.h"
 #include "log_filter.h"
 #include "log_path.h"
+#include "menu_documents.h"
 #include "modal_dialog.h"
 #include "overlay_rules.h"
 #include "platform.h"
@@ -78,6 +80,7 @@
 #include "slow_step.h"
 #include "system_info.h"
 #include "trg/game_helpers.h"
+#include "unsafe_menus_end.h"
 #include "user_data.h"
 #include "window_host.h"
 
@@ -218,6 +221,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     unlock_guard_ = title.GetAchievementManager().RegisterNotificationCallback(
         [toast = toast_.get()](const rex::xam::AchievementEvent& event) { toast->Push(event.achievement); });
     SetAchievementsOpener([this] { GetUI().PostTask([this] { OpenAchievements(); }); });
+    WatchForUnsafeMenus([this](auto end) { GetUI().PostTask(std::move(end)); }, [this] { EndForUnsafeMenus(); });
     return rex::Ok();
   }
 
@@ -281,7 +285,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     }
     const bool started = [this] {
       const SlowStep step("loading the game");
-      return static_cast<bool>(StartTitle(game_data_root_, [this] { return LaunchTitle(); }));
+      return static_cast<bool>(StartTitle(game_data_root_, [this] { return LaunchTitle(); },
+                                          [this](const GameCheck& check) { return RefuseStart(check); }));
     }();
     if (started) {
       Run();
@@ -316,7 +321,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
 
   bool RestartForGame() {
     restart_requested_ = std::chrono::steady_clock::now();
-    REXLOG_INFO("Restart: starting the game in a new process");
+    REXLOG_INFO("Restart: starting the game in a new process, {} replaces {}",
+                GuestExecutableVersion(CheckGameFiles(game_data_root_).guest), GuestExecutableVersion(guest_));
     const std::optional<ProcessId> game = RelaunchSelf(L"--ssf2t_skip_launcher=true");
     if (!game) {
       REXLOG_ERROR("Restart: the game process was not started, the launcher stays open");
@@ -328,19 +334,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   }
 
   // The game did not start and the player has read why. A new process shows the launcher, to change a setting or quit.
-  bool ReturnToLauncher() {
-    if (returning_) {
-      return true;
-    }
-    if (!RelaunchSelf(L"--launcher")) {
-      REXLOG_ERROR("The launcher could not be opened again");
-      return false;
-    }
-    REXLOG_INFO("Returning to the launcher in a new process");
-    returning_ = true;
-    LimitShutdown(kRestartShutdownLimit);
-    return true;
-  }
+  bool ReturnToLauncher() { return OpenLauncherAgain(returning_, kRestartShutdownLimit); }
 
   void ReportGameGraphicsFailure(std::string_view message) {
     failure_shown_ = true;
@@ -354,6 +348,26 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     ReportGraphicsFailure();
 #endif
     ReturnToLauncher();
+  }
+
+  // Play is offered only for files that are ready, so these changed since or lost their license. The launcher fixes both.
+  rex::Result<void> RefuseStart(const GameCheck& check) {
+    REXLOG_ERROR("Startup: the game was not started. {}", GameFilesLogText(check));
+    const std::string problem =
+        check.state == GameFiles::kReady
+            ? std::string(Tr("The license of the installed game could not be applied. Restart the program and try again."))
+            : DescribeGameFilesProblem(check);
+    rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, problem));
+    return rex::Err(rex::ErrorCategory::kRuntime, "the game files are not ready");
+  }
+
+  void EndForUnsafeMenus() {
+    failure_shown_ = true;
+    EndForUnsafeMenuFiles(
+        [](std::string_view problem) {
+          rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, problem));
+        },
+        [this] { ReturnToLauncher(); });
   }
 
   void EndWithMessage(std::string_view message, int exit_code) {
@@ -492,6 +506,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
 
   void CloseTitleUi() {
     SetAchievementsOpener({});
+    SetUnsafeMenuHandler({});
     unlock_guard_ = {};
     toast_guard_ = {};
     toast_.reset();

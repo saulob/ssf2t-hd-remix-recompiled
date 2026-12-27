@@ -459,11 +459,6 @@ struct PlayerMatchHooks {
     const uint32_t code = ctx.r3.u32;
     const int32_t level = ctx.r4.s32;
     const uint32_t caller = uint32_t(ctx.lr);
-    // No marketplace here, and the purchase state asks again every time this popup closes.
-    if (caller == G::kPurchaseRefusalReturn) {
-      REXLOG_INFO("player_match purchase popup skipped code={} guest={}", code, G::kName);
-      return;
-    }
     const bool shown = level > int32_t(LoadBE32(base, G::kErrorLevel));
     original(ctx, base);
     if (shown) g_gate_error = code;

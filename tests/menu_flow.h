@@ -147,9 +147,9 @@ class MenuFlow {
   struct Transition {
     std::string to;
     std::string signal;
-    std::string guard;
-    std::string action;
-    std::set<std::string> inhibited;
+    std::string guard{};
+    std::string action{};
+    std::set<std::string> inhibited{};
   };
   struct State {
     std::string entry;
@@ -160,7 +160,7 @@ class MenuFlow {
   struct Frame {
     std::string document;
     std::string state;
-    std::string previous;
+    std::string previous{};
   };
 
   static std::string Trim(const std::string& text) {

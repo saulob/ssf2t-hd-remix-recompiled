@@ -1,7 +1,8 @@
-// Issues #19 and #26 and bug report SSF2-28576Y on a recompiled image: the game's own menu flows and functions, with the
+// Issues #19 and #26 and bug reports SSF2-28576Y and SSF2-3HBC4R on a recompiled image: the game's own menu flows and functions, with the
 // port's hooks, against a local service (SSF2T_LOBBY_TEST_URL) over loopback. Exits 77 without the service or the game
 // files.
-// Run: ssf2t_online_access_tests base013|tu023 [--report=SSF2-28576Y] [--defect=license-from-settings-file|trial-always-full]
+// Run: ssf2t_online_access_tests base013|tu023 [--report=SSF2-28576Y]
+//      [--defect=license-from-settings-file|license-lost|trial-always-full]
 
 #include <algorithm>
 #include <atomic>
@@ -54,6 +55,7 @@
 #include "player_match_invite.h"
 #include "player_match_lobby.h"
 #include "port_settings.h"
+#include "purchase_menus.h"
 #include "setting_access.h"
 #include "title_runtime_support.h"
 
@@ -152,7 +154,8 @@ void ResetLobbyTelemetry() {}
 
 namespace {
 
-enum class Defect { kNone, kLicenseFromSettingsFile, kTrialAlwaysFull };
+// kLicenseFromSettingsFile is 0.4.0, purchase screens included; kLicenseLost is its lost license with the menus of today.
+enum class Defect { kNone, kLicenseFromSettingsFile, kLicenseLost, kTrialAlwaysFull };
 Defect g_defect = Defect::kNone;
 bool g_report = false;
 
@@ -174,8 +177,9 @@ void Expect(bool ok, const char* what, int line) {
 
 constexpr char kLicensedRuns[] = "a licensed install runs as the full game";
 constexpr char kOnlineMatchReached[] = "Online Match reaches the Player Match";
-constexpr char kTrialStays[] = "an install that is not ready stays trial";
-constexpr char kNoPurchase[] = "a licensed install is never offered the purchase screen";
+constexpr char kNotReadyRefused[] = "an install that is not ready does not start";
+constexpr char kNoPurchase[] = "no menu offers the purchase screen";
+constexpr char kNoMarketplace[] = "nothing opens the marketplace";
 constexpr char kBackLeaves[] = "A and B leave the purchase screen";
 constexpr char kPurchaseTrap[] = "the purchase screen cannot trap the player";
 constexpr char kRefusalOnce[] = "a refused Online Match shows one popup and returns to the menu";
@@ -531,7 +535,8 @@ struct Harness {
   fs::path source;
   fs::path work;
   std::string url;
-  std::map<std::string, std::string> documents;
+  std::map<std::string, std::string> shipped;    // the menu flows as the game has them
+  std::map<std::string, std::string> documents;  // and as the port has the game read them
   Pump pump;
   std::unique_ptr<Player> guest;
   std::unique_ptr<Player> peer;
@@ -581,18 +586,36 @@ struct Harness {
 
   // The app's own start of the title, except under the defect being demonstrated.
   template <typename Launch>
-  auto StartTitle(const fs::path& install, Launch&& launch) {
-    if (g_defect == Defect::kLicenseFromSettingsFile) return launch();
+  auto StartTitle(const fs::path& install, Launch&& launch, decltype(launch()) refused) {
+    if (g_defect == Defect::kLicenseFromSettingsFile || g_defect == Defect::kLicenseLost) return launch();
     if (g_defect == Defect::kTrialAlwaysFull) {
       ssf2t::ApplyGameLicense(ssf2t::GameFiles::kReady);
       return launch();
     }
-    return ssf2t::StartTitle(install, std::forward<Launch>(launch));
+    return ssf2t::StartTitle(install, std::forward<Launch>(launch),
+                             [&refused](const ssf2t::GameCheck&) { return std::move(refused); });
   }
 
-  // True when the game started from `install` runs as the full version.
+  // True when `install` starts and runs as the full version.
   bool StartsFull(const fs::path& install) {
-    return StartTitle(install, [this] { return GuestFullVersion(); });
+    return StartTitle(install, [this] { return GuestFullVersion(); }, false);
+  }
+
+  // A session no player reaches: a running game that the license was taken from.
+  void LoseLicense() {
+    CHECK(ssf2t::ApplyGameLicense(ssf2t::GameFiles::kUnlicensed));
+    CHECK(!GuestFullVersion());
+  }
+
+  const std::map<std::string, std::string>& Flows() const {
+    return g_defect == Defect::kLicenseFromSettingsFile ? shipped : documents;
+  }
+
+  void ReadFlows() {
+    shipped = documents = ssf2t::test::FlowDocuments(Game() / "flog_x360.fpg");
+    size_t removed = 0;
+    for (auto& [name, xml] : documents) removed += ssf2t::RemovePurchaseStates(xml) == ssf2t::PurchaseRemoval::kRemoved;
+    EXPECT(removed == std::size(ssf2t::kPurchaseFlows), "the purchase states of every flow are removed");
   }
 
   void ClearLicense() {
@@ -600,7 +623,7 @@ struct Harness {
   }
 
   void LicensesAndInstalls() {
-    std::printf("installs in any folder run as the full game, others as the trial\n");
+    std::printf("installs in any folder run as the full game, others do not start\n");
     for (const char8_t* folder : {u8"plain", u8"Program Files (x86)/SSF2T HD Remix",
                                   u8"\u00C1rea de Trabalho/Vers\u00E3o \u00E7\u00E3o",
                                   u8"\u30B2\u30FC\u30E0 \u0418\u0433\u0440\u0430 \u6E38\u620F"}) {
@@ -624,11 +647,13 @@ struct Harness {
     }
 
     for (const auto& [record, licensed] : {std::pair{"license_mask=1\n", true}, std::pair{"license_mask=0\n", false},
+                                           std::pair{" License_Mask = 0\r\n", false},
+                                           std::pair{"\xEF\xBB\xBFlicense_mask=0\n", false},
                                            std::pair{"damaged\n", true}}) {
       WriteBytes(good / ssf2t::kLicenseRecord, record);
       ClearLicense();
       if (licensed) EXPECT(StartsFull(good), kLicensedRuns);
-      else EXPECT(!StartsFull(good), kTrialStays);
+      else EXPECT(!StartsFull(good), kNotReadyRefused);
     }
     fs::remove(good / ssf2t::kLicenseRecord);
 
@@ -654,7 +679,7 @@ struct Harness {
       ClearLicense();
       ssf2t::LoadSettingsFile(file, rex::SettingLayer::kTitle);
       EXPECT(ssf2t::CheckGameFiles(invalid / name).state != ssf2t::GameFiles::kReady, "a damaged install is not ready");
-      EXPECT(!StartsFull(invalid / name), kTrialStays);
+      EXPECT(!StartsFull(invalid / name), kNotReadyRefused);
     }
     ClearLicense();
     StartsFull(good);
@@ -746,7 +771,7 @@ struct Harness {
     TakePopup();
     bool save_busy = false;
     // The lobby screens need a running title, so the walk ends where they would be pushed.
-    auto up_to_lobby = documents;
+    auto up_to_lobby = Flows();
     up_to_lobby.erase("player_match_fsm");
     ssf2t::test::MenuFlow menus(up_to_lobby);
     Natives(menus, save_busy);
@@ -754,13 +779,13 @@ struct Harness {
     menus.Send(signal);
     if (!menus.error().empty()) std::printf("  menu: %s\n", menus.error().c_str());
     CHECK(menus.error().empty());
-    EXPECT(!Offered(menus), "a licensed Online Match never offers the purchase screen");
+    EXPECT(!Offered(menus), kNoPurchase);
     const bool entered = menus.Called("GameFlowPush(player_match_fsm)");
     if (entered) Call(build.set_in_online_zone, {0});
     return entered;
   }
 
-  void ExitGame(const char* answer, bool licensed) {
+  void ExitGame(const char* answer) {
     bool save_busy = false;
     ssf2t::test::MenuFlow menus(documents);
     Natives(menus, save_busy);
@@ -770,17 +795,6 @@ struct Harness {
     if (!menus.error().empty()) std::printf("  menu: %s\n", menus.error().c_str());
     std::printf("  exit ends in %s\n", menus.state().c_str());
     CHECK(menus.error().empty());
-    if (!licensed) {
-      EXPECT(Offered(menus), "a trial still gets the purchase screen on exit");
-      bool pressed = false;
-      menus.natives["IsNewlyPressedPF"] = [&pressed](const std::string& button) {
-        return button.starts_with("BUTTON4") && !std::exchange(pressed, true);
-      };
-      const int before = g_marketplace;
-      menus.Settle();
-      EXPECT(menus.Called("BuyFullVersion()") && g_marketplace == before + 1, "a trial can still buy the game");
-      return;
-    }
     EXPECT(menus.state() == "upsell_fsm_Confirm_Leaving_i000", "Exit Game asks to confirm");
     EXPECT(menus.Called("SetPopupTitle(exitgame_title)") && !Offered(menus), "Exit Game asks to confirm");
     CHECK(menus.Send(answer));
@@ -803,17 +817,17 @@ struct Harness {
     CHECK(TakePopup() == ssf2t::Tr(ssf2t::kOnlineUnavailableTitle));
     Restore(*guest);
     EXPECT(OnlineMatch(), kOnlineMatchReached);
-    ExitGame("accept_Yes", true);
-    ExitGame("accept_No", true);
-
-    CHECK(g_marketplace == 0);
+    ExitGame("accept_Yes");
+    ExitGame("accept_No");
     ReturnToMenu();
 
     const fs::path install = work / "licensed" / "plain";
     WriteBytes(install / ssf2t::kLicenseRecord, "license_mask=0\n");
     CHECK(!StartsFull(install));
+    LoseLicense();
     CHECK(!OnlineMatch());
-    ExitGame("accept_No", false);
+    ExitGame("accept_Yes");
+    ExitGame("accept_No");
     fs::remove(install / ssf2t::kLicenseRecord);
     CHECK(StartsFull(install));
     EXPECT(OnlineMatch(), kOnlineMatchReached);
@@ -1213,8 +1227,9 @@ struct Harness {
 
   uint32_t InviteFlag() const { return build.net_manager + ssf2t::kAcceptedInviteOffset; }
 
-  std::unique_ptr<Menus> MainMenu() {
-    auto flows = documents;
+  std::unique_ptr<Menus> MainMenu() { return MainMenu(Flows()); }
+
+  std::unique_ptr<Menus> MainMenu(std::map<std::string, std::string> flows) {
     flows.erase("player_match_fsm");
     auto menus = std::make_unique<Menus>(std::move(flows));
     Menus& m = *menus;
@@ -1313,18 +1328,21 @@ struct Harness {
     CHECK(Healthy(*menus));
   }
 
+  // The game's own purchase screen, which only the menus as shipped still have.
   std::unique_ptr<Menus> PurchaseMenus() {
-    auto menus = MainMenu();
+    auto menus = MainMenu(shipped);
     menus->Send("accept_UnlockFullGame");
     menus->Send("outro_screen_transition_done");
     CHECK(menus->At(kPurchaseScreen) && Healthy(*menus));
     return menus;
   }
 
-  void TrialPurchaseScreen(const fs::path& install) {
-    std::printf("trial: the purchase screen with online off, the service away and LIVE\n");
+  // Every way out of a purchase screen works, should a route to it ever be left.
+  void ShippedPurchaseScreen(const fs::path& install) {
+    std::printf("the shipped menus without a license: the purchase screen with online off, the service away and signed in\n");
     WriteBytes(install / ssf2t::kLicenseRecord, "license_mask=0\n");
     CHECK(!StartsFull(install));
+    LoseLicense();
     for (const bool online : {false, true}) {
       SetOnline(online);
       if (online) Cut(*guest);
@@ -1343,9 +1361,8 @@ struct Harness {
     }
     Restore(*guest);
     auto menus = PurchaseMenus();
-    const int before = g_marketplace;
     menus->Press("BUTTON4");
-    EXPECT(g_marketplace == before + 1 && !menus->Popups() && AtMainMenu(*menus), kPurchaseTrap);
+    EXPECT(menus->flow.Called("BuyFullVersion()") && !menus->Popups() && AtMainMenu(*menus), kPurchaseTrap);
     fs::remove(install / ssf2t::kLicenseRecord);
     CHECK(StartsFull(install));
   }
@@ -1431,8 +1448,8 @@ struct Harness {
     SetOnline(true);
     Restore(*guest);
     LicensedMenus();
-    if (g_defect == Defect::kLicenseFromSettingsFile) return;
-    TrialPurchaseScreen(install);
+    if (g_defect != Defect::kNone) return;
+    ShippedPurchaseScreen(install);
     RefusedOnlineMatch();
     RefusedInvite();
   }
@@ -1458,10 +1475,14 @@ struct Harness {
     // The controller that drives the menus, as SetControllerMask leaves it.
     ssf2t::StoreBE32(base, build.user_index, 0);
     if (g_report) return Report();
+    Walk();
+  }
+
+  void Walk() {
     LicensesAndInstalls();
     if (g_defect == Defect::kTrialAlwaysFull) return;
     CHECK(BecomeFriends(*guest, *peer));
-    if (g_defect == Defect::kLicenseFromSettingsFile) {
+    if (g_defect != Defect::kNone) {
       Restore(*guest);
       EXPECT(OnlineMatch(), kOnlineMatchReached);
       return;
@@ -1487,6 +1508,7 @@ REX_FUNC(HarnessEntry) {
     g_harness->ctx = &ctx;
     g_harness->base = base;
     EXPECT(g_harness->GuestFullVersion(), "the title runs again after a shutdown");
+    EXPECT(g_marketplace == 0, kNoMarketplace);
   } else {
     g_harness->Run(ctx, base);
   }
@@ -1516,6 +1538,8 @@ int SetupFailed(const char* what) {
   return 1;
 }
 
+rex::Result<void> NotStarted() { return rex::Err(rex::ErrorCategory::kRuntime, "the install was refused"); }
+
 int NotRun(const char* why) {
   std::printf("not run: %s\n", why);
   return 77;
@@ -1530,7 +1554,7 @@ int main(int argc, char** argv) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode != "base013" && mode != "tu023") {
-    std::printf("usage: %s base013|tu023 [--report=SSF2-28576Y] [--defect=license-from-settings-file|trial-always-full]\n",
+    std::printf("usage: %s base013|tu023 [--report=SSF2-28576Y] [--defect=license-from-settings-file|license-lost|trial-always-full]\n",
                 argv[0]);
     return 2;
   }
@@ -1538,10 +1562,11 @@ int main(int argc, char** argv) {
     const std::string arg = argv[i];
     if (arg == "--report=SSF2-28576Y") g_report = true;
     else if (arg == "--defect=license-from-settings-file") g_defect = Defect::kLicenseFromSettingsFile;
+    else if (arg == "--defect=license-lost") g_defect = Defect::kLicenseLost;
     else if (arg == "--defect=trial-always-full") g_defect = Defect::kTrialAlwaysFull;
     else return 2;
   }
-  if (g_report && g_defect == Defect::kTrialAlwaysFull) return 2;
+  if (g_report ? g_defect == Defect::kTrialAlwaysFull : g_defect == Defect::kLicenseLost) return 2;
   const char* url = std::getenv("SSF2T_LOBBY_TEST_URL");
   if (!url || !*url) return NotRun("set SSF2T_LOBBY_TEST_URL to a local lobby server");
 
@@ -1567,7 +1592,7 @@ int main(int argc, char** argv) {
   int result = 1;
   {
     Harness harness{build, source, work, url};
-    harness.documents = ssf2t::test::FlowDocuments(source / "game/extracted/flog_x360.fpg");
+    harness.ReadFlows();
     const fs::path install = work / fs::path(u8"Jogos \u00C1udio & V\u00EDdeo \u30B2\u30FC\u30E0");
     harness.MakeInstall(install);
     const ssf2t::GameCheck check = ssf2t::CheckGameFiles(install);
@@ -1590,7 +1615,7 @@ int main(int argc, char** argv) {
     if (!runtime || !runtime->GetTitlePaths().game_root.SetText(rex::SettingLayer::kRuntime, ssf2t::Utf8(install))) {
       return SetupFailed("game paths");
     }
-    if (auto loaded = harness.StartTitle(install, [&] { return runtime->Load(); }); !loaded) {
+    if (auto loaded = harness.StartTitle(install, [&] { return runtime->Load(); }, NotStarted()); !loaded) {
       std::printf("the game did not load from an accented folder\n");
       return 1;
     }
@@ -1618,14 +1643,16 @@ int main(int argc, char** argv) {
     runtime->Unload(rex::kernel::TitleUnloadReason::kAppStop);
     EXPECT(!runtime->IsLoaded(), "the runtime shuts down after online play");
     g_reloaded = true;
-    const bool reloaded = static_cast<bool>(harness.StartTitle(install, [&] { return runtime->Load(); }));
+    const bool reloaded = static_cast<bool>(harness.StartTitle(install, [&] { return runtime->Load(); }, NotStarted()));
     EXPECT(reloaded && RunGuestThread(*runtime, entry), "the title loads again after a shutdown");
     runtime.reset();
     std::printf("runtime shut down\n");
 
     std::printf("%s: %d checks, %d failures\n", mode.c_str(), g_checks, g_failures);
     if (g_report && g_defect != Defect::kNone) {
-      const std::set<std::string> expected = {kOnlineMatchReached, kNoPurchase};
+      // A lost license closes Online Match, but only the 0.4.0 menus turned that into an offer to buy the game.
+      std::set<std::string> expected = {kOnlineMatchReached};
+      if (g_defect == Defect::kLicenseFromSettingsFile) expected.insert(kNoPurchase);
       const bool detected = harness.healthy_walk_passed && walked == expected;
       std::printf("%s\n", detected ? "exactly the introduced defect is detected"
                                    : "the introduced defect was not detected exactly");
@@ -1635,7 +1662,7 @@ int main(int argc, char** argv) {
       std::printf("%s\n", detected ? "the 0.4.0 defect is detected" : "the 0.4.0 defect went unnoticed");
       result = detected ? 0 : 1;
     } else if (g_defect == Defect::kTrialAlwaysFull) {
-      const bool detected = g_failed.contains(kTrialStays);
+      const bool detected = g_failed.contains(kNotReadyRefused);
       std::printf("%s\n", detected ? "an unlocked trial is detected" : "an unlocked trial went unnoticed");
       result = detected ? 0 : 1;
     } else {

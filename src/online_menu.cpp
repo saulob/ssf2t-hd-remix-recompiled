@@ -201,6 +201,14 @@ bool PatchPauseTraining(std::string& s) {
          ReplaceOnce(s, "<anim>highlight_pausetrain_8</anim>", "<anim>highlight_pausetrain_7</anim>");
 }
 
+// Network Smoothing delays the input of the original netcode, which the port's rollback replaces. It is the last row, so the
+// others stay in place. Its value grid stays because the game writes to it.
+bool PatchGameSettings(std::string& s) {
+  bool ok = Erase(s, "row", "inputDelay_values") && EraseAnimEvent(s, "Highlight_PositionAnim_R7");
+  for (const char* name : {"inputDelay_highlight", "inputDelay", "inputdelay_text_1"}) ok = ok && Hide(s, "UIText", name);
+  return ok;
+}
+
 std::optional<Span> Screen(std::string_view xml, std::string_view screen) {
   constexpr std::string_view kOpen = "<UIScreen>";
   const std::string name_tag = NameTag(screen);
@@ -301,8 +309,9 @@ std::optional<ScreenSetPatch> PatchScreenSet(std::string_view xml) {
   patch.main_menu = PatchScreen(patch.xml, kMainMenuScreen, PatchMainMenu);
   patch.pause_menu = PatchScreen(patch.xml, kPauseMenuScreen, PatchPauseMenu);
   patch.pause_training = PatchScreen(patch.xml, kPauseTrainingScreen, PatchPauseTraining);
+  patch.network_smoothing = PatchScreen(patch.xml, kGameSettingsScreen, PatchGameSettings);
   if (!patch.multiplayer && !patch.player_match && !patch.create_match && !patch.main_menu && !patch.pause_menu &&
-      !patch.pause_training) {
+      !patch.pause_training && !patch.network_smoothing) {
     return std::nullopt;
   }
   return patch;
@@ -350,6 +359,9 @@ HelpTextPatch PatchHelpText(uint8_t* table) {
   }
   if (uint8_t* entry = HelpEntry(table, kPauseTrainingScreen); entry && LoadBE32(entry, 4) == 8) {
     patch.pause_training = RemoveHelpRow(entry, 5);
+  }
+  if (uint8_t* entry = HelpEntry(table, kGameSettingsScreen); entry && LoadBE32(entry, 4) == 7) {
+    patch.network_smoothing = RemoveHelpRow(entry, 6);
   }
   return patch;
 }

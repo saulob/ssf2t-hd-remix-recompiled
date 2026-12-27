@@ -1,10 +1,7 @@
-#include <algorithm>
 #include <cstring>
 #include <string>
 #include <string_view>
 
-#include <rex/kernel/heap.h>
-#include <rex/kernel/title_runtime.h>
 #include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
@@ -14,10 +11,9 @@
 #include "character/ultra_fighters.h"
 #include "character/versus_cpu.h"
 #include "guest_memory.h"
+#include "menu_documents.h"
 #include "online_menu.h"
 #include "player_match_guest.h"
-#include "port_settings.h"
-#include "settings.h"
 #include "skip_intro.h"
 #include "title_update_image.h"
 
@@ -44,12 +40,6 @@ bool StartsLikeScripts(const char* text) {
   return std::string_view(text, size).find("<scripts>") != std::string_view::npos;
 }
 
-bool StartsLikeGameflowFsm(const char* text) {
-  const void* end = std::memchr(text, '\0', ssf2t::kGameflowHead);
-  const size_t size = end ? size_t(static_cast<const char*>(end) - text) : ssf2t::kGameflowHead;
-  return ssf2t::IsGameflowFsmHead(std::string_view(text, size));
-}
-
 bool StartsLikeDescriptors(const char* text) {
   constexpr std::string_view kOpen = "<UIElementDescriptors>";
   return std::strncmp(text, kOpen.data(), kOpen.size()) == 0;
@@ -63,9 +53,7 @@ void LogMultiplayerItems(const char* guest) {
 
 template <typename G>
 struct OnlineMenuHooks {
-  // TiXmlDocument::Parse(this, text, location, encoding). The loader frees `text` right after parsing, so the
-  // document holds no pointer into it and a patched copy can be parsed instead. The returned text position is mapped
-  // back onto the guest's buffer.
+  // TiXmlDocument::Parse(this, text, location, encoding).
   static void ParseXml(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     const uint32_t text = ctx.r4.u32;
     const char* guest_text = text ? reinterpret_cast<const char*>(GuestPtr(base, text)) : nullptr;
@@ -80,7 +68,7 @@ struct OnlineMenuHooks {
         REXLOG_INFO("ultra fighter screens patched moves={} results={} ending={} guest={}", moves, results, ending,
                     G::kName);
       }
-      if ((!patch && !moves && !results && !ending) || !ParsePatched(ctx, base, original, moves_xml)) {
+      if ((!patch && !moves && !results && !ending) || !ssf2t::ParseGuestXml(ctx, base, original, moves_xml)) {
         REXLOG_INFO("multiplayer menu layout original guest={}", G::kName);
         original(ctx, base);
         return;
@@ -94,6 +82,8 @@ struct OnlineMenuHooks {
                   G::kName);
       REXLOG_INFO("leaderboards menu entry removed main={} pause={} training_pause={} guest={}", patch->main_menu,
                   patch->pause_menu, patch->pause_training, G::kName);
+      REXLOG_INFO("network smoothing row removed={} reason=the port's rollback sets its own delay guest={}",
+                  patch->network_smoothing, G::kName);
       return;
     }
     if (guest_text && StartsLikeScripts(guest_text)) {
@@ -105,7 +95,7 @@ struct OnlineMenuHooks {
       const bool lobby_input = ssf2t::character::PatchLobbyCpuScript(scripts);
       const bool lobby_footer = ssf2t::character::PatchLobbyFooterScript(scripts);
       const bool versus_cpu = lobby_input || lobby_footer;
-      if ((patch || moves || results || versus_cpu) && ParsePatched(ctx, base, original, scripts)) {
+      if ((patch || moves || results || versus_cpu) && ssf2t::ParseGuestXml(ctx, base, original, scripts)) {
         if (patch) {
           REXLOG_INFO("game_lobby actions removed gamer_card={} players_list={} slot_help={} guest={}",
                       patch->gamer_card, patch->players_list, patch->slot_help, G::kName);
@@ -120,38 +110,13 @@ struct OnlineMenuHooks {
       const bool grid = ssf2t::character::PatchResultsGrid(descriptors);
       const bool animations = ssf2t::character::PatchResultsAnimations(descriptors);
       const bool ending = ssf2t::character::PatchEndingAnimations(descriptors);
-      if ((grid || animations || ending) && ParsePatched(ctx, base, original, descriptors)) {
+      if ((grid || animations || ending) && ssf2t::ParseGuestXml(ctx, base, original, descriptors)) {
         REXLOG_INFO("ultra fighter descriptors patched grid={} animations={} ending={} guest={}", grid, animations,
                     ending, G::kName);
         return;
       }
     }
-    if (guest_text && ssf2t::Settings().skip_intro.Get() && StartsLikeGameflowFsm(guest_text)) {
-      const auto patched = ssf2t::PatchGameflowIntro(guest_text);
-      if (patched && ParsePatched(ctx, base, original, *patched)) {
-        return;
-      }
-    }
-    original(ctx, base);
-  }
-
-  // Parses `xml` in place of the guest's text; the returned text position is mapped back onto the guest's buffer.
-  static bool ParsePatched(PPCContext& ctx, uint8_t* base, PPCFunc* original, const std::string& xml) {
-    const uint32_t text = ctx.r4.u32;
-    const uint32_t original_size = uint32_t(std::strlen(reinterpret_cast<const char*>(GuestPtr(base, text))));
-    const uint32_t size = uint32_t(xml.size() + 1);
-    const uint32_t copy = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(size);
-    if (!copy) return false;
-    std::memcpy(GuestPtr(base, copy), xml.c_str(), size);
-    ctx.r4.u64 = copy;
-    original(ctx, base);
-    const uint32_t end = ctx.r3.u32;
-    if (end >= copy && end < copy + size) {
-      const uint32_t left = std::min<uint32_t>(copy + size - 1 - end, original_size);
-      ctx.r3.u64 = text + original_size - left;
-    }
-    REX_RUNTIME()->GetGuestHeap().SystemHeapFree(copy);
-    return true;
+    if (!ssf2t::ParseMenuFlow(ctx, base, original, G::kName)) original(ctx, base);
   }
 
   static void LoadHelpText(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
@@ -161,6 +126,7 @@ struct OnlineMenuHooks {
                 patch.multiplayer, patch.player_match, patch.create_match, G::kName);
     REXLOG_INFO("leaderboards menu help rows main={} pause={} training_pause={} guest={}", patch.main_menu,
                 patch.pause_menu, patch.pause_training, G::kName);
+    REXLOG_INFO("network smoothing help row removed={} guest={}", patch.network_smoothing, G::kName);
   }
 
   // Runs on each help-bar refresh; logs only when the Multiplayer or Game Lobby screen becomes the current one.

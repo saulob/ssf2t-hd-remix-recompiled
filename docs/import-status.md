@@ -11,7 +11,7 @@
 ## Imports needing project attention
 
 - `XGetVideoMode`: Geometry Wars forces the non-HD video mode in `aspect_render.cpp`. Not yet ported; decide after the first log.
-- `XamShowAchievementsUI`: SDK stub, replaced by a hook on the game's wrapper `sub_839C4480` that opens the Achievements overlay (see [save-and-achievements.md](save-and-achievements.md)). `XamShowMarketplaceUI` stays an SDK stub.
+- `XamShowAchievementsUI`: SDK stub, replaced by a hook on the game's wrapper `sub_839C4480` that opens the Achievements overlay (see [save-and-achievements.md](save-and-achievements.md)). `XamShowMarketplaceUI` stays an SDK stub: the generated code links to it, but the port removes the menu states that led to it (see [online.md](online.md#purchase-screens)).
 - `XamContentInstall`, `XamShowGameInviteUI`, `XamShowGamerCardUIForXUID`, `XamShowPlayerReviewUI`, `XamShowPlayersUI`, `XamVoiceSubmitPacket`, `NetDll_XNetGetConnectStatus`, `NetDll_XNetQosLookup`: SDK stubs; these are online or UI calls and are not needed for offline startup.
 - `VdInitializeEngines`, `VdSetSystemCommandBufferGpuIdentifierAddress`, `VdShutdownEngines`: no-ops of the SDK in the graphics path. Watch the first log for their effect on Xenos init; the Geometry Wars and Hard Corps Xenos patches do not change them.
 - `XAudioGetVoiceCategoryVolume`: returns a fixed 1.0.

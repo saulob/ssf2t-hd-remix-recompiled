@@ -763,7 +763,20 @@ exit (Complete-Validation $run)
     Check "-Filter SSF2-28576Y selects the report's steps and what they rest on alone ($($buyScreen.Ids.Count))" ($buyScreen.Code -eq 0 -and
         @('ssf2_28576y_base013', 'ssf2_28576y_base013_menus', 'ssf2_28576y_tu023_refused-invite-stays', 'online_access_base013', 'game_license' |
                 Where-Object { $buyScreen.Ids -notcontains "windows/$_" }).Count -eq 0 -and
-        @($buyScreen.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_28576y_|online_access_|game_license)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+        @($buyScreen.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_28576y_|online_access_|game_license(_\w+_mutant)?$)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $licenses = Invoke-Gate '-Filter', 'issues-19-26', '-List', '-Platform', 'Windows'
+    Check 'a new report adds no steps to the filters of older ones' ($licenses.Code -eq 0 -and $licenses.Ids -contains 'windows/game_license_fix_removed_mutant' -and
+        @(@($old.Ids) + $licenses.Ids + $buyScreen.Ids | Where-Object { $_ -match '_defect_|ssf2_3hbc4r_|purchase_menus|play_page|unsafe_menus' }).Count -eq 0)
+    $noSale = Invoke-Gate '-Filter', 'SSF2-3HBC4R', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-3HBC4R selects the report's steps and what they rest on alone ($($noSale.Ids.Count))" ($noSale.Code -eq 0 -and
+        @('ssf2_3hbc4r_base013_purchase-flows-left', 'ssf2_3hbc4r_base013_license-lost', 'ssf2_3hbc4r_tu023_exit-still-sells', 'ssf2_3hbc4r_tu023_marketplace-after-sign-in',
+            'ssf2_3hbc4r_base013_no-memory-sells', 'ssf2_3hbc4r_tu023_unsafe-menu-runs', 'purchase_menus_defect_--defect=offers_left', 'purchase_menus_defect_--defect=dead_end',
+            'purchase_menus_defect_--defect=starts_on_an_offer', 'purchase_menus_defect_--defect=exit_game_lost', 'game_files_defect_--defect=trial_record_missed',
+            'purchase_menus', 'purchase_menus_defect_--defect=flows_left', 'game_license_defect_--defect=refusal_ignored', 'game_files_defect_--defect=unlicensed_accepted',
+            'play_page', 'unsafe_menus', 'unsafe_menus_defect_--defect=in_place_overflow', 'ssf2_28576y_base013', 'ssf2_28576y_tu023_menus', 'online_access_tu023', 'game_files', 'skip_intro' |
+                Where-Object { $noSale.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($noSale.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_3hbc4r_|ssf2_28576y_|online_(access_|menu$|setting$)|game_license|game_files|purchase_menus|play_page$|unsafe_menus|skip_intro$|player_match$|log_filter$|localization_source$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        $noSale.Ids.Count -eq @($noSale.Ids | Sort-Object -Unique).Count)
     $sides = Invoke-Gate '-Filter', 'SSF2-8DAU7J', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |

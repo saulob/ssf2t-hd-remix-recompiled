@@ -248,6 +248,8 @@ std::string GameStateName(GameFiles state) {
       return "unsupported title update";
     case GameFiles::kUpdateOnly:
       return "title update installed, game missing";
+    case GameFiles::kUnlicensed:
+      return "without a full game license";
   }
   return "unknown";
 }

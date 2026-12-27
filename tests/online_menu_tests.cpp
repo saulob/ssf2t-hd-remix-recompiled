@@ -1,6 +1,7 @@
 // Online Match menu tests: the UIScreenSet edits (Multiplayer with Local Match and Online Match only, Online Match
 // with Find Match and Create Match only, Create Player Match without private slots or the lobby size, Main Menu and
-// Pause Menus without Leaderboards), the help-line table, and the hook wiring for both images.
+// Pause Menus without Leaderboards, Game Settings without Network Smoothing), the help-line table, and the hook wiring
+// for both images.
 // Pure logic and source reads, no window or game files.
 // Run: ssf2t_online_menu_tests
 
@@ -178,6 +179,29 @@ std::string CreateMatchScreen() {
   return s;
 }
 
+// Game Settings, whose grid rows are value grids.
+const std::vector<std::string> kSettingsRows = {"rounds", "speed", "timer", "handicap", "graphics", "widescreen", "inputDelay"};
+
+std::string GameSettingsScreen() {
+  std::string s = Tabs(1) + "<UIScreen>\n" + Tabs(2) + "<name>GameSettings</name>\n" + Tabs(2) + "<UIActivationGrid>\n";
+  for (const std::string& row : kSettingsRows) s += Row(row + "_values");
+  s += Tabs(2) + "</UIActivationGrid>\n" + Tabs(2) + "<uiElements>\n" + Tabs(4) + "<UIElementGroup>\n" + Tabs(5) +
+       "<name>activefonts</name>\n";
+  for (const std::string& row : kSettingsRows) s += Text(row + "_highlight", "1170 723 10", row, "NAME_L");
+  s += Text("inputdelay_text_highlight", "1880 736 13", "inputDelay", "MED_L", true);
+  s += Tabs(4) + "</UIElementGroup>\n" + Tabs(4) + "<UIElementGroup>\n" + Tabs(5) + "<name>highlight_move_group</name>\n";
+  for (size_t i = 0; i < kSettingsRows.size(); ++i) {
+    s += Highlight("Highlight_PositionAnim_R" + std::to_string(i + 1), kSettingsRows[i]);
+  }
+  s += Tabs(4) + "</UIElementGroup>\n" + Tabs(4) + "<UIElementGroup>\n" + Tabs(5) + "<name>inactivefonts</name>\n";
+  for (const std::string& row : kSettingsRows) s += Text(row, "1170 723 16", row, "NAME_L");
+  s += Text("inputdelay_text_1", "1880 736 13", "inputDelay", "MED_L");
+  s += Tabs(4) + "</UIElementGroup>\n";
+  for (const std::string& row : kSettingsRows) s += Item("UIGrid", row + "_values", row, "");
+  s += Tabs(2) + "</uiElements>\n" + Tabs(1) + "</UIScreen>\n";
+  return s;
+}
+
 std::string LocalLobbyScreen() {
   return Tabs(1) + "<UIScreen>\n" + Tabs(2) + "<name>LocalMatchLobby</name>\n" + Tabs(2) + "<UIActivationGrid>\n" +
          Row("multiplayerItem2") + Tabs(2) + "</UIActivationGrid>\n" + Tabs(1) + "</UIScreen>\n";
@@ -304,6 +328,7 @@ std::string ScreenSet() {
          MenuScreen("PauseMenu_Demo", kPauseEntries, kPauseLayout) +
          MenuScreen("PauseMenu_Training", kTrainingEntries, kTrainingLayout) +
          MenuScreen("PauseMenu_Training_ps3", kTrainingEntries, kTrainingLayout) + LeaderboardSelectScreen() +
+         GameSettingsScreen() +
          "</UIScreenSet>\n";
 }
 
@@ -649,6 +674,36 @@ void TestTrainingPauseHasNoLeaderboards() {
   CHECK(GridRows(ScreenOf(patch->xml, "PauseMenu_Training")).size() == 7);
 }
 
+void TestGameSettingsHasNoNetworkSmoothing() {
+  const std::string original = ScreenSet();
+  const auto patch = PatchScreenSet(original);
+  CHECK(patch && patch->network_smoothing);
+  if (!patch) return;
+  const std::string before = ScreenOf(original, "GameSettings"), screen = ScreenOf(patch->xml, "GameSettings");
+  std::vector<std::string> kept = GridRows(before);
+  CHECK(kept.size() == 7 && kept.back() == "inputDelay_values");
+  kept.pop_back();
+  CHECK(GridRows(screen) == kept);
+  CHECK(!Has(screen, "Highlight_PositionAnim_R7") && Has(screen, "Highlight_PositionAnim_R6"));
+  // The game still writes the value, so its grid and texts exist and none of them is drawn.
+  CHECK(!ElementOf(screen, "UIGrid", "inputDelay_values").empty());
+  for (const char* name : {"inputDelay_highlight", "inputDelay", "inputdelay_text_1", "inputdelay_text_highlight"}) {
+    CHECK(Has(ElementOf(screen, "UIText", name), "<visible>false</visible>"));
+  }
+  for (size_t i = 0; i + 1 < kSettingsRows.size(); ++i) {
+    for (const std::string& name : {kSettingsRows[i], kSettingsRows[i] + "_highlight"}) {
+      CHECK(ElementOf(screen, "UIText", name) == ElementOf(before, "UIText", name));
+    }
+  }
+
+  std::string other = original;
+  const std::string text = "<name>inputdelay_text_1</name>";
+  other.replace(other.find(text), text.size(), "<name>inputdelay_text_9</name>");
+  const auto whole = PatchScreenSet(other);
+  CHECK(whole && !whole->network_smoothing && whole->main_menu);
+  if (whole) CHECK(ScreenOf(whole->xml, "GameSettings") == ScreenOf(other, "GameSettings"));
+}
+
 void TestOtherMenusAndLeaderboardScreensStayAuthored() {
   const std::string original = ScreenSet();
   const auto patch = PatchScreenSet(original);
@@ -720,6 +775,7 @@ std::vector<uint8_t> HelpTable() {
   put(23, "pauseMenu_Regular_ps3", {0xE0, 0xE1, 0xE2, 0xE3, 0xE5});
   put(24, "pauseMenu_Training", {0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7});
   put(25, "pauseMenu_Demo", {0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6});
+  put(26, "gameSettings", {0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66});
   return table;
 }
 
@@ -754,13 +810,15 @@ void TestHelpLinesFollowTheRows() {
   CHECK((HelpLines(table, 21) == std::vector<uint32_t>{0xB0, 0xB1, 0xB2, 0xB4}));
   CHECK((HelpLines(table, 23) == std::vector<uint32_t>{0xE0, 0xE1, 0xE2, 0xE3, 0xE5}));
   CHECK((HelpLines(table, 25) == std::vector<uint32_t>{0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6}));
+  CHECK(patch.network_smoothing);
+  CHECK((HelpLines(table, 26) == std::vector<uint32_t>{0x60, 0x61, 0x62, 0x63, 0x64, 0x65}));
   CHECK(HelpTextScreenText(table.data(), kMultiplayerScreen) == 0x8009);
   CHECK(HelpTextScreenText(table.data(), "Unknown") == 0);
   // A table that is already patched (or laid out differently) is left alone.
   const std::vector<uint8_t> once = table;
   const HelpTextPatch again = PatchHelpText(table.data());
   CHECK(!again.multiplayer && !again.player_match && !again.create_match && table == once);
-  CHECK(!again.main_menu && !again.pause_menu && !again.pause_training);
+  CHECK(!again.main_menu && !again.pause_menu && !again.pause_training && !again.network_smoothing);
 }
 
 void TestHooksCoverBothImages() {
@@ -775,7 +833,7 @@ void TestHooksCoverBothImages() {
   CHECK(Base013PlayerMatch::kHelpTextLoad == 0x823D4150 && TitleUpdate023PlayerMatch::kHelpTextLoad == 0x823D4820);
   CHECK(Base013PlayerMatch::kHelpTextTable == 0x83C28140 && TitleUpdate023PlayerMatch::kHelpTextTable == 0x83C284B8);
   CHECK(Base013PlayerMatch::kErrorLevel == 0x83E37F74 && TitleUpdate023PlayerMatch::kErrorLevel == 0x83E3848C);
-  CHECK(Has(menu, "SystemHeapFree(copy)"));
+  CHECK(Has(ReadSource("menu_documents.cpp"), "SystemHeapFree(copy)"));
   const std::string cmake = ReadFile(std::filesystem::path(SSF2T_SOURCE_DIR) / "CMakeLists.txt");
   CHECK(Has(cmake, "src/online_menu.cpp") && Has(cmake, "src/online_menu_hook.cpp"));
 }
@@ -923,6 +981,7 @@ int main() {
   TestMainMenuHasNoLeaderboards();
   TestPauseMenuHasNoLeaderboards();
   TestTrainingPauseHasNoLeaderboards();
+  TestGameSettingsHasNoNetworkSmoothing();
   TestOtherMenusAndLeaderboardScreensStayAuthored();
   TestLeaderboardsPatchIsAllOrNothingPerScreen();
   TestLeaderboardInfrastructureIsKept();

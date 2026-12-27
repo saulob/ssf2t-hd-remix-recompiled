@@ -3,16 +3,23 @@
 // Install Game and Install Title Update each accept only their own package, Remove Title Update deletes only the
 // installed default.xexp, and the Play page text, buttons and image selection are derived from the same check.
 // Run: ssf2t_game_files_tests [default.xex]
+//      ssf2t_game_files_defect_tests --defect=<name in kProofs>
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
+#include <random>
+#include <set>
 #include <string>
+#include <string_view>
 
 #include "character/character_packages.h"
+#include "defect_proof.h"
 #include "game_files.h"
+#include "game_license.h"
 
 using namespace ssf2t;
 namespace fs = std::filesystem;
@@ -21,18 +28,22 @@ namespace {
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
 
+// Several builds of this suite run at the same time, so each process needs its own folder.
 fs::path MakeDir(const char* name) {
-  const fs::path dir = fs::temp_directory_path() / "ssf2t_game_files_tests" / name;
+  static const std::string process = "ssf2t_game_files_tests_" + std::to_string(std::random_device{}());
+  const fs::path dir = fs::temp_directory_path() / process / name;
   std::error_code ec;
   fs::remove_all(dir, ec);
   fs::create_directories(dir, ec);
@@ -130,6 +141,61 @@ void TestTitleUpdateIsOptional(const fs::path& real_xex, const fs::path& real_xe
     CHECK(check.state == GameFiles::kReady && check.guest == GuestVersion::kTitleUpdate023);
   }
   fs::remove_all(dir);
+}
+
+void WriteLicense(const fs::path& game, std::optional<uint32_t> record) {
+  fs::remove(game / kLicenseRecord);
+  if (record) std::ofstream(game / kLicenseRecord, std::ios::binary) << "license_mask=" << *record << '\n';
+}
+
+// Installing and removing the Title Update any number of times leaves the license as the game package gave it.
+void TestSwitchingTheUpdateKeepsTheLicense(const fs::path& real_xex, const fs::path& real_xexp) {
+  const fs::path dir = MakeDir("switching") / fs::path(u8"Instala\u00E7\u00E3o \u30B2\u30FC\u30E0");
+  fs::create_directories(dir);
+  fs::copy_file(real_xex, dir / "default.xex");
+  std::ofstream(dir / kAssetArchive, std::ios::binary).close();
+  fs::resize_file(dir / kAssetArchive, kAssetArchiveSize);
+  for (const std::optional<uint32_t> record : {std::optional<uint32_t>(), std::optional(1u), std::optional(0u)}) {
+    WriteLicense(dir, record);
+    const bool licensed = !record || *record;
+    const GameFiles expected = licensed ? GameFiles::kReady : GameFiles::kUnlicensed;
+    const auto expect = [&](GuestVersion guest) {
+      const GameCheck check = CheckGameFiles(dir);
+      const std::optional<GuestVersion> selected = SelectGuest(check, HostGuests{true});
+      CHECK(check.state == expected);
+      CHECK(check.guest == guest);
+      CHECK(selected == (licensed ? std::optional(guest) : std::nullopt));
+      CHECK(ReadLicenseRecord(dir) == record);
+    };
+    for (int cycle = 0; cycle < 3; ++cycle) {
+      expect(GuestVersion::kBase013);
+      fs::copy_file(real_xexp, dir / kTitleUpdateFile);
+      expect(GuestVersion::kTitleUpdate023);
+      const RemoveResult removed = RemoveTitleUpdate(dir);
+      CHECK(removed.removed && removed.files.state == expected);
+    }
+    expect(GuestVersion::kBase013);
+  }
+  fs::remove_all(dir.parent_path());
+}
+
+void TestUnlicensedInstallIsExplained() {
+  for (const GuestVersion guest : {GuestVersion::kBase013, GuestVersion::kTitleUpdate023}) {
+    GameCheck check;
+    check.state = GameFiles::kUnlicensed;
+    check.guest = guest;
+    const HostGuests host{true};
+    CHECK(!SelectGuest(check, host));
+    CHECK(!NeedsOtherGuest(check, GuestVersion::kBase013, host));
+    CHECK(DescribePlayCard(check, host).title == "Full game license needed");
+    CHECK(Contains(DescribePlayCard(check, host).detail, GuestExecutableVersion(guest)));
+    CHECK(Contains(DescribeGameFilesProblem(check, host), "Reinstall Game"));
+    CHECK(Contains(GameFilesLogText(check), "without a full game license"));
+    const GameButtons buttons = DescribeGameButtons(check, host);
+    CHECK(buttons.game_label == "Reinstall Game");
+    CHECK(buttons.update_installed == (guest == GuestVersion::kTitleUpdate023));
+    CHECK(DescribeInstalled(InstallResult{}, check.state).text != "Press Play to start the game.");
+  }
 }
 
 void TestExecutableVersion(const fs::path& real_xex, const fs::path& real_xexp) {
@@ -259,7 +325,8 @@ void TestGuestSelection() {
   CHECK(SelectGuest(Check(GameFiles::kReady)) == GuestVersion::kBase013);
   CHECK(SelectGuest(Check(GameFiles::kReady, GuestVersion::kTitleUpdate023)) == GuestVersion::kTitleUpdate023);
   for (GameFiles blocked :
-       {GameFiles::kMissing, GameFiles::kUnsupported, GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly}) {
+       {GameFiles::kMissing, GameFiles::kUnsupported, GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly,
+        GameFiles::kUnlicensed}) {
     CHECK(!SelectGuest(Check(blocked)));
   }
   CHECK(std::string(GuestExecutableVersion(GuestVersion::kBase013)) == kXexVersion);
@@ -287,7 +354,7 @@ void TestGuestSelection() {
 // The text never speaks of building or generating code.
 void TestNoDeveloperWording() {
   const GameFiles states[] = {GameFiles::kReady, GameFiles::kMissing, GameFiles::kUnsupported,
-                              GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly};
+                              GameFiles::kUpdateUnsupported, GameFiles::kUpdateOnly, GameFiles::kUnlicensed};
   for (GameFiles state : states) {
     for (GuestVersion guest : {GuestVersion::kBase013, GuestVersion::kTitleUpdate023}) {
       const GameCheck check = Check(state, guest);
@@ -571,13 +638,74 @@ void TestLicenseRecord() {
   };
   CHECK(record("license_mask=1\n") == 1u);
   CHECK(record("license_mask=0\r\n") == 0u);
-  for (const char* damaged : {"", "license_mask=", "license_mask=x\n", "something else\n"}) CHECK(!record(damaged));
+  for (const char* damaged : {"", "license_mask=", "license_mask=x\n", "something else\n"}) {
+    CHECK(!record(damaged));
+    CHECK(HasLicenseRecord(game));
+  }
   fs::remove_all(game);
 }
+
+// Whatever happened to the file, a license without the full game in it still counts.
+void TestARecordOfATrialIsNeverMissed() {
+  const fs::path game = MakeDir("trial_record");
+  CHECK(!HasLicenseRecord(game));
+  const auto read = [&game](std::string_view text) {
+    std::ofstream(game / kLicenseRecord, std::ios::binary | std::ios::trunc) << text;
+    return ReadLicenseRecord(game);
+  };
+  using namespace std::string_view_literals;
+  for (const std::string_view trial :
+       {"license_mask=0"sv, "license_mask=2\n"sv, "\xEF\xBB\xBFlicense_mask=0\r\n"sv, " license_mask = 0\n"sv, "LICENSE_MASK=0\n"sv,
+        "\nlicense_mask=0\n"sv, "damaged\nlicense_mask=0\n"sv, "license_mask=1\nlicense_mask=0\n"sv,
+        "license_mask=0\nlicense_mask=1\n"sv, "license_mask=x\nlicense_mask=0\n"sv,
+        "\xFF\xFEl\0i\0c\0e\0n\0s\0e\0_\0m\0a\0s\0k\0=\0" "0\0\r\0\n\0"sv}) {
+    const std::optional<uint32_t> mask = read(trial);
+    CHECK(mask && !(*mask & kFullLicense));
+  }
+  for (const std::string_view full : {"license_mask=1"sv, "license_mask=3\n"sv, "\xEF\xBB\xBFlicense_mask=1\r\n"sv, "License_Mask = 1\n"sv}) {
+    CHECK(read(full).value_or(0) & kFullLicense);
+  }
+  fs::remove_all(game);
+}
+
+#if defined(SSF2T_HAS_DEFECTS)
+const std::set<std::string> kLicenseChecks = {"check.state == expected",
+                                              "selected == (licensed ? std::optional(guest) : std::nullopt)",
+                                              "removed.removed && removed.files.state == expected"};
+std::set<std::string> With(std::set<std::string> checks, const char* another) {
+  checks.insert(another);
+  return checks;
+}
+const test::DefectProof kProofs[] = {
+    {"unlicensed_accepted", kLicenseChecks},
+    {"update_removal_drops_license", With(kLicenseChecks, "ReadLicenseRecord(dir) == record")},
+};
+
+int RunDefect(std::string_view option) {
+  if (option == "--defect=trial_record_missed") {
+    return test::ProveDefect({"trial_record_missed", {"mask && !(*mask & kFullLicense)", "read(full).value_or(0) & kFullLicense"}},
+                             TestARecordOfATrialIsNeverMissed, g_failed);
+  }
+  const fs::path game = fs::path(SSF2T_SOURCE_DIR) / "game" / "extracted";
+  for (const test::DefectProof& proof : kProofs) {
+    if (option != "--defect=" + std::string(proof.name)) continue;
+    if (!fs::exists(game / "default.xex") || !fs::exists(game / kTitleUpdateFile)) {
+      std::printf("not run: the game files are not on this machine\n");
+      return 77;
+    }
+    return test::ProveDefect(
+        proof, [&game] { TestSwitchingTheUpdateKeepsTheLicense(game / "default.xex", game / kTitleUpdateFile); }, g_failed);
+  }
+  return 2;
+}
+#endif
 
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(SSF2T_HAS_DEFECTS)
+  return RunDefect(argc == 2 ? argv[1] : "");
+#endif
   fs::path xex = fs::path(SSF2T_SOURCE_DIR) / "game" / "extracted" / "default.xex";
   if (argc > 1) xex = argv[1];
   const fs::path xexp = xex.parent_path() / kTitleUpdateFile;
@@ -590,6 +718,7 @@ int main(int argc, char** argv) {
   return g_checks > 0 && g_failures != 0 ? 0 : 1;
 #endif
   TestLicenseRecord();
+  TestARecordOfATrialIsNeverMissed();
   TestUnsupportedXexStillRejected();
   TestInstallMessages();
   TestPlayCardText();
@@ -600,10 +729,12 @@ int main(int argc, char** argv) {
   TestWrongKindMessages();
   TestRemovedMessages();
   TestRemoveTitleUpdateNoOp();
+  TestUnlicensedInstallIsExplained();
   TestExecutableVersion(have_xex ? xex : fs::path(), have_xexp ? xexp : fs::path());
   if (have_xex) {
     TestMixedCaseSupportedXexIsNormalized(xex);
     TestTitleUpdateIsOptional(xex, have_xexp ? xexp : fs::path());
+    if (have_xexp) TestSwitchingTheUpdateKeepsTheLicense(xex, xexp);
   } else {
     std::printf("skipped normalization: no default.xex at %s\n", xex.string().c_str());
   }

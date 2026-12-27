@@ -203,6 +203,22 @@ $Suites = @(
     @('issues 19 and 26 mutation: ignoring Online play off is caught', 'player_match_online_off_mutant', 'Base013', 'TU023', 'Player Match'),
     @('issues 19 and 26 mutation: ignoring the license record is caught', 'game_license_record_ignored_mutant', 'Base013', 'TU023', 'Settings'),
     @('issues 19 and 26 mutation: installing a trial package is caught', 'game_files_trial_package_mutant', 'Base013', 'TU023'),
+    @('SSF2-3HBC4R: the purchase flows leave the game''s own menu files, and nothing else does', 'purchase_menus', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: purchase flows left in the menus are caught', 'purchase_menus_defect --defect=flows_left', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu that is never shown is caught', 'purchase_menus_defect --defect=menu_not_shown', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu file edited by half is caught', 'purchase_menus_defect --defect=half_edited', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a Network Smoothing row that does nothing is caught', 'purchase_menus_defect --defect=smoothing_left', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu file of another layout left as it was is caught', 'purchase_menus_defect --defect=offers_left', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu file of another layout that traps the player is caught', 'purchase_menus_defect --defect=dead_end', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu file that starts on an offer and runs is caught', 'purchase_menus_defect --defect=starts_on_an_offer', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu file that loses its Exit Game and runs is caught', 'purchase_menus_defect --defect=exit_game_lost', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: an unlicensed install that starts is caught', 'game_license_defect --defect=refusal_ignored', 'Base013', 'TU023', 'Settings'),
+    @('SSF2-3HBC4R counterproof: an unlicensed install shown as ready is caught', 'game_files_defect --defect=unlicensed_accepted', 'Base013', 'TU023', 'Settings'),
+    @('SSF2-3HBC4R counterproof: a license lost with the Title Update is caught', 'game_files_defect --defect=update_removal_drops_license', 'Base013', 'TU023', 'Settings'),
+    @('SSF2-3HBC4R counterproof: a trial''s license record written another way and missed is caught', 'game_files_defect --defect=trial_record_missed', 'Base013', 'TU023', 'Settings'),
+    @('SSF2-3HBC4R: menus without guest memory and the end of the game an unsafe menu causes (headless processes, English and pt-BR)', 'unsafe_menus', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
+    @('SSF2-3HBC4R counterproof: a menu text written past the guest''s own buffer is caught', 'unsafe_menus_defect --defect=in_place_overflow', 'Base013', 'TU023', 'Hooks and patches'),
+    @('SSF2-3HBC4R: the Play page for every state of the install (keyboard, controller, scales, pt-BR)', 'play_page', 'Launcher controls', 'Settings', 'Localization pt-BR'),
     @('akuma bug fixes (setting, Remix frame patches on both builds, Classic and online safety, rejection)', 'akuma_bug_fixes', 'Base013', 'TU023', 'Hooks and patches', 'Settings'),
     @('versus cpu (opponent model, lobby patches, guest AI path on both images, hooks)', 'versus_cpu', 'Local multiplayer', 'Base013', 'TU023', 'Hooks and patches'),
     @('character moves page, winner quotes and legacy text lines', 'character_moves', 'Base013', 'TU023'),
@@ -477,7 +493,7 @@ $Suites = @(
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
 $AloneSuites = @(
-    'achievement', 'achievement_metadata', 'update', 'crash_report', 'crash_dump', 'lifecycle', 'launcher_lifecycle', 'title_thread_shutdown', 'physical_heap_stress',
+    'achievement', 'achievement_metadata', 'update', 'crash_report', 'crash_dump', 'lifecycle', 'launcher_lifecycle', 'unsafe_menus', 'unsafe_menus_defect', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'input_source_latency', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
@@ -805,6 +821,32 @@ foreach ($image in 'base013', 'tu023') {
                 -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
                 -SuiteArgs (@($image) + @($defect | Where-Object { $_ -ne 'menus' } | ForEach-Object { "--defect=$_" })))
     }
+    foreach ($case in @(
+            @('purchase-flows-left', 'purchase flows left in the running menus are caught'),
+            @('exit-still-sells', 'an Exit Game that opens the purchase screen is caught'),
+            @('marketplace-after-sign-in', 'a Marketplace call after a good sign-in is caught'),
+            @('online-error-sells', 'an online error shown as a purchase is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_3hbc4r_${image}_$defect" -Name "SSF2-3HBC4R: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
+                -SuiteArgs @($image, "--defect=$defect"))
+    }
+    foreach ($case in @(
+            @('no-memory-sells', 'a menu file left as shipped when the guest has no memory is caught'),
+            @('unsafe-menu-runs', 'a game that runs on after an unsafe menu file is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/ssf2_3hbc4r_${image}_$defect" -Name "SSF2-3HBC4R: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_unsafe_menus_defect_tests' -Alone `
+                -SuiteArgs @($image, "--defect=$($defect -replace '-', '_')"))
+    }
+    Add-Step (New-SuiteStep -Id "windows/ssf2_3hbc4r_${image}_license-lost" -Name "SSF2-3HBC4R: a license lost while the game runs is caught ($image)" `
+            -In $buildArea, 'Player Match', 'Direct / Relay', 'Online protocol', 'Settings' -Target 'ssf2t_online_access_tests' `
+            -SuiteArgs @($image, '--report=SSF2-28576Y', '--defect=license-lost') `
+            -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            & $SuiteReady $step
+        })
     foreach ($case in @(
             @('', "issue 22: the game's sounds, heard (levels, sides, first plays, selection, music, stability)"),
             @('original', "issue 22: the game's own first-play defect is caught"),

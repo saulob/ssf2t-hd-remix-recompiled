@@ -442,10 +442,11 @@ void TestHooksOfBothBuilds() {
   CHECK(Has(hook, "#if SSF2T_TITLE_UPDATE_IMAGE"));
   CHECK(Has(ReadText(Root() / "CMakeLists.txt"), "src/skip_intro_hook.cpp"));
 
-  const std::string parse = Between(parse_hooks, "static void ParseXml(PPCContext& ctx", "// Parses `xml` in place of");
-  const size_t fsm_gate = parse.find("if (guest_text && ssf2t::Settings().skip_intro.Get() && StartsLikeGameflowFsm(guest_text)) {");
-  const size_t fsm_patch = parse.find("ParsePatched(ctx, base, original, *patched)");
-  CHECK(fsm_gate != std::string::npos && fsm_patch > fsm_gate && fsm_patch < parse.rfind("original(ctx, base);"));
+  CHECK(Has(parse_hooks, "if (!ssf2t::ParseMenuFlow(ctx, base, original, G::kName)) original(ctx, base);"));
+  const std::string flow = Between(ReadSource("menu_documents.cpp"), "bool ParseMenuFlow(", "}  // namespace ssf2t");
+  const size_t gate = flow.find("if (Settings().skip_intro.Get()) {");
+  const size_t patch = flow.find("PatchGameflowIntro(xml)");
+  CHECK(gate != std::string::npos && patch > gate && patch < flow.find("ParseGuestXml(ctx, base, original, xml)"));
 
   for (const Build& build : kBuilds) {
     const std::string init = ReadText(Root() / "generated" / build.tree / "ssf2t_hd_remix_init.cpp");
@@ -595,8 +596,8 @@ void TestNoSideEffects() {
   std::printf("skip intro presses nothing, jumps nowhere and writes nothing else\n");
   const std::string header = ReadSource("skip_intro.h");
   const std::string hook = ReadSource("skip_intro_hook.cpp");
-  const std::string parse = ReadSource("online_menu_hook.cpp");
-  const std::string skip_branch = Between(parse, "if (guest_text && ssf2t::Settings().skip_intro.Get()", "original(ctx, base);");
+  const std::string parse = ReadSource("menu_documents.cpp");
+  const std::string skip_branch = Between(parse, "if (Settings().skip_intro.Get()) {", "const bool parsed");
   CHECK(!skip_branch.empty());
   for (const std::string* text : {&header, &hook, &skip_branch}) {
     CHECK(!Has(*text, "IsNewlyPressed") && !Has(*text, "title_to_main") && !Has(*text, "GameFlowSignal"));

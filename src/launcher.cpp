@@ -65,6 +65,7 @@
 #include "launcher_pages.h"
 #include "launcher_quit.h"
 #include "platform.h"
+#include "play_page.h"
 #include "presentation_setting.h"
 #include "settings.h"
 #include "stfs.h"
@@ -147,7 +148,8 @@ const char* TranslateLauncherText(const char* english) { return Tr(english); }
 
 GameCheck CheckAndLogGameFiles(const std::filesystem::path& game_dir) {
   const GameCheck check = CheckGameFiles(game_dir);
-  if (check.state == GameFiles::kUnsupported || check.state == GameFiles::kUpdateUnsupported) {
+  if (check.state == GameFiles::kUnsupported || check.state == GameFiles::kUpdateUnsupported ||
+      check.state == GameFiles::kUnlicensed) {
     REXLOG_WARN("{}", GameFilesLogText(check));
   }
   return check;
@@ -601,8 +603,7 @@ class LauncherDialog final : public LauncherView {
     if (install_.running()) {
       ui.StatusCard(trg::Status::kBusy, "Installing game files", nullptr, std::max(0.0f, install_.fraction()));
     } else {
-      const trg::Status status = playable_ ? trg::Status::kReady : trg::Status::kAttention;
-      ui.StatusCard(status, play_card_.title.c_str(), play_card_.detail.empty() ? nullptr : play_card_.detail.c_str());
+      GameFilesCard(ui, play_card_, playable_);
     }
     if (playable_ && online_page_.PlayNeedsTest(settings_)) {
       ImGui::PushStyleColor(ImGuiCol_Text, ui.theme().warn_dot);
@@ -620,16 +621,10 @@ class LauncherDialog final : public LauncherView {
       ui.Row("Game package");
       if (!ui.TaskProgress(install_)) {
         const GameButtons buttons = DescribeGameButtons(game_check_);
-        const bool game_clicked = buttons.game_installed ? ImGui::Button(Tr(buttons.game_label).c_str(), ImVec2(-FLT_MIN, 0))
-                                                         : ui.AccentButton(buttons.game_label.c_str());
-        bool update_clicked = false;
-        if (buttons.update_available) {
-          update_clicked = buttons.update_installed ? ImGui::Button(Tr(buttons.update_label).c_str(), ImVec2(-FLT_MIN, 0))
-                                                    : ui.AccentButton(buttons.update_label.c_str());
-        }
-        if (game_clicked) {
+        const PackageClicks clicks = PackageButtons(ui, buttons);
+        if (clicks.game) {
           BrowseAndInstall(InstallKind::kGame);
-        } else if (update_clicked) {
+        } else if (clicks.update) {
           if (buttons.update_installed) {
             RemoveTitleUpdateClicked();
           } else {
@@ -707,7 +702,8 @@ class LauncherDialog final : public LauncherView {
     achievements_.reset();
     SetGameFiles(result.files);
     const InstallMessage message = DescribeRemoved(result);
-    REXLOG_INFO("{}", message.title);
+    REXLOG_INFO("Title Update removed: {}", result.removed ? "yes" : "no");
+    REXLOG_INFO("{}", GameFilesLogText(result.files));
     launcher_->SetStatus(message.title + ". " + message.text, 6.0);
   }
 

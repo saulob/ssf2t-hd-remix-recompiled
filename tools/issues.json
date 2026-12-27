@@ -136,11 +136,17 @@
       "guest_parity", "global_feature_parity"
     ],
     "SSF2-8DAU7J": ["SSF2-8DAU7J", "log_filter"],
-    "SSF2-28576Y": ["SSF2-28576Y", "online_access", "game_license"],
+    "SSF2-28576Y": ["SSF2-28576Y", "online_access", "*/game_license", "*/game_license_*_mutant"],
+    "SSF2-3HBC4R": [
+      "SSF2-3HBC4R", "online_access", "game_license", "*/ssf2_28576y_base013", "*/ssf2_28576y_tu023", "*/ssf2_28576y_*_menus",
+      "*/ssf2_28576y_*_purchase-popup-returns", "*/ssf2_28576y_*_popup-returns-later", "*/ssf2_28576y_*_held-button-reopens",
+      "*/ssf2_28576y_*_refused-invite-stays", "*/game_files", "game_files_trial_package_mutant", "*/online_menu", "*/online_setting",
+      "*/skip_intro", "*/player_match", "*/log_filter", "*/localization_source", "global_feature_parity"
+    ],
     "issues-19-26": [
-      "online_access", "game_license", "player_match", "online_service", "online_connection", "online_integration",
+      "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",
-      "global_feature_parity", "platform_parity", "game_files"
+      "global_feature_parity", "platform_parity", "*/game_files", "*/game_files_base_only", "*/game_files_*_mutant"
     ],
     "issue-22": [
       "sound_voices", "audio_output", "audio_driver", "audio_worker", "xma_context", "evil_ryu_audio", "violent_ken_audio",
@@ -158,8 +164,8 @@
       "violent_ken", "fighter_identity", "character_packages", "guest_parity", "global_feature_parity", "platform_parity"
     ],
     "issue-2": [
-      "file_dialog", "file_browser", "file_picker", "game_files", "localization", "launcher_visual", "launcher_gamepad",
-      "launcher_quit", "log_filter", "linux_appimage", "platform_parity", "global_feature_parity"
+      "file_dialog", "file_browser", "file_picker", "*/game_files", "*/game_files_base_only", "*/game_files_*_mutant",
+      "localization", "launcher_visual", "launcher_gamepad", "launcher_quit", "log_filter", "linux_appimage", "platform_parity", "global_feature_parity"
     ],
     "issue-17-matrix": ["versus_cpu_matrix"],
     "issue-13": [
