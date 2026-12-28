@@ -1,6 +1,6 @@
 # Import status
 
-194 imports from `xboxkrnl.exe` and `xam.xex`, checked against the ReXGlue 0.16.0 SDK (`REX_EXPORT`, `REX_HOOK_RAW`, `REX_XAM_BODY`, `REX_EXPORT_STUB`).
+194 imports from `xboxkrnl.exe` and `xam.xex`, checked against the ReXGlue 0.16.1 SDK (`REX_EXPORT`, `REX_HOOK_RAW`, `REX_XAM_BODY`, `REX_EXPORT_STUB`).
 
 | Category | Count | Meaning |
 |---|---:|---|

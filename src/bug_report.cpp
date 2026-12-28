@@ -34,7 +34,7 @@ constexpr std::string_view kCrashHeader = "] CRASH REPORT";
 // What the log says once about the game's files, the GPU, how it shows frames, the processor, the sound, the fight area and
 // how the last Online Match ended. A shortened log would lose it.
 constexpr std::string_view kGraphicsMarks[] = {
-    "Build:",          "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
+    "Build:",          "Runtime build:",    "DXGI adapter:",     "Vulkan device:", "Swap chain:",   "Runtime GPU:",  "Runtime display:",
     "Runtime timing:", "Runtime renderer:", "Runtime CPU:",   "Audio output:", "Audio engine:",
     "Launcher Display:", "Launcher Gameplay:", "Runtime fight area:", "Runtime arena:",
     "Game files:",     "Game license:",     "online_match refused", "online_match ended"};

@@ -13,7 +13,7 @@ namespace ssf2t::netplay {
 
 inline constexpr uint32_t kPacketMagic = 0x53465254;  // "SFRT"
 inline constexpr uint8_t kProtocolVersion = 1;
-// Raise when the simulation or the frame-0 setup can differ from an older program's. 4: ReXGlue SDK 0.15.0 and 0.16.0.
+// Raise when the simulation or the frame-0 setup can differ from an older program's. 4: ReXGlue SDK 0.15.0, 0.16.0 and 0.16.1.
 inline constexpr uint16_t kNetplayBuild = 4;
 inline constexpr size_t kHeaderSize = 16;
 inline constexpr size_t kMaxInputsPerPacket = 32;

@@ -120,6 +120,7 @@ void TestClassification() {
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Launcher Gameplay: Skip intro=Off"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Launcher Graphics: Graphics card=Automatic"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Runtime configuration:"));
+  CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Runtime build: rexglue-v0.16.1-win-amd64-Release@20261228_1000"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Runtime OS: Windows 11"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Runtime CPU: Test CPU"));
   CHECK(ssf2t::ShouldLogInMinimalMode(info, "core", "Runtime GPU: selected=Automatic | resolved=Test GPU"));

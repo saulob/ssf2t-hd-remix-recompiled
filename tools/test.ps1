@@ -368,6 +368,22 @@ $Suites = @(
     @('ReXGlue key chords: every key with every held modifier, left and right', 'key_chord', 'Core runtime', 'Launcher controls'),
     @('ReXGlue key chords counterproof: modifiers that are ignored are caught', 'key_chord_modifiers_ignored_mutant', 'Core runtime', 'Launcher controls'),
     @('ReXGlue key chords counterproof: a right modifier that does not count is caught', 'key_chord_right_side_ignored_mutant', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161: the corrected PowerPC instructions: CR logic, rotate, time base and the rounding register, in generated code that runs', 'ppc_instructions', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: the code of the 0.16.0 generator is caught', 'ppc_instructions --defect=generator-0160', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: an inverted mask of mtfsf is caught', 'ppc_instructions --defect=mtfsf-mask-inverted', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: the wrong half of the time base is caught', 'ppc_instructions --defect=mftbu-low-half', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a wrong CR operation is caught', 'ppc_instructions --defect=cr-operation-wrong', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a rotation to the other side is caught', 'ppc_instructions --defect=rotates-right', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: the 64-bit entry of the page table: fields, limits, neighbours, commit, protect and release', 'page_entry', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: the page entry of 0.16.0 is caught', 'page_entry_entry_of_0160_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a region field too narrow for the heap is caught', 'page_entry_field_too_narrow_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: XamShowKeyboardUI: the default text is read before the call returns (Unicode, limits, cancel, repeated, headless)', 'keyboard_text', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a default text read when the keyboard closes is caught', 'keyboard_text_text_read_late_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a call without a default text that is not seen as one is caught', 'keyboard_text_no_text_ignored_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: XamContentCreate: the root name is read before the call returns (async, reused buffer, failures, concurrent)', 'content_root', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: a root name read by the async part is caught', 'content_root_root_read_late_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: content that cannot be deleted and is created again is caught', 'content_root_undeletable_lost_mutant', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161: counterproof: content left behind when its header fails is caught', 'content_root_header_failure_leaves_content_mutant', 'Core runtime', 'Hooks and patches'),
     # Achievements, saves, updates and the runtime
     @('achievements', 'achievement', 'Achievements'),
     @('achievement metadata (real game files)', 'achievement_metadata', 'Achievements'),
@@ -485,6 +501,33 @@ $Suites = @(
     @('title thread shutdown', 'title_thread_shutdown', 'Core runtime'),
     @('dispatch thread shutdown (repeated in child processes)', 'dispatch_shutdown', 'Core runtime'),
     @('runtime modules (load, missing driver, memory, crash text)', 'runtime_modules', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: the digest that counts the runtime log by kind of line (1 to 200000 lines, threads, errors anywhere, early end, limits)', 'log_digest', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: an unexpected warning that is hidden is caught', 'log_digest --defect=unexpected-warning-hidden', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: an unexpected error that is hidden is caught', 'log_digest --defect=unexpected-error-hidden', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a wrong number of warnings is caught', 'log_digest --defect=warning-count-incorrect', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: an error that loses its text is caught', 'log_digest --defect=diagnostic-context-lost', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a run without its summary is caught', 'log_digest --defect=summary-missing', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a digest that grows with the log is caught', 'log_digest --defect=log-buffer-unbounded', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: guest handles are closed by their owner, once (never opened, half started, repeated, at the same time, reused numbers, references)', 'handle_ownership', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: closing a handle that was never opened is caught', 'handle_ownership --defect=invalid-handle-close', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: a handle closed twice is caught', 'handle_ownership --defect=double-handle-close', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: closing the handle of another object is caught', 'handle_ownership --defect=reused-handle-closed', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: a handle that stays open is caught', 'handle_ownership --defect=valid-handle-leaked', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: an object that goes while it is in use is caught', 'handle_ownership --defect=stale-runtime-reference', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: counterproof: a failed close without a warning is caught', 'handle_ownership --defect=failed-close-hidden', 'Core runtime', 'Hooks and patches'),
+    @('rexglue-0161-log-cleanup: controller mappings: SDL''s own list, the optional file and the player''s own mapping (Unicode, spaces, damaged, missing, unreadable, started again)', 'controller_mappings', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a mappings file that is gone is caught', 'controller_mappings --defect=controller-db-missing', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a mappings file without mappings is caught', 'controller_mappings --defect=controller-db-invalid', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a player''s own mapping that is lost is caught', 'controller_mappings --defect=controller-mapping-lost', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a warning about the optional file is caught', 'controller_mappings --defect=optional-file-warned', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a file that cannot be read and is not reported is caught', 'controller_mappings --defect=failed-file-hidden', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a fixture folder shared with another run is caught', 'controller_mappings --defect=shared-fixture-folder', 'Core runtime', 'Launcher controls'),
+    @('rexglue-0161-log-cleanup: counterproof: a warning in the middle of the run is caught', 'dispatch_shutdown --defect=unexpected-warning', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: an error in the middle of the run is caught', 'dispatch_shutdown --defect=unexpected-error', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a runtime that initializes twice is caught', 'dispatch_shutdown --defect=initialized-twice', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a runtime that is not unloaded is caught', 'dispatch_shutdown --defect=unload-skipped', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: resources left in every cycle are caught', 'dispatch_shutdown --defect=handles-left', 'Core runtime'),
+    @('rexglue-0161-log-cleanup: counterproof: a line in the report for every start is caught', 'dispatch_shutdown --defect=every-line-reported', 'Core runtime'),
     @('issue 22: stereo output (channels, volume, continuity, device loss)', 'audio_output stereo', 'Core runtime'),
     @('issue 22: 5.1 output (channels, volume, continuity, device loss)', 'audio_output surround', 'Core runtime'),
     @('issue 22: the SDL3 driver plays without a sound card', 'audio_output sdl3', 'Core runtime', 'Hooks and patches'),
@@ -518,7 +561,7 @@ $AloneSuites = @(
     'achievement', 'achievement_metadata', 'update', 'crash_report', 'crash_dump', 'lifecycle', 'launcher_lifecycle', 'unsafe_menus', 'unsafe_menus_defect', 'title_thread_shutdown', 'physical_heap_stress',
     'gpu_register_wake', 'gpu_fence_wait', 'input_source_latency', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
-    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'audio_output',
+    'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'log_digest', 'audio_output',
     'audio_driver', 'audio_worker', 'file_dialog', 'file_picker', 'launcher_host', 'launcher_process'
 )
 
@@ -586,6 +629,7 @@ Add-Step (New-ValidationStep -Id 'windows/codegen_verify' -Name 'codegen scanner
 Add-ScriptStep 'windows/guest_code' 'guest symbol prefix (base013_/tu023_)' @('Base013', 'TU023', 'Hooks and patches') 'test-guest-code.ps1'
 Add-ScriptStep 'windows/rexglue_runtime' 'ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale modules, patch series, code generator)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-rexglue-runtime.ps1'
 Add-ScriptStep 'windows/rexglue_counterproofs' 'ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, module, patches, generator, guest code)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-sdk-counterproofs.ps1'
+Add-ScriptStep 'windows/rexglue_0161' 'rexglue-0161: the pinned generator, the game code of both images against 0.16.0, nothing of 0.16.0 accepted, and counterproofs' @('Core runtime', 'Base013', 'TU023', 'Hooks and patches') 'test-rexglue-0161.ps1'
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
@@ -1179,6 +1223,16 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id 'windows/ssf2_amzhp5_tu023_update_left_out' -Name 'SSF2-AMZHP5: a fix that leaves out the Title Update is caught (tu023)' `
                 -In $buildArea, 'Hooks and patches', 'Display / Graphics' -Target 'ssf2t_arena_coverage_defect_tests' `
                 -SuiteArgs 'tu023', '--defect=update_left_out')
+    }
+    foreach ($case in @(
+            @('', 'the saves of the game on the real runtime: written, reopened after a restart, read by the other game version'),
+            @('root-read-late', 'a save root that is read too late is caught'),
+            @('other-title', 'a save in the folder of another title is caught'),
+            @('keyboard-read-late', 'a keyboard text that is read too late is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/save_content_$image$(if ($defect) { "_$defect" })" -Name "rexglue-0161: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_save_content_tests' `
+                -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
     }
     foreach ($case in @(
             @('', 'the generated code on the recompiled game (arithmetic bit by bit, kept registers, flush mode, a fight replayed)'),

@@ -51,7 +51,9 @@ on another image shows `Game versions do not match`, and their Player Matches ar
 The netplay build is `kNetplayBuild` in `src/netplay/packet.h`. It goes up when two builds could simulate the same inputs
 differently. It is 4 since the move from ReXGlue 0.10 to 0.15, whose code generator handles floating point flush mode, carry and
 conversions differently, so a player on an older build cannot be matched with one on this build. ReXGlue 0.16 keeps it: its
-generator only leaves out flush mode changes around loads and stores that copy bits.
+generator only leaves out flush mode changes around loads and stores that copy bits. 0.16.1 keeps it too: the game has none of
+the instructions its generator translates differently, and `tools/test-rexglue-0161.ps1` compares the code of both images with
+the one of 0.16.0.
 
 While Online play is signed in, the game sees a title-local Xbox LIVE profile: signed in, multiplayer allowed, the
 Online name as gamer name and a stable XUID derived from the friend code (never from the private token). The profile

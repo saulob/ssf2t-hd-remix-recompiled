@@ -117,6 +117,8 @@ void TestVersionsAndTimestampsStay() {
                            "NVIDIA driver 551.23.0.1 installed", "Vulkan 1.3.275.0 loaded", "kernel 5.15.153.1 on Linux",
                            "Build: RelWithDebInfo x86-64 | ReXGlue SDK 0.16.0 | Direct3D 12", "game version 0.0.2.3 (Title Update #1)",
                            "Super Street Fighter II Turbo HD Remix port 0.4.0",
+                           "Runtime build: rexglue-v0.16.1-win-amd64-Release@20261228_1000 | patches=73 | "
+                           "fingerprint=c28ccd93e9d7 | guest code=ReXGlue 0.16.1 | images=Base013+TU023 | components=consistent",
                            "DXGI adapter: Intel(R) UHD Graphics 600 (vendor 0x8086, device 0x3185) | integrated | driver=26.20.100.255 | "
                            "api=Direct3D 12 feature level 12_1 | dedicated memory=128 MB | shared memory=4031 MB | budget=3520 MB | "
                            "fault reports=yes",

@@ -6,10 +6,10 @@ its save; v0.12.0 returned X_ERROR_ACCESS_DENIED, which a title reports as a fai
 outcome: content that is gone after the delete is created again, content that survives it is opened, and the call logs
 a warning. Shared.
 diff --git a/src/xam/xam_content.cpp b/src/xam/xam_content.cpp
-index 5f7d19b5f..aaa935fbf 100644
+index a80cac764..29b516612 100644
 --- a/src/xam/xam_content.cpp
 +++ b/src/xam/xam_content.cpp
-@@ -126,6 +126,19 @@ u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device
+@@ -127,6 +127,19 @@ u32 XamContentCreateEnumerator_entry([[maybe_unused]] u32 user_index, u32 device
  
  enum class DispositionState : u8 { kUnknown = 0, kCreate = 1, kOpen = 2 };
  
@@ -29,7 +29,7 @@ index 5f7d19b5f..aaa935fbf 100644
  u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
                            u32 content_data_size, u32 flags, MappedU32 disposition_ptr,
                            MappedU32 license_mask_ptr, MappedVoid overlapped_ptr) {
-@@ -171,12 +184,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+@@ -172,12 +185,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
          if (content_manager->CloseContent(root_name)) {
            REXXAM_DEBUG("XamContentCreate: closed the open {} before recreating it", root_name);
          }
@@ -43,7 +43,7 @@ index 5f7d19b5f..aaa935fbf 100644
          break;
        // OPEN_EXISTING
        case 3:
-@@ -202,11 +210,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
+@@ -203,11 +211,7 @@ u32 CreateAndMountContent(MappedString root_name, MappedVoid content_data_ptr,
            if (content_manager->CloseContent(root_name)) {
              REXXAM_DEBUG("XamContentCreate: closed the open {} before truncating it", root_name);
            }
@@ -57,10 +57,10 @@ index 5f7d19b5f..aaa935fbf 100644
          break;
        default:
 diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
-index b8d64613d..d4d2e6f3c 100644
+index 6c2459b01..5af38d8a4 100644
 --- a/tests/unit/kernel/files_test.cpp
 +++ b/tests/unit/kernel/files_test.cpp
-@@ -734,6 +734,40 @@ REX_TEST_CASE("files: XamContentCreate fails when the content header cannot be w
+@@ -791,6 +791,40 @@ REX_TEST_CASE("files: an overlapped XamContentCreate mounts the root name passed
    });
  }
  

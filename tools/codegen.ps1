@@ -50,7 +50,7 @@ if ($Check) {
 
 Initialize-RexglueSdk $GuestLayout
 $rexglue = Initialize-CodegenTool $GuestLayout
-$installed = ("$(& $rexglue --version)".Trim() -split '\s+')[0]
+$installed = Get-CodegenToolVersion $rexglue
 if ($installed -ne $GuestLayout.Baseline['SDK_VERSION']) { throw "$rexglue is ReXGlue $installed; expected $($GuestLayout.Baseline['SDK_VERSION'])" }
 
 function Assert-GameFile([string]$Path, [string]$Sha256, [string]$What, [string]$Fix) {

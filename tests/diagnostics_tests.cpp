@@ -120,6 +120,29 @@ void TestIdentity() {
   CHECK(Has(build, "Direct3D 12"));
 }
 
+void TestRuntimeIdentity() {
+  std::printf("the log says which runtime and guest code are in use\n");
+  const ssf2t::ApplicationIdentity build{.build_config = "Release", .sdk = "0.16.1"};
+  const ssf2t::RuntimeIdentity healthy{.stamp = "build: rexglue-v0.16.1-win-amd64-Release@20261228_1000",
+                                       .patches = "73",
+                                       .fingerprint = "c28ccd93e9d7",
+                                       .guest_code = "0.16.1",
+                                       .images = "Base013+TU023"};
+  CHECK(ssf2t::FormatRuntimeIdentity(healthy, build) ==
+        "Runtime build: rexglue-v0.16.1-win-amd64-Release@20261228_1000 | patches=73 | fingerprint=c28ccd93e9d7 | "
+        "guest code=ReXGlue 0.16.1 | images=Base013+TU023 | components=consistent");
+  const auto mixed = [&](auto&& change) {
+    ssf2t::RuntimeIdentity runtime = healthy;
+    change(runtime);
+    return Has(ssf2t::FormatRuntimeIdentity(runtime, build), "components=MIXED VERSIONS");
+  };
+  CHECK(mixed([](auto& runtime) { runtime.stamp = "build: rexglue-v0.16.0-win-amd64-Release@20261228_1000"; }));
+  CHECK(mixed([](auto& runtime) { runtime.stamp = "build: rexglue-v0.16.1-win-amd64-RelWithDebInfo@20261228_1000"; }));
+  CHECK(mixed([](auto& runtime) { runtime.stamp.clear(); }));
+  CHECK(mixed([](auto& runtime) { runtime.guest_code = "0.16.0"; }));
+  CHECK(mixed([](auto& runtime) { runtime.guest_code = "0.16.0 and 0.16.1"; }));
+}
+
 void TestStartupBlock() {
   std::printf("startup snapshot carries launcher and runtime fields\n");
   const std::string text = Join(ssf2t::FormatStartupDiagnostics(Sample()));
@@ -221,6 +244,7 @@ void TestPrivacy() {
 
 int main() {
   TestIdentity();
+  TestRuntimeIdentity();
   TestStartupBlock();
   TestSelectedWindowResolution();
   TestSelectedAndResolvedDiffer();

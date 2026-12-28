@@ -18,11 +18,14 @@ class HeadlessApp : public rex::app::App {
  public:
   explicit HeadlessApp(const char* name) : App(name), name_(name) {}
 
-  bool Start() {
+  bool Start(const std::vector<std::string>& options = {}) {
     const std::filesystem::path root = std::filesystem::temp_directory_path() / name_;
     std::error_code ec;
     std::filesystem::create_directories(root, ec);
-    const std::vector<std::string> args{"--app.root=" + root.string()};
+    // As the port starts: no optional controller file and no log file of the runtime. An option may set either.
+    if (!rex::GetSettingsRegistry().SetText(rex::SettingLayer::kTitle, "hid.sdl.mappings_file", "")) return false;
+    std::vector<std::string> args{"--app.root=" + root.string(), "--log.file=false"};
+    args.insert(args.end(), options.begin(), options.end());
     return static_cast<bool>(Init(rex::CLIArgList::Parse(args)));
   }
 

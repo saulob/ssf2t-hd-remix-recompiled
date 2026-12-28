@@ -127,6 +127,7 @@ function Build-Runtime([string]$Src) {
     Push-Location $Src
     try {
         Invoke-Native 'ReXGlue configure' { cmake --preset $RuntimePreset '-DREXGLUE_BUILD_TESTS=OFF' "-DCMAKE_C_FLAGS=$flags" "-DCMAKE_CXX_FLAGS=$flags" }
+        Assert-SdkSourceVersion $Layout (Join-Path $Src "out\build\$RuntimePreset")
         Invoke-Native "ReXGlue build ($Config)" { cmake --build "out/build/$RuntimePreset" --config $Config --target $targets @parallel }
     } finally { Pop-Location }
 }

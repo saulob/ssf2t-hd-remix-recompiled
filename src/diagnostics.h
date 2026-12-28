@@ -16,6 +16,14 @@ struct ApplicationIdentity {
   std::string backend;
 };
 
+struct RuntimeIdentity {
+  std::string stamp;  // rex::GetBuildStamp() of the module that is loaded
+  std::string patches;
+  std::string fingerprint;
+  std::string guest_code;  // the ReXGlue version that generated it
+  std::string images;
+};
+
 struct SystemIdentity {
   std::string os;
   std::string cpu;
@@ -126,6 +134,7 @@ struct StartupDiagnostics {
 
 std::string FormatApplicationVersion(const ApplicationIdentity& identity);
 std::string FormatBuildIdentity(const ApplicationIdentity& identity);
+std::string FormatRuntimeIdentity(const RuntimeIdentity& runtime, const ApplicationIdentity& identity);
 std::vector<std::string> FormatStartupDiagnostics(const StartupDiagnostics& diagnostics);
 
 // File name without any folder part, so a diagnostic never carries an absolute path.

@@ -74,6 +74,7 @@
 #include "overlay_rules.h"
 #include "platform.h"
 #include "relaunch.h"
+#include "runtime_identity.h"
 #include "session_log.h"
 #include "setting_access.h"
 #include "settings.h"
@@ -548,6 +549,9 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     };
     REXLOG_INFO("{}", FormatApplicationVersion(identity));
     REXLOG_INFO("{}", FormatBuildIdentity(identity));
+    RuntimeIdentity runtime = ConfiguredRuntimeIdentity();
+    runtime.stamp = rex::GetBuildStamp();
+    REXLOG_INFO("{}", FormatRuntimeIdentity(runtime, identity));
     REXLOG_INFO("{}", GameFilesLogText(CheckGameFiles(game_data_root_)));
   }
 

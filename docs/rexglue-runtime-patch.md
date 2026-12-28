@@ -59,7 +59,10 @@ and `rexglue.exe` loads the ones beside it, so it runs from its own folder of st
 .\tools\build-patched-rexruntime.ps1 -Restore             # put the stock files back
 .\tools\test-rexglue-runtime.ps1                          # the rules above, on a fixture SDK
 .\tools\test-sdk-counterproofs.ps1                        # each rule removed in a copy, and the check that notices
+.\tools\test-rexglue-0161.ps1                             # the generator and both images against 0.16.0; after a build
 .\tools\test.ps1 -Filter rexglue-0160                     # every test of the 0.16 migration
+.\tools\test.ps1 -Filter rexglue-0161                     # every test of the move to 0.16.1
+.\tools\test.ps1 -Filter rexglue-0161-log-cleanup         # the log of the test runtimes, their handles and controller mappings
 ```
 
 ```sh
@@ -248,6 +251,92 @@ patches whose code this one builds on; patches that share a file also depend on 
 | 0085 | NEW | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/d3d12/d3d12_provider` | 0.16 logs the reason of a removed device; as 0084, this keeps the first error and adds the device, swap chain and frame. | 0083, 0084 | gpu_diagnostics, report_graphics |
 | 0086 | NEW | `kernel/apu` | 0.15 and 0.16 free the client while the audio worker may be in its callback. | - | audio_worker, audio_worker_without_0086, ssf2_cjutr7 |
 
+### Review for 0.16.1
+
+0.16.1 changes 16 files of 0.16.0. Every patch was compared with them and applied, in order, on the clean source of the tag:
+74 are kept (`KEEP`), 2 were rebased (`ADAPT`), none was dropped, merged or replaced, and none of their fixes is in the
+release. The reasons and dependencies in the review for 0.16 still hold. 0044 on Windows and 0010 and 0084 on Linux apply
+a few lines away from their stated position, as on 0.16.0, because patches of one platform come before them.
+
+| Patch | Status | Platform | Files | 0.16.1 and the patch |
+| --- | --- | --- | --- | --- |
+| 0001 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0002 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0003 | KEEP | windows | 1 | 0.16.1 changes none of its files. |
+| 0004 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0005 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0006 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0007 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0008 | KEEP | windows | 1 | 0.16.1 changes none of its files. |
+| 0009 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0010 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0011 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0012 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0013 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0014 | KEEP | linux | 1 | 0.16.1 changes none of its files. |
+| 0017 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0018 | KEEP | both | 4 | 0.16.1 changes none of its files. |
+| 0019 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0022 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0023 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0025 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0026 | KEEP | both | 6 | 0.16.1 changes none of its files. |
+| 0027 | KEEP | windows | 4 | 0.16.1 changes none of its files. |
+| 0028 | KEEP | both | 7 | 0.16.1 changes none of its files. |
+| 0029 | KEEP | both | 5 | 0.16.1 changes none of its files. |
+| 0030 | KEEP | windows | 5 | 0.16.1 changes none of its files. |
+| 0031 | KEEP | both | 5 | 0.16.1 changes none of its files. |
+| 0032 | KEEP | both | 11 | 0.16.1 changes none of its files. |
+| 0033 | KEEP | windows | 5 | 0.16.1 changes none of its files. |
+| 0034 | KEEP | both | 5 | 0.16.1 changes none of its files. |
+| 0035 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0036 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0037 | KEEP | linux | 1 | 0.16.1 changes none of its files. |
+| 0038 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0039 | KEEP | windows | 1 | 0.16.1 changes none of its files. |
+| 0040 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0041 | KEEP | windows | 4 | 0.16.1 changes none of its files. |
+| 0042 | KEEP | windows | 3 | 0.16.1 changes none of its files. |
+| 0043 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0044 | KEEP | both | 8 | 0.16.1 changes none of its files. |
+| 0045 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0047 | KEEP | windows | 1 | 0.16.1 changes none of its files. |
+| 0048 | KEEP | windows | 1 | 0.16.1 changes none of its files. |
+| 0049 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0050 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0051 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0052 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0053 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0054 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0055 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0056 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0057 | KEEP | both | 9 | 0.16.1 changes none of its files. |
+| 0058 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0059 | KEEP | both | 3 | 0.16.1 changes none of its files. |
+| 0060 | KEEP | both | 6 | 0.16.1 changes none of its files. |
+| 0061 | KEEP | windows | 2 | 0.16.1 changes none of its files. |
+| 0063 | ADAPT | both | 2 | Context only. 0.16.1 changed the line above it: the root name is copied before the asynchronous part. The rule for content that cannot be deleted is still ours. |
+| 0064 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0065 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0066 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0067 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0068 | ADAPT | both | 2 | Context and line numbers only, in `tests/unit/kernel/files_test.cpp`, where 0.16.1 added tests. The change in the kernel is the same. |
+| 0069 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0070 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0074 | KEEP | both | 11 | 0.16.1 changes none of its files. |
+| 0075 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+| 0076 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0077 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0078 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0079 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0080 | KEEP | linux | 1 | 0.16.1 changes none of its files. |
+| 0081 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0082 | KEEP | both | 1 | 0.16.1 changes none of its files. |
+| 0083 | KEEP | both | 7 | 0.16.1 changes none of its files. |
+| 0084 | KEEP | both | 9 | 0.16.1 changes none of its files. |
+| 0085 | KEEP | windows | 5 | 0.16.1 changes none of its files. |
+| 0086 | KEEP | both | 2 | 0.16.1 changes none of its files. |
+
 ### Patches dropped for 0.16
 
 | Patch | Name | Status | What replaces it in 0.16 |
@@ -302,6 +391,36 @@ The upstream version also covers the timer queue of 0006 and the request ranges 
 - `gpu.xenos.allow_invalid_fetch_constants` and `gpu.vulkan.cube_map_edge_filtering_off` no longer exist; a settings file that
   names them still loads. The new `gpu.xenos.vertex_math`, `gpu.xenos.texture_fetch` and
   `gpu.xenos.draw_resolution_scaled_texture_offsets` stay at the defaults of the release.
+
+## From 0.16.0 to 0.16.1
+
+| Change of the release | This port |
+| --- | --- |
+| `crnot`, `crclr`, `crset`, `crmove`, `rotld`, `mftbu` and the field mask of `mtfsf` in the code generator | Neither image has them. Each has 12 `mftb` and 5 `mtfsf 255`, which both releases translate alike. |
+| The function scan expands short forms first, and the emitter revision is 10 | Both images are generated again. `tests/data/guest_code` holds a digest of the 0.16.0 code to compare them with. |
+| `XamContentCreate` copies the root name before its asynchronous part | The game saves through it. It waits for the call before it uses the buffer again, so no damaged save is known. The save format and folders are the same. |
+| `XamShowKeyboardUI` copies the default text before its asynchronous part | Neither image imports it. |
+| An entry of the heap page table takes 8 bytes, not 16 | The tables have 617,504 entries, so they take 4.7 MiB instead of 9.4 MiB on both systems. This is counted from the source, not measured. The layout is in a public header: modules and headers of the two releases cannot be mixed. |
+| `hlsl_translator` reads numbers without `std::from_chars` | Only the shader generator that runs while the SDK is built. |
+
+- The next `tools/build.ps1` or `tools/build.sh` builds the patched modules, and `tools/codegen.ps1` regenerates both images.
+- Saves, settings, `kNetplayBuild`, the online protocol and the service stay as they are.
+- `Runtime build:` in the log names the loaded modules, the number of patches, the start of the runtime's fingerprint, the
+  release that generated the game code and the images. `components=MIXED VERSIONS` means that they do not belong together.
+- The source of the SDK takes its version from the git tag. The build stops when the checkout has no tag, and names the cause
+  when `rexglue.exe` does not start.
+
+## The log of the test runtimes
+
+`tests/title_runtime_support.h` starts the runtime as the port does: without a log file of the runtime and without the optional
+controller file. SDL's own mappings and the player's `hid_mappings_file` or `SDL_GAMECONTROLLERCONFIG` stay as they are.
+
+- A suite that repeats the same work counts the log with `tests/log_digest.h` in place of printing it. It declares the lines
+  that belong to the scenario and compares their number. Any other warning or error is printed at once and fails the suite.
+- `ssf2t_dispatch_shutdown_tests` runs for 10 seconds in 4 processes, so the number of starts follows from the speed of the
+  machine. Every start without game files writes one `no game_data_root` warning and one `Guest memory mapped` line. The suite
+  checks both numbers against its starts, and the threads, handles and memory of the process at the end.
+- `tests/owned_handles.h` closes what a test opened. A guest handle of 0 is not one of them: `CloseOwned` warns about it.
 
 ## Graphics lines in the log
 

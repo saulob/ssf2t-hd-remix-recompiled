@@ -45,6 +45,7 @@
 #pragma push_macro("REX_HOOK_RAW")
 #undef REX_HOOK_RAW
 #define REX_HOOK_RAW(name) static void Port_##name(PPCContext& __restrict ctx, uint8_t* base)
+#include "../src/audio_pass_hook.cpp"
 #include "../src/sound_voices_hook.cpp"
 #pragma pop_macro("REX_HOOK_RAW")
 
@@ -200,6 +201,7 @@ REX_HOOK_RAW(base013_sub_823D4ED0) {
 REX_HOOK_RAW(base013_sub_823B5290) {
   (g_stage_hook ? Port_base013_sub_823B5290 : __imp__base013_sub_823B5290)(ctx, base);
 }
+REX_HOOK_RAW(base013_sub_839CB4B8) { Port_base013_sub_839CB4B8(ctx, base); }
 REX_HOOK_RAW(base013_sub_839CB1C8) { CreateVoice(ctx, base, __imp__base013_sub_839CB1C8); }
 REX_HOOK_RAW(base013_sub_839CAE50) { SetVoiceVolume(ctx, base, __imp__base013_sub_839CAE50); }
 REX_HOOK_RAW(base013_sub_839CAF60) { StartVoice(ctx, base, __imp__base013_sub_839CAF60); }
@@ -217,6 +219,7 @@ REX_HOOK_RAW(tu023_sub_823D5598) {
 REX_HOOK_RAW(tu023_sub_823B52C0) {
   (g_stage_hook ? Port_tu023_sub_823B52C0 : __imp__tu023_sub_823B52C0)(ctx, base);
 }
+REX_HOOK_RAW(tu023_sub_839CBC70) { Port_tu023_sub_839CBC70(ctx, base); }
 REX_HOOK_RAW(tu023_sub_839CB928) { CreateVoice(ctx, base, __imp__tu023_sub_839CB928); }
 REX_HOOK_RAW(tu023_sub_839CB5B0) { SetVoiceVolume(ctx, base, __imp__tu023_sub_839CB5B0); }
 REX_HOOK_RAW(tu023_sub_839CB6C0) { StartVoice(ctx, base, __imp__tu023_sub_839CB6C0); }

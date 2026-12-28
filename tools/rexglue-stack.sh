@@ -69,6 +69,16 @@ rexglue_sdk_problems() {
   done
 }
 
+# rexglue_check_source_version BASELINE BUILD_TREE: a configured SDK source takes its version from the git tag, not from its
+# files, so one without the tag builds libraries that give themselves another version. Needs fail().
+rexglue_check_source_version() {
+  local wanted stated
+  wanted="$(rexglue_baseline "$1" SDK_VERSION)"
+  stated="$(rexglue_stated_version "$2/include/rex/version.h" '#define REXGLUE_VERSION_STRING' '')"
+  [ "$stated" = "$wanted" ] ||
+    fail "the ReXGlue source is configured as ${stated:-no version}, not $wanted: its checkout has no tag $(rexglue_baseline "$1" SDK_TAG). Remove the source folder to fetch it again"
+}
+
 # rexglue_sdk_source ROOT FILE [EXPLICIT]: the folder of the ReXGlue source: EXPLICIT, else SSF2T_SDK_SOURCE, else
 # rexglue-sdk-<version>-<commit> in the build runner's project cache (UB_PROJECT_CACHE), else ROOT/out/<name>-linux. It is
 # never the folder the Windows tools use, because the two platforms apply different patches.

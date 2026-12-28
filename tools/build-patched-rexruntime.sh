@@ -314,6 +314,7 @@ mapfile -t TARGETS < <(build_targets)
     "-DCMAKE_C_FLAGS=$FLAGS" "-DCMAKE_CXX_FLAGS=$FLAGS" -DCMAKE_SKIP_RPATH=ON -DREXGLUE_BUILD_TESTS=OFF \
     "-DREXGLUE_GCC_INSTALL_DIR=$GCC_INSTALL_DIR" -DCMAKE_EXE_LINKER_FLAGS=-pthread \
     "-DCMAKE_SHARED_LINKER_FLAGS=-pthread -Wl,-rpath,'$LINK_RPATH'" >/dev/null
+  rexglue_check_source_version "$BASELINE" out/build/linux-amd64
   cmake --build out/build/linux-amd64 --config "$CONFIG" --target "${TARGETS[@]}" --parallel
 )
 grep -q "^set(REXGLUE_LIBSTDCXX_RELEASE \"$LIBSTDCXX_RELEASE\")" "$SRC/out/build/linux-amd64/rexglueConfig.cmake" ||

@@ -383,6 +383,37 @@ function Initialize-CodegenTool($Layout) {
     return $tool
 }
 
+# The version the code generator states. One that does not run is reported with its path, exit code and output.
+function Get-CodegenToolVersion([string]$Tool) {
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    try { $output = "$(& $Tool --version 2>&1 | Out-String)".Trim() }
+    catch { throw "The ReXGlue code generator $Tool did not start: $($_.Exception.Message)" }
+    $code = $LASTEXITCODE
+    $version = ($output -split '\s+')[0]
+    if ($code -eq 0 -and $version -match '^\d+(\.\d+){2}') { return $version }
+    $cause = switch (('0x{0:X8}' -f $code)) {
+        '0xC0000135' { 'a DLL it needs is missing' }
+        '0xC0000139' { 'a DLL it loads is of another build' }
+        '0xC000007B' { 'a DLL it loads is damaged or for another processor' }
+        '0xC000001D' { 'this processor lacks an instruction it uses' }
+        '0xC0000005' { 'it crashed' }
+        default { if ($output) { "it printed '$(($output -split "`r?`n")[0])'" } else { 'it printed nothing' } }
+    }
+    throw "The ReXGlue code generator $Tool states no version: $cause (exit code $code, $('0x{0:X8}' -f $code))"
+}
+
+# A configured SDK source takes its version from the git tag, not from its files, so one without the tag builds modules
+# that give themselves another version.
+function Assert-SdkSourceVersion($Layout, [string]$BuildTree) {
+    $header = Join-Path $BuildTree 'include\rex\version.h'
+    $match = if (Test-Path -LiteralPath $header -PathType Leaf) { [regex]::Match([IO.File]::ReadAllText($header), '#define REXGLUE_VERSION_STRING "([^"]*)"') }
+    $stated = if ($match -and $match.Success) { $match.Groups[1].Value } else { 'no version' }
+    if ($stated -ne $Layout.Baseline['SDK_VERSION']) {
+        throw "The ReXGlue source is configured as $stated, not $($Layout.Baseline['SDK_VERSION']): its checkout has no tag $($Layout.Baseline['SDK_TAG']). Remove the source folder to fetch it again"
+    }
+}
+
 # Extracts single files of the release archive; $Target maps a path in the archive to its destination.
 function Expand-SdkFiles($Layout, [string[]]$Leaves, [scriptblock]$Target) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem

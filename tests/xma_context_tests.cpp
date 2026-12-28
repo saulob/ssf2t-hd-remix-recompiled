@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <rex/logging/log_category.h>
+#include <rex/logging/logger.h>
 #include <rex/memory.h>
 #include <rex/memory/stream.h>
 #include <rex/platform.h>
@@ -294,6 +295,9 @@ void Cost() {
 
 int main() {
   ssf2t::test::Watchdog watchdog(std::chrono::seconds(60));
+  // The audio module of the runtime registers it in the game.
+  const rex::log::LogCategory* const audio[] = {&rex::log::apu};
+  if (!REX_LOGGER().AddCategories(audio)) return 1;
   DisabledWhileTheDecoderWaits();
   DisabledBeforeAnyDecode();
   ReleasedAndReused();

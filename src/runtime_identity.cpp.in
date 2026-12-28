@@ -1,0 +1,12 @@
+#include "runtime_identity.h"
+
+namespace ssf2t {
+
+RuntimeIdentity ConfiguredRuntimeIdentity() {
+  return {.patches = "@_patches@",
+          .fingerprint = "@_fingerprint@",
+          .guest_code = "@_guest_code@",
+          .images = "@_images@"};
+}
+
+}  // namespace ssf2t

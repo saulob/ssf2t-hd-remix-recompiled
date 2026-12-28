@@ -129,6 +129,20 @@
       "*/netplay_rollback", "*/online_latency", "online_latency_--defect=peers-diverge", "online_latency_new_input_in_replay", "*/wire_parity", "wire_identical",
       "*/log_filter", "*/log_scrubber", "*/diagnostics", "*/crash_report", "*/bug_report"
     ],
+    "rexglue-0161": [
+      "rexglue_0161", "rexglue-0161:", "rexglue_runtime", "rexglue_stack", "rexglue_counterproofs", "*/guest_code", "*/runtime_check", "*/release_check", "policy_self_test", "*/production",
+      "guest_arithmetic", "physical_heap_stress", "*/dispatch_shutdown", "*/title_thread_shutdown", "*/runtime_modules", "*/guest_clock",
+      "input_source_latency", "*/ssf2_pnzsuh_*_waits-twice", "*/present_latency", "present_latency_without_0083", "gpu_fence_wait", "*/gpu_register_wake", "gpu_diagnostics",
+      "audio_driver", "audio_worker", "xma_context", "audio_output", "*/sound_voices_*_original",
+      "*/fight_match_*_direct", "*/fight_match_*_wrong_state_restored", "cross/fight_match_*_hosts", "cross/fight_match_*_platform_rolls_back_differently",
+      "*/netplay_rollback", "*/online_latency", "online_latency_--defect=peers-diverge", "online_latency_new_input_in_replay", "*/wire_parity", "wire_identical",
+      "*/log_filter", "*/log_scrubber", "*/diagnostics", "*/report_graphics", "*/bug_report"
+    ],
+    "rexglue-0161-log-cleanup": [
+      "rexglue-0161-log-cleanup", "*/dispatch_shutdown", "*/title_thread_shutdown", "*/runtime_modules", "xma_context",
+      "*/sound_voices_base013", "*/sound_voices_tu023", "*/sound_voices_*_original", "*/save_content_base013", "*/save_content_tu023",
+      "*/guest_arithmetic_base013", "*/guest_arithmetic_tu023", "*/input_source_latency"
+    ],
     "SSF2-PNZSUH": ["SSF2-PNZSUH", "gpu_fence_wait"],
     "SSF2-AMZHP5": ["SSF2-AMZHP5", "*/report_graphics", "report_graphics_summary_repeats", "report_graphics_summary_not_scrubbed"],
     "SSF2-CJUTR7": [

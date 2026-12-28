@@ -24,3 +24,7 @@ src/localization/pt_br_ui_text.cpp text eol=lf
 src/netplay_hook.cpp text eol=lf
 src/player_match_hook.cpp text eol=lf
 src/port_folder.cpp text eol=lf
+
+# References of generated code, compared as bytes.
+tests/data/guest_code/* text eol=lf
+tests/data/ppc_instructions/* text eol=lf

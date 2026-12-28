@@ -1,7 +1,7 @@
 THIRD-PARTY LICENSES - LINUX
 ============================
 
-The Linux AppImage ships the Linux release libraries of ReXGlue SDK 0.16.0 (tag v0.16.0, commit f46d2b8): the librex*.so
+The Linux AppImage ships the Linux release libraries of ReXGlue SDK 0.16.1 (tag v0.16.1, commit 62ca06c): the librex*.so
 modules and libSDL3.so.0 in usr/bin, the Linux counterparts of the Windows DLLs without rexgpu-xenos-d3d12 and
 rexhid-xinput, built with this project's compatibility and performance patches. They include every component in THIRD-PARTY-LICENSES.txt that applies to
 them, which is all of the SDK components there except the Direct3D 12 ones (the DirectX Shader Compiler API headers and the

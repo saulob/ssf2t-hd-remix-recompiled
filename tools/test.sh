@@ -195,6 +195,7 @@ scripts_parse() {
 }
 rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
 rexglue_counterproofs() { bash "$SRC/tools/test-sdk-counterproofs.sh"; }
+rexglue_0161() { bash "$SRC/tools/test-rexglue-0161.sh"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
 
 runner_log() { bash "$ROOT/tools/test-runner-log.sh" "$@"; }
@@ -571,6 +572,22 @@ SUITES=(
   "ReXGlue key chords: every key with every held modifier, left and right|ssf2t_key_chord_tests|$A_CORE;$A_KEYS"
   "ReXGlue key chords counterproof: modifiers that are ignored are caught|ssf2t_key_chord_modifiers_ignored_mutant_tests|$A_CORE;$A_KEYS"
   "ReXGlue key chords counterproof: a right modifier that does not count is caught|ssf2t_key_chord_right_side_ignored_mutant_tests|$A_CORE;$A_KEYS"
+  "rexglue-0161: the corrected PowerPC instructions: CR logic, rotate, time base and the rounding register, in generated code that runs|ssf2t_ppc_instructions_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: the code of the 0.16.0 generator is caught|ssf2t_ppc_instructions_tests --defect=generator-0160|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: an inverted mask of mtfsf is caught|ssf2t_ppc_instructions_tests --defect=mtfsf-mask-inverted|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: the wrong half of the time base is caught|ssf2t_ppc_instructions_tests --defect=mftbu-low-half|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a wrong CR operation is caught|ssf2t_ppc_instructions_tests --defect=cr-operation-wrong|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a rotation to the other side is caught|ssf2t_ppc_instructions_tests --defect=rotates-right|$A_CORE;$A_HOOK"
+  "rexglue-0161: the 64-bit entry of the page table: fields, limits, neighbours, commit, protect and release|ssf2t_page_entry_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: the page entry of 0.16.0 is caught|ssf2t_page_entry_entry_of_0160_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a region field too narrow for the heap is caught|ssf2t_page_entry_field_too_narrow_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: XamShowKeyboardUI: the default text is read before the call returns (Unicode, limits, cancel, repeated, headless)|ssf2t_keyboard_text_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a default text read when the keyboard closes is caught|ssf2t_keyboard_text_text_read_late_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a call without a default text that is not seen as one is caught|ssf2t_keyboard_text_no_text_ignored_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: XamContentCreate: the root name is read before the call returns (async, reused buffer, failures, concurrent)|ssf2t_content_root_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: a root name read by the async part is caught|ssf2t_content_root_root_read_late_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: content that cannot be deleted and is created again is caught|ssf2t_content_root_undeletable_lost_mutant_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161: counterproof: content left behind when its header fails is caught|ssf2t_content_root_header_failure_leaves_content_mutant_tests|$A_CORE;$A_HOOK"
   "achievements|ssf2t_achievement_tests|$A_ACH"
   "achievement metadata (real game files)|ssf2t_achievement_metadata_tests|$A_ACH"
   "updater (release JSON, ZIP, staging, rollback, AppImage target)|ssf2t_update_tests|$A_UPD;$A_DATA"
@@ -687,6 +704,33 @@ SUITES=(
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
   "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
   "runtime modules (load, missing driver, memory, crash text)|ssf2t_runtime_modules_tests|$A_CORE"
+  "rexglue-0161-log-cleanup: the digest that counts the runtime log by kind of line (1 to 200000 lines, threads, errors anywhere, early end, limits)|ssf2t_log_digest_tests|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: an unexpected warning that is hidden is caught|ssf2t_log_digest_tests --defect=unexpected-warning-hidden|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: an unexpected error that is hidden is caught|ssf2t_log_digest_tests --defect=unexpected-error-hidden|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a wrong number of warnings is caught|ssf2t_log_digest_tests --defect=warning-count-incorrect|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: an error that loses its text is caught|ssf2t_log_digest_tests --defect=diagnostic-context-lost|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a run without its summary is caught|ssf2t_log_digest_tests --defect=summary-missing|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a digest that grows with the log is caught|ssf2t_log_digest_tests --defect=log-buffer-unbounded|$A_CORE"
+  "rexglue-0161-log-cleanup: guest handles are closed by their owner, once (never opened, half started, repeated, at the same time, reused numbers, references)|ssf2t_handle_ownership_tests|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: closing a handle that was never opened is caught|ssf2t_handle_ownership_tests --defect=invalid-handle-close|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: a handle closed twice is caught|ssf2t_handle_ownership_tests --defect=double-handle-close|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: closing the handle of another object is caught|ssf2t_handle_ownership_tests --defect=reused-handle-closed|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: a handle that stays open is caught|ssf2t_handle_ownership_tests --defect=valid-handle-leaked|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: an object that goes while it is in use is caught|ssf2t_handle_ownership_tests --defect=stale-runtime-reference|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: counterproof: a failed close without a warning is caught|ssf2t_handle_ownership_tests --defect=failed-close-hidden|$A_CORE;$A_HOOK"
+  "rexglue-0161-log-cleanup: controller mappings: SDL's own list, the optional file and the player's own mapping (Unicode, spaces, damaged, missing, unreadable, started again)|ssf2t_controller_mappings_tests|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a mappings file that is gone is caught|ssf2t_controller_mappings_tests --defect=controller-db-missing|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a mappings file without mappings is caught|ssf2t_controller_mappings_tests --defect=controller-db-invalid|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a player's own mapping that is lost is caught|ssf2t_controller_mappings_tests --defect=controller-mapping-lost|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a warning about the optional file is caught|ssf2t_controller_mappings_tests --defect=optional-file-warned|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a file that cannot be read and is not reported is caught|ssf2t_controller_mappings_tests --defect=failed-file-hidden|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a fixture folder shared with another run is caught|ssf2t_controller_mappings_tests --defect=shared-fixture-folder|$A_CORE;$A_CTRL"
+  "rexglue-0161-log-cleanup: counterproof: a warning in the middle of the run is caught|ssf2t_dispatch_shutdown_tests --defect=unexpected-warning|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: an error in the middle of the run is caught|ssf2t_dispatch_shutdown_tests --defect=unexpected-error|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a runtime that initializes twice is caught|ssf2t_dispatch_shutdown_tests --defect=initialized-twice|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a runtime that is not unloaded is caught|ssf2t_dispatch_shutdown_tests --defect=unload-skipped|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: resources left in every cycle are caught|ssf2t_dispatch_shutdown_tests --defect=handles-left|$A_CORE"
+  "rexglue-0161-log-cleanup: counterproof: a line in the report for every start is caught|ssf2t_dispatch_shutdown_tests --defect=every-line-reported|$A_CORE"
   "issue 22: stereo output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests stereo|$A_CORE"
   "issue 22: 5.1 output (channels, volume, continuity, device loss)|ssf2t_audio_output_tests surround|$A_CORE"
   "issue 22: the SDL3 driver plays without a sound card|ssf2t_audio_output_tests sdl3|$A_CORE;$A_HOOK"
@@ -722,7 +766,7 @@ SUITES=(
 ALONE_SUITES=' unsafe_menus unsafe_menus_defect achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait input_source_latency d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
- active_log diagnostics guest_clock dispatch_shutdown runtime_modules audio_output audio_driver audio_worker file_dialog file_picker
+ active_log diagnostics guest_clock dispatch_shutdown runtime_modules log_digest audio_output audio_driver audio_worker file_dialog file_picker
  launcher_host launcher_process '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
@@ -941,6 +985,7 @@ step policy_self_test "policy self-test (GLIBC, RUNPATH, dependencies)" "$A_GLIB
 step codegen_selftest "codegen scanner self-test" "$A_CORE" 900 0 "" "" codegen_selftest
 step guest_code "generated guest code matches config/guest" "$A_B13;$A_TU" 900 0 "" "" guest_code
 step rexglue_stack "ReXGlue SDK rules (version, mixed or incomplete runtime, stock and stale libraries, patch series, guest images)" "$A_BDIR;$A_PKG;$A_B13;$A_TU" 900 0 "" "" rexglue_stack
+step rexglue_0161 "rexglue-0161: nothing of 0.16.0 (SDK, headers, source, game code) is accepted, and counterproofs" "$A_CORE;$A_B13;$A_TU;$A_HOOK" 900 0 "" "" rexglue_0161
 step rexglue_counterproofs "ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, library, patches, guest code)" "$A_BDIR;$A_PKG;$A_HOOK" 900 0 "" "" rexglue_counterproofs
 step runner_log_producer "runner output: build the producer of synthetic logs" "$A_GATE" 300 0 "" "" runner_log --compile "$TMP/log_producer"
 step runner_log "runner output: every byte in the log folder, the copy while a step runs, limits, a stopped run, a folder that cannot be written" "$A_GATE" 600 0 \
@@ -1270,6 +1315,14 @@ for image in base013 tu023; do
     step ssf2_amzhp5_tu023_update_left_out "SSF2-AMZHP5: a fix that leaves out the Title Update is caught (tu023)" "$build_area;$A_HOOK;$A_DISP" 600 0 \
       "~build_suites" ssf2t_arena_coverage_defect_tests suite_run ssf2t_arena_coverage_defect_tests tu023 --defect=update_left_out
   fi
+  for case in "|the saves of the game on the real runtime: written, reopened after a restart, read by the other game version" \
+    "root-read-late|a save root that is read too late is caught" \
+    "other-title|a save in the folder of another title is caught" \
+    "keyboard-read-late|a keyboard text that is read too late is caught"; do
+    defect="${case%%|*}"
+    step "save_content_$image${defect:+_$defect}" "rexglue-0161: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 0 \
+      "~build_suites" ssf2t_save_content_tests suite_run ssf2t_save_content_tests "$image" ${defect:+"--defect=$defect"}
+  done
   for case in "|the generated code on the recompiled game (arithmetic bit by bit, kept registers, flush mode, a fight replayed)" \
     "register-corrupted|a call that does not keep a register is caught" \
     "one-bit-off|a floating point result one bit off is caught" \

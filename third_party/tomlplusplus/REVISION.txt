@@ -1,1 +1,1 @@
-toml++ 30172438cee64926dc41fdd9c11fb3ba5b2ba9de (https://github.com/marzer/tomlplusplus), the revision ReXGlue v0.15.0 and v0.16.0 pin. Header-only, MIT.
+toml++ 30172438cee64926dc41fdd9c11fb3ba5b2ba9de (https://github.com/marzer/tomlplusplus), the revision ReXGlue v0.15.0, v0.16.0 and v0.16.1 pin. Header-only, MIT.

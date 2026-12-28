@@ -833,6 +833,19 @@ exit (Complete-Validation $run)
             'audio_driver_without_0082_described', 'audio_worker_stream_left_open_mutant', 'ssf2_pnzsuh_base013_waits-twice', 'match_end_fade_audio_tu023_wrong-duration',
             'launcher_session_heavy_renderer_mutant' | Where-Object { $sdk.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($sdk.Ids | Where-Object { $_ -match '^windows/(ssf2_28576y|select_grid|sound_voices_[a-z0-9]+$|ssf2_(8dau7j|pnzsuh)_[a-z0-9]+$|match_end_fade_audio_[a-z0-9]+$)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $minor = Invoke-Gate '-Filter', 'rexglue-0161', '-List', '-Platform', 'Windows'
+    Check "-Filter rexglue-0161 selects the tests of the release and single scenarios of the reports ($($minor.Ids.Count))" ($minor.Code -eq 0 -and
+        @('rexglue_0161', 'rexglue_runtime', 'rexglue_counterproofs', 'ppc_instructions', 'ppc_instructions_--defect=generator-0160', 'page_entry_entry_of_0160_mutant', 'keyboard_text_text_read_late_mutant',
+            'content_root_root_read_late_mutant', 'save_content_base013', 'save_content_tu023_root-read-late', 'guest_arithmetic_tu023_diverges-on-replay', 'gpu_fence_wait', 'audio_worker',
+            'fight_match_base013_direct', 'fight_match_tu023_wrong_state_restored', 'diagnostics' | Where-Object { $minor.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($minor.Ids | Where-Object { $_ -match '^windows/(select_grid|fight_match_[a-z0-9]+_(evening|resources|stability)$|friend_)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $cleanup = Invoke-Gate '-Filter', 'rexglue-0161-log-cleanup', '-List', '-Platform', 'Windows'
+    Check "-Filter rexglue-0161-log-cleanup selects its suites, their counterproofs and what they rest on alone ($($cleanup.Ids.Count))" ($cleanup.Code -eq 0 -and
+        @('log_digest', 'log_digest_--defect=unexpected-error-hidden', 'handle_ownership', 'handle_ownership_--defect=double-handle-close', 'controller_mappings',
+            'controller_mappings_--defect=controller-mapping-lost', 'dispatch_shutdown', 'dispatch_shutdown_--defect=handles-left', 'title_thread_shutdown', 'runtime_modules',
+            'sound_voices_base013', 'sound_voices_tu023_original', 'save_content_tu023' | Where-Object { $cleanup.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($cleanup.Ids | Where-Object { $_ -match '^windows/(rexglue_|guest_code|fight_match|save_content_[a-z0-9]+_|sound_voices_[a-z0-9]+_(volume|selection|stage))' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        @($minor.Ids | Where-Object { $_ -match '^windows/(log_digest|handle_ownership|controller_mappings|dispatch_shutdown_)' }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

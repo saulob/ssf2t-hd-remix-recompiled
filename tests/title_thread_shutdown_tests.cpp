@@ -28,6 +28,7 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include "child_process.h"
+#include "owned_handles.h"
 #include "title_runtime_support.h"
 
 namespace {
@@ -73,7 +74,8 @@ enum ChildExit {
   kLateGuestCode = 3,
   kStillRunning = 4,
   kForcedBeforeTimeout = 5,
-  kForcedTooLate = 6
+  kForcedTooLate = 6,
+  kHandleRefused = 7
 };
 
 struct Shutdown {
@@ -82,6 +84,7 @@ struct Shutdown {
   Clock::duration elapsed{0};
   int late_rounds = 0;
   bool still_running = false;
+  size_t refused_handles = 0;
 };
 
 ChildExit Judge(const Shutdown& shutdown, std::chrono::milliseconds resolution = kTimeoutResolution) {
@@ -90,6 +93,9 @@ ChildExit Judge(const Shutdown& shutdown, std::chrono::milliseconds resolution =
   }
   if (shutdown.still_running) {
     return kStillRunning;
+  }
+  if (shutdown.refused_handles) {
+    return kHandleRefused;
   }
   if (!shutdown.runaway) {
     return kOk;
@@ -114,6 +120,8 @@ const char* Reason(int code) {
       return "forced before the timeout";
     case kForcedTooLate:
       return "forced too late";
+    case kHandleRefused:
+      return "the runtime refused to close a handle";
     default:
       return "unexpected exit";
   }
@@ -274,11 +282,13 @@ int RunChild(const std::string& mode) {
   }
   title.timer = *timer;
 
-  const X_HANDLE poller = Start(*runtime, kPollerEntry, false);
-  const X_HANDLE timer_waiter = Start(*runtime, kTimerEntry, false);
-  const X_HANDLE busy = Start(*runtime, kBusyEntry, false);
-  const X_HANDLE runaway_thread = runaway ? Start(*runtime, kRunawayEntry, false) : 0;
-  const X_HANDLE main_thread = Start(*runtime, kMainEntry, true);
+  ssf2t::test::OwnedHandles handles(runtime->GetObjectTable());
+  handles.Add(title.timer);
+  const X_HANDLE poller = handles.Add(Start(*runtime, kPollerEntry, false));
+  const X_HANDLE timer_waiter = handles.Add(Start(*runtime, kTimerEntry, false));
+  const X_HANDLE busy = handles.Add(Start(*runtime, kBusyEntry, false));
+  const X_HANDLE runaway_thread = runaway ? handles.Add(Start(*runtime, kRunawayEntry, false)) : 0;
+  const X_HANDLE main_thread = handles.Add(Start(*runtime, kMainEntry, true));
   if (!poller || !timer_waiter || !busy || (runaway && !runaway_thread) || !main_thread) {
     return kSetupFailed;
   }
@@ -307,10 +317,10 @@ int RunChild(const std::string& mode) {
   std::printf("\n    wait order: %s\n", title.wait_order.c_str());
   std::printf("    observed: %.3f ms from TerminateTitle to the end of the main thread\n", Milliseconds(elapsed));
   std::printf("    threads after: %s\n", states.c_str());
+  const size_t opened = handles.Count();
+  const size_t refused = handles.CloseAll();
+  std::printf("    handles: %zu opened, %zu refused to close\n", opened, refused);
   std::fflush(stdout);
-  for (const X_HANDLE handle : {main_thread, poller, timer_waiter, busy, runaway_thread, title.timer}) {
-    rex::kernel::CloseOwned(runtime->GetObjectTable(), handle);
-  }
 
   title.teardown.store(true);
   const auto teardown_start = Clock::now();
@@ -321,7 +331,7 @@ int RunChild(const std::string& mode) {
   std::this_thread::sleep_for(kAfterTeardown);
 
   const int late = title.late_rounds.load();
-  const ChildExit verdict = Judge({runaway, expected, elapsed, late, still_running});
+  const ChildExit verdict = Judge({runaway, expected, elapsed, late, still_running, refused});
   std::printf("    guest rounds after the title finished: %d\n", late);
   std::printf("    verdict: %s\n", Reason(verdict));
   std::fflush(stdout);
@@ -364,6 +374,7 @@ int CheckVerdicts() {
       {"5300.001 ms is late", forced(5300001), kForcedTooLate},
       {"late guest code fails", {true, kRunawayTimeout, microseconds(300000), 1}, kLateGuestCode},
       {"a running thread fails", {true, kRunawayTimeout, microseconds(300000), 0, true}, kStillRunning},
+      {"a handle that does not close fails", {true, kRunawayTimeout, microseconds(300000), 0, false, 1}, kHandleRefused},
   };
   int failures = 0;
   for (const Case& test : cases) {

@@ -32,18 +32,18 @@ index 3010a6b9f..8c98f7330 100644
  
  /**
 diff --git a/tests/unit/kernel/files_test.cpp b/tests/unit/kernel/files_test.cpp
-index d4d2e6f3c..9ccf5effa 100644
+index 5af38d8a4..163067833 100644
 --- a/tests/unit/kernel/files_test.cpp
 +++ b/tests/unit/kernel/files_test.cpp
-@@ -17,6 +17,7 @@
- #include <filesystem>
+@@ -18,6 +18,7 @@
  #include <format>
  #include <fstream>
+ #include <future>
 +#include <iterator>
  #include <string_view>
  #include <thread>
  #include <vector>
-@@ -1520,7 +1521,7 @@ u32 PrefilledBlock(Caller& c) {
+@@ -1577,7 +1578,7 @@ u32 PrefilledBlock(Caller& c) {
  }
  }  // namespace
  
@@ -52,7 +52,7 @@ index d4d2e6f3c..9ccf5effa 100644
    KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "a.bin", 8); });
    MountScratch(fixture);
    fixture.RunOnGuestThread([](Caller& c) {
-@@ -1528,7 +1529,7 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
+@@ -1585,7 +1586,7 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
      const u32 event = NewEvent(c);
      const u32 block = PrefilledBlock(c);
      const u32 buffer = c.Alloc(8);
@@ -61,7 +61,7 @@ index d4d2e6f3c..9ccf5effa 100644
      CHECK(c.Load32(block) == 0);
      CHECK(c.Load32(block + 4) == 8);
      CHECK(c.Kernel("NtWaitForSingleObjectEx", {event, 1, 0, c.AllocQuad(0)}) == 0);
-@@ -1537,6 +1538,72 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
+@@ -1594,6 +1595,72 @@ REX_TEST_CASE("files: an async read returns its status and completes", "[kernel]
    });
  }
  
@@ -134,7 +134,7 @@ index d4d2e6f3c..9ccf5effa 100644
  REX_TEST_CASE("files: an async read at end of file leaves its block and event alone",
                "[kernel][files]") {
    KernelFixture fixture([](const std::filesystem::path& root) { WriteScratch(root, "e.bin", 8); });
-@@ -1557,14 +1624,14 @@ REX_TEST_CASE("files: an async read at end of file leaves its block and event al
+@@ -1614,14 +1681,14 @@ REX_TEST_CASE("files: an async read at end of file leaves its block and event al
    });
  }
  

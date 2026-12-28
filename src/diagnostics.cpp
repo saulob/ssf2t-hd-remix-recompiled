@@ -66,6 +66,18 @@ std::string FormatBuildIdentity(const ApplicationIdentity& identity) {
          identity.backend;
 }
 
+std::string FormatRuntimeIdentity(const RuntimeIdentity& runtime, const ApplicationIdentity& identity) {
+  constexpr std::string_view kLabel = "build: ";
+  const bool labeled = runtime.stamp.starts_with(kLabel);
+  const std::string module = runtime.stamp.substr(labeled ? kLabel.size() : 0);
+  const bool match = module.starts_with("rexglue-v" + identity.sdk + "-") &&
+                     module.find("-" + identity.build_config + "@") != std::string::npos &&
+                     runtime.guest_code == identity.sdk;
+  return "Runtime build: " + module + " | patches=" + runtime.patches + " | fingerprint=" + runtime.fingerprint +
+         " | guest code=ReXGlue " + runtime.guest_code + " | images=" + runtime.images +
+         " | components=" + (match ? "consistent" : "MIXED VERSIONS");
+}
+
 std::vector<std::string> FormatStartupDiagnostics(const StartupDiagnostics& diagnostics) {
   std::vector<std::string> lines;
   lines.push_back("Runtime configuration:");

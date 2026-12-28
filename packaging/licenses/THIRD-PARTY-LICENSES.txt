@@ -1,13 +1,13 @@
 THIRD-PARTY LICENSES
 ====================
 
-Super Street Fighter II Turbo HD Remix PC port includes the components below, with ReXGlue SDK 0.16.0
-(https://github.com/rexglue/rexglue-sdk, tag v0.16.0, commit f46d2b8), whose license is in ReXGlue-LICENSE.txt.
+Super Street Fighter II Turbo HD Remix PC port includes the components below, with ReXGlue SDK 0.16.1
+(https://github.com/rexglue/rexglue-sdk, tag v0.16.1, commit 62ca06c), whose license is in ReXGlue-LICENSE.txt.
 The ReXGlue modules next to ssf2t_hd_remix.exe (rexapp, rexapu, rexapu-sdl3, rexbase, rexfilesystem, rexgpu,
 rexgpu-xenos-d3d12, rexgpu-xenos-null, rexgpu-xenos-vulkan, rexhid, rexhid-sdl3, rexhid-xinput, rexkernel, rexppc, rexui,
-rexui-sdl3, rexxam and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.16.0 source with this project's
+rexui-sdl3, rexxam and rexxbdm, each a .dll, and SDL3.dll) are built from the ReXGlue SDK 0.16.1 source with this project's
 compatibility and performance patches. Each SDK entry below names the modules that contain it. Commits are the versions
-that ReXGlue SDK 0.16.0 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL
+that ReXGlue SDK 0.16.1 pins. The release build leaves out the Tracy profiler (TracyClient), and no module links the GPL
 PowerPC disassembler of the SDK's codegen tool.
 
 

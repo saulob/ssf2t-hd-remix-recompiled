@@ -342,6 +342,11 @@ add_custom_command(OUTPUT "${SSF2T_PAGE_ICON_SOURCE}"
     COMMENT "Embedding the page icons")
 list(APPEND SSF2T_SOURCES src/launcher_page_icons.cpp "${SSF2T_PAGE_ICON_SOURCE}")
 list(APPEND SSF2T_SOURCES ${SSF2T_IMGUI_BACKENDS})
+include(cmake/ssf2t_runtime_identity.cmake)
+set(SSF2T_RUNTIME_IDENTITY_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/runtime_identity.cpp")
+ssf2t_write_runtime_identity("${SSF2T_RUNTIME_IDENTITY_SOURCE}" "${SSF2T_SDK_DIR}" "${CMAKE_BUILD_TYPE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated" ${SSF2T_TITLE_UPDATE_IMAGE_BUILT})
+list(APPEND SSF2T_SOURCES "${SSF2T_RUNTIME_IDENTITY_SOURCE}")
 set_source_files_properties(src/updater/third_party/miniz/miniz.c PROPERTIES COMPILE_OPTIONS "-w")
 set_property(SOURCE src/update_config.cpp src/updater/github_release.cpp src/updater/json.cpp src/updater/sha256.cpp
     src/updater/update_controller.cpp src/updater/update_job.cpp src/updater/update_paths.cpp
@@ -465,13 +470,15 @@ target_compile_definitions(ssf2t_hd_remix PRIVATE
 # Headless regression tests of the patched runtime, not part of the default build (tools/test.ps1):
 #   cmake --build <dir> --target ssf2t_runtime_tests
 add_custom_target(ssf2t_runtime_tests)
-foreach(_test physical_heap_stress title_thread_shutdown_tests runtime_modules_tests dispatch_shutdown_tests)
+foreach(_test physical_heap_stress title_thread_shutdown_tests runtime_modules_tests dispatch_shutdown_tests
+        handle_ownership_tests log_digest_tests controller_mappings_tests)
     set(_name ssf2t_${_test})
     add_executable(${_name} EXCLUDE_FROM_ALL tests/${_test}.cpp)
     ssf2t_link_test_runtime(${_name})
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
 target_compile_definitions(ssf2t_runtime_modules_tests PRIVATE SSF2T_SDK_VERSION="${SSF2T_SDK_VERSION}")
+target_compile_definitions(ssf2t_controller_mappings_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 add_executable(ssf2t_window_placement_tests EXCLUDE_FROM_ALL tests/window_placement_tests.cpp)
 target_include_directories(ssf2t_window_placement_tests PRIVATE src)
@@ -1108,6 +1115,9 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         SSF2T_TITLE_UPDATE_IMAGE=1)
     ssf2t_link_test_runtime(ssf2t_sound_voices_tests)
     target_link_libraries(ssf2t_sound_voices_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    if(WIN32)
+        target_link_libraries(ssf2t_sound_voices_tests PRIVATE synchronization)
+    endif()
     ssf2t_enable_thinlto(ssf2t_sound_voices_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_sound_voices_tests)
 
@@ -1217,6 +1227,16 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_guest_arithmetic_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_guest_arithmetic_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_guest_arithmetic_tests)
+
+    # The game's own save calls on the real runtime, in a folder of the test alone.
+    add_executable(ssf2t_save_content_tests EXCLUDE_FROM_ALL tests/save_content_tests.cpp src/guest_image.cpp)
+    target_include_directories(ssf2t_save_content_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_save_content_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_save_content_tests)
+    target_link_libraries(ssf2t_save_content_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_save_content_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_save_content_tests)
 
     # Issue #23: the game's own Character Select on both recompiled images, its drawing captured in memory.
     add_executable(ssf2t_select_screen_tests EXCLUDE_FROM_ALL tests/select_screen_tests.cpp
@@ -1370,6 +1390,45 @@ ssf2t_add_sdk_mutant_test(gpu_diagnostics every_failure_logged ${_gpu_diagnostic
     "std::ranges::find(failures_, code) != failures_.end()" "false")
 ssf2t_add_sdk_mutant_test(gpu_diagnostics every_size_logged ${_gpu_diagnostics} "policy.width = policy.height = 0;" "")
 ssf2t_add_sdk_mutant_test(gpu_diagnostics driver_text_unbounded ${_gpu_diagnostics} "if (out.size() == most) {" "if (false) {")
+
+# The code the pinned ReXGlue generator writes for the instructions that 0.16.0 translated wrongly, run beside what that wrote.
+add_executable(ssf2t_ppc_instructions_tests EXCLUDE_FROM_ALL tests/ppc_instructions_tests.cpp)
+target_include_directories(ssf2t_ppc_instructions_tests PRIVATE tests generated/base)
+ssf2t_link_test_runtime(ssf2t_ppc_instructions_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_ppc_instructions_tests)
+# Its page table entry, and the calls that kept a pointer into the game's memory until they were carried out.
+ssf2t_add_sdk_component_test(page_entry "" FILES include/rex/kernel/heap.h)
+ssf2t_add_sdk_component_test(keyboard_text "" FILES src/xam/xam_ui.cpp)
+ssf2t_add_sdk_component_test(content_root "" FILES src/xam/xam_content.cpp)
+if(SSF2T_SDK_COMPONENTS)
+    set(_components "${CMAKE_CURRENT_BINARY_DIR}/sdk_component")
+    set(_code "")
+    ssf2t_sdk_excerpt(_code "${_components}/page_entry/patched/include/rex/kernel/heap.h" "union PageEntry {" "\n};\n" "\n};\n")
+    file(CONFIGURE OUTPUT "${_components}/page_entry/patched/src/page_entry.inc" CONTENT "${_code}" @ONLY)
+    set(_code "")
+    ssf2t_sdk_excerpt(_code "${_components}/keyboard_text/patched/src/xam/xam_ui.cpp"
+        "u32 XamShowKeyboardUI_entry(" "\n}\n" "\n}\n")
+    file(CONFIGURE OUTPUT "${_components}/keyboard_text/patched/src/show_keyboard.inc" CONTENT "${_code}" @ONLY)
+    set(_code "")
+    set(_content "${_components}/content_root/patched/src/xam/xam_content.cpp")
+    ssf2t_sdk_excerpt(_code "${_content}" "enum class DispositionState" "\n" "\n")
+    ssf2t_sdk_excerpt(_code "${_content}" "DispositionState ReplaceExisting(" "\n}\n" "\n}\n")
+    ssf2t_sdk_excerpt(_code "${_content}" "u32 CreateAndMountContent(" "\n}\n" "\n}\n")
+    file(CONFIGURE OUTPUT "${_components}/content_root/patched/src/create_content.inc" CONTENT "${_code}" @ONLY)
+endif()
+ssf2t_add_sdk_mutant_test(page_entry entry_of_0160 src/page_entry.inc "  struct {" "#define u64 u32\n  struct {")
+ssf2t_add_sdk_mutant_test(page_entry field_too_narrow src/page_entry.inc
+    "u64 region_page_count : 20;" "u64 region_page_count : 16;")
+ssf2t_add_sdk_mutant_test(keyboard_text text_read_late src/show_keyboard.inc
+    "default_value = std::u16string(default_text.GetValue())" "default_value = default_text.GetValue()")
+ssf2t_add_sdk_mutant_test(keyboard_text no_text_ignored src/show_keyboard.inc "if (!has_default) {" "if (false) {")
+ssf2t_add_sdk_mutant_test(content_root root_read_late src/create_content.inc
+    "root_name = std::string(root_name.GetValue())" "root_name = root_name.GetValue()")
+ssf2t_add_sdk_mutant_test(content_root undeletable_lost src/create_content.inc
+    "return DispositionState::kOpen;" "return DispositionState::kCreate;")
+ssf2t_add_sdk_mutant_test(content_root header_failure_leaves_content src/create_content.inc
+    "if (auto deleted = content_manager->DeleteContent(xuid, content_data); !deleted) {"
+    "if (auto deleted = Result<void>(Ok()); !deleted) {")
 
 # Issue #16: the guest's GPU waits, and the fence writes of the patched command processor (patches 0018 and 0038), whose
 # functions and the port's host block are copied into the test as they are.
