@@ -28,6 +28,12 @@ class Establishment {
     selected_ = now;
     return true;
   }
+  // The game only now waits for this match, which was established ahead of it.
+  void WaitFrom(double now) {
+    if (phase_ == Phase::kIdle || phase_ == Phase::kFailed) return;
+    begin_ = now;
+    selected_ = now;
+  }
   bool Fail(double now, std::string reason) {
     if (phase_ == Phase::kIdle || phase_ == Phase::kFailed) return false;
     phase_ = Phase::kFailed;

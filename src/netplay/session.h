@@ -116,6 +116,8 @@ class Session {
   void HandleHelloAck(const Packet& packet, const HelloAck& ack, const Endpoint& from, uint64_t now_ms);
   void HandleReady(const Ready& ready, uint64_t now_ms);
   void HandleFrameZero(const Body& body);
+  // The fight a Ready sent now speaks of: the one under way, or the next.
+  uint16_t ReadyFight() const { return uint16_t(fights_begun_ - (state_ == SessionState::kRunning ? 1 : 0)); }
   void ResetFrameZero();
   void SendFrameZeroIfDue(uint64_t now_ms);
   void CheckBothReady();
@@ -150,6 +152,7 @@ class Session {
   uint64_t last_send_ms_ = 0;
   uint64_t last_hello_ms_ = 0;
   uint64_t last_ready_ms_ = 0;
+  std::optional<uint16_t> ready_seq_;
   uint32_t packets_sent_ = 0;
   uint32_t packets_received_ = 0;
   uint32_t packets_dropped_ = 0;

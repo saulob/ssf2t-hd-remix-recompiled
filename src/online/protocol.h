@@ -66,6 +66,8 @@ struct PlayerMatchAd {
 struct Invite {
   std::string id;
   PlayerMatchAd ad;
+  double left = 0;   // seconds it still has, as the service says; 0 from a service that does not
+  double until = 0;  // when it ends, on the clock of the service that received it
 };
 
 struct MatchInfo {
@@ -93,6 +95,7 @@ struct ServiceCapabilities {
   bool public_lobby = false;       // the service has the public Lobby (lobby.publish, lobby.list)
   bool bug_reports = false;        // the service takes problem reports (incident.file, incident.status, incident.read)
   bool crash_dumps = false;        // a report may announce a crash dump and upload it (incident.dump, incident.dump_end)
+  bool match_recovery = false;     // rooms, invites and matches outlive a lost connection for a while
 };
 
 // What the service says of one report its owner holds a receipt for.
@@ -104,6 +107,12 @@ struct IncidentStatus {
   std::string player_message;
   // "pending" while a test request waits for the player, then "fixed" or "not_fixed"; empty while none is open.
   std::string test_feedback = {};
+};
+
+// What the service kept for a game that comes back.
+struct RecoveredState {
+  std::optional<MatchInfo> match;
+  std::vector<Invite> invites;
 };
 
 struct PeerInfo {
@@ -155,7 +164,7 @@ struct ServerMessage {
 
   Friend friend_view;  // friend.* events
   Request request;     // friend.request
-  std::string player;  // friend.removed, friend.offline
+  std::string player;  // friend.removed, friend.offline; invite.ended to the sender: the friend it was for
   std::string reason;  // match.ended, invite.ended
   std::optional<Invite> invite;  // invite
   std::string invite_id;         // invite.send, invite.ended
@@ -164,6 +173,7 @@ struct ServerMessage {
   PeerInfo peer;
   std::string transport;  // match.transport: "direct" or "relay"
   std::optional<ServiceCapabilities> capabilities;  // hello
+  std::optional<RecoveredState> recovery;           // hello
   std::optional<MatchSecrets> secret;               // match.secret, and the answer to secret.update inside a match
   std::optional<std::vector<LobbyPlayer>> lobby_players;  // lobby.list; absent when unchanged
   bool lobby_unchanged = false;                           // lobby.list: the revision the client sent is still current
@@ -197,6 +207,8 @@ struct HelloFields {
   bool relay = false;    // this client can play a match through the service's relay
   bool telemetry = false;  // this client reports its online fights, anonymously
   SecretCapabilities secret{};  // the secret characters this client understands and has turned on
+  std::string run{};    // this run of the game, 16 hex digits; empty: not one to come back
+  int64_t attempt = 0;  // which of the run's connections this is
 };
 
 std::string EncodeHello(int seq, const HelloFields& hello);
@@ -246,15 +258,18 @@ std::string EncodeFriendsRemove(int seq, const std::string& player);
 std::string EncodePlayerMatchHost(int seq, const PlayerMatchRules& rules, const std::string& qos_hex = {});
 std::string EncodePlayerMatchCancel(int seq);
 std::string EncodePlayerMatchSearch(int seq);
-std::string EncodePlayerMatchJoin(int seq, const std::string& session);
+// `invite`: the one that led here, for a service that checks it.
+std::string EncodePlayerMatchJoin(int seq, const std::string& session, const std::string& invite = {});
 std::string EncodeInviteSend(int seq, const std::string& player);
+std::string EncodeInviteAccept(int seq, const std::string& invite);
 std::string EncodeInviteDecline(int seq, const std::string& invite);
+std::string EncodeSessionEnd(int seq);
 // `port` is the gameplay socket's local port; `public_ip`:`public_port` is that socket's STUN-mapped endpoint, left out
 // when `public_port` is 0.
 std::string EncodeMatchEndpoint(int seq, const std::string& match, uint16_t port, const std::vector<std::string>& lan,
                                 const std::string& public_ip = {}, uint16_t public_port = 0);
 std::string EncodeMatchReady(int seq, const std::string& match, bool ready);
-std::string EncodeMatchLeave(int seq, const std::string& match);
+std::string EncodeMatchLeave(int seq, const std::string& match, const std::string& why = {});
 // The host's choice for the match, "direct" or "relay"; the service tells the joiner.
 std::string EncodeMatchTransport(int seq, const std::string& match, const std::string& transport);
 std::string EncodeMatchResume(int seq, const std::string& match);

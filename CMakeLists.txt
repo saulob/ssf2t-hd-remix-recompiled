@@ -1861,6 +1861,165 @@ ssf2t_add_online_restart_test(ssf2t_online_restart_defect_tests "${CMAKE_CURRENT
     "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_restart/online/connection_test.cpp")
 ssf2t_enable_defects(ssf2t_online_restart_defect_tests)
 
+# Bug report SSF2-9VLGXF: two friends from the invite to the fight, against the local lobby. Headless.
+ssf2t_defective_source(friend_match online/online_service.cpp
+    "if (now >= direct_deadline_ || punch_failed) {"
+    "if (!DEFECT(relay_never_chosen) && (now >= direct_deadline_ || punch_failed)) {"
+    "if (match_->role != \"host\" || relay_requested_) return;"
+    "if (match_->role != \"host\" || relay_requested_) return; if (DEFECT(stun_taken_for_path) && udp_setup_ == UdpSetup::kPunching && peer_->public_port) { uint32_t at = 0; (void)netplay::ParsePeerAddress(peer_->public_ip, at); SelectDirect({CandidateType::kStun, {at, peer_->public_port}}); return; }"
+    "if (message.transport == \"relay\") {" "if (!DEFECT(only_one_on_relay) && message.transport == \"relay\") {"
+    "++match_generation_;" "if (!DEFECT(old_session_reused)) ++match_generation_;"
+    "if (match_ && match_->match == message.match_id) OnMatchEnded(message.reason);"
+    "if (!DEFECT(peer_leave_ignored) && match_ && match_->match == message.match_id) OnMatchEnded(message.reason);"
+    "if (!unfilled_rules_) return;" "if (DEFECT(lobby_not_found_again) || !unfilled_rules_) return;"
+    "Log(\"player_match invite declined session=\" + found->ad.session);"
+    "if (DEFECT(declined_invite_stays)) return; Log(\"player_match invite declined session=\" + found->ad.session);"
+    "return i.ad.session == invite.ad.session;" "return !DEFECT(repeated_invite_kept) && i.ad.session == invite.ad.session;"
+    "if (accepted_invite_ && accepted_invite_->session == info.session) {"
+    "if (accepted_invite_ && !DEFECT(invite_used_twice) && (DEFECT(new_invite_dropped) || accepted_invite_->session == info.session)) {"
+    "if (!joining_) return;" "if (DEFECT(join_outlives_lobby) || !joining_) return;"
+    "if (info.session.empty() || info.session != cancelled_session_) {"
+    "if (DEFECT(cancelled_match_opens) || info.session.empty() || info.session != cancelled_session_) {")
+ssf2t_defective_source(friend_match netplay/session.cpp
+    "return state_ == SessionState::kConnected && agreed_start_.has_value();"
+    "return state_ == SessionState::kConnected && (DEFECT(starts_alone) || agreed_start_.has_value());"
+    "if (config_.verify_frame_zero && frame_zero() != FrameZeroVerdict::kMatch) return false;"
+    "if (!DEFECT(starts_alone) && config_.verify_frame_zero && frame_zero() != FrameZeroVerdict::kMatch) return false;"
+    "negotiated_input_delay_, *agreed_start_)" "negotiated_input_delay_, agreed_start_.value_or(config_.start_frame))"
+    "input.words.assign(words, words + count);" "input.words.assign(words, words + (DEFECT(inputs_not_sent) ? 0 : count));")
+function(ssf2t_add_friend_match_test name service session)
+    set(_sources ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+    list(REMOVE_ITEM _sources src/online/online_service.cpp src/netplay/session.cpp)
+    list(REMOVE_DUPLICATES _sources)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/friend_match_tests.cpp "${service}" "${session}"
+        src/player_match.cpp src/player_match_net.cpp ${_sources})
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE ${SSF2T_ONLINE_LIBS})
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_friend_match_test(ssf2t_friend_match_tests src/online/online_service.cpp src/netplay/session.cpp)
+ssf2t_add_friend_match_test(ssf2t_friend_match_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/friend_match/online/online_service.cpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/friend_match/netplay/session.cpp")
+ssf2t_enable_defects(ssf2t_friend_match_defect_tests)
+
+ssf2t_defective_source(friend_invite online/online_service.cpp
+    "if (invited_.empty() || joining_) return accepted_invite_;"
+    "if (DEFECT(crossed_invites_lost) || invited_.empty() || joining_) return accepted_invite_;"
+    "if (!match_ || Reserved()) return;" "if (!match_ || (!DEFECT(reserved_match_left) && Reserved())) return;"
+    "if (match_ && match_->match == info.match) return;"
+    "if (!DEFECT(match_opens_twice) && match_ && match_->match == info.match) return;"
+    "kept_invites_.insert(kept_invites_.end(), invites_.begin(), invites_.end());"
+    "if (!DEFECT(invite_lost_on_reconnect)) kept_invites_.insert(kept_invites_.end(), invites_.begin(), invites_.end());"
+    "return kept.id == id;" "return !DEFECT(declined_invite_returns) && kept.id == id;"
+    "if (request.purpose == Purpose::kPlayerMatchJoin && !request.abandoned) queued_join_ = request.player;"
+    "if (!DEFECT(join_lost_with_connection) && request.purpose == Purpose::kPlayerMatchJoin && !request.abandoned) queued_join_ = request.player;"
+    "if (pending.abandoned) {" "if (!DEFECT(old_lobby_answers) && pending.abandoned) {"
+    "if (message.code == \"busy\" && unopened_leaves_ > pending.unopened_leaves) {"
+    "if (!DEFECT(busy_is_final) && message.code == \"busy\" && unopened_leaves_ > pending.unopened_leaves) {"
+    "if (unsent_leave_.empty()) return;" "if (DEFECT(seat_never_left) || unsent_leave_.empty()) return;"
+    "message.reason != \"expired\" &&" "(DEFECT(accepted_invite_expires) || message.reason != \"expired\") &&"
+    "if (now_ < invite.until) return false;" "if (DEFECT(expired_invite_accepted) || now_ < invite.until) return false;"
+    "return i.id == message.invite_id;"
+    "return i.id == message.invite_id || (DEFECT(old_answer_ends_new_invite) && i.ad.session == message.session);"
+    "if (match_ && match_->match == message.match_id) OnMatchEnded(message.reason);"
+    "if (match_ && (DEFECT(old_event_ends_new_match) || match_->match == message.match_id)) OnMatchEnded(message.reason);"
+    "[link](std::vector<uint8_t>&& frame) {"
+    "[link, kept = DEFECT(connection_outlives_player) ? channel_ : nullptr](std::vector<uint8_t>&& frame) {"
+    "if (!state.match) return false;" "if (DEFECT(match_not_recovered) || !state.match) return false;"
+    "local_secret_, run_, ++connections_});" "local_secret_, DEFECT(run_not_named) ? std::string() : run_, ++connections_});"
+    "if (std::exchange(unsent_cancel_, false)) Send(" "if (std::exchange(unsent_cancel_, false) && !DEFECT(closed_room_returns)) Send("
+    "if (from.empty() || joining_ || match_) return;" "if (DEFECT(end_not_told) || from.empty() || joining_ || match_) return;"
+    "if (message.session != hosting_session_ || !invited_.erase(message.player)) return;"
+    "if (!DEFECT(old_end_told) && (message.session != hosting_session_ || !invited_.erase(message.player))) return;")
+function(ssf2t_add_friend_invite_test name service)
+    set(_sources ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+    list(REMOVE_ITEM _sources src/online/online_service.cpp)
+    list(REMOVE_DUPLICATES _sources)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/friend_invite_tests.cpp "${service}"
+        src/player_match.cpp src/player_match_net.cpp ${_sources})
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE ${SSF2T_ONLINE_LIBS})
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_friend_invite_test(ssf2t_friend_invite_tests src/online/online_service.cpp)
+ssf2t_add_friend_invite_test(ssf2t_friend_invite_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/friend_invite/online/online_service.cpp")
+ssf2t_enable_defects(ssf2t_friend_invite_defect_tests)
+
+# Bug report SSF2-9VLGXF: the invite prompt, the friend picker and the service's notices over the game. Headless.
+ssf2t_defective_source(invite_ui invite_ui.cpp
+    "if (!StillOpen()) {" "if (!DEFECT(prompt_outlives_invite) && !StillOpen()) {"
+    "notice_.Add(Online().TakeNotices());" "if (!DEFECT(notices_not_shown)) notice_.Add(Online().TakeNotices());"
+    "const float wrap = io.DisplaySize.x * 0.4f;" "const float wrap = io.DisplaySize.x * (DEFECT(notice_text_cut) ? 4.0f : 0.4f);")
+ssf2t_defective_source(invite_ui online_notice.h
+    "if (notice.empty() || notice == last) continue;" "if (notice.empty() || (!DEFECT(notice_said_again) && notice == last)) continue;")
+function(ssf2t_add_invite_ui_test name dir)
+    set(_sources ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+    list(REMOVE_DUPLICATES _sources)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/invite_ui_tests.cpp "${dir}/invite_ui.cpp" src/modal_dialog.cpp ${_sources})
+    target_include_directories(${name} PRIVATE "${dir}" src tests)
+    ssf2t_link_test_runtime(${name})
+    target_link_libraries(${name} PRIVATE trg::launcher ${SSF2T_ONLINE_LIBS})
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_invite_ui_test(ssf2t_invite_ui_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+ssf2t_add_invite_ui_test(ssf2t_invite_ui_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/invite_ui")
+ssf2t_enable_defects(ssf2t_invite_ui_defect_tests)
+
+# Bug report SSF2-9VLGXF: a player of a real online match on both recompiled images, run by tests/fight_match.mjs. Headless.
+if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
+    ssf2t_defective_source(fight_player netplay_hook.cpp
+        "if (!session_->BeginFight(*live_sim_, now_ms)) {"
+        "if (DEFECT(one_never_starts) && session_->local_player() == 1) return true; if (!session_->BeginFight(*live_sim_, now_ms)) {"
+        "if (!wanted && (!online_driven_ || unfinished)) {"
+        "if (!wanted && !DEFECT(session_outlives_match) && (!online_driven_ || unfinished)) {"
+        "[](const ssf2t::online::FightReport& report) { return ssf2t::Online().ReportFight(report); }"
+        "[](ssf2t::online::FightReport report) { using R = ssf2t::online::FightResult; if (DEFECT(report_differs) && report.result != R::kNone) report.result = report.result == R::kPlayer1 ? R::kPlayer2 : R::kPlayer1; return ssf2t::Online().ReportFight(report); }")
+    ssf2t_defective_source(fight_player online/online_service.cpp
+        "if (now >= direct_deadline_ || punch_failed) {"
+        "if (!DEFECT(relay_ignored) && (now >= direct_deadline_ || punch_failed)) {"
+        "if (message.transport == \"relay\") {" "if (!DEFECT(transport_differs) && message.transport == \"relay\") {")
+    ssf2t_defective_source(fight_player netplay/session.cpp
+        "packet.header.fight != uint16_t(fights_begun_)"
+        "(packet.header.fight != uint16_t(fights_begun_) && !DEFECT(last_fight_played_again))"
+        "void Session::EndFight(uint64_t) {"
+        "void Session::EndFight(uint64_t) { if (DEFECT(rollback_buffers_pile_up)) (void)core_.release();"
+        "input.words.assign(words, words + count);"
+        "input.words.assign(words, words + count); if (DEFECT(platform_sends_inputs_swapped) && ssf2t::test::kOnLinux && input.first > 300) for (InputWord& word : input.words) word = InputWord(word << 8 | word >> 8);")
+    ssf2t_defective_source(fight_player netplay/frame_zero.cpp
+        "if (remote_->regions == digest_.regions) return FrameZeroVerdict::kMatch;"
+        "if (DEFECT(last_fight_kept) || remote_->regions == digest_.regions) return FrameZeroVerdict::kMatch;")
+    # The first 64 KB of a saved frame are the fight itself.
+    ssf2t_defective_source(fight_player netplay/rollback_core.cpp
+        "slot = {f, true, words[i]};"
+        "slot = {f, true, DEFECT(input_lost) && f > 300 && f % 7 == 0 ? InputWord(0) : DEFECT(input_applied_twice) && f > 300 && f % 2 == 0 ? remote_[Slot(f - 1)].value : words[i]};"
+        "if (!s.valid || s.frame != to || !sim_.Load(s.state)) return false;"
+        "std::vector<uint8_t> restored = s.state; if (DEFECT(wrong_state_restored) || (DEFECT(platform_rolls_back_differently) && ssf2t::test::kOnLinux)) std::copy_n(SnapshotFor(to + 1).state.begin(), 0x10000, restored.begin()); if (!s.valid || s.frame != to || !sim_.Load(restored)) return false;")
+    function(ssf2t_add_fight_player name dir)
+        set(_changed netplay_hook.cpp online/online_service.cpp netplay/session.cpp netplay/frame_zero.cpp netplay/rollback_core.cpp)
+        set(_sources ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+        list(TRANSFORM _changed PREPEND "src/" OUTPUT_VARIABLE _originals)
+        list(REMOVE_ITEM _sources ${_originals})
+        list(REMOVE_DUPLICATES _sources)
+        list(TRANSFORM _changed PREPEND "${dir}/")
+        add_executable(${name} EXCLUDE_FROM_ALL tests/fight_player.cpp ${_changed} ${_sources}
+            src/character/akuma_navigation.cpp src/character/akuma_select.cpp src/character/evil_ryu_moves.cpp
+            src/character/fighter_identity.cpp src/character/host_rollback.cpp src/character/select_activity.cpp
+            src/character/ultra_confirm_hook.cpp src/character/ultra_navigation.cpp src/guest_image.cpp
+            src/player_match.cpp src/player_match_net.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+        target_include_directories(${name} PRIVATE src tests)
+        target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${name})
+        target_link_libraries(${name} PRIVATE ${SSF2T_GUEST_IMAGES} ${SSF2T_ONLINE_LIBS})
+        ssf2t_enable_thinlto(${name})
+        add_dependencies(ssf2t_runtime_tests ${name})
+    endfunction()
+    ssf2t_add_fight_player(ssf2t_fight_player "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ssf2t_add_fight_player(ssf2t_fight_player_defect "${CMAKE_CURRENT_BINARY_DIR}/mutants/fight_player")
+    ssf2t_enable_defects(ssf2t_fight_player_defect)
+endif()
+
 function(ssf2t_report_graphics_mutant mutant old new)
     ssf2t_mutant_source("report_graphics_${mutant}" bug_report.cpp "${old}" "${new}")
     set(_name "ssf2t_report_graphics_${mutant}_mutant_tests")

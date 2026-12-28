@@ -67,7 +67,7 @@ test('the service announces bug_reports and the protocol number stays 3', () => 
   assert.equal(CAPABILITIES.bug_reports, true);
   assert.equal(CAPABILITIES.protocol_version, 3);
   assert.equal(PROTOCOL, 3);
-  assert.equal(WORKER_BUILD, '2026-12-25-crash-dumps');
+  assert.equal(WORKER_BUILD, '2026-12-27-match-recovery');
   const env = makeHub();
   const reply = env.connect(identity(1)).hello();
   assert.equal(reply.capabilities.bug_reports, true);

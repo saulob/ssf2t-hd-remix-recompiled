@@ -209,6 +209,7 @@ ServiceCapabilities ReadCapabilities(const json::Value& v) {
   caps.public_lobby = BoolOf(v.Find("public_lobby"), false);
   caps.bug_reports = BoolOf(v.Find("bug_reports"), false);
   caps.crash_dumps = BoolOf(v.Find("crash_dumps"), false);
+  caps.match_recovery = BoolOf(v.Find("match_recovery"), false);
   return caps;
 }
 
@@ -225,6 +226,30 @@ bool ReadMatch(const json::Value& v, MatchInfo& out) {
   }
   out.secret = ReadMatchSecrets(v.Find("secret"));
   return !out.match.empty() && (out.role == "host" || out.role == "join") && !out.guest.empty();
+}
+
+std::optional<Invite> ReadInvite(const json::Value* v) {
+  const std::optional<PlayerMatchAd> ad = v ? ReadPlayerMatch(*v) : std::nullopt;
+  if (!ad) return std::nullopt;
+  Invite invite{StringOf(v->Find("id")), *ad};
+  if (invite.id.empty()) return std::nullopt;
+  invite.left = std::max(0, IntOf(v->Find("left"))) / 1000.0;
+  return invite;
+}
+
+std::optional<RecoveredState> ReadRecovery(const json::Value* v) {
+  if (!v || !v->IsObject()) return std::nullopt;
+  RecoveredState state;
+  if (const json::Value* match = v->Find("match"); match && match->IsObject()) {
+    MatchInfo info;
+    if (ReadMatch(*match, info)) state.match = std::move(info);
+  }
+  if (const json::Value* invites = v->Find("invites"); invites && invites->IsArray()) {
+    for (const json::Value& row : invites->AsArray()) {
+      if (std::optional<Invite> invite = ReadInvite(&row)) state.invites.push_back(std::move(*invite));
+    }
+  }
+  return state;
 }
 
 std::optional<std::vector<IncidentStatus>> ReadIncidentStatuses(const json::Value* v) {
@@ -295,6 +320,7 @@ std::optional<ServerMessage> DecodeServerMessage(std::string_view text) {
     if (const json::Value* caps = root->Find("capabilities"); caps && caps->IsObject()) {
       message.capabilities = ReadCapabilities(*caps);
     }
+    message.recovery = ReadRecovery(root->Find("recovery"));
     if (root->Find("match") && root->Find("role")) {
       MatchInfo info;
       if (!ReadMatch(*root, info)) return std::nullopt;
@@ -341,16 +367,13 @@ std::optional<ServerMessage> DecodeServerMessage(std::string_view text) {
     return message;
   }
   if (event == "invite") {
-    const json::Value* invite = root->Find("invite");
-    const std::optional<PlayerMatchAd> ad = invite ? ReadPlayerMatch(*invite) : std::nullopt;
-    const std::string id = invite ? StringOf(invite->Find("id")) : std::string();
-    if (!ad || id.empty()) return std::nullopt;
     message.kind = Kind::kInvite;
-    message.invite = Invite{id, *ad};
-    return message;
+    message.invite = ReadInvite(root->Find("invite"));
+    return message.invite ? std::optional<ServerMessage>(message) : std::nullopt;
   }
   if (event == "invite.ended") {
     message.kind = Kind::kInviteEnded;
+    message.player = StringOf(root->Find("player"));
     message.invite_id = StringOf(root->Find("invite"));
     message.session = StringOf(root->Find("session"));
     message.reason = StringOf(root->Find("reason"));
@@ -410,7 +433,9 @@ std::string EncodeHello(int seq, const HelloFields& hello) {
                      ",\"name\":" + Quote(hello.name) + ",\"version\":" + Quote(hello.version) +
                      ",\"platform\":" + Quote(hello.platform) + ",\"presence\":" + (hello.presence ? "true" : "false") +
                      (hello.relay ? ",\"relay\":true" : "") + (hello.telemetry ? ",\"telemetry\":true" : "") +
-                     ",\"secret\":" + SecretJson(hello.secret.Normalized()));
+                     ",\"secret\":" + SecretJson(hello.secret.Normalized()) +
+                     (hello.run.empty() ? std::string()
+                                        : ",\"recovery\":{\"run\":" + Quote(hello.run) + ",\"attempt\":" + std::to_string(hello.attempt) + "}"));
 }
 
 std::string EncodeSecretUpdate(int seq, const SecretCapabilities& secret) {
@@ -489,11 +514,15 @@ std::string EncodePlayerMatchHost(int seq, const PlayerMatchRules& rules, const 
 
 std::string EncodePlayerMatchCancel(int seq) { return Envelope("pm.cancel", seq); }
 std::string EncodePlayerMatchSearch(int seq) { return Envelope("pm.search", seq); }
-std::string EncodePlayerMatchJoin(int seq, const std::string& session) {
-  return Envelope("pm.join", seq, ",\"session\":" + Quote(session));
+std::string EncodePlayerMatchJoin(int seq, const std::string& session, const std::string& invite) {
+  return Envelope("pm.join", seq, ",\"session\":" + Quote(session) + (invite.empty() ? std::string() : ",\"invite\":" + Quote(invite)));
 }
 
 std::string EncodeInviteSend(int seq, const std::string& player) { return WithPlayer("invite.send", seq, player); }
+std::string EncodeInviteAccept(int seq, const std::string& invite) {
+  return Envelope("invite.accept", seq, ",\"invite\":" + Quote(invite));
+}
+std::string EncodeSessionEnd(int seq) { return Envelope("session.end", seq); }
 std::string EncodeInviteDecline(int seq, const std::string& invite) {
   return Envelope("invite.decline", seq, ",\"invite\":" + Quote(invite));
 }
@@ -514,7 +543,9 @@ std::string EncodeMatchReady(int seq, const std::string& match, bool ready) {
   return WithMatch("match.ready", seq, match, std::string(",\"ready\":") + (ready ? "true" : "false"));
 }
 
-std::string EncodeMatchLeave(int seq, const std::string& match) { return WithMatch("match.leave", seq, match); }
+std::string EncodeMatchLeave(int seq, const std::string& match, const std::string& why) {
+  return WithMatch("match.leave", seq, match, why.empty() ? std::string() : ",\"why\":" + Quote(why));
+}
 std::string EncodeMatchTransport(int seq, const std::string& match, const std::string& transport) {
   return WithMatch("match.transport", seq, match, ",\"transport\":" + Quote(transport));
 }
@@ -572,6 +603,9 @@ std::string DescribeServiceError(const std::string& code) {
   if (code == "not_friends") return Tr("That player is not your friend.");
   if (code == "offline") return Tr("Your friend is not online.");
   if (code == "busy") return Tr("One of you is already in a match.");
+  if (code == "invite_expired") return Tr("The invite expired.");
+  if (code == "invite_ended") return Tr("That invite is no longer open.");
+  if (code == "host_away") return Tr("Your friend is reconnecting. Try again in a moment.");
   if (code == "bad_request") return Tr("That is not a valid friend code.");
   if (code == "rate_limited" || code == "limit") return Tr("Too many requests. Try again in a moment.");
   if (code == "proto") return Tr("The online service needs a different version of the game.");

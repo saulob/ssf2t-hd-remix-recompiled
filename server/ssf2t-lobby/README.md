@@ -45,7 +45,7 @@ One JSON object per text frame; the literal `ping` is answered `pong`. Requests 
 
 | op | fields | answer |
 |---|---|---|
-| `hello` | `proto`, `game`, `guest` (`base013`/`tu023`), `build`, `player`, `token`, `name`, `version`, `platform`, `presence`, `relay`, optional `secret` | `player`, `name`, `friend_code`, `capabilities` |
+| `hello` | `proto`, `game`, `guest` (`base013`/`tu023`), `build`, `player`, `token`, `name`, `version`, `platform`, `presence`, `relay`, optional `secret`, `recovery` | `player`, `name`, `friend_code`, `capabilities`, `recovery` (to a client that sent one) |
 | `ping` | | `time` |
 | `friends.list` / `friends.requests` | | `friends[]` / `incoming[]`, `outgoing[]` |
 | `friends.add` | `code` | `player`, `name`, `state` (`pending`/`friends`) |
@@ -53,11 +53,13 @@ One JSON object per text frame; the literal `ping` is answered `pong`. Requests 
 | `pm.host` | `slots` (2), `rules` (up to 8 small integers) | `session` |
 | `pm.cancel` | | |
 | `pm.search` | | `sessions[]`: `{session, player, name, guest, build, slots, rules, platform, version}` |
-| `pm.join` | `session` | the match, plus `session` |
+| `pm.join` | `session`, optional `invite` | the match, plus `session` |
+| `invite.send` / `.accept` / `.decline` | `player` / `invite` / `invite` | `invite`, `session` / `left` / - |
+| `session.end` | | |
 | `match.endpoint` | `match`, `port`, `lan[]`, optional `public_ip` + `public_port` (both or neither) | |
 | `match.ready` | `match`, `ready` | |
 | `match.transport` | `match`, `transport` (`direct`/`relay`); host only | |
-| `match.leave` / `match.resume` | `match` | `.resume` answers with the match |
+| `match.leave` / `match.resume` | `match`; `.leave` optional `why` (`connect_failed`) | `.resume` answers with the match |
 | `secret.update` | `secret` (as in `hello`) | `secret` (the match's view) when in a match |
 | `lobby.publish` | `visible` (boolean) | `visible` |
 | `lobby.list` | optional `rev` (the revision the client holds) | `players[]`, `rev`, `visible`; or `unchanged`, `rev`, `visible` |
@@ -66,16 +68,17 @@ A friend row is `{player, name, online, state, platform, version, guest, build, 
 `online`, `player_match`, `connecting` or `in_game`.
 
 `capabilities` is `{protocol_version, worker_build, public_endpoints, relay_supported, relay_max_payload, fight_telemetry,
-secret_characters, public_lobby, bug_reports}`; an older service sends none, which clients read as no relay, no fight telemetry, no secret characters and no reports. `match.created` and the `pm.join` answer carry `relay_token` when
+secret_characters, public_lobby, bug_reports, crash_dumps, match_recovery}`; an older service sends none, which clients read as no relay, no fight telemetry, no secret characters and no reports. `match.created` and the `pm.join` answer carry `relay_token` when
 the match has a relay.
 
 Events: `friend.request`, `friend.added`, `friend.removed`, `friend.status`, `friend.offline`, `match.created`
 (with `session`), `match.peer`, `match.ready`,
-`match.peer_lost`, `match.peer_back`, `match.secret`, `match.ended` (`left`, `disconnect`, `expired`), `match.transport` (to the joiner),
+`match.peer_lost`, `match.peer_back`, `match.secret`, `match.ended` (`left`, `disconnect`, `expired`, `connect_failed`), `match.transport` (to the joiner),
 `relay.closed` (`peer_disconnected`, `rate_limit`, `peer_backpressure`, `peer_unavailable`, `unavailable`).
 
 Errors: `bad_request`, `too_large`, `no_session`, `proto`, `bad_game`, `bad_guest`, `unauthorized`, `not_found`,
-`not_friends`, `offline`, `busy`, `version_mismatch`, `limit`, `relay_unavailable`, `internal`.
+`not_friends`, `offline`, `busy`, `version_mismatch`, `limit`, `relay_unavailable`, `internal`; to clients that name their
+run also `replaced`, `host_away`, `invite_ended` and `invite_expired`.
 
 Relay frames (binary): `"SR"`, version `1`, type `1` (data), token (u32), sequence (u32), payload length (u16), payload
 (1 to 1472 bytes); big-endian. A frame is forwarded unchanged to the other socket of the sender's own current match,
@@ -89,10 +92,36 @@ connection; only the port comes from the client, and LAN candidates reach only a
 dropped socket keeps its match seat for 30 s (`match.resume` retakes it); after that the peer hears `match.ended`.
 
 Limits: 4 KB frames, 16-character names, 60 messages burst then 20/s per socket (`friends.add`, `pm.host`, `pm.join`,
-`invite.send`, `match.resume`, `secret.update` 10 burst then 1/s), 16 sockets and 20 new players per day per address, 200 friends, 50 pending requests each way.
+`invite.send`, `invite.accept`, `match.resume`, `secret.update` 10 burst then 1/s), 16 sockets and 20 new players per day per address, 200 friends, 50 pending requests each way.
 Relay: 400 frames/s (burst 800) and 128 KB/s (burst 256 KB) per socket, twice that per match; 256 dropped frames in a
 match end its relay. All matches share the one Durable Object, so relayed traffic counts against its CPU and request
 budget.
+
+### Coming back after a lost connection (optional, protocol 3 unchanged)
+
+`capabilities.match_recovery` is `true` since worker build `2026-12-27-match-recovery`. A client takes part by naming its run in
+`hello`: `"recovery": {"run": <16 hex digits, new each time the game starts>, "attempt": <1, 2, ...>}`, where `attempt` grows
+with each connection of that run. Clients up to 0.4.0 send no such field and keep the behaviour they had: their room and
+the invites to them end with the connection.
+
+- **Greeting**: the answer carries `recovery: {window_ms, match?, invites[]}`: the match the run still has a seat in (as `match.created`,
+  taken again with `match.resume` or, by a joiner, by sending the same `pm.join`) and the invites still open to the player
+  (`left` is the time an invite has, in ms). A connection with a lower `attempt` than one that is open is refused
+  (`replaced`); a higher one closes the others of its run.
+- **Window**: 30 s, the time a match seat is already held, so a player gets back everything or nothing. The client tries
+  again after 1, 3, 7 and 15 s and gives one attempt up to 15 s. In that time the room is held for the run that opened it: it is in no search, its
+  owner is offline to friends, joining it answers `host_away`, and only the owner's `pm.host` opens it again, with the same
+  session. Invites to a player who is away wait as long, never past their own end.
+- **What does not come back**: a room closed with `pm.cancel`, an invite that was declined, ended or used, anything of an
+  earlier run of the game, and everything of a player who sent `session.end` (leaving on purpose).
+- **Lost answers**: the same `pm.join` from the same player gives the same match. A seat whose game had not yet sent
+  `match.endpoint` keeps the match's relay, since it cannot have used it.
+- **Invites end here**: `pm.join` with `invite` is refused with `invite_expired` once the time is up on the object's own clock,
+  and with `invite_ended` when there is no such invite to this player. `invite.accept` keeps an invite accepted in time open for 30 s, once, while the game
+  leaves its menus. `invite.ended` (`host_left`, `cancelled`, `started`, `expired`) goes to the invited player and
+  (`expired`, `declined`, `target_left`, with `player`) to the one who invited.
+- **Storage**: columns with defaults in `player_matches`, `invites` and `matches`; an older Worker ignores them. Nothing is written per
+  relay frame, and everything held ends by the object's alarm.
 
 ### Secret characters (optional, protocol 3 unchanged)
 
@@ -160,7 +189,7 @@ reads as "no Lobby" and stops asking. The protocol number stays 3 and no other o
 ### Bug reports (optional, protocol 3 unchanged)
 
 The launcher's Bug Report page files a problem report and follows it with six operations. Service `capabilities.bug_reports` is
-`true` (worker build `2026-12-25-crash-dumps`; the reports themselves came with `2026-11-07-bug-reports`); a client that sees no such capability sends no report, and a Worker that
+`true` (since worker build `2026-12-25-crash-dumps`; the reports themselves came with `2026-11-07-bug-reports`); a client that sees no such capability sends no report, and a Worker that
 does not know the operations answers `bad_request`, which the client reads as "no reports" and stops asking.
 The protocol number stays 3 and no other operation changed.
 

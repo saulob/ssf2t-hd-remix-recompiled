@@ -209,7 +209,11 @@ void Session::Handle(const Packet& packet, const Endpoint& from, uint64_t now_ms
   if (SeqDiff(packet.header.seq, last_recv_seq_) > 0) last_recv_seq_ = packet.header.seq;
   NoteAck(packet.header.ack, now_ms);
   if (const Ready* ready = std::get_if<Ready>(&packet.body)) {
-    HandleReady(*ready, now_ms);
+    // A late Ready of the last fight, or one a newer Ready overtook, would open or close the wrong fight.
+    if (SeqDiff(packet.header.fight, ReadyFight()) >= 0 && (!ready_seq_ || SeqDiff(packet.header.seq, *ready_seq_) > 0)) {
+      ready_seq_ = packet.header.seq;
+      HandleReady(*ready, now_ms);
+    }
   } else if (const Bye* bye = std::get_if<Bye>(&packet.body)) {
     peer_bye_ = bye->reason;
     state_ = SessionState::kClosed;
@@ -337,7 +341,8 @@ bool Session::CreateCore(Simulation& sim, int local_player, uint32_t input_delay
 
 void Session::SendTo(const Endpoint& to, const Body& body, uint32_t session) {
   uint8_t buffer[kMaxPacketSize];
-  const Header header{session, send_seq_, last_recv_seq_, uint16_t(fights_begun_)};
+  const uint16_t fight = std::holds_alternative<Ready>(body) ? ReadyFight() : uint16_t(fights_begun_);
+  const Header header{session, send_seq_, last_recv_seq_, fight};
   const size_t slot = send_seq_ % kSentRing;
   sent_seq_[slot] = send_seq_;
   sent_at_[slot] = now_ms_;

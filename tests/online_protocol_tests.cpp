@@ -207,6 +207,42 @@ void TestInviteMessages() {
   CHECK(!DecodeServerMessage("{\"ev\":\"invite.ended\",\"session\":\"s\"}"));
 }
 
+// Bug report SSF2-9VLGXF: what a game says to come back to its match, and what the service kept for it.
+void TestRecoveryOnTheWire() {
+  HelloFields hello;
+  CHECK(!Contains(EncodeHello(1, hello), "recovery"));
+  hello.run = "0011223344556677";
+  hello.attempt = 3;
+  CHECK(Contains(EncodeHello(1, hello), ",\"recovery\":{\"run\":\"0011223344556677\",\"attempt\":3}"));
+  CHECK(EncodePlayerMatchJoin(7, "00112233445566aa", "i1") ==
+        "{\"op\":\"pm.join\",\"seq\":7,\"session\":\"00112233445566aa\",\"invite\":\"i1\"}");
+  CHECK(EncodeInviteAccept(5, "i1") == "{\"op\":\"invite.accept\",\"seq\":5,\"invite\":\"i1\"}");
+  CHECK(EncodeSessionEnd(6) == "{\"op\":\"session.end\",\"seq\":6}");
+  CHECK(EncodeMatchLeave(2, "m1") == "{\"op\":\"match.leave\",\"seq\":2,\"match\":\"m1\"}");
+  CHECK(EncodeMatchLeave(2, "m1", "connect_failed") ==
+        "{\"op\":\"match.leave\",\"seq\":2,\"match\":\"m1\",\"why\":\"connect_failed\"}");
+
+  const std::string invite = "{\"id\":\"i1\",\"session\":\"00112233445566aa\",\"player\":\"ABCD-2345\",\"name\":\"SauloB\","
+                             "\"guest\":\"tu023\",\"build\":1,\"slots\":2,\"rules\":{\"rounds\":2},\"left\":1500}";
+  const auto kept = DecodeServerMessage(
+      "{\"re\":1,\"code\":\"ok\",\"capabilities\":{\"protocol_version\":3,\"match_recovery\":true},\"recovery\":{\"window_ms\":30000,"
+      "\"match\":{\"session\":\"00112233445566aa\",\"match\":\"m1\",\"role\":\"host\",\"guest\":\"tu023\",\"build\":1,"
+      "\"peer\":{\"player\":\"ABCD-2345\",\"name\":\"SauloB\"}},\"invites\":[" + invite + ",{\"id\":\"\"},7]}}");
+  CHECK(kept && kept->capabilities && kept->capabilities->match_recovery && kept->recovery);
+  CHECK(kept && kept->recovery && kept->recovery->match && kept->recovery->match->match == "m1");
+  CHECK(kept && kept->recovery && kept->recovery->invites.size() == 1 && kept->recovery->invites[0].left == 1.5);
+
+  const auto old = DecodeServerMessage("{\"re\":1,\"code\":\"ok\",\"capabilities\":{\"protocol_version\":3}}");
+  CHECK(old && old->capabilities && !old->capabilities->match_recovery && !old->recovery);
+  const auto broken = DecodeServerMessage("{\"re\":1,\"code\":\"ok\",\"recovery\":{\"match\":{\"match\":\"m1\"},\"invites\":{}}}");
+  CHECK(broken && broken->recovery && !broken->recovery->match && broken->recovery->invites.empty());
+  const auto sent = DecodeServerMessage("{\"ev\":\"invite.ended\",\"invite\":\"i1\",\"session\":\"s\",\"player\":\"p\",\"reason\":\"expired\"}");
+  CHECK(sent && sent->kind == ServerMessage::Kind::kInviteEnded && sent->player == "p");
+  for (const char* code : {"invite_expired", "invite_ended", "host_away"}) {
+    CHECK(!Contains(DescribeServiceError(code), code) && DescribeServiceError(code) != DescribeServiceError("not_found"));
+  }
+}
+
 // The relay's signalling: the client says it can relay, the service says what it can do, a relayed match carries its
 // token, the host's transport choice reaches the joiner, and a relay that ends says why.
 void TestRelaySignalling() {
@@ -407,6 +443,7 @@ int main() {
   TestPublicLobbyOnTheWire();
   TestSecretCharactersOnTheWire();
   TestRelaySignalling();
+  TestRecoveryOnTheWire();
   TestRequestsAreWellFormed();
   TestAnswersDecode();
   TestInviteMessages();

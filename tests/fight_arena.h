@@ -4,6 +4,7 @@
 // It hooks the game's file, drawing and memory calls, so one source file of a program includes it, once.
 // SSF2T_ARENA_HEARS_MUSIC keeps the game's requests for music, which are left out otherwise.
 // SSF2T_ARENA_GAME_HEAP keeps the game's own allocator, which its startup needs under Launch().
+// SSF2T_ARENA_LIVE_SESSION keeps the start of the LIVE session, for the port's own hook of it.
 
 #include <algorithm>
 #include <array>
@@ -97,7 +98,9 @@ LEFT_OUT(base013_sub_82378598)
 LEFT_OUT(base013_sub_8217A088)
 LEFT_OUT(base013_sub_823E0E28)
 LEFT_OUT(base013_sub_823F7680)
+#ifndef SSF2T_ARENA_LIVE_SESSION
 LEFT_OUT(base013_sub_8241DEC8)  // the start of the LIVE session, which the port replaces with its own
+#endif
 REX_HOOK_RAW(base013_sub_824325A0) { ctx.r3.u64 = 0; }
 ZERO_IN_A_FIGHT(base013_sub_823F3190)
 ZERO_IN_A_FIGHT(base013_sub_8242FBA0)
@@ -118,7 +121,9 @@ LEFT_OUT(tu023_sub_82378668)
 LEFT_OUT(tu023_sub_8217A0A8)
 LEFT_OUT(tu023_sub_823E1528)
 LEFT_OUT(tu023_sub_823F7DF0)
+#ifndef SSF2T_ARENA_LIVE_SESSION
 LEFT_OUT(tu023_sub_8241E618)
+#endif
 REX_HOOK_RAW(tu023_sub_82432CD8) { ctx.r3.u64 = 0; }
 ZERO_IN_A_FIGHT(tu023_sub_823F3900)
 ZERO_IN_A_FIGHT(tu023_sub_824302E0)

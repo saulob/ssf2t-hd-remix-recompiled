@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -216,8 +217,15 @@ class OnlineService {
   bool JoinPlayerMatch(const std::string& session);
   // Invites a friend to the Player Match this player is advertising; false when there is none yet.
   bool SendInvite(const std::string& player);
-  // The invite's Player Match becomes joinable as if a search had listed it; nothing when the invite is gone.
+  // The invite's Player Match becomes joinable as if a search had listed it; nothing when the invite is gone. With
+  // invites of its own out, this player joins before giving up its Player Match: nothing either, until
+  // TakeReservedInvite.
   std::optional<PlayerMatchAd> AcceptInvite(const std::string& invite);
+  // The accepted invite whose match was joined ahead of the game, once. That match stays hidden from the game, and the
+  // game's way out of its own lobby does not end it, until JoinPlayerMatch.
+  std::optional<PlayerMatchAd> TakeReservedInvite();
+  // The game will not join the accepted invite.
+  void GiveUpAcceptedInvite();
   // Grows with every accepted invite; 0 before the first.
   uint32_t AcceptedInviteGeneration() const;
   void DeclineInvite(const std::string& invite);
@@ -256,13 +264,18 @@ class OnlineService {
   enum class Purpose {
     kHello, kFriends, kRequests, kAdd, kAccept, kDecline, kRemove, kPlayerMatchHost, kPlayerMatchCancel,
     kPlayerMatchSearch, kPlayerMatchJoin, kEndpoint, kReady, kLeave, kResume, kInviteSend, kInviteDecline,
-    kTransportDirect, kTransportRelay, kFightReport, kSecretUpdate, kLobbyPublish, kLobbyList
+    kTransportDirect, kTransportRelay, kFightReport, kSecretUpdate, kLobbyPublish, kLobbyList, kInviteCheck, kReclaim,
+    kInviteAccept, kRecover
   };
+  // An accepted invite whose match is joined ahead of the game: asked for, won, and handed to the game.
+  enum class Reservation { kNone, kAsked, kWon, kDelivered };
   struct Pending {
     Purpose purpose = Purpose::kHello;
     std::string player;
     uint32_t search_epoch = 0;
     double sent_at = 0;
+    bool abandoned = false;  // a join whose lobby the game has left
+    int unopened_leaves = 0;  // unopened_leaves_ when it was sent
   };
 
   void OpenChannel(double now);
@@ -273,11 +286,31 @@ class OnlineService {
   void OnServerEvent(const ServerMessage& message, double now);
   void OnGreeted(const ServerMessage& message, double now);
   void OnLinkLost(const std::string& why, double now);
+  void OnMatchCreated(const MatchInfo& info);
   void OnMatchStarted(const MatchInfo& info);
+  void LeaveUnopenedMatch(const std::string& match, const std::string& reason);
+  void AbandonJoin();
+  void SendQueuedJoin();
+  void LeaveUnsentMatch();
+  bool Reserved() const { return reservation_ == Reservation::kWon || reservation_ == Reservation::kDelivered; }
+  bool TakeReservedMatch(const std::string& session);
+  void ReleaseReservedMatch(const std::string& reason);
+  void PumpInvites();
+  void KeepInvitesForCheck();
+  void CheckKeptInvites();
+  void RestoreInvites(const std::vector<PlayerMatchAd>* live);
+  void ReturnInvites(const std::vector<Invite>& open);
+  bool RecoverMatch(const RecoveredState& state);
+  void LeaveUnsentRoom();
+  void OnInviteEnded(const ServerMessage& message);
+  void OnSentInviteEnded(const ServerMessage& message);
+  std::string AcceptedInviteId(const std::string& session) const;
   void OnPeer(const PeerInfo& peer);
   void OnMatchEnded(const std::string& reason);
   void PumpPlayerMatch();
   void SendPlayerMatchHost();
+  void ReopenPlayerMatch();
+  void SpendAcceptedInvite();
   void DropAcceptedInvite(const std::string& reason);
   bool FailIfServiceCannotForwardPublic();
   void SendPlayerMatchSearch();
@@ -353,6 +386,8 @@ class OnlineService {
   double name_since_ = 0;
   std::string greeted_name_;
   int next_seq_ = 1;
+  std::string run_;  // names this run of the game to the service
+  int64_t connections_ = 0;
   std::map<int, Pending> pending_;
 
   std::string friend_code_;
@@ -361,7 +396,11 @@ class OnlineService {
   std::vector<Request> incoming_, outgoing_;
   std::optional<PlayerMatchRules> hosting_;
   std::string hosting_session_;
+  std::string lost_session_;  // hosting_session_ before the connection was lost
+  bool unsent_cancel_ = false;  // that room was closed without a connection
   std::string hosting_qos_;
+  std::string cancelled_session_;  // its match may still be on the way
+  std::optional<PlayerMatchRules> unfilled_rules_;  // hosted again if the current match never connects
   double next_host_refresh_ = 0;
   bool searching_ = false;
   double next_search_ = 0;
@@ -370,9 +409,21 @@ class OnlineService {
   uint32_t search_epoch_ = 0;
   double search_answered_at_ = -1e9;
   std::vector<Invite> invites_;
+  std::vector<Invite> kept_invites_;  // from before the connection was lost; not offered until the service confirms them
+  std::set<std::string> declined_away_;
+  std::string expired_session_;  // of the accepted invite that ran out
+  std::optional<Invite> asked_invite_;  // the last one accepted
+  std::set<std::string> invited_;  // friends invited to hosting_session_
+  std::set<std::string> kept_invited_;  // friends invited to lost_session_
+  bool invite_again_ = false;      // those invites ended with the connection
+  Reservation reservation_ = Reservation::kNone;
+  double reservation_deadline_ = 0;
   std::optional<PlayerMatchAd> accepted_invite_;
   uint32_t accepted_generation_ = 0;
   bool joining_ = false;
+  std::string queued_join_;   // sent once the connection is back
+  std::string unsent_leave_;  // a match left without a connection: the service still holds this player's seat
+  int unopened_leaves_ = 0;
   std::string notice_;
   double notice_at_ = 0;
   std::vector<std::string> notices_;

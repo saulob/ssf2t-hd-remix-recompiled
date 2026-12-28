@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <rex/kernel/object/notification_broadcaster.h>
 #include <rex/kernel/thread_registry.h>
@@ -34,6 +35,7 @@
 namespace {
 
 using ssf2t::GuestHost;
+using ssf2t::kInviteAcceptedNotification;
 using ssf2t::LoadBE32;
 using ssf2t::StoreBE32;
 using ssf2t::StoreBE64;
@@ -151,6 +153,10 @@ std::mutex g_owner_mutex;
 ssf2t::InputActivity g_activity;
 ssf2t::MatchInputOwner g_owner;
 double g_invite_owner_at = -1.0;
+// The game hears of an accepted invite only once it is running and online: a notice sent earlier is lost.
+bool g_title_polls = false;                       // guarded by g_invite_mutex, as the next one
+std::optional<ssf2t::OwnerChoice> g_untold_invite;
+std::atomic<bool> g_tell_on_poll{true};
 constexpr double kInviteOwnerSeconds = 60.0;
 
 void SetMatchInputOwner(ssf2t::OwnerChoice choice) {
@@ -216,6 +222,41 @@ void EndVisit(bool to_main_menu, const char* guest) {
               ssf2t::online::ConnectionName(ssf2t::Online().snapshot().connection), g_visit.find(), g_visit.create(),
               ssf2t::SettingText(ssf2t::kLicenseSetting), guest);
   g_visit.End();
+}
+
+void TellGame(const ssf2t::OwnerChoice& choice) {
+  REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));
+}
+
+bool StillJoinable(const std::string& session) {
+  const std::vector<ssf2t::online::PlayerMatchAd> ads = ssf2t::Online().PlayerMatchResults();
+  return std::any_of(ads.begin(), ads.end(), [&](const auto& ad) { return ad.session == session; });
+}
+
+void TellWaitingInvite() {
+  std::optional<ssf2t::OwnerChoice> choice;
+  std::string session;
+  {
+    std::lock_guard<std::mutex> lock(g_invite_mutex);
+    g_title_polls = true;
+    if (g_untold_invite && !CurrentLive().available) return;
+    g_tell_on_poll = false;
+    choice.swap(g_untold_invite);
+    if (g_delivered_invite) session = g_delivered_invite->session;
+  }
+  if (!choice) return;
+  if (StillJoinable(session)) {
+    REXLOG_INFO("player_match invite told again session={}", session);
+    TellGame(*choice);
+    return;
+  }
+  REXLOG_INFO("player_match invite dropped session={} reason=ended_before_the_game_heard", session);
+  {
+    std::lock_guard<std::mutex> lock(g_invite_mutex);
+    g_delivered_invite.reset();
+    g_invite.Cancel();
+  }
+  ssf2t::EndMatchInput("invite_ended");
 }
 
 template <typename G>
@@ -398,6 +439,7 @@ struct PlayerMatchHooks {
       generation = g_invite.generation();
       repeats = g_invite.repeats();
     }
+    if (declined && consumed) ssf2t::Online().GiveUpAcceptedInvite();
     REXLOG_INFO("player_match invite {} generation={} consumed={} accepted_flag={}->{} "
                 "confirm_repeats_skipped={} online_zone={} guest={}",
                 how, generation, consumed, flag_before, AcceptedInviteFlag<G>(base), repeats,
@@ -421,6 +463,7 @@ struct PlayerMatchHooks {
     const int32_t user = ctx.r3.s32;
     const uint32_t state = ctx.r4.u32;
     original(ctx, base);
+    if (g_tell_on_poll.load(std::memory_order_relaxed)) TellWaitingInvite();
     if (ctx.r3.u32 != 0 || !state) return;
     const uint8_t* pad = GuestPtr(base, state) + 4;
     ssf2t::PadReading reading;
@@ -451,14 +494,20 @@ struct PlayerMatchHooks {
   // (user, XINVITE_INFO*): what the game's XN_LIVE_INVITE_ACCEPTED handler joins.
   static void InviteAcceptedInfo(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
     const uint32_t out = ctx.r4.u32;
+    const LiveProfile live = CurrentLive();
     std::optional<ssf2t::online::PlayerMatchAd> invite;
     uint32_t generation = 0;
     {
       std::lock_guard<std::mutex> lock(g_invite_mutex);
-      invite.swap(g_delivered_invite);
+      if (live.available) {
+        invite.swap(g_delivered_invite);
+        g_untold_invite.reset();
+      } else if (g_delivered_invite) {
+        g_untold_invite = ssf2t::OwnerChoice{int32_t(ctx.r3.u32), "service_away"};
+        g_tell_on_poll = true;
+      }
       generation = g_invite.generation();
     }
-    const LiveProfile live = CurrentLive();
     if (!invite || !out || !live.available) {
       original(ctx, base);
       return;
@@ -716,7 +765,14 @@ void DeliverAcceptedInvite(const online::PlayerMatchAd& ad, InputSource accepted
   REXLOG_INFO("player_match invite accepted session={} generation={} user={} source={} last_input_user={} "
               "last_pad_user={} live_user={}",
               ad.session, generation, choice.user, choice.source, last_input, last_pad, g_live_user.load());
-  REX_RUNTIME()->GetNotificationBroadcaster().BroadcastNotification(kInviteAcceptedNotification, uint32_t(choice.user));
+  {
+    std::lock_guard<std::mutex> lock(g_invite_mutex);
+    if (!g_title_polls) {
+      g_untold_invite = choice;
+      return;
+    }
+  }
+  TellGame(choice);
 }
 
 int32_t MatchInputUser() {

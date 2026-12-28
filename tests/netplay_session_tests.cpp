@@ -485,6 +485,29 @@ void TestNextFightStartsOnAFreshCore() {
   CHECK(rig.host_sim.loads + rig.join_sim.loads == loads_before);
 }
 
+// A Ready still on the way from the last fight must not open the next one.
+void TestReadyOfTheLastFightIsIgnored() {
+  Rig rig;
+  rig.hub.latency = 130;
+  rig.Start();
+  rig.Run(200);
+  CHECK(rig.host.state() == SessionState::kRunning && rig.join.state() == SessionState::kRunning);
+  rig.host.SetLocalReady(false, rig.hub.now);
+  rig.join.SetLocalReady(false, rig.hub.now);
+  rig.join.SetLocalReady(true, rig.hub.now);
+  bool opened = false;
+  for (int i = 0; i < 40; ++i) {
+    rig.hub.now += 16;
+    rig.host.Poll(rig.hub.now);
+    rig.join.Poll(rig.hub.now);
+    opened = opened || rig.join.remote_ready() || rig.join.ReadyToBeginFight();
+  }
+  CHECK(!opened);
+  rig.host.SetLocalReady(true, rig.hub.now);
+  for (int i = 0; i < 80 && !(rig.host.core() && rig.join.core()); ++i) rig.Step();
+  CHECK(rig.host.core() && rig.join.core());
+}
+
 void TestRoundTripIsMeasuredFromAcks() {
   Rig rig;
   rig.hub.latency = 40;
@@ -922,6 +945,7 @@ int main() {
   TestFixedOwnership();
   TestLeavingFightStopsTakeover();
   TestNextFightStartsOnAFreshCore();
+  TestReadyOfTheLastFightIsIgnored();
   TestRoundTripIsMeasuredFromAcks();
   TestFrameZeroMustMatchBeforeRollbackStarts();
   TestCarriedStateIsTakenFromTheHost();

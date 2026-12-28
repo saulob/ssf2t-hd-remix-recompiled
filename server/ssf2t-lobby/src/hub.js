@@ -18,7 +18,7 @@ import {
 } from './protocol.js';
 
 const DAY_MS = 24 * 3600 * 1000;
-const SOCIAL_OPS = new Set(['friends.add', 'pm.host', 'pm.join', 'invite.send', 'match.resume', 'secret.update',
+const SOCIAL_OPS = new Set(['friends.add', 'pm.host', 'pm.join', 'invite.send', 'invite.accept', 'match.resume', 'secret.update',
   'lobby.publish']);
 const RULE_KEY = /^[a-z_]{1,16}$/;
 const QOS_DATA = /^(?:[0-9a-f]{2}){0,256}$/;
@@ -30,6 +30,10 @@ const NO_SESSION_OPS = new Set(['hello', 'incident.status', 'incident.read', 'in
 const INCIDENT_FRAME_START = '{"op":"incident.file"';
 const REJECT_CODES = new Set(['proto', 'bad_game', 'bad_guest', 'version_mismatch']);
 const MATCH_LIST_MAX = 50;
+const INVITE_ENDS_SQL = 'MAX(created + ?, COALESCE(accepted + ?, 0))';
+const INVITE_ENDS_ARGS = [LIMITS.inviteMs, LIMITS.acceptedInviteMs];
+// Ends the sender did not cause.
+const SENDER_REASONS = new Set(['expired', 'declined', 'target_left']);
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
@@ -43,9 +47,9 @@ const SCHEMA = [
   `DROP TABLE IF EXISTS challenges`,
   `CREATE TABLE IF NOT EXISTS player_matches (id TEXT PRIMARY KEY, owner TEXT NOT NULL UNIQUE, guest TEXT NOT NULL,
      build INTEGER NOT NULL, slots INTEGER NOT NULL, rules TEXT NOT NULL, qos TEXT NOT NULL DEFAULT '',
-     created INTEGER NOT NULL, refreshed INTEGER NOT NULL)`,
+     created INTEGER NOT NULL, refreshed INTEGER NOT NULL, run TEXT NOT NULL DEFAULT '', away INTEGER)`,
   `CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, session TEXT NOT NULL, sender TEXT NOT NULL,
-     target TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE (session, target))`,
+     target TEXT NOT NULL, created INTEGER NOT NULL, accepted INTEGER, away INTEGER, UNIQUE (session, target))`,
   `CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, host TEXT NOT NULL, joiner TEXT NOT NULL,
      guest TEXT NOT NULL, build INTEGER NOT NULL, created INTEGER NOT NULL, introduced INTEGER NOT NULL DEFAULT 0,
      host_cid TEXT, join_cid TEXT, host_grace INTEGER, join_grace INTEGER,
@@ -56,7 +60,8 @@ const SCHEMA = [
      host_lan TEXT NOT NULL DEFAULT '[]', join_lan TEXT NOT NULL DEFAULT '[]',
      host_ready INTEGER NOT NULL DEFAULT 0, join_ready INTEGER NOT NULL DEFAULT 0,
      relay_token INTEGER NOT NULL DEFAULT 0, transport TEXT NOT NULL DEFAULT '',
-     host_secret INTEGER NOT NULL DEFAULT 0, join_secret INTEGER NOT NULL DEFAULT 0)`,
+     host_secret INTEGER NOT NULL DEFAULT 0, join_secret INTEGER NOT NULL DEFAULT 0,
+     session TEXT NOT NULL DEFAULT '', host_run TEXT NOT NULL DEFAULT '', join_run TEXT NOT NULL DEFAULT '')`,
   `CREATE TABLE IF NOT EXISTS match_telemetry (match TEXT PRIMARY KEY, guest TEXT NOT NULL, host_platform TEXT NOT NULL,
      join_platform TEXT NOT NULL, reporting INTEGER NOT NULL, transport TEXT NOT NULL DEFAULT '',
      transport_counted INTEGER NOT NULL DEFAULT 0, established INTEGER, fights_started INTEGER NOT NULL DEFAULT 0,
@@ -75,6 +80,10 @@ const ADDED_COLUMNS = [
   ['match_telemetry', 'secret_akuma', 'INTEGER NOT NULL DEFAULT 0'],
   ['match_telemetry', 'secret_evil_ryu', 'INTEGER NOT NULL DEFAULT 0'],
   ['match_telemetry', 'secret_violent_ken', 'INTEGER NOT NULL DEFAULT 0'],
+  ['player_matches', 'run', "TEXT NOT NULL DEFAULT ''"], ['player_matches', 'away', 'INTEGER'],
+  ['invites', 'accepted', 'INTEGER'], ['invites', 'away', 'INTEGER'],
+  ['matches', 'session', "TEXT NOT NULL DEFAULT ''"],
+  ['matches', 'host_run', "TEXT NOT NULL DEFAULT ''"], ['matches', 'join_run', "TEXT NOT NULL DEFAULT ''"],
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -174,27 +183,34 @@ export class Hub {
     this.reconcileSeats();
   }
 
-  // Seats whose socket is gone (the object or the server restarted) get the usual grace instead of staying occupied.
+  // What belongs to sockets that are gone (the object restarted, or a close was never heard) waits for their players as
+  // if they had just left.
   reconcileSeats() {
+    this.releaseLostSockets();
+    this.runDeferred();
+    this.scheduleAlarm();
+  }
+
+  releaseLostSockets() {
     const live = new Set(this.host.sockets().map((c) => c.attachment()?.cid).filter(Boolean));
     const until = this.host.now() + LIMITS.graceMs;
     for (const row of this.host.sql.all('SELECT * FROM matches')) {
       for (const role of ROLES) {
         const cid = row[`${role}_cid`];
         if (cid && !live.has(cid)) {
-          this.host.sql.run(`UPDATE matches SET ${role}_cid = NULL, ${role}_grace = ?, relay_token = 0 WHERE id = ?`,
-            until, row.id);
+          if (!this.seatUnused(row, role)) this.endRelay(this.matchRow(row.id), 'peer_disconnected', role);
+          this.host.sql.run(`UPDATE matches SET ${role}_cid = NULL, ${role}_grace = ? WHERE id = ?`, until, row.id);
         }
       }
     }
-    const present = new Set(this.host.sockets().map((c) => c.attachment()).filter((a) => a?.hello && a.presence).map((a) => a.player));
-    for (const row of this.host.sql.all('SELECT * FROM player_matches')) {
-      if (!present.has(row.owner)) this.dropPlayerMatch(row, 'host_left');
+    for (const row of this.host.sql.all('SELECT * FROM player_matches WHERE away IS NULL')) {
+      if (this.ownerSocket(row)) continue;
+      if (row.run) this.holdPlayerMatch(row);
+      else this.dropPlayerMatch(row, 'host_left');
     }
-    for (const row of this.host.sql.all('SELECT * FROM invites')) {
-      if (!present.has(row.target)) this.host.sql.run('DELETE FROM invites WHERE id = ?', row.id);
+    for (const row of this.host.sql.all('SELECT * FROM invites WHERE away IS NULL')) {
+      if (!this.presentSockets(row.target).length) this.holdInvites(row.target);
     }
-    this.scheduleAlarm();
   }
 
   stats() {
@@ -298,7 +314,7 @@ export class Hub {
       const row = this.matchRow(att.match);
       const role = row && this.roleOf(row, att.player);
       if (role && row[`${role}_cid`] === att.cid) {
-        this.endRelay(row, 'peer_disconnected', role);
+        if (!this.seatUnused(row, role)) this.endRelay(row, 'peer_disconnected', role);
         this.host.sql.run(`UPDATE matches SET ${role}_cid = NULL, ${role}_grace = ? WHERE id = ?`,
           this.host.now() + LIMITS.graceMs, row.id);
         this.sendToRole(row, this.otherRole(role), { ev: 'match.peer_lost', match: row.id });
@@ -312,11 +328,14 @@ export class Hub {
     conn.setAttachment(att);
     this.index = null;
     if (listed) this.touchLobby();
-    if (att.presence && !this.presentSockets(att.player, att.cid).length) {
-      const advertised = this.playerMatchOf(att.player);
-      if (advertised) this.dropPlayerMatch(advertised, 'host_left');
-      this.host.sql.run('DELETE FROM invites WHERE target = ?', att.player);
-      this.notifyFriends(att.player, { ev: 'friend.offline', player: att.player });
+    if (att.presence) {
+      const others = this.presentSockets(att.player, att.cid);
+      this.leavePlayerMatch(att, others);
+      if (!others.length) {
+        if (att.run) this.holdInvites(att.player);
+        else this.endInvitesTo(att.player);
+        this.notifyFriends(att.player, { ev: 'friend.offline', player: att.player });
+      }
     }
     this.runDeferred();
     this.index = null;
@@ -330,14 +349,17 @@ export class Hub {
       this.dropPlayerMatch(row, 'expired');
       this.later(() => this.notifyStatus(row.owner));
     }
-    for (const row of this.host.sql.all('SELECT * FROM invites WHERE created + ? <= ?', LIMITS.inviteMs, now)) {
+    for (const row of this.host.sql.all('SELECT * FROM player_matches WHERE away <= ?', now)) this.dropPlayerMatch(row, 'host_left');
+    for (const row of this.host.sql.all(`SELECT * FROM invites WHERE ${INVITE_ENDS_SQL} <= ?`, ...INVITE_ENDS_ARGS, now)) {
       this.endInvite(row, 'expired');
     }
+    for (const row of this.host.sql.all('SELECT * FROM invites WHERE away <= ?', now)) this.endInvite(row, 'target_left');
     for (const row of this.host.sql.all('SELECT * FROM matches')) {
       const reason = ROLES.some((r) => row[`${r}_grace`] !== null && row[`${r}_grace`] <= now) ? 'disconnect'
         : row.created + LIMITS.matchMaxMs <= now ? 'expired' : null;
       if (reason) this.endMatch(row, reason);
     }
+    this.releaseLostSockets();
     const abandoned = this.incidents.dumpDeadline();
     if (abandoned !== null && abandoned <= now) this.incidents.trimDumps(now);
     this.runDeferred();
@@ -351,8 +373,12 @@ export class Hub {
     const times = [];
     const advertised = this.host.sql.get('SELECT MIN(refreshed) AS t FROM player_matches');
     if (advertised?.t) times.push(advertised.t + LIMITS.playerMatchMs);
-    const invited = this.host.sql.get('SELECT MIN(created) AS t FROM invites');
-    if (invited?.t) times.push(invited.t + LIMITS.inviteMs);
+    const invited = this.host.sql.get(`SELECT MIN(${INVITE_ENDS_SQL}) AS t FROM invites`, ...INVITE_ENDS_ARGS);
+    if (invited?.t) times.push(invited.t);
+    for (const table of ['player_matches', 'invites']) {
+      const away = this.host.sql.get(`SELECT MIN(away) AS t FROM ${table}`);
+      if (away?.t) times.push(away.t);
+    }
     for (const row of this.host.sql.all('SELECT * FROM matches')) {
       times.push(row.created + LIMITS.matchMaxMs);
       for (const role of ROLES) if (row[`${role}_grace`] !== null) times.push(row[`${role}_grace`]);
@@ -573,7 +599,7 @@ export class Hub {
   stateOf(player) {
     const match = this.matchOfPlayer(player);
     if (match) return match.host_ready && match.join_ready ? 'in_game' : 'connecting';
-    if (this.playerMatchOf(player)) return 'player_match';
+    if (this.playerMatchOf(player)?.away === null) return 'player_match';
     return 'online';
   }
 
@@ -734,29 +760,192 @@ export class Hub {
 
   // Invites to an advertisement end with it.
   dropPlayerMatch(row, reason) {
+    for (const invite of this.deletePlayerMatch(row)) this.tellInviteEnded(invite, reason);
+  }
+
+  deletePlayerMatch(row) {
+    const invites = this.host.sql.all('SELECT * FROM invites WHERE session = ?', row.id);
     this.host.sql.run('DELETE FROM player_matches WHERE id = ?', row.id);
-    for (const invite of this.host.sql.all('SELECT * FROM invites WHERE session = ?', row.id)) this.endInvite(invite, reason);
+    this.host.sql.run('DELETE FROM invites WHERE session = ?', row.id);
+    return invites;
   }
 
   endInvite(invite, reason) {
     this.host.sql.run('DELETE FROM invites WHERE id = ?', invite.id);
-    this.notifyPlayer(invite.target, { ev: 'invite.ended', invite: invite.id, session: invite.session, reason });
+    this.tellInviteEnded(invite, reason);
+  }
+
+  tellInviteEnded(invite, reason) {
+    const event = { ev: 'invite.ended', invite: invite.id, session: invite.session, reason };
+    if (reason !== 'declined' && reason !== 'target_left') this.notifyPlayer(invite.target, event);
+    if (SENDER_REASONS.has(reason)) this.notifyPlayer(invite.sender, { ...event, player: invite.target });
+  }
+
+  endInvitesTo(player) {
+    for (const row of this.host.sql.all('SELECT * FROM invites WHERE target = ?', player)) this.endInvite(row, 'target_left');
+  }
+
+  inviteEnds(invite) {
+    return Math.max(invite.created + LIMITS.inviteMs, invite.accepted === null ? 0 : invite.accepted + LIMITS.acceptedInviteMs);
+  }
+
+  // The clock that counts is this one, now: neither the alarm's nor the player's.
+  requireInviteOpen(invite) {
+    if (!invite) fail('invite_ended');
+    if (this.inviteEnds(invite) > this.host.now()) return;
+    this.endInvite(invite, 'expired');
+    fail('invite_expired');
   }
 
   // Live while its owner is present and keeps refreshing it.
   livePlayerMatch(row) {
-    return row.refreshed + LIMITS.playerMatchMs > this.host.now() && this.presentSockets(row.owner).length > 0;
+    return row.away === null && row.refreshed + LIMITS.playerMatchMs > this.host.now() && this.ownerSocket(row) !== null;
+  }
+
+  // The newest connection of the game that opened the room.
+  ownerSocket(row) {
+    const own = this.presentSockets(row.owner).filter((s) => !row.run || s.att.run === row.run);
+    return own.reduce((newest, s) => (newest && (newest.att.attempt ?? 0) >= (s.att.attempt ?? 0) ? newest : s), null);
+  }
+
+  // ---- players who come back ----
+  // A room whose game lost its last connection waits for that game, unseen; another game of the same player ends it.
+  leavePlayerMatch(att, others) {
+    const row = this.playerMatchOf(att.player);
+    if (!row || row.away !== null) return;
+    if (row.run !== (att.run ?? '')) {
+      if (!others.length) this.dropPlayerMatch(row, 'host_left');
+      return;
+    }
+    if (others.some((s) => (s.att.run ?? '') === row.run)) return;
+    if (row.run && !others.length) this.holdPlayerMatch(row);
+    else this.dropPlayerMatch(row, 'host_left');
+  }
+
+  holdPlayerMatch(row) {
+    this.host.sql.run('UPDATE player_matches SET away = ? WHERE id = ?', this.host.now() + LIMITS.recoveryMs, row.id);
+    this.scheduleAlarm();
+  }
+
+  holdInvites(player) {
+    if (!this.host.sql.get('SELECT 1 AS x FROM invites WHERE target = ? AND away IS NULL', player)) return;
+    this.host.sql.run('UPDATE invites SET away = ? WHERE target = ? AND away IS NULL', this.host.now() + LIMITS.recoveryMs, player);
+    this.scheduleAlarm();
+  }
+
+  // What an earlier run of the game left behind, unless that run is still connected.
+  forgetEarlierRuns(att) {
+    const room = this.playerMatchOf(att.player);
+    if (room?.run && room.run !== att.run && !this.ownerSocket(room)) this.dropPlayerMatch(room, 'host_left');
+    const match = this.matchOfPlayer(att.player);
+    const role = match && this.roleOf(match, att.player);
+    if (role && match[`${role}_run`] && match[`${role}_run`] !== att.run && !this.socketByCid(match[`${role}_cid`])) {
+      this.endMatch(match, 'disconnect');
+    }
+  }
+
+  // The match a returning game may still hold and the invites still open to its player.
+  recoveryView(att) {
+    const match = this.matchOfPlayer(att.player);
+    const role = match && this.roleOf(match, att.player);
+    const holder = role && this.socketByCid(match[`${role}_cid`]);
+    const own = role && (!match[`${role}_run`] || match[`${role}_run`] === att.run) && (!holder || holder.att.run === att.run);
+    return { window_ms: LIMITS.recoveryMs, invites: this.returnInvites(att),
+      ...(own ? { match: { session: match.session, ...this.matchView(match, role) } } : {}) };
+  }
+
+  returnInvites(att) {
+    const now = this.host.now();
+    const open = [];
+    for (const invite of this.host.sql.all('SELECT * FROM invites WHERE target = ? ORDER BY created', att.player)) {
+      if (this.inviteEnds(invite) <= now) {
+        this.endInvite(invite, 'expired');
+        continue;
+      }
+      if (invite.away !== null) this.host.sql.run('UPDATE invites SET away = NULL WHERE id = ?', invite.id);
+      const room = this.host.sql.get('SELECT * FROM player_matches WHERE id = ?', invite.session);
+      if (!room || !compatibleGuests(att, room) || open.length >= LIMITS.searchResults) continue;
+      open.push({ id: invite.id, ...this.playerMatchView(room), left: this.inviteEnds(invite) - now });
+    }
+    return open;
+  }
+
+  // The game never said where it plays, so it cannot have used the match's relay: its connection was lost before it
+  // heard of the match, and it can still take the seat as it was.
+  seatUnused(row, role) {
+    return Boolean(row[`${role}_run`]) && !row[`${role}_port`];
+  }
+
+  // Gives a returning player its seat, unless a newer connection of the same game has it. Only that game can return.
+  takeSeat(row, role, att) {
+    const run = row[`${role}_run`];
+    if (run && run !== att.run) fail('not_found');
+    const old = this.socketByCid(row[`${role}_cid`]);
+    if (old?.att.cid === att.cid) return row;
+    if (old && run && old.att.attempt > att.attempt) fail('not_found');
+    if (old) this.unseat(old);
+    const unused = this.seatUnused(row, role);
+    if (!unused) this.endRelay(row, 'resumed', role);
+    const mask = secretMask(att.secret);
+    const secretChanged = row[`${role}_secret`] !== mask;
+    this.host.sql.run(`UPDATE matches SET ${role}_cid = ?, ${role}_grace = NULL, ${role}_run = ? WHERE id = ?`, att.cid,
+      att.run ?? '', row.id);
+    if (secretChanged) this.host.sql.run(`UPDATE matches SET ${role}_secret = ? WHERE id = ?`, mask, row.id);
+    att.match = row.id;
+    const fresh = this.matchRow(row.id);
+    this.later(() => {
+      const other = this.otherRole(role);
+      this.sendToRole(fresh, other, { ev: 'match.peer_back', match: fresh.id });
+      if (secretChanged) this.sendToRole(fresh, other, { ev: 'match.secret', match: fresh.id, secret: secretView(fresh, other) });
+      if (unused && role === 'join' && fresh.transport) {
+        this.sendToRole(fresh, role, { ev: 'match.transport', match: fresh.id, transport: fresh.transport });
+      }
+      this.introduce(this.matchRow(fresh.id));
+      this.notifyStatus(att.player);
+    });
+    return fresh;
+  }
+
+  unseat(old) {
+    this.forgetRelayConnection(old.att.cid);
+    old.att.match = null;
+    old.conn.setAttachment(old.att);
+    this.replaceSocket(old.conn);
+  }
+
+  replaceSocket(conn) {
+    try {
+      conn.close(4001, 'replaced by a new connection');
+    } catch {
+      // Already closing.
+    }
+  }
+
+  // A player who asks for another match has given up the seat it no longer sits in.
+  leaveEmptySeat(att) {
+    const row = !att.match && this.matchOfPlayer(att.player);
+    if (!row) return;
+    const role = this.roleOf(row, att.player);
+    const holder = this.socketByCid(row[`${role}_cid`]);
+    const run = row[`${role}_run`];
+    if (holder && !(run && att.run && run !== att.run)) return;
+    if (holder) this.unseat(holder);
+    this.endMatch(row, 'disconnect');
+  }
+
+  atomically(work) {
+    return this.host.sql.transaction ? this.host.sql.transaction(work) : work();
   }
 
   // Both sockets are known here, so a match between two relay-capable clients has its relay from the start, while
   // they still try to connect directly.
-  createMatch(host, joiner) {
+  createMatch(host, joiner, session) {
     const id = this.randomHex(8);
     const token = host.att.relay && joiner.att.relay ? relayToken() : 0;
     this.host.sql.run(`INSERT INTO matches (id, host, joiner, guest, build, created, host_cid, join_cid, relay_token,
-      host_secret, join_secret) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, host.att.player, joiner.att.player,
-    joiner.att.guest, joiner.att.build, this.host.now(), host.att.cid, joiner.att.cid, token, secretMask(host.att.secret),
-    secretMask(joiner.att.secret));
+      host_secret, join_secret, session, host_run, join_run) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id,
+    host.att.player, joiner.att.player, joiner.att.guest, joiner.att.build, this.host.now(), host.att.cid, joiner.att.cid, token,
+    secretMask(host.att.secret), secretMask(joiner.att.secret), session, host.att.run ?? '', joiner.att.run ?? '');
     this.track(() => this.metrics.count('matches_started'));
     this.host.sql.run(`INSERT INTO match_telemetry (match, guest, host_platform, join_platform, reporting) VALUES (?, ?, ?, ?, ?)`,
       id, joiner.att.guest, platformCategory(host.att.platform), platformCategory(joiner.att.platform),
@@ -883,7 +1072,8 @@ export class Hub {
         if (s.att.match !== row.id) continue;
         s.att.match = null;
         s.conn.setAttachment(s.att);
-        if (s.att.cid !== actor) this.send(s.conn, { ev: 'match.ended', match: row.id, reason });
+        const known = s.att.run || reason !== 'connect_failed' ? reason : 'left';
+        if (s.att.cid !== actor) this.send(s.conn, { ev: 'match.ended', match: row.id, reason: known });
       }
       this.later(() => this.notifyStatus(player));
     }
@@ -945,8 +1135,8 @@ export class Hub {
     if (!att.hello) return this.senderFault(conn, att, 'unknown_connection');
     const frame = parseRelayFrame(bytes);
     if (frame.error) return this.senderFault(conn, att, frame.error, att.match);
-    const { route, fault } = this.relayRouteFor(att);
-    if (!route) return this.senderFault(conn, att, 'no_relay', att.match, { tell: true, count: fault });
+    const { route, fault, waiting } = this.relayRouteFor(att);
+    if (!route) return this.senderFault(conn, att, 'no_relay', att.match, { tell: !waiting, count: fault });
     if (frame.token !== route.token) return this.senderFault(conn, att, 'stale_token', route.match, { tell: true });
     const now = this.host.now();
     const shared = this.relayMatch(route.match);
@@ -991,9 +1181,10 @@ export class Hub {
     if (!role || row[`${role}_cid`] !== att.cid) return { fault: true };
     if (!row.relay_token) return { fault: ROLES.every((r) => row[`${r}_cid`] !== null) };
     this.index = null;
-    const peer = this.socketByCid(row[`${this.otherRole(role)}_cid`]);
+    const other = this.otherRole(role);
+    const peer = this.socketByCid(row[`${other}_cid`]);
     this.index = null;
-    if (!peer) return { fault: false };
+    if (!peer) return { fault: false, waiting: this.seatUnused(row, other) };
     const route = { match: row.id, token: row.relay_token, role, peerCid: peer.att.cid, peer: peer.conn, budget: {},
       forwards: 0 };
     this.relayRoutes.set(att.cid, route);
@@ -1077,6 +1268,9 @@ const HANDLERS = {
     const row = this.playerRow(hello.player);
     if (row && row.token_hash !== hello.hash) fail('unauthorized');
     this.limitHello(att, hello.player, now);
+    const replaced = hello.presence && hello.run
+      ? this.presentSockets(hello.player).filter((s) => s.att.run === hello.run) : [];
+    if (replaced.some((s) => s.att.attempt > hello.attempt)) fail('replaced');
     let renamed = false;
     let newSession = hello.presence;
     if (!row) {
@@ -1097,17 +1291,41 @@ const HANDLERS = {
     const wasOnline = hello.presence && this.presentSockets(hello.player).length > 0;
     Object.assign(att, { hello: true, player: hello.player, name: hello.name, presence: hello.presence, guest: hello.guest,
       build: hello.build, version: hello.version, platform: hello.platform, relay: hello.relay, telemetry: hello.telemetry,
-      secret: hello.secret, match: null });
+      secret: hello.secret, run: hello.run, attempt: hello.attempt, match: null });
     if (newSession) this.track(() => this.metrics.session(att));
     else if (hello.presence) this.diagnose('hello_reconnect_deduped');
     this.diagnose('hello_accepted');
     this.index = null;
     if (hello.presence ? !wasOnline || renamed : renamed) this.later(() => this.notifyStatus(hello.player));
-    return { player: hello.player, name: hello.name, friend_code: hello.player, time: now, capabilities: CAPABILITIES };
+    const greeting = { player: hello.player, name: hello.name, friend_code: hello.player, time: now, capabilities: CAPABILITIES };
+    if (!hello.presence) return greeting;
+    if (!hello.run) {
+      if (!wasOnline) this.endInvitesTo(hello.player);
+      return greeting;
+    }
+    this.forgetEarlierRuns(att);
+    this.later(() => {
+      for (const { conn } of replaced) {
+        this.closed(conn);
+        this.replaceSocket(conn);
+      }
+    });
+    return { ...greeting, recovery: this.recoveryView(att) };
   },
 
   ping() {
     return { time: this.host.now() };
+  },
+
+  // The player leaves on purpose: nothing waits for a return.
+  'session.end'(att) {
+    const row = att.match && this.matchRow(att.match);
+    if (row) this.endMatch(row, 'left', att.cid);
+    att.match = null;
+    const room = this.playerMatchOf(att.player);
+    if (room && room.run === att.run) this.dropPlayerMatch(room, 'host_left');
+    if (!this.presentSockets(att.player, att.cid).length) this.endInvitesTo(att.player);
+    return {};
   },
 
   'friends.list'(att) {
@@ -1285,6 +1503,7 @@ const HANDLERS = {
   // Advertises (or keeps alive) the sender's Player Match to compatible online friends.
   'pm.host'(att, msg) {
     if (!att.presence) fail('bad_request', 'presence required');
+    this.leaveEmptySeat(att);
     if (this.matchOfPlayer(att.player)) fail('busy');
     const slots = msg.slots ?? 2;
     if (slots !== 2) fail('bad_request', 'two-player matches only');
@@ -1296,22 +1515,27 @@ const HANDLERS = {
     const qos = msg.qos ?? '';
     if (typeof qos !== 'string' || !QOS_DATA.test(qos)) fail('bad_request', 'qos expected');
     const now = this.host.now();
-    const existing = this.playerMatchOf(att.player);
+    let existing = this.playerMatchOf(att.player);
+    if (existing && existing.run !== (att.run ?? '')) {
+      this.dropPlayerMatch(existing, 'host_left');
+      existing = null;
+    }
     const rulesText = JSON.stringify(rules);
     if (existing) {
       const unchanged = existing.guest === att.guest && existing.build === att.build && existing.slots === slots &&
         existing.rules === rulesText && existing.qos === qos;
-      if (!unchanged || now - existing.refreshed >= PROTECTION.advertiseRefreshMs) {
-        this.host.sql.run('UPDATE player_matches SET guest = ?, build = ?, slots = ?, rules = ?, qos = ?, refreshed = ? WHERE id = ?',
-          att.guest, att.build, slots, rulesText, qos, now, existing.id);
+      if (!unchanged || existing.away !== null || now - existing.refreshed >= PROTECTION.advertiseRefreshMs) {
+        this.host.sql.run(`UPDATE player_matches SET guest = ?, build = ?, slots = ?, rules = ?, qos = ?, refreshed = ?, away = NULL
+          WHERE id = ?`, att.guest, att.build, slots, rulesText, qos, now, existing.id);
       }
+      if (existing.away !== null) this.later(() => this.notifyStatus(att.player));
       this.scheduleAlarm();
       return { session: existing.id };
     }
     this.limitAdvertise(att);
     const id = this.randomHex(8);
-    this.host.sql.run(`INSERT INTO player_matches (id, owner, guest, build, slots, rules, qos, created, refreshed)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, att.player, att.guest, att.build, slots, rulesText, qos, now, now);
+    this.host.sql.run(`INSERT INTO player_matches (id, owner, guest, build, slots, rules, qos, created, refreshed, run)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, att.player, att.guest, att.build, slots, rulesText, qos, now, now, att.run ?? '');
     this.diagnose('pm_host_accepted');
     this.track(() => this.metrics.count('advertised'));
     this.later(() => this.notifyStatus(att.player));
@@ -1339,30 +1563,43 @@ const HANDLERS = {
     return { sessions };
   },
 
-  // The owner is Host / Player 1, the joiner Join / Player 2.
+  // The owner is Host / Player 1, the joiner Join / Player 2. Asked again by a player whose answer was lost, it gives the
+  // same match again.
   'pm.join'(att, msg, conn) {
     if (!att.presence) fail('bad_request', 'presence required');
+    const held = this.matchOfPlayer(att.player);
+    if (held?.session && held.session === msg.session && held.joiner === att.player) {
+      this.limitResume(att);
+      return { session: held.session, ...this.matchView(this.takeSeat(held, 'join', att), 'join') };
+    }
     const row = typeof msg.session === 'string'
       ? this.host.sql.get('SELECT * FROM player_matches WHERE id = ?', msg.session) ?? null : null;
     if (!row) fail('not_found');
     if (row.owner === att.player) fail('bad_request', 'own session');
     if (!this.areFriends(att.player, row.owner)) fail('not_friends');
+    // An invite sent again replaced the one the player may have answered.
+    const invite = this.host.sql.get('SELECT * FROM invites WHERE session = ? AND target = ?', row.id, att.player);
+    if (msg.invite !== undefined) this.requireInviteOpen(invite);
+    if (row.away !== null && row.away > this.host.now()) fail(att.run ? 'host_away' : 'offline');
     if (!this.livePlayerMatch(row)) {
       this.dropPlayerMatch(row, 'host_left');
       fail('offline');
     }
     if (!compatibleGuests(att, row)) fail('version_mismatch');
+    this.leaveEmptySeat(att);
     if (this.matchOfPlayer(att.player) || this.matchOfPlayer(row.owner)) fail('busy');
     this.limitJoin(att);
-    const owner = this.presentSockets(row.owner)[0];
+    const owner = this.ownerSocket(row);
     const own = this.playerMatchOf(att.player);
-    if (own) this.dropPlayerMatch(own, 'cancelled');
-    if (this.host.sql.get('SELECT 1 AS x FROM invites WHERE session = ? AND target = ?', row.id, att.player)) {
-      this.tally('activity', 'invites_accepted');
-    }
-    this.dropPlayerMatch(row, 'started');
-    const created = this.createMatch(owner, { conn, att });
+    const ended = [];
+    const created = this.atomically(() => {
+      if (own) ended.push(...this.deletePlayerMatch(own).map((i) => [i, 'cancelled']));
+      ended.push(...this.deletePlayerMatch(row).map((i) => [i, 'started']));
+      return this.createMatch(owner, { conn, att }, row.id);
+    });
+    if (invite) this.tally('activity', 'invites_accepted');
     this.send(owner.conn, { ev: 'match.created', session: row.id, ...this.matchView(created, 'host') });
+    for (const [gone, reason] of ended) this.tellInviteEnded(gone, reason);
     this.later(() => {
       this.notifyStatus(row.owner);
       this.notifyStatus(att.player);
@@ -1389,16 +1626,27 @@ const HANDLERS = {
       att.player, target, now);
     this.tally('activity', 'invites_sent');
     this.scheduleAlarm();
-    this.notifyPlayer(target, { ev: 'invite', invite: { id, ...this.playerMatchView(row), expires: now + LIMITS.inviteMs } });
+    this.notifyPlayer(target, { ev: 'invite', invite: { id, ...this.playerMatchView(row), expires: now + LIMITS.inviteMs,
+      left: LIMITS.inviteMs } });
     return { invite: id, session: row.id };
+  },
+
+  // The game leaves its menus before it can join; an invite accepted in time stays open that long, once.
+  'invite.accept'(att, msg) {
+    const invite = typeof msg.invite === 'string'
+      ? this.host.sql.get('SELECT * FROM invites WHERE id = ? AND target = ?', msg.invite, att.player) : null;
+    this.requireInviteOpen(invite);
+    if (invite.accepted === null) {
+      invite.accepted = this.host.now();
+      this.host.sql.run('UPDATE invites SET accepted = ? WHERE id = ?', invite.accepted, invite.id);
+    }
+    return { left: this.inviteEnds(invite) - this.host.now() };
   },
 
   'invite.decline'(att, msg) {
     const invite = typeof msg.invite === 'string'
       ? this.host.sql.get('SELECT * FROM invites WHERE id = ? AND target = ?', msg.invite, att.player) : null;
-    if (!invite) return {};
-    this.host.sql.run('DELETE FROM invites WHERE id = ?', invite.id);
-    this.notifyPlayer(invite.sender, { ev: 'invite.ended', invite: invite.id, session: invite.session, reason: 'declined' });
+    if (invite) this.endInvite(invite, 'declined');
     return {};
   },
 
@@ -1448,7 +1696,7 @@ const HANDLERS = {
     if (!row || row.id !== msg.match) fail('not_found');
     if (this.roleOf(row, att.player) !== 'host') fail('bad_request', 'the host chooses the transport');
     if (msg.transport === 'relay') {
-      if (!row.relay_token || !this.socketByCid(row.join_cid)) fail('relay_unavailable');
+      if (!row.relay_token || !(this.socketByCid(row.join_cid) || this.seatUnused(row, 'join'))) fail('relay_unavailable');
       this.host.log(`relay transport selected match=${row.id}`);
     } else if (msg.transport === 'direct') {
       this.later(() => this.endRelay(this.matchRow(row.id), 'direct_selected', null, false));
@@ -1519,7 +1767,7 @@ const HANDLERS = {
   'match.leave'(att, msg) {
     const row = att.match && this.matchRow(att.match);
     if (!row || row.id !== msg.match) return {};
-    this.endMatch(row, 'left', att.cid);
+    this.endMatch(row, msg.why === 'connect_failed' ? msg.why : 'left', att.cid);
     att.match = null;
     return {};
   },
@@ -1531,33 +1779,7 @@ const HANDLERS = {
     const role = row && this.roleOf(row, att.player);
     if (!role || !att.presence) fail('not_found');
     this.limitResume(att);
-    const old = this.socketByCid(row[`${role}_cid`]);
-    if (old && old.att.cid !== att.cid) {
-      old.att.match = null;
-      old.conn.setAttachment(old.att);
-      try {
-        old.conn.close(4001, 'seat taken by a new connection');
-      } catch {
-        // Already closing.
-      }
-    }
-    // A relay never outlives the socket it was set up on.
-    this.endRelay(row, 'resumed', role);
-    this.host.sql.run(`UPDATE matches SET ${role}_cid = ?, ${role}_grace = NULL WHERE id = ?`, att.cid, row.id);
-    const mask = secretMask(att.secret);
-    const secretChanged = row[`${role}_secret`] !== mask;
-    if (secretChanged) this.host.sql.run(`UPDATE matches SET ${role}_secret = ? WHERE id = ?`, mask, row.id);
-    att.match = row.id;
-    const fresh = this.matchRow(row.id);
-    this.later(() => {
-      this.sendToRole(fresh, this.otherRole(role), { ev: 'match.peer_back', match: fresh.id });
-      if (secretChanged) {
-        this.sendToRole(fresh, this.otherRole(role), { ev: 'match.secret', match: fresh.id,
-          secret: secretView(fresh, this.otherRole(role)) });
-      }
-      this.introduce(this.matchRow(fresh.id));
-      this.notifyStatus(att.player);
-    });
-    return this.matchView(fresh, role);
+    const fresh = this.takeSeat(row, role, att);
+    return { ...(fresh.session && att.run ? { session: fresh.session } : {}), ...this.matchView(fresh, role) };
   },
 };

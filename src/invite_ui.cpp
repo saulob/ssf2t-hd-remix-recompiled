@@ -1,5 +1,6 @@
 #include "invite_ui.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <memory>
 #include <set>
@@ -15,6 +16,7 @@
 #include "localization/ui_text.h"
 #include "modal_dialog.h"
 #include "online/friend_view.h"
+#include "online_notice.h"
 #include "online_runtime.h"
 #include "player_match_invite.h"
 
@@ -25,9 +27,12 @@ constexpr ImGuiWindowFlags kWindowFlags = ImGuiWindowFlags_NoCollapse | ImGuiWin
                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                                           ImGuiWindowFlags_AlwaysAutoResize;
 constexpr double kInviteCheckSeconds = 0.5;
+constexpr ImU32 kNoticePanel = IM_COL32(12, 10, 8, 190);
+constexpr ImU32 kNoticeBorder = IM_COL32(255, 133, 20, 255);
 
 rex::ui::IUISystem* g_ui = nullptr;
 std::set<std::string> g_prompted;  // UI thread only
+InputSource g_accepted_by = InputSource::kController;  // of the last invite the game has not been given; UI thread only
 
 bool BeginCenteredWindow(const char* id, const ImGuiIO& io, bool* focused) {
   ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
@@ -49,6 +54,26 @@ InputSource ActivationSource() {
   }
   return InputSource::kMouse;
 }
+
+}  // namespace
+
+// Below the Infinite Time notice.
+void DrawOnlineNotice(const std::string& text, const ImGuiIO& io) {
+  ImGui::PushFont(LauncherRegularFont());
+  const float size = ImGui::GetFontSize();
+  const float wrap = io.DisplaySize.x * 0.4f;
+  const ImVec2 pad(size * 0.6f, size * 0.3f);
+  const ImVec2 text_size = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, wrap, text.c_str());
+  const ImVec2 p0(io.DisplaySize.x - size - text_size.x - pad.x * 2, size * 5.5f);
+  const ImVec2 p1(io.DisplaySize.x - size, p0.y + text_size.y + pad.y * 2);
+  ImDrawList* draw = ImGui::GetForegroundDrawList();
+  draw->AddRectFilled(p0, p1, kNoticePanel, size * 0.5f);
+  draw->AddRect(p0, p1, kNoticeBorder, size * 0.5f, 0, 1.0f);
+  draw->AddText(ImGui::GetFont(), size, ImVec2(p0.x + pad.x, p0.y + pad.y), IM_COL32_WHITE, text.c_str(), nullptr, wrap);
+  ImGui::PopFont();
+}
+
+namespace {
 
 void Hint(const char* text) {
   ImGui::Spacing();
@@ -93,12 +118,21 @@ class InvitePrompt final : public ModalDialog {
 
  protected:
   void DrawContent(ImGuiIO& io) override {
+    if (!StillOpen()) {
+      g_prompted.erase(invite_.id);  // one the service gives back after a reconnection is offered again
+      RequestClose();
+      return;
+    }
     ImGui::PushFont(LauncherRegularFont());
     if (BeginCenteredWindow((std::string(Tr("Online Match invite")) + "##invite_prompt").c_str(), io, &focused_)) {
+      ImGui::PushTextWrapPos(io.DisplaySize.x * 0.55f);
       ImGui::TextUnformatted((invite_.ad.name + Tr(" invited you to an Online Match.")).c_str());
+      ImGui::PopTextWrapPos();
       ImGui::Spacing();
       if (ImGui::Button(Tr("Accept"))) {
         const InputSource source = ActivationSource();
+        g_accepted_by = source;
+        g_prompted.erase(invite_.id);  // an invite that could not be accepted yet is offered again
         if (const auto ad = Online().AcceptInvite(invite_.id)) DeliverAcceptedInvite(*ad, source);
         RequestClose();
       }
@@ -114,15 +148,23 @@ class InvitePrompt final : public ModalDialog {
   }
 
  private:
+  bool StillOpen() const {
+    const std::vector<online::Invite> open = Online().Invites();
+    return std::any_of(open.begin(), open.end(), [&](const online::Invite& invite) { return invite.id == invite_.id; });
+  }
+
   online::Invite invite_;
   bool focused_ = false;
 };
 
-// Opens the prompt once per invite, whenever no other dialog is up.
+// Opens the prompt once per invite, whenever no other dialog is up, and shows what the service has to say.
 class InviteWatcher final : public rex::ui::DialogBase {
  public:
-  bool Draw(ImGuiIO&) override {
+  bool Draw(ImGuiIO& io) override {
+    if (const auto ad = Online().TakeReservedInvite()) DeliverAcceptedInvite(*ad, g_accepted_by);
     CheckInvites();
+    notice_.Add(Online().TakeNotices());
+    if (const std::string& text = notice_.Text(ImGui::GetTime()); !text.empty()) DrawOnlineNotice(text, io);
     return true;
   }
 
@@ -143,6 +185,7 @@ class InviteWatcher final : public rex::ui::DialogBase {
   }
 
   double next_check_ = 0;
+  OnlineNotice notice_;
 };
 
 }  // namespace

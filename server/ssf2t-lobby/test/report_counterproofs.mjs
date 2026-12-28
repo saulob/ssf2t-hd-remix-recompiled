@@ -68,7 +68,7 @@ const DEFECTS = [
   { id: 'a failed send counts as forwarded', file: 'src/hub.js', in: ADMIN, test: 'WORKER-ADMIN: forwarded frames and payload',
     find: "'peer_unavailable');\n      return;", replace: "'peer_unavailable');\n      this.tally('relay', 'frames');\n      return;" },
   { id: 'every join counts as an accepted invitation', file: 'src/hub.js', in: ADMIN, test: 'WORKER-ADMIN: a match joined without an invitation',
-    find: "if (this.host.sql.get('SELECT 1 AS x FROM invites WHERE session = ? AND target = ?', row.id, att.player)) {", replace: 'if (att.player) {' },
+    find: "if (invite) this.tally('activity', 'invites_accepted');", replace: "this.tally('activity', 'invites_accepted');" },
   { id: 'a new test request keeps the earlier answer', file: INCIDENTS, in: FEEDBACK, test: 'WORKER-ADMIN E2E: a report is retested twice',
     find: "return row.feedback_revision === row.status_ms && answered(row) ? row.feedback : 'pending';",
     replace: "return answered(row) ? row.feedback : 'pending';" },

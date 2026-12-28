@@ -159,6 +159,17 @@
       "*/ssf2_3hbc4r_*_marketplace-after-sign-in", "*/ssf2_3hbc4r_*_online-error-sells", "*/ssf2_3hbc4r_*_license-lost",
       "global_feature_parity"
     ],
+    "SSF2-9VLGXF": [
+      "SSF2-9VLGXF", "*/online_service", "*/online_integration", "*/online_rendezvous", "*/online_connection", "*/netplay_online_game_socket",
+      "*/online_restart", "*/online_restart_defect_--defect=stun_taken_for_direct", "*/online_restart_defect_--defect=test_not_saved",
+      "*/netplay_session", "*/netplay_rollback", "*/online_latency", "online_latency_--defect=peers-diverge",
+      "online_latency_new_input_in_replay", "*/wire_parity", "wire_identical", "*/online_access_base013", "*/online_access_tu023",
+      "*/ssf2_28576y_base013", "*/ssf2_28576y_tu023", "*/ssf2_28576y_*_menus", "*/ssf2_28576y_*_refusal-outlives-reconnection",
+      "*/ssf2_28576y_*_cancel-blocks-retry", "*/ssf2_28576y_*_refused-invite-stays", "*/ssf2_28576y_*_new-invite-dropped",
+      "*/ssf2_3hbc4r_*_marketplace-after-sign-in", "*/ssf2_3hbc4r_*_online-error-sells", "*/ssf2_7365ls_*_menus",
+      "*/ssf2_7365ls_*_offer-after-sign-in", "*/ssf2_7365ls_*_accepted-stays-closed", "*/ssf2_7365ls_*_return-reason-lost",
+      "*/player_match", "*/report_log", "*/log_filter", "*/log_scrubber", "global_feature_parity"
+    ],
     "issues-19-26": [
       "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",

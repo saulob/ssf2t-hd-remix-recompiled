@@ -12,9 +12,9 @@ export function makeHub({ local = false, db } = {}) {
   const clock = { now: 1_700_000_000_000 };
   const logs = [];
   const host = new LocalHost(sqliteStore(db), { now: () => clock.now, log: (text) => logs.push(text) });
-  const hub = new Hub(host, { local });
+  const clients = [];
   return {
-    hub,
+    hub: new Hub(host, { local }),
     host,
     clock,
     logs,
@@ -22,11 +22,18 @@ export function makeHub({ local = false, db } = {}) {
       clock.now += ms;
       if (host.alarmAt !== null && host.alarmAt <= clock.now) {
         host.alarmAt = null;
-        hub.alarm();
+        this.hub.alarm();
       }
     },
     connect(who, options) {
-      return new Client(hub, host, who, options);
+      clients.push(new Client(this.hub, host, who, options));
+      return clients.at(-1);
+    },
+    // The object starts again: hibernation keeps its sockets, a deploy does not.
+    restart({ keepSockets = false } = {}) {
+      if (!keepSockets) host.conns.clear();
+      this.hub = new Hub(host, { local, alarmAt: host.alarmAt });
+      for (const client of clients) client.hub = this.hub;
     },
   };
 }

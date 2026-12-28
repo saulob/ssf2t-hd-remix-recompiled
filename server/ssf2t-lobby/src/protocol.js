@@ -20,8 +20,10 @@ export const LIMITS = {
   registrationsPerIpPerDay: 20,
   socketsPerIp: 16,
   graceMs: 30000,
+  recoveryMs: 30000,
   playerMatchMs: 180000,
   inviteMs: 60000,
+  acceptedInviteMs: 30000,
   ruleFields: 8,
   searchResults: 20,
   lobbyPlayers: 50,
@@ -34,7 +36,7 @@ export const BUCKETS = {
   social: { burst: 10, perSecond: 1 },
 };
 
-export const WORKER_BUILD = '2026-12-25-crash-dumps';
+export const WORKER_BUILD = '2026-12-27-match-recovery';
 
 // Binary relay frames: magic "SR", version, type, token (u32), sequence (u32), payload length (u16), payload.
 export const RELAY = {
@@ -61,6 +63,7 @@ export const CAPABILITIES = {
   public_lobby: true,
   bug_reports: true,
   crash_dumps: true,
+  match_recovery: true,
 };
 
 export { SECRET_KEYS };
@@ -204,6 +207,13 @@ export function cleanLabel(value, maxChars) {
   return value.replace(/[^A-Za-z0-9 ._+-]/g, '').slice(0, maxChars);
 }
 
+// Which run of the game connects, and which of that run's connections this is. Clients up to 0.4.0 do not say.
+function parseRecovery(value) {
+  const named = isPlainObject(value) && typeof value.run === 'string' && /^[0-9a-f]{16}$/.test(value.run) &&
+    Number.isSafeInteger(value.attempt) && value.attempt > 0;
+  return named ? { run: value.run, attempt: value.attempt } : { run: '', attempt: 0 };
+}
+
 export function parseHello(message) {
   if (message.proto !== PROTOCOL) fail('proto', 'protocol version not supported');
   if (message.game !== GAME_ID) fail('bad_game', 'unknown game');
@@ -227,6 +237,7 @@ export function parseHello(message) {
     relay: message.relay === true,
     telemetry: message.telemetry === true,
     secret: normalizeSecret(message.secret),
+    ...parseRecovery(message.recovery),
   };
 }
 

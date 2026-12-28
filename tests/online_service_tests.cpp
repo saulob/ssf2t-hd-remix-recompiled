@@ -433,6 +433,19 @@ void TestFriendRequestsAreAnswered() {
   CHECK(Contains(rig.LastRequest("friends.decline"), kFriendB));
 }
 
+// An advertisement over the service's budget is sent again soon, not at the next refresh.
+void TestLimitedAdvertisementIsSentAgain() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.service->HostPlayerMatch({{"rounds", 3}});
+  rig.Tick();
+  rig.Reply("pm.host", "", "limit");
+  rig.Tick(4.0);
+  CHECK(rig.Count("pm.host") == 1);
+  rig.Tick(2.0);
+  CHECK(rig.Count("pm.host") == 2);
+}
+
 void TestHostedPlayerMatchBecomesPlayerOne() {
   Rig rig;
   rig.SignInWithFriends();
@@ -2440,6 +2453,434 @@ void TestEndedOrReplacedInviteFailsItsGeneration() {
   CHECK(ads.size() == 1 && ads[0].session == "aabbccddeeff0011");
 }
 
+// Bug report SSF2-9VLGXF: matches, lobbies and invites that cross on their way.
+constexpr char kOtherSession[] = "aabbccddeeff0011";
+
+std::string MatchCreated(const char* match, const char* session = kSession) {
+  return std::string("{\"ev\":\"match.created\",\"session\":\"") + session + "\"," +
+         MatchBody(match, "host", "base013", kFriendA, "SauloB") + "}";
+}
+
+std::string InviteEnded(const char* id, const char* reason) {
+  return std::string("{\"ev\":\"invite.ended\",\"invite\":\"") + id + "\",\"session\":\"" + kSession +
+         "\",\"reason\":\"" + reason + "\"}";
+}
+
+void TestAJoinWhoseLobbyWasLeftOpensNoMatch() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  CHECK(rig.service->AcceptInvite("i1") && rig.service->JoinPlayerMatch(kSession));
+  rig.service->LeaveMatch();
+  CHECK(rig.service->PlayerMatchResults().empty() && rig.CountLogs("player_match join abandoned session=") == 1);
+  rig.Reply("pm.join", InviteJoinBody("m3"));
+  CHECK(!rig.service->snapshot().match && Contains(rig.LastRequest("match.leave"), "\"match\":\"m3\""));
+  CHECK(rig.CountLogs("online match left unopened match=m3 reason=join_abandoned") == 1);
+
+  rig.Feed(InviteEvent("i2"));
+  CHECK(rig.service->AcceptInvite("i2") && rig.service->JoinPlayerMatch(kSession));
+  rig.Reply("pm.join", InviteJoinBody("m4"));
+  CHECK(rig.service->snapshot().match && rig.Count("match.leave") == 1);
+}
+
+void TestACancelledPlayerMatchOpensNoMatch() {
+  for (const bool answered : {true, false}) {
+    Rig rig;
+    rig.SignInWithFriends();
+    rig.service->HostPlayerMatch({{"rounds", 2}});
+    rig.Tick();
+    if (answered) rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
+    rig.service->CancelPlayerMatch();
+    if (!answered) rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
+    rig.service->HostPlayerMatch({{"rounds", 1}});
+    rig.Feed(MatchCreated("m1"));
+    CHECK(!rig.service->snapshot().match && Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
+    CHECK(rig.CountLogs("online match left unopened match=m1 reason=advertisement_cancelled") == 1);
+    CHECK(rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 3);
+    rig.Reply("pm.host", std::string("\"session\":\"") + kOtherSession + "\"");
+    CHECK(rig.service->snapshot().player_match.session == kOtherSession);
+    rig.Feed(MatchCreated("m2", kOtherSession));
+    CHECK(rig.service->snapshot().match && rig.Count("match.leave") == 1);
+  }
+}
+
+void TestALobbyWhoseMatchNeverConnectedIsOfferedAgain() {
+  const std::string ended = "{\"ev\":\"match.ended\",\"match\":\"m1\",\"reason\":\"left\"}";
+  {
+    Rig rig;
+    rig.StartPlayerMatchAsHost();
+    rig.Feed(ended);
+    rig.Tick();
+    CHECK(rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 2);
+    CHECK(Contains(rig.LastRequest("pm.host"), "\"rules\":{\"rounds\":2}"));
+    CHECK(rig.CountLogs("player_match advertise again reason=match_never_connected") == 1);
+    rig.service->CancelPlayerMatch();
+    rig.Tick(61.0);
+    CHECK(!rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 2);
+  }
+  {
+    Rig rig;
+    rig.StartPlayerMatchAsHost();
+    rig.service->SetNetplayLink(NetplayLink::kConnected, 40);
+    rig.Feed(ended);
+    rig.service->SetNetplayLink(NetplayLink::kNone, std::nullopt);
+    rig.Tick(61.0);
+    CHECK(!rig.service->snapshot().match && !rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 1);
+  }
+  Rig rig;
+  rig.StartPlayerMatchAsHost();
+  rig.service->LeaveMatch();
+  rig.Tick(61.0);
+  CHECK(!rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 1);
+}
+
+void TestAnAcceptedInviteOutlivesAnotherMatch() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.service->HostPlayerMatch({{"rounds", 2}});
+  rig.Tick();
+  rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
+  rig.Feed(InviteEvent("i1", kOtherSession));
+  CHECK(rig.service->AcceptInvite("i1"));
+  rig.Feed(MatchCreated("m1"));
+  CHECK(rig.service->snapshot().match && rig.CountLogs("invite transition failed") == 0);
+  rig.service->LeaveMatch();
+  CHECK(rig.service->JoinPlayerMatch(kOtherSession));
+}
+
+void TestAnInviteToAMatchThatStartedIsDroppedUnlessItIsThisJoin() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  CHECK(rig.service->AcceptInvite("i1"));
+  rig.Feed(InviteEnded("i1", "started"));
+  CHECK(rig.service->PlayerMatchResults().empty());
+  CHECK(rig.CountLogs("invite transition failed generation=1 reason=invite_ended_started") == 1);
+
+  rig.Feed(InviteEvent("i2"));
+  CHECK(rig.service->AcceptInvite("i2") && rig.service->JoinPlayerMatch(kSession));
+  rig.Feed(InviteEnded("i2", "started"));
+  rig.Reply("pm.join", InviteJoinBody("m3"));
+  CHECK(rig.service->snapshot().match && rig.CountLogs("invite transition consumed generation=2") == 1);
+}
+
+void TestAnInviteThatCannotBeAcceptedSaysWhy() {
+  Rig rig;
+  rig.SignInWithFriends();
+  for (const char* reason : {"expired", "cancelled", "host_left"}) {
+    rig.Feed(InviteEvent("i1"));
+    rig.Feed(InviteEnded("i1", reason));
+    CHECK(!rig.service->AcceptInvite("i1") && rig.service->snapshot().notice == "The match was closed.");
+  }
+  CHECK(rig.CountLogs("player_match invite accept refused reason=ended") == 3);
+  rig.Feed(InviteEvent("i2"));
+  CHECK(rig.service->AcceptInvite("i2") && rig.service->JoinPlayerMatch(kSession));
+  rig.Reply("pm.join", "", "not_found");
+  CHECK(rig.service->snapshot().notice == "The match was closed.");
+  rig.Feed(InviteEvent("i3"));
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  CHECK(!rig.service->AcceptInvite("i3") && rig.CountLogs("player_match invite accept refused reason=not_connected") == 1);
+  CHECK(rig.service->snapshot().notice == "Not connected to the online service.");
+}
+
+// Advertised, with a friend invited to it.
+void HostAndInvite(Rig& rig) {
+  rig.SignInWithFriends();
+  rig.service->HostPlayerMatch({{"rounds", 2}});
+  rig.Tick();
+  rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
+  CHECK(rig.service->SendInvite(kFriendA));
+}
+
+void Reconnect(Rig& rig) {
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.Tick(5.0);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+}
+
+std::string OtherJoinBody(const char* match) {
+  return std::string("\"session\":\"") + kOtherSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "SauloB");
+}
+
+void TestCrossedInvitesReserveBeforeLeavingTheLobby() {
+  Rig rig;
+  HostAndInvite(rig);
+  rig.Feed(InviteEvent("i1", kOtherSession));
+  CHECK(!rig.service->AcceptInvite("i1") && rig.Count("pm.join") == 1 && rig.Count("pm.cancel") == 0);
+  CHECK(rig.service->Invites().empty() && !rig.service->TakeReservedInvite());
+  rig.Reply("pm.join", OtherJoinBody("m1"));
+  CHECK(!rig.service->Peer() && !rig.service->Assignment());
+  const auto ad = rig.service->TakeReservedInvite();
+  CHECK(ad && ad->session == kOtherSession && !rig.service->TakeReservedInvite());
+  rig.service->LeaveMatch();
+  rig.service->CancelPlayerMatch();
+  rig.service->LeaveMatch();
+  CHECK(rig.service->snapshot().match && rig.Count("match.leave") == 0);
+  CHECK(rig.service->JoinPlayerMatch(kOtherSession) && rig.Count("pm.join") == 1 && rig.service->Peer());
+  CHECK(rig.service->PlayerMatchResults().empty());
+  rig.service->LeaveMatch();
+  CHECK(!rig.service->snapshot().match && rig.Count("match.leave") == 1);
+}
+
+void TestCrossedInvitesLeaveTheSecondPlayerHosting() {
+  for (const bool in_order : {true, false}) {
+    Rig rig;
+    HostAndInvite(rig);
+    rig.Feed(InviteEvent("i1", kOtherSession));
+    CHECK(!rig.service->AcceptInvite("i1"));
+    if (in_order) rig.Feed(MatchCreated("m1"));
+    rig.Reply("pm.join", "", in_order ? "busy" : "not_found");
+    if (!in_order) rig.Feed(MatchCreated("m1"));
+    rig.Feed(MatchCreated("m1"));
+    CHECK(rig.service->snapshot().match && rig.service->snapshot().match->host && rig.Count("match.leave") == 0);
+    CHECK(!rig.service->TakeReservedInvite() && rig.service->PlayerMatchResults().empty() && rig.Count("pm.join") == 1);
+    CHECK(rig.CountLogs("online match created role=") == 1);
+  }
+}
+
+void TestAReservedMatchTheGameNeverTakesIsLeft() {
+  for (const bool declined : {true, false}) {
+    Rig rig;
+    HostAndInvite(rig);
+    rig.Feed(InviteEvent("i1", kOtherSession));
+    CHECK(!rig.service->AcceptInvite("i1"));
+    rig.Reply("pm.join", OtherJoinBody("m1"));
+    CHECK(rig.service->TakeReservedInvite());
+    if (declined) rig.service->GiveUpAcceptedInvite();
+    else rig.Tick(31.0);
+    CHECK(!rig.service->snapshot().match && rig.Count("match.leave") == 1);
+    CHECK(!rig.service->JoinPlayerMatch(kOtherSession) && rig.service->PlayerMatchResults().empty());
+    rig.Tick();
+    CHECK(rig.service->snapshot().player_match.hosting && rig.Count("pm.host") == 2);
+  }
+}
+
+void TestInvitesComeBackAfterAReconnectOnlyWhileTheirMatchIsOffered() {
+  enum class Then { kOffered, kGone, kDeclined, kExpired };
+  for (const Then then : {Then::kOffered, Then::kGone, Then::kDeclined, Then::kExpired}) {
+    Rig rig;
+    rig.SignInWithFriends();
+    rig.Feed(InviteEvent("i1"));
+    if (then == Then::kExpired) rig.Tick(58.0);
+    rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+    CHECK(rig.service->Invites().empty() && !rig.service->AcceptInvite("i1"));
+    if (then == Then::kDeclined) rig.service->DeclineInvite("i1");
+    rig.Tick(5.0);
+    rig.Event(ChannelEvent::Kind::kOpen);
+    rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+    CHECK(rig.service->Invites().empty());
+    const bool asked = then == Then::kOffered || then == Then::kGone;
+    CHECK(rig.Count("pm.search") == (asked ? 1 : 0));
+    if (asked) rig.Reply("pm.search", then == Then::kOffered ? rig.SearchAnswer() : "\"sessions\":[]");
+    CHECK(rig.service->Invites().size() == (then == Then::kOffered ? 1u : 0u));
+    CHECK(rig.CountLogs("player_match invite lost") == (then == Then::kGone ? 1 : 0));
+    if (then == Then::kOffered) CHECK(rig.service->AcceptInvite("i1") && rig.service->JoinPlayerMatch(kSession));
+    if (then == Then::kGone) CHECK(Contains(rig.service->snapshot().notice, "An invite ended while you were reconnecting."));
+  }
+}
+
+void TestAJoinOutlivesALostConnection() {
+  for (const bool sent : {true, false}) {
+    Rig rig;
+    rig.SignInWithFriends();
+    rig.Feed(InviteEvent("i1"));
+    CHECK(rig.service->AcceptInvite("i1"));
+    if (sent) CHECK(rig.service->JoinPlayerMatch(kSession));
+    rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+    if (!sent) CHECK(rig.service->JoinPlayerMatch(kSession));
+    CHECK(!rig.service->JoinPlayerMatch(kSession));
+    rig.Tick(5.0);
+    rig.Event(ChannelEvent::Kind::kOpen);
+    CHECK(rig.Count("pm.join") == 0);
+    rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+    CHECK(rig.Count("pm.join") == 1);
+    rig.Reply("pm.join", InviteJoinBody("m3"));
+    CHECK(rig.service->snapshot().match);
+  }
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  CHECK(rig.service->AcceptInvite("i1") && rig.service->JoinPlayerMatch(kSession));
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.service->LeaveMatch();
+  rig.Tick(5.0);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+  CHECK(rig.Count("pm.join") == 0 && rig.service->PlayerMatchResults().empty());
+}
+
+void TestTheHostIsToldToInviteAgainAfterAReconnect() {
+  Rig rig;
+  HostAndInvite(rig);
+  Reconnect(rig);
+  rig.Reply("pm.host", std::string("\"session\":\"") + kOtherSession + "\"");
+  CHECK(rig.service->snapshot().notice == "Your Online Match is open again. Invite your friends again.");
+  CHECK(rig.Count("invite.send") == 0);
+}
+
+void TestBusyOnlyFromAMatchAlreadyLeftIsAskedAgain() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  CHECK(rig.service->AcceptInvite("i1") && rig.service->JoinPlayerMatch(kSession));
+  const std::string first = rig.LastRequest("pm.join");
+  rig.service->LeaveMatch();
+  rig.Feed(InviteEvent("i2", kOtherSession));
+  CHECK(rig.service->AcceptInvite("i2") && rig.service->JoinPlayerMatch(kOtherSession));
+  rig.Feed("{\"re\":" + std::to_string(SeqOf(first)) + ",\"code\":\"ok\"," + InviteJoinBody("m3") + "}");
+  CHECK(!rig.service->snapshot().match && rig.Count("match.leave") == 1);
+  rig.Reply("pm.join", "", "busy");
+  CHECK(rig.Count("pm.join") == 3 && rig.CountLogs("player_match join failed") == 0);
+  rig.Reply("pm.join", "", "busy");
+  CHECK(rig.Count("pm.join") == 3 && rig.CountLogs("player_match join failed code=busy") == 1);
+}
+
+void TestAMatchLeftWithoutAConnectionIsLeftAfterIt() {
+  Rig rig;
+  rig.StartPlayerMatchAsHost();
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.service->LeaveMatch();
+  rig.Tick(5.0);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+  CHECK(Contains(rig.LastRequest("match.resume"), "\"match\":\"m1\"") && Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
+  rig.Reply("match.resume", "", "not_found");
+  CHECK(rig.CountLogs("online match resume failed") == 0);
+  Reconnect(rig);
+  CHECK(rig.Count("match.resume") == 0);
+}
+
+void TestAnInviteEndsOnTimeUnlessItWasAccepted() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  rig.Tick(59.0);
+  CHECK(rig.service->AcceptInvite("i1"));
+  rig.Feed(InviteEnded("i1", "expired"));
+  CHECK(rig.service->JoinPlayerMatch(kSession));
+  rig.Reply("pm.join", InviteJoinBody("m3"));
+  CHECK(rig.service->snapshot().match);
+  rig.service->LeaveMatch();
+  rig.Feed(InviteEvent("i2"));
+  rig.Tick(60.5);
+  CHECK(rig.service->Invites().empty() && !rig.service->AcceptInvite("i2"));
+}
+
+void TestANewNameWaitsForTheJoinAndKeepsInvites() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  rig.Feed(InviteEvent("i2", kOtherSession));
+  CHECK(rig.service->AcceptInvite("i2") && rig.service->JoinPlayerMatch(kOtherSession));
+  rig.service->Apply({true, "Other"});
+  rig.Tick(3.0);
+  CHECK(rig.channels.size() == 1);
+  rig.Reply("pm.join", "", "not_found");
+  rig.Tick();
+  CHECK(rig.channels.size() == 2);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+  rig.Reply("pm.search", rig.SearchAnswer());
+  CHECK(rig.service->Invites().size() == 1 && rig.service->Invites()[0].id == "i1");
+}
+
+constexpr char kRecoveryCaps[] = "\"capabilities\":{\"protocol_version\":3,\"match_recovery\":true}";
+
+// Comes back to a service that recovers: `kept` is what it kept.
+void ReturnToTheService(Rig& rig, const std::string& kept) {
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.Tick(5.0);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"," + kRecoveryCaps + ",\"recovery\":{\"window_ms\":30000," + kept + "}");
+}
+
+void TestTheMatchTheServiceKeptIsTakenAgain() {
+  Rig rig;
+  HostAndInvite(rig);
+  const std::string first = rig.LastRequest("hello");
+  ReturnToTheService(rig, "\"match\":{\"session\":\"" + std::string(kSession) + "\"," +
+                              MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "},\"invites\":[]");
+  const std::string second = rig.LastRequest("hello");
+  const auto run_of = [](const std::string& hello) { return hello.substr(hello.find("\"run\":\"") + 7, 16); };
+  CHECK(Contains(first, "\"attempt\":1") && Contains(second, "\"attempt\":2") && run_of(first) == run_of(second));
+  CHECK(Contains(rig.LastRequest("match.resume"), "\"match\":\"m1\"") && rig.Count("pm.host") == 0);
+  rig.Reply("match.resume", MatchBody("m1", "host", "base013", kFriendA, "SauloB"));
+  CHECK(rig.service->snapshot().match && rig.service->snapshot().match->host && rig.Count("match.leave") == 0);
+}
+
+void TestARoomClosedWithoutAConnectionIsClosedAfterIt() {
+  Rig rig;
+  HostAndInvite(rig);
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.service->CancelPlayerMatch();
+  rig.Tick(5.0);
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"," + kRecoveryCaps + ",\"recovery\":{\"window_ms\":30000,\"match\":{\"session\":\"" +
+                         kSession + "\"," + MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "},\"invites\":[]}");
+  CHECK(rig.Count("pm.cancel") == 1 && rig.Count("pm.host") == 0 && !rig.service->snapshot().match);
+  CHECK(Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
+}
+
+void TestTheServiceSaysWhichInvitesAreStillOpen() {
+  Rig rig;
+  rig.SignInWithFriends();
+  rig.Feed(InviteEvent("i1"));
+  rig.Feed(InviteEvent("i2", kOtherSession));
+  const std::string open = InviteEvent("i1");
+  const std::string invite = open.substr(open.find("{\"id\""));
+  ReturnToTheService(rig, "\"invites\":[" + invite.substr(0, invite.size() - 2) + ",\"left\":2000}]");
+  CHECK(rig.service->Invites().size() == 1 && rig.service->Invites()[0].id == "i1" && rig.Count("pm.search") == 0);
+  CHECK(Contains(rig.service->snapshot().notice, "An invite ended while you were reconnecting."));
+  rig.Tick(1.5);
+  CHECK(rig.service->Invites().size() == 1);
+  rig.Tick(1.0);
+  CHECK(rig.service->Invites().empty() && rig.service->snapshot().notice == "SauloB's invite expired.");
+}
+
+void TestTheReasonAnInviteEndedIsSaidOnce() {
+  struct Case {
+    const char *reason, *received, *sent;
+  };
+  constexpr Case kCases[] = {
+      {"expired", "SauloB's invite expired.", "SauloB did not answer your invite in time."},
+      {"host_left", "SauloB is no longer online. The invite ended.", nullptr},
+      {"started", "SauloB started a match with another player.", nullptr},
+      {"cancelled", "SauloB closed the Online Match.", nullptr},
+      {"declined", nullptr, "SauloB declined your invite."},
+      {"target_left", nullptr, "SauloB is no longer online. The invite ended."},
+  };
+  for (const Case& told : kCases) {
+    for (const bool sent : {false, true}) {
+      const char* wanted = sent ? told.sent : told.received;
+      if (!wanted) continue;
+      Rig rig;
+      if (sent) HostAndInvite(rig);
+      else rig.SignInWithFriends();
+      if (!sent) rig.Feed(InviteEvent("i1"));
+      rig.service->TakeNotices();
+      const std::string ended = std::string("{\"ev\":\"invite.ended\",\"invite\":\"i1\",\"session\":\"") + kSession + "\"" +
+                                (sent ? std::string(",\"player\":\"") + kFriendA + "\"" : std::string()) + ",\"reason\":\"" + told.reason + "\"}";
+      for (int i = 0; i < 3; ++i) rig.Feed(ended);
+      const std::vector<std::string> notices = rig.service->TakeNotices();
+      CHECK(notices.size() == 1 && notices[0] == wanted);
+    }
+  }
+}
+
+void TestALateEndSaysNothingAboutANewLobby() {
+  Rig rig;
+  HostAndInvite(rig);
+  rig.service->CancelPlayerMatch();
+  rig.service->HostPlayerMatch({{"rounds", 2}});
+  rig.Tick();
+  rig.Reply("pm.host", std::string("\"session\":\"") + kOtherSession + "\"");
+  rig.service->TakeNotices();
+  rig.Feed(std::string("{\"ev\":\"invite.ended\",\"invite\":\"i1\",\"session\":\"") + kSession + "\",\"player\":\"" + kFriendA +
+           "\",\"reason\":\"declined\"}");
+  CHECK(rig.service->TakeNotices().empty() && rig.service->snapshot().player_match.session == kOtherSession);
+}
+
 // The stale Worker of real test 31b7d4e8: the invite joined, then match.peer came without public endpoints. It is
 // told at once, not after the STUN lookup or the 10 s wait, and the player can invite, host or search again.
 void TestOutdatedServiceAfterAnInviteJoinFailsAtOnceAndLeavesAFreshStart() {
@@ -3118,6 +3559,7 @@ int main() {
   TestFriendRequestNeedsAConnection();
   TestCopiedFriendCodeCanBePastedByAnotherInstance();
   TestFriendRequestsAreAnswered();
+  TestLimitedAdvertisementIsSentAgain();
   TestHostedPlayerMatchBecomesPlayerOne();
   TestJoinedPlayerMatchBecomesPlayerTwoOnTheSamePc();
   TestSignalingPeerAddressIsLoggedForDiagnosis();
@@ -3224,6 +3666,27 @@ int main() {
   TestLobbyMessagesSayWhyThereIsNoList();
   TestAddFriendFromTheLobbyIsTheFriendRequest();
   TestLobbyRequestsNeverCarryPrivateData();
+  TestAJoinWhoseLobbyWasLeftOpensNoMatch();
+  TestACancelledPlayerMatchOpensNoMatch();
+  TestALobbyWhoseMatchNeverConnectedIsOfferedAgain();
+  TestAnAcceptedInviteOutlivesAnotherMatch();
+  TestAnInviteToAMatchThatStartedIsDroppedUnlessItIsThisJoin();
+  TestAnInviteThatCannotBeAcceptedSaysWhy();
+  TestCrossedInvitesReserveBeforeLeavingTheLobby();
+  TestCrossedInvitesLeaveTheSecondPlayerHosting();
+  TestAReservedMatchTheGameNeverTakesIsLeft();
+  TestInvitesComeBackAfterAReconnectOnlyWhileTheirMatchIsOffered();
+  TestAJoinOutlivesALostConnection();
+  TestTheHostIsToldToInviteAgainAfterAReconnect();
+  TestBusyOnlyFromAMatchAlreadyLeftIsAskedAgain();
+  TestAMatchLeftWithoutAConnectionIsLeftAfterIt();
+  TestAnInviteEndsOnTimeUnlessItWasAccepted();
+  TestANewNameWaitsForTheJoinAndKeepsInvites();
+  TestTheMatchTheServiceKeptIsTakenAgain();
+  TestARoomClosedWithoutAConnectionIsClosedAfterIt();
+  TestTheServiceSaysWhichInvitesAreStillOpen();
+  TestTheReasonAnInviteEndedIsSaidOnce();
+  TestALateEndSaysNothingAboutANewLobby();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -538,9 +538,20 @@ You are now friends.	Vocês agora são amigos.
 Friend request sent.	Pedido de amizade enviado.
 Invite sent to 	Convite enviado para 
 The match was closed.	A partida foi encerrada.
+Your Online Match is open again. Invite your friends again.	Sua Partida Online está aberta de novo. Convide seus amigos novamente.
+An invite ended while you were reconnecting. Ask your friend for another one.	Um convite terminou enquanto você se reconectava. Peça outro ao seu amigo.
  wants to be your friend.	 quer ser seu amigo.
  is now your friend.	 agora é seu amigo.
 Create an Online Match first.	Crie uma Partida Online primeiro.
+The invite expired.	O convite expirou.
+That invite is no longer open.	Esse convite não está mais aberto.
+Your friend is reconnecting. Try again in a moment.	Seu amigo está se reconectando. Tente de novo em instantes.
+'s invite expired.	: o convite expirou.
+ did not answer your invite in time.	 não respondeu ao seu convite a tempo.
+ is no longer online. The invite ended.	 não está mais online. O convite terminou.
+ started a match with another player.	 começou uma partida com outro jogador.
+ closed the Online Match.	 encerrou a Partida Online.
+ declined your invite.	 recusou seu convite.
 Connecting to 	Conectando com 
 Connected with 	Conectado com 
  disconnected.	 desconectou.

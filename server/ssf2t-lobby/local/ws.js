@@ -115,6 +115,8 @@ export function upgrade(req, socket, { onText, onBinary = () => {}, onClose, max
       return transport.close(1003, 'unsupported frame');
     }
   });
+  // An HTTP server's socket stays half open when the other end goes away without a close frame.
+  socket.on('end', () => socket.destroy());
   socket.on('close', finish);
   socket.on('error', finish);
   return transport;

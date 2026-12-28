@@ -791,6 +791,19 @@ exit (Complete-Validation $run)
             'online_connection', 'online_integration', 'ssf2_28576y_base013', 'ssf2_3hbc4r_tu023_license-lost' | Where-Object { $visits.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($visits.Ids | Where-Object { $_ -notmatch '^windows/(build$|ssf2_7365ls_|ssf2_28576y_|ssf2_3hbc4r_|online_(restart|menu$|setting$|connection$|service$|integration$)|report_log$|report_log_defect_--defect=ending_lost$|log_filter$|game_license$|player_match(_online_off_mutant)?$|relaunch$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
         @(@($news.Ids) + $noSale.Ids + $buyScreen.Ids + $licenses.Ids | Where-Object { $_ -match 'ssf2_7365ls_|online_restart|ending_lost' }).Count -eq 0)
+    $friends = Invoke-Gate '-Filter', 'SSF2-9VLGXF', '-List', '-Platform', 'Windows'
+    Check "-Filter SSF2-9VLGXF selects the report's steps and what they rest on alone ($($friends.Ids.Count))" ($friends.Code -eq 0 -and
+        @('friend_match', 'friend_match_defect_--defect=relay_never_chosen', 'friend_match_defect_--defect=starts_alone', 'friend_match_defect_--defect=join_outlives_lobby',
+            'friend_invite', 'friend_invite_defect_--defect=crossed_invites_lost', 'friend_invite_defect_--defect=expired_invite_accepted',
+            'friend_invite_0_4_0', 'friend_invite_defect_--defect=match_not_recovered', 'friend_invite_defect_--defect=old_end_told', 'node_recovery', 'node_recovery_counterproofs',
+            'invite_ui', 'invite_ui_defect_--defect=prompt_outlives_invite', 'invite_ui_defect_--defect=notice_text_cut',
+            'fight_match_base013_direct', 'fight_match_tu023_transports', 'fight_match_tu023_wrong_state_restored', 'fight_match_base013_wrong_state_restored',
+            'fight_match_base013_natural', 'fight_match_tu023_evening', 'fight_match_base013_resources', 'fight_match_tu023_rollback_buffers_pile_up',
+            'ssf2_9vlgxf_base013', 'ssf2_9vlgxf_tu023', 'online_service', 'online_integration', 'netplay_session', 'netplay_online_game_socket', 'online_access_tu023',
+            'ssf2_28576y_base013_menus', 'ssf2_3hbc4r_tu023_marketplace-after-sign-in', 'ssf2_7365ls_base013_return-reason-lost' | Where-Object { $friends.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($friends.Ids | Where-Object { $_ -notmatch '^windows/(build$|friend_(match|invite)(_0_4_0$|_defect_|$)|invite_ui(_defect_|$)|node_recovery(_counterproofs)?$|fight_match_(base013|tu023)_|ssf2_9vlgxf_|ssf2_28576y_|ssf2_3hbc4r_|ssf2_7365ls_|online_(service|integration|rendezvous|connection|access_(base013|tu023))$|online_(latency|restart)|netplay_(session|rollback|online_game_socket)$|wire_parity$|player_match$|report_log$|log_(filter|scrubber)$|global_feature_parity)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        $friends.Ids.Count -eq @($friends.Ids | Sort-Object -Unique).Count -and
+        @(@($visits.Ids) + $news.Ids + $noSale.Ids + $buyScreen.Ids + $licenses.Ids | Where-Object { $_ -match 'friend_(match|invite)|invite_ui|node_recovery|fight_match|ssf2_9vlgxf_' }).Count -eq 0)
     $sides = Invoke-Gate '-Filter', 'SSF2-8DAU7J', '-List', '-Platform', 'Windows'
     Check "-Filter SSF2-8DAU7J selects the report's steps and what they rest on alone ($($sides.Ids.Count))" ($sides.Code -eq 0 -and
         @('ssf2_8dau7j_base013', 'ssf2_8dau7j_base013_surround', 'ssf2_8dau7j_tu023_guile', 'ssf2_8dau7j_tu023_wrong-matrix', 'audio_driver_described', 'log_filter' |
@@ -1141,7 +1154,11 @@ chmod +x "$bin/node"
         $named = @(& wsl.exe -d $distro --exec bash $gateScript --list --filter issue-2 | ForEach-Object { if ("$_" -match '^@@STEP ([^|]+)\|') { $Matches[1] } })
         Check "test.sh --filter reads the names of issues.json ($($named.Count))" ($named -contains 'log_filter' -and $named -notcontains 'netplay_state')
 
-        $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only ($listed -join ',') 2>&1 | ForEach-Object { "$_" })
+        $idFile = Join-Path $Work 'linux-ids.txt'
+        [IO.Directory]::CreateDirectory($Work) | Out-Null
+        [IO.File]::WriteAllText($idFile, ($listed -join ','))
+        $wslFile = (& wsl.exe -d $distro --exec wslpath -a $idFile).Trim()
+        $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only "@$wslFile" 2>&1 | ForEach-Object { "$_" })
         Check "test.sh accepts every listed id without the Windows vectors: $($output -join ' ')" ($LASTEXITCODE -eq 0)
         $output = @(& wsl.exe -d $distro --exec bash $gateScript --check-ids --only "$($listed[0]),not_a_step" 2>&1 | ForEach-Object { "$_" })
         Check 'test.sh rejects an unknown id and names it' ($LASTEXITCODE -eq 2 -and ($output -join ' ').Contains('Unknown step id: not_a_step'))

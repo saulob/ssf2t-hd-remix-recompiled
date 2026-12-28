@@ -51,9 +51,9 @@ async function serveAdmin(req, res, hub, token) {
 }
 
 export function startLobbyServer({ host: address = '127.0.0.1', port = 8791, db = ':memory:', verbose = false,
-  adminToken = null, log = () => {} } = {}) {
+  adminToken = null, log = () => {}, Service = Hub } = {}) {
   const host = new LocalHost(sqliteStore(db), { log });
-  const hub = new Hub(host, { local: true });
+  const hub = new Service(host, { local: true });
   host.onAlarm = () => hub.alarm();
   let stopped = false;
 

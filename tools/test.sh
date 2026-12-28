@@ -16,7 +16,7 @@
 #   tools/test.sh --list                  print the step ids and names, run nothing
 #   tools/test.sh --cpu-matrix            also offer the issue 17 matrix, which is not part of the gate
 #   tools/test.sh --akuma-matrix          the same for the issue 13 matrix
-#   tools/test.sh --check-ids --only ID,ID  only say whether every id is a step, run nothing
+#   tools/test.sh --check-ids --only ID,ID  only say whether every id is a step, run nothing; @FILE reads the ids from FILE
 #   tools/test.sh --filter PATTERN        only the steps whose id or name matches (repeatable; * and ? are wildcards),
 #                                         with what they need; --only ID,ID takes exact ids
 #   tools/test.sh --jobs N                steps run at once (default 1, at most UB_JOBS under ub-run)
@@ -68,7 +68,8 @@ while [ $# -gt 0 ]; do
     --cpu-matrix) CPU_MATRIX=1 ;;
     --akuma-matrix) AKUMA_MATRIX=1 ;;
     --check-ids) CHECK_IDS=1 ;;
-    --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift ;;
+    --only) [ $# -ge 2 ] || { echo "--only needs step ids" >&2; exit 2; }; ONLY="$2"; shift
+      [[ $ONLY != @* ]] || ONLY="$(tr -d '\r' <"${ONLY#@}")" ;;
     --filter) [ $# -ge 2 ] || { echo "--filter needs a pattern" >&2; exit 2; }
       add_filter "$2"
       shift ;;
@@ -247,6 +248,24 @@ with_lobby() {  # executable args...
 }
 
 lobby_integration() { with_lobby ssf2t_online_integration_tests; }
+
+with_match_lobby() {  # service, executable args...; a lobby whose clock and life the suite controls
+  local port service="$1" exe="$2"
+  shift 2
+  RANDOM=$BASHPID
+  port=$((24000 + 2 * (RANDOM % 1000)))
+  "$NODE" "$SRC/tests/match_lobby.mjs" --port "$port" --control $((port + 1)) --service "$service" >"$TMP/match-lobby-$BASHPID.log" 2>&1 &
+  SERVERS=("$!")
+  trap 'kill "${SERVERS[@]}" 2>/dev/null' EXIT
+  wait_for_port $((port + 1)) || { echo "the local lobby did not start:"; cat "$TMP/match-lobby-$BASHPID.log"; return 1; }
+  SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$port/" SSF2T_LOBBY_TEST_CONTROL="ws://127.0.0.1:$((port + 1))/" "$BUILD/$exe" "$@"
+}
+
+fight_match() {  # player args...
+  local player="$BUILD/$1"
+  shift
+  "$NODE" "$SRC/tests/fight_match.mjs" --player "$player" "$@"
+}
 
 tls_front() {  # name; sets TLS_PORT and TLS_CERT
   local lobby_port
@@ -606,6 +625,11 @@ SUITES=(
   "SSF2-7365LS: counterproof: a finished test lost with the restart is caught|ssf2t_online_restart_defect_tests --defect=test_not_saved|$A_PM;$A_SET;$A_RELAY;$A_CORE"
   "SSF2-7365LS: counterproof: settings of 0.4.0 lost with the finished test are caught|ssf2t_online_restart_defect_tests --defect=old_settings_dropped|$A_PM;$A_SET;$A_RELAY;$A_CORE"
   "SSF2-7365LS: counterproof: a shortened report without how Online Match ended is caught|ssf2t_report_log_defect_tests --defect=ending_lost|$A_PM;$A_CORE;$A_CRASH"
+  "SSF2-9VLGXF: the online service's notices, the invite prompt and the friend picker over the game (keyboard, controller, both languages, every scale)|ssf2t_invite_ui_tests|$A_PM;$A_NET;$A_LOC"
+  "SSF2-9VLGXF: counterproof: a prompt that outlives its invite is caught|ssf2t_invite_ui_defect_tests --defect=prompt_outlives_invite|$A_PM;$A_NET;$A_LOC"
+  "SSF2-9VLGXF: counterproof: notices the game never shows are caught|ssf2t_invite_ui_defect_tests --defect=notices_not_shown|$A_PM;$A_NET;$A_LOC"
+  "SSF2-9VLGXF: counterproof: a notice said again and again is caught|ssf2t_invite_ui_defect_tests --defect=notice_said_again|$A_PM;$A_NET;$A_LOC"
+  "SSF2-9VLGXF: counterproof: a notice wider than its place is caught|ssf2t_invite_ui_defect_tests --defect=notice_text_cut|$A_PM;$A_NET;$A_LOC"
   "SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught|ssf2t_arena_log_defect_tests --defect=not_scrubbed|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a crash report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=crash_field_lost|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught|ssf2t_arena_log_defect_tests --defect=console_flood|$A_SET;$A_CORE;$A_CRASH"
@@ -955,9 +979,98 @@ done
 INTEGRATION_AREAS="$A_NET;$A_RELAY;$A_PM;$A_MULTI;$A_WORKER"
 TLS_AREAS="$A_WS;$A_NET"
 step online_integration "online integration (C++ client against the local lobby)" "$INTEGRATION_AREAS" 600 1 "~build_suites" ssf2t_online_integration_tests lobby_integration
+for case in "|two friends from the invite to the fight (every kind of router, the relay, invites, lost connections, rematches)" \
+  "relay_never_chosen|counterproof: a match that never falls back to the relay is caught" \
+  "stun_taken_for_path|counterproof: a STUN answer taken for a path to the friend is caught" \
+  "only_one_on_relay|counterproof: a relay only one of the two players uses is caught" \
+  "old_session_reused|counterproof: a new match on the session of the last one is caught" \
+  "peer_leave_ignored|counterproof: a friend who left and still holds the player is caught" \
+  "starts_alone|counterproof: a fight that starts before the other player is ready is caught" \
+  "inputs_not_sent|counterproof: buttons that never reach the friend are caught" \
+  "lobby_not_found_again|counterproof: an Online Match lost with its first failed connection is caught" \
+  "declined_invite_stays|counterproof: a declined invite that stays is caught" \
+  "invite_used_twice|counterproof: an accepted invite that can be used again is caught" \
+  "repeated_invite_kept|counterproof: an invite listed twice is caught" \
+  "new_invite_dropped|counterproof: an accepted invite lost to another match is caught" \
+  "join_outlives_lobby|counterproof: a match that opens after the player left is caught" \
+  "cancelled_match_opens|counterproof: a match of a cancelled Online Match is caught"; do
+  defect="${case%%|*}"
+  suite=friend_match
+  [ -z "$defect" ] || suite=friend_match_defect
+  step "$suite${defect:+_--defect=$defect}" "SSF2-9VLGXF: ${case#*|}" "$INTEGRATION_AREAS" 600 1 "~build_suites" \
+    "ssf2t_${suite}_tests" with_lobby "ssf2t_${suite}_tests" ${defect:+"--defect=$defect"}
+done
+for case in "|invites that cross, come late, twice or too late, a service that stops, and a second lobby at once" \
+  "crossed_invites_lost|counterproof: two friends who accept each other at once and never play are caught" \
+  "reserved_match_left|counterproof: the match of two crossed invites, left at once, is caught" \
+  "match_opens_twice|counterproof: a match that opens twice is caught" \
+  "invite_lost_on_reconnect|counterproof: a good invite lost with the connection is caught" \
+  "declined_invite_returns|counterproof: a declined invite that returns is caught" \
+  "join_lost_with_connection|counterproof: an accepted invite lost with the connection is caught" \
+  "old_lobby_answers|counterproof: a lobby the player left that answers for the next one is caught" \
+  "busy_is_final|counterproof: a player who stays busy after leaving a lobby is caught" \
+  "seat_never_left|counterproof: a match left while the service was away, and never given up, is caught" \
+  "accepted_invite_expires|counterproof: an accepted invite that expires is caught" \
+  "expired_invite_accepted|counterproof: an expired invite that is accepted is caught" \
+  "old_answer_ends_new_invite|counterproof: an old answer that ends a new invite is caught" \
+  "old_event_ends_new_match|counterproof: an old event that ends a new match is caught" \
+  "connection_outlives_player|counterproof: a connection that outlives its player is caught" \
+  "match_not_recovered|counterproof: a match that is not found again after a reconnection is caught" \
+  "run_not_named|counterproof: an Online Match lost with the connection of its host is caught" \
+  "closed_room_returns|counterproof: a closed Online Match that returns is caught" \
+  "end_not_told|counterproof: an invite that ends without a word is caught" \
+  "old_end_told|counterproof: the end of an old invite told in a new Online Match is caught"; do
+  defect="${case%%|*}"
+  suite=friend_invite
+  service=current
+  [[ " invite_lost_on_reconnect busy_is_final accepted_invite_expires " != *" $defect "* ]] || service=0.4.0
+  [ -z "$defect" ] || suite=friend_invite_defect
+  step "$suite${defect:+_--defect=$defect}" "SSF2-9VLGXF: ${case#*|}" "$INTEGRATION_AREAS" 600 1 "~build_suites" \
+    "ssf2t_${suite}_tests" with_match_lobby "$service" "ssf2t_${suite}_tests" ${defect:+"--defect=$defect"}
+done
+step friend_invite_0_4_0 "SSF2-9VLGXF: the same friends against the public service of 0.4.0" "$INTEGRATION_AREAS" 600 1 "~build_suites" \
+  ssf2t_friend_invite_tests with_match_lobby 0.4.0 ssf2t_friend_invite_tests
 for image in base013 tu023; do
   build_area="$A_B13"
   [ "$image" = base013 ] || build_area="$A_TU"
+  for case in "direct|whole matches over UDP: rounds, a knockout, two rematches, back to the lobby, the other player hosts" \
+    "delays|the same fight on both sides 1, 4 and 8 frames apart, a guessed knockout taken back" \
+    "rough|jitter, lost and repeated datagrams, a connection that stops and returns, and one that does not" \
+    "transports|the PC of the report, double and carrier-grade NAT, no answer, no UDP, the relay" \
+    "stability|matches one after another, the service stops, a game is killed, games closed at any moment" \
+    "natural|a fight nobody interferes with, from full health to a knockout" \
+    "evening|rematches, an invite declined, one cancelled, a game that dies, and nothing left of any of them" \
+    "resources|memory, threads, handles and the rows of the service after many matches"; do
+    step "fight_match_${image}_${case%%|*}" "SSF2-9VLGXF: two recompiled games: ${case#*|} ($image)" \
+      "$build_area;$A_PM;$A_RELAY;$A_RB;$A_MULTI" 900 0 "~build_suites" ssf2t_fight_player \
+      fight_match ssf2t_fight_player --image "$image" --scenario "${case%%|*}"
+  done
+done
+for case in "one_never_starts|a fight that starts for one player alone" \
+  "transport_differs|a relay only one of the two games uses" \
+  "relay_ignored|a match without a connection that ignores the relay" \
+  "input_lost|an input that never reaches the other game" \
+  "input_applied_twice|an input that counts twice" \
+  "wrong_state_restored|a rollback to the wrong state" \
+  "last_fight_kept|a rematch that starts with the state of the last fight" \
+  "last_fight_played_again|inputs of the last fight played in the rematch" \
+  "report_differs|a winner the service hears wrong" \
+  "session_outlives_match|a session that goes on after its match" \
+  "natural_fight_helped|a fighter who gets health back" \
+  "rollback_buffers_pile_up|saved frames kept after their fight"; do
+  for image in base013 tu023; do
+    build_area="$A_B13"
+    [ "$image" = base013 ] || build_area="$A_TU"
+    step "fight_match_${image}_${case%%|*}" "SSF2-9VLGXF: counterproof: ${case#*|} is caught ($image)" "$build_area;$A_PM;$A_RELAY;$A_RB" 900 0 \
+      "~build_suites" ssf2t_fight_player_defect fight_match ssf2t_fight_player_defect --image "$image" --defect "${case%%|*}"
+  done
+done
+for image in base013 tu023; do
+  build_area="$A_B13"
+  [ "$image" = base013 ] || build_area="$A_TU"
+  step "ssf2_9vlgxf_$image" "SSF2-9VLGXF: the game's own lobbies after a failed match and a cancelled join ($image)" \
+    "$build_area;$A_PM;$A_NET;$A_RELAY" 600 1 "~build_suites" ssf2t_online_access_tests \
+    with_lobby ssf2t_online_access_tests "$image" --report=SSF2-9VLGXF
   for case in "|licenses, menus, sign-in, matches and invites on the recompiled game" \
     "license-from-settings-file|the lost license of 0.4.0 is caught" "trial-always-full|an unlocked trial is caught"; do
     defect="${case%%|*}"
@@ -1434,6 +1547,7 @@ echo "@@ENV source_dir=$SRC"
 record PASS "tools/test.sh --build-dir used the configured build folder $BUILD (sources $SRC)" "$A_BDIR"
 ensure_node "$WORK"
 echo "@@ENV node=$($NODE --version 2>/dev/null)"
+echo "@@ENV node_path=$(command -v "$NODE")"
 VECTORS="$TMP/linux-vectors.txt"
 PROD_OK=0
 [ -z "$LOG_DIR" ] || mkdir -p "$LOG_DIR"

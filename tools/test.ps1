@@ -423,6 +423,11 @@ $Suites = @(
     @('SSF2-7365LS: counterproof: a finished test lost with the restart is caught', 'online_restart_defect --defect=test_not_saved', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
     @('SSF2-7365LS: counterproof: settings of 0.4.0 lost with the finished test are caught', 'online_restart_defect --defect=old_settings_dropped', 'Player Match', 'Settings', 'Direct / Relay', 'Core runtime'),
     @('SSF2-7365LS: counterproof: a shortened report without how Online Match ended is caught', 'report_log_defect --defect=ending_lost', 'Player Match', 'Core runtime', 'Saves / user data'),
+    @('SSF2-9VLGXF: the online service''s notices, the invite prompt and the friend picker over the game (keyboard, controller, both languages, every scale)', 'invite_ui', 'Player Match', 'Online protocol', 'Localization pt-BR'),
+    @('SSF2-9VLGXF: counterproof: a prompt that outlives its invite is caught', 'invite_ui_defect --defect=prompt_outlives_invite', 'Player Match', 'Online protocol', 'Localization pt-BR'),
+    @('SSF2-9VLGXF: counterproof: notices the game never shows are caught', 'invite_ui_defect --defect=notices_not_shown', 'Player Match', 'Online protocol', 'Localization pt-BR'),
+    @('SSF2-9VLGXF: counterproof: a notice said again and again is caught', 'invite_ui_defect --defect=notice_said_again', 'Player Match', 'Online protocol', 'Localization pt-BR'),
+    @('SSF2-9VLGXF: counterproof: a notice wider than its place is caught', 'invite_ui_defect --defect=notice_text_cut', 'Player Match', 'Online protocol', 'Localization pt-BR'),
     @('SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught', 'arena_log_defect --defect=not_scrubbed', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a crash report without the fight area is caught', 'arena_log_defect --defect=crash_field_lost', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught', 'arena_log_defect --defect=console_flood', 'Settings', 'Core runtime', 'Saves / user data'),
@@ -599,6 +604,8 @@ Add-NodeStep 'windows/node_analytics' 'character and matchup analytics (Worker, 
 Add-NodeStep 'windows/node_dashboard' 'dashboard (page and admin API, Node)' @('Dashboard', 'Worker') @('--test', 'test/dashboard.test.js', 'test/admin.test.js')
 Add-NodeStep 'windows/node_reports' 'bug reports (protocol, answers, admin Bugs page, migrations, Node)' @('Dashboard', 'Worker', 'Online protocol') @('--test', 'test/incidents.test.js', 'test/report_feedback.test.js', 'test/admin_bugs.test.js', 'test/report_scope.test.js')
 Add-NodeStep 'windows/node_report_counterproofs' 'bug report counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/report_counterproofs.mjs')
+Add-NodeStep 'windows/node_recovery' 'SSF2-9VLGXF: matches and invites over lost connections, their ends, both client versions and both services (Worker, Node)' @('Player Match', 'Online protocol', 'Online parity', 'Worker') @('--test', 'test/recovery.test.js', 'test/lobby.test.js', 'test/secret.test.js')
+Add-NodeStep 'windows/node_recovery_counterproofs' 'SSF2-9VLGXF: counterproofs of the matches and invites of the Worker (Node)' @('Player Match', 'Worker') @('test/recovery_counterproofs.mjs')
 Add-NodeStep 'windows/node_dumps' 'crash dumps (upload, limits, storage, migrations, admin download, Node)' @('Dashboard', 'Worker', 'Online protocol') @('--test', 'test/dumps.test.js')
 Add-NodeStep 'windows/node_dump_counterproofs' 'crash dump counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/dump_counterproofs.mjs')
 
@@ -790,10 +797,153 @@ Add-Step (New-SuiteStep -Id 'windows/online_integration' -Name 'online integrati
         & $SuiteReady $step
     })
 
+# Bug report SSF2-9VLGXF: two services, sockets and sessions with simulated routers, on loopback only.
+foreach ($case in @(
+        @('', 'two friends from the invite to the fight (every kind of router, the relay, invites, lost connections, rematches)'),
+        @('relay_never_chosen', 'counterproof: a match that never falls back to the relay is caught'),
+        @('stun_taken_for_path', 'counterproof: a STUN answer taken for a path to the friend is caught'),
+        @('only_one_on_relay', 'counterproof: a relay only one of the two players uses is caught'),
+        @('old_session_reused', 'counterproof: a new match on the session of the last one is caught'),
+        @('peer_leave_ignored', 'counterproof: a friend who left and still holds the player is caught'),
+        @('starts_alone', 'counterproof: a fight that starts before the other player is ready is caught'),
+        @('inputs_not_sent', 'counterproof: buttons that never reach the friend are caught'),
+        @('lobby_not_found_again', 'counterproof: an Online Match lost with its first failed connection is caught'),
+        @('declined_invite_stays', 'counterproof: a declined invite that stays is caught'),
+        @('invite_used_twice', 'counterproof: an accepted invite that can be used again is caught'),
+        @('repeated_invite_kept', 'counterproof: an invite listed twice is caught'),
+        @('new_invite_dropped', 'counterproof: an accepted invite lost to another match is caught'),
+        @('join_outlives_lobby', 'counterproof: a match that opens after the player left is caught'),
+        @('cancelled_match_opens', 'counterproof: a match of a cancelled Online Match is caught'))) {
+    $defect, $title = $case
+    Add-Step (New-SuiteStep -Id "windows/friend_match$(if ($defect) { "_defect_--defect=$defect" })" -Name "SSF2-9VLGXF: $title" `
+            -In 'Player Match', 'Direct / Relay', 'Online protocol', 'Multiple fights / matches' `
+            -Target $(if ($defect) { 'ssf2t_friend_match_defect_tests' } else { 'ssf2t_friend_match_tests' }) `
+            -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) `
+            -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            & $SuiteReady $step
+        })
+}
+
+# The same friends against a lobby whose clock and life the suite controls.
+$StartMatchLobby = {
+    param($step)
+    $port = 20000 + 2 * (Get-Random -Maximum 1000)
+    $log = [IO.Path]::ChangeExtension($step.Log, '.lobby.log')
+    $server = Start-Process -FilePath $Node -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err" `
+        -ArgumentList @("`"$(Join-Path $Root 'tests\match_lobby.mjs')`"", '--port', "$port", '--control', "$($port + 1)", '--service', $step.Data.Service)
+    $step.Data.Server = $server
+    $listening = $false
+    for ($i = 0; $i -lt 100 -and -not $listening -and -not $server.HasExited; $i++) {
+        try { ([Net.Sockets.TcpClient]::new('127.0.0.1', $port + 1)).Close(); $listening = $true } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $listening) { throw "the local lobby did not start (see $log.err)" }
+    return @{ SSF2T_LOBBY_TEST_URL = "ws://127.0.0.1:$port/"; SSF2T_LOBBY_TEST_CONTROL = "ws://127.0.0.1:$($port + 1)/" }
+}
+# What the client does alone for a service that recovers nothing.
+$ForPublicService = 'invite_lost_on_reconnect', 'busy_is_final', 'accepted_invite_expires'
+foreach ($case in @(
+        @('', 'invites that cross, come late, twice or too late, a service that stops, and a second lobby at once'),
+        @('crossed_invites_lost', 'counterproof: two friends who accept each other at once and never play are caught'),
+        @('reserved_match_left', 'counterproof: the match of two crossed invites, left at once, is caught'),
+        @('match_opens_twice', 'counterproof: a match that opens twice is caught'),
+        @('invite_lost_on_reconnect', 'counterproof: a good invite lost with the connection is caught'),
+        @('declined_invite_returns', 'counterproof: a declined invite that returns is caught'),
+        @('join_lost_with_connection', 'counterproof: an accepted invite lost with the connection is caught'),
+        @('old_lobby_answers', 'counterproof: a lobby the player left that answers for the next one is caught'),
+        @('busy_is_final', 'counterproof: a player who stays busy after leaving a lobby is caught'),
+        @('seat_never_left', 'counterproof: a match left while the service was away, and never given up, is caught'),
+        @('accepted_invite_expires', 'counterproof: an accepted invite that expires is caught'),
+        @('expired_invite_accepted', 'counterproof: an expired invite that is accepted is caught'),
+        @('old_answer_ends_new_invite', 'counterproof: an old answer that ends a new invite is caught'),
+        @('old_event_ends_new_match', 'counterproof: an old event that ends a new match is caught'),
+        @('connection_outlives_player', 'counterproof: a connection that outlives its player is caught'),
+        @('match_not_recovered', 'counterproof: a match that is not found again after a reconnection is caught'),
+        @('run_not_named', 'counterproof: an Online Match lost with the connection of its host is caught'),
+        @('closed_room_returns', 'counterproof: a closed Online Match that returns is caught'),
+        @('end_not_told', 'counterproof: an invite that ends without a word is caught'),
+        @('old_end_told', 'counterproof: the end of an old invite told in a new Online Match is caught'),
+        @('', 'the same friends against the public service of 0.4.0', '_0_4_0'))) {
+    $defect, $title, $old = $case
+    $friends = (New-SuiteStep -Id "windows/friend_invite$old$(if ($defect) { "_defect_--defect=$defect" })" -Name "SSF2-9VLGXF: $title" `
+            -In 'Player Match', 'Direct / Relay', 'Online protocol', 'Multiple fights / matches' `
+            -Target $(if ($defect) { 'ssf2t_friend_invite_defect_tests' } else { 'ssf2t_friend_invite_tests' }) `
+            -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) `
+            -Stage $UpdaterStage -Alone -OnStart $StartMatchLobby -OnStop $StopLobby -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            & $SuiteReady $step
+        })
+    $friends.Data.Service = if ($old -or $defect -in $ForPublicService) { '0.4.0' } else { 'current' }
+    Add-Step $friends
+}
+
+# Two processes of the recompiled game in one online match, which tests/fight_match.mjs plays and compares.
+$PlayersReady = {
+    param($step)
+    if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+    $block = Get-BuildBlock $step.Data.Target
+    if ($block) { return $block }
+    if (-not (Test-Path -LiteralPath $step.Data.Player)) { return @{ Status = 'FAIL'; Detail = "$($step.Data.Player) was not built" } }
+}
+function New-FightMatchStep([string]$Id, [string]$Name, [string[]]$In, [string]$Image, [string[]]$What, [string]$Stage = $UpdaterStage,
+    [string]$Target = 'ssf2t_fight_player', [scriptblock]$OnStart) {
+    $player = Join-Path $BuildDir "$Target.exe"
+    # Each run has its own lobby, ports and folders; only the games in WSL share a temporary folder.
+    New-ValidationStep -Id $Id -Name "SSF2-9VLGXF: $Name" -Stage $Stage -Areas $In -File $Node -Directory $Root -Alone:($What -contains '--host') -Timeout 900 `
+        -Arguments (@((Join-Path $Root 'tests\fight_match.mjs'), '--image', $Image, '--player', $player) + $What) `
+        -Precheck $PlayersReady -OnStart $OnStart -Data @{ Target = $Target; Player = $player; Requires = @('windows/build'); Targets = @{} }
+}
+$EveningTitle = 'rematches, an invite declined, one cancelled, a game that dies, and nothing left of any of them'
+foreach ($image in 'base013', 'tu023') {
+    $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+    foreach ($case in @(
+            @('direct', 'whole matches over UDP: rounds, a knockout, two rematches, back to the lobby, the other player hosts'),
+            @('delays', 'the same fight on both sides 1, 4 and 8 frames apart, a guessed knockout taken back'),
+            @('rough', 'jitter, lost and repeated datagrams, a connection that stops and returns, and one that does not'),
+            @('transports', 'the PC of the report, double and carrier-grade NAT, no answer, no UDP, the relay'),
+            @('stability', 'matches one after another, the service stops, a game is killed, games closed at any moment'),
+            @('natural', 'a fight nobody interferes with, from full health to a knockout'),
+            @('evening', $EveningTitle),
+            @('resources', 'memory, threads, handles and the rows of the service after many matches'))) {
+        $scenario, $title = $case
+        Add-Step (New-FightMatchStep -Id "windows/fight_match_${image}_$scenario" -Name "two recompiled games: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Direct / Relay', 'Rollback', 'Multiple fights / matches' -Image $image -What '--scenario', $scenario)
+    }
+}
+foreach ($case in @(
+        @('one_never_starts', 'a fight that starts for one player alone'),
+        @('transport_differs', 'a relay only one of the two games uses'),
+        @('relay_ignored', 'a match without a connection that ignores the relay'),
+        @('input_lost', 'an input that never reaches the other game'),
+        @('input_applied_twice', 'an input that counts twice'),
+        @('wrong_state_restored', 'a rollback to the wrong state'),
+        @('last_fight_kept', 'a rematch that starts with the state of the last fight'),
+        @('last_fight_played_again', 'inputs of the last fight played in the rematch'),
+        @('report_differs', 'a winner the service hears wrong'),
+        @('session_outlives_match', 'a session that goes on after its match'),
+        @('natural_fight_helped', 'a fighter who gets health back'),
+        @('rollback_buffers_pile_up', 'saved frames kept after their fight'))) {
+    $defect, $title = $case
+    foreach ($image in 'tu023', 'base013') {
+        $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+        Add-Step (New-FightMatchStep -Id "windows/fight_match_${image}_$defect" -Name "counterproof: $title is caught ($image)" `
+                -In $buildArea, 'Player Match', 'Direct / Relay', 'Rollback' -Image $image -What '--defect', $defect -Target 'ssf2t_fight_player_defect')
+    }
+}
+
 # The recompiled game code itself, with the port's hooks, against the local lobby; --defect runs reintroduce a
 # regression and pass only when the checks catch it.
 foreach ($image in 'base013', 'tu023') {
     $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+    Add-Step (New-SuiteStep -Id "windows/ssf2_9vlgxf_$image" -Name "SSF2-9VLGXF: the game's own lobbies after a failed match and a cancelled join ($image)" `
+            -In $buildArea, 'Player Match', 'Direct / Relay', 'Online protocol' -Target 'ssf2t_online_access_tests' `
+            -SuiteArgs @($image, '--report=SSF2-9VLGXF') -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            & $SuiteReady $step
+        })
     foreach ($case in @(
             @('', 'issues 19 and 26: licenses, menus, sign-in, matches and invites on the recompiled game'),
             @('license-from-settings-file', 'issues 19 and 26: the lost license of 0.4.0 is caught'),
@@ -1286,6 +1436,15 @@ function Write-LfFile([string]$Path, [string[]]$Lines) {
 
 function Get-LinuxSteps { @($script:Run.Steps.Values | Where-Object External) }
 
+# Windows refuses a command line past 32 K characters: a long list of ids goes in a file of the run.
+function Get-LinuxIdArgument([string]$Distro, [string[]]$Ids, [string]$Name) {
+    $list = $Ids -join ','
+    if ($list.Length -le 8000) { return $list }
+    $file = Join-Path $script:Run.Directory $Name
+    Write-LfFile $file $list
+    return '@' + (ConvertTo-WslPath $Distro $file)
+}
+
 # Folds one line of tools/test.sh into the run; the raw output of each step arrives as files in the run folder.
 $ReadLinuxLine = {
     param($line)
@@ -1327,7 +1486,7 @@ function Invoke-LinuxGate($Step) {
     }
     $pending = @(Get-LinuxSteps | Where-Object { -not $_.Status } | ForEach-Object { $_.Data.LinuxId })
     $arguments = @('-d', $distro, '--exec', 'bash', "$($LinuxWork.Work)/tools/test.sh", '--build-dir', $LinuxWork.Build,
-        '--only', ($pending -join ','), '--jobs', "$JobCount", '--log-dir', (ConvertTo-WslPath $distro $captures),
+        '--only', (Get-LinuxIdArgument $distro $pending 'linux-gate-ids.txt'), '--jobs', "$JobCount", '--log-dir', (ConvertTo-WslPath $distro $captures),
         '--emit-vectors', (ConvertTo-WslPath $distro (Join-Path $script:Run.Directory 'linux-vectors.txt')))
     if ($script:Timeout) { $arguments += @('--timeout', "$($script:Timeout)") }
     if ($peers) {
@@ -1377,7 +1536,10 @@ if ($IncludeLinux) {
                 -Arguments @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-runner-log.ps1'), '-Scenario', 'interrupt-wsl', '-Distro', $found.Name, '-Repeat', '3'))
         Add-Step (New-ValidationStep -Id 'linux/inventory' -Name 'Linux step ids: tools/test.sh accepts every id the gate can send' -Stage 'Linux prepare' `
                 -Platform 'Linux' -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Timeout 600 `
-                -Arguments @('-d', $found.Name, '--exec', 'bash', $shell, '--check-ids', '--only', (@($linuxPlan | ForEach-Object { $_.Id }) -join ',')) `
+                -OnStart { param($step)
+                    $step.Arguments = @('-d', $LinuxWork.Distro, '--exec', 'bash', "$($LinuxWork.Root)/tools/test.sh", '--check-ids', '--only',
+                        (Get-LinuxIdArgument $LinuxWork.Distro @($linuxPlan | ForEach-Object { $_.Id }) 'linux-inventory-ids.txt'))
+                } `
                 -OnStop { param($step, $status) if ($status -eq 'FAIL') { return @{ Status = 'FAIL'; Detail = Get-ValidationFailureCause 'tools/test.sh rejects step ids' $step.Log } } } `
                 -Data @{ Requires = @() })
         Add-Step (New-ValidationStep -Id 'linux/gate' -Name 'Linux gate process (tools/test.sh --build-dir)' -Stage 'Linux gate process' -Platform 'Linux' `
@@ -1428,6 +1590,40 @@ if ($IncludeLinux -and $IncludeWindows) {
             if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
             & $LinuxVectorsReady $step
         })
+
+    # A game on Windows and one on Linux in the same match, on the virtual network between them.
+    $PlayWithLinux = {
+        param($step)
+        $step.Arguments += @('--distro', $LinuxWork.Distro, '--linux-player', "$($LinuxWork.Build)/$($step.Data.Target)",
+            '--linux-node', $LinuxInfo['node_path'], '--linux-source', $LinuxWork.Work)
+    }
+    foreach ($image in 'base013', 'tu023') {
+        foreach ($side in 'windows', 'linux') {
+            $first, $other = if ($side -eq 'windows') { 'Windows', 'Linux' } else { 'Linux', 'Windows' }
+            foreach ($case in @(
+                    @('hosts', 'cross', "a real match, $first hosts and $other joins, then the other way"),
+                    @('evening', 'evening', "$first against ${other}: $EveningTitle"))) {
+                $suffix, $scenario, $title = $case
+                $match = New-FightMatchStep -Id "cross/fight_match_${image}_${side}_$suffix" -Name "$title ($image)" `
+                    -In $CrossArea -Image $image -What '--scenario', $scenario, '--host', $side -Stage 'Windows against Linux' -OnStart $PlayWithLinux
+                $match.Needs = @('linux/gate')
+                $match.Data.Requires = @('windows/build', "linux/fight_match_${image}_$(if ($scenario -eq 'cross') { 'direct' } else { $scenario })")
+                Add-Step $match
+            }
+        }
+        foreach ($case in @(
+                @('platform_sends_inputs_swapped', 'inputs Linux sends in another byte order'),
+                @('platform_rolls_back_differently', 'a rollback that goes wrong on Linux alone'),
+                @('transport_differs', 'a relay only one of the two systems uses'))) {
+            $defect, $title = $case
+            $match = New-FightMatchStep -Id "cross/fight_match_${image}_$defect" -Name "counterproof between Windows and Linux: $title is caught ($image)" `
+                -In $CrossArea -Image $image -What '--defect', $defect, '--host', 'windows' -Stage 'Windows against Linux' `
+                -Target 'ssf2t_fight_player_defect' -OnStart $PlayWithLinux
+            $match.Needs = @('linux/gate')
+            $match.Data.Requires = @('windows/build', "linux/fight_match_${image}_wrong_state_restored")
+            Add-Step $match
+        }
+    }
 }
 
 # ---- Selection -------------------------------------------------------------------------------------------------

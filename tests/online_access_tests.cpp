@@ -1,7 +1,7 @@
-// Issues #19 and #26 and bug reports SSF2-28576Y and SSF2-3HBC4R on a recompiled image: the game's own menu flows and functions, with the
+// Issues #19 and #26 and bug reports SSF2-28576Y, SSF2-3HBC4R and SSF2-9VLGXF on a recompiled image: the game's own menu flows and functions, with the
 // port's hooks, against a local service (SSF2T_LOBBY_TEST_URL) over loopback. Exits 77 without the service or the game
 // files.
-// Run: ssf2t_online_access_tests base013|tu023 [--report=SSF2-28576Y]
+// Run: ssf2t_online_access_tests base013|tu023 [--report=SSF2-28576Y|--report=SSF2-9VLGXF]
 //      [--defect=license-from-settings-file|license-lost|trial-always-full]
 
 #include <algorithm>
@@ -27,6 +27,7 @@
 #endif
 
 #include <rex/kernel/object/kernel_thread.h>
+#include <rex/kernel/object/notification_broadcaster.h>
 #include <rex/kernel/thread_registry.h>
 #include <rex/kernel/title_paths.h>
 #include <rex/platform/file.h>
@@ -114,6 +115,7 @@ REX_HOOK_RAW(tu023_sub_82423358) {
 }
 REX_HOOK_RAW(tu023_sub_82423668) { ctx.r3.u64 = 0; }
 
+REX_EXTERN(__imp__XNotifyGetNext);
 REX_EXTERN(__imp__XamShowMarketplaceUI) {
   (void)base;
   ++g_marketplace;
@@ -158,6 +160,7 @@ namespace {
 enum class Defect { kNone, kLicenseFromSettingsFile, kLicenseLost, kTrialAlwaysFull };
 Defect g_defect = Defect::kNone;
 bool g_report = false;
+bool g_two_friends = false;  // SSF2-9VLGXF
 
 int g_checks = 0;
 int g_failures = 0;
@@ -265,8 +268,9 @@ std::atomic<int> g_refused{0};
 // leaves no direct path.
 class CuttableChannel final : public online::LobbyChannel {
  public:
-  CuttableChannel(const std::string& url, const std::atomic<bool>& down, const std::atomic<uint16_t>& dead_port)
-      : down_(down), dead_port_(dead_port) {
+  CuttableChannel(const std::string& url, const std::atomic<bool>& down, const std::atomic<bool>& held,
+                  const std::atomic<uint16_t>& dead_port)
+      : down_(down), held_(held), dead_port_(dead_port) {
     if (!down_) inner_ = online::OpenLobbyLink(url);
   }
   bool Poll(online::ChannelEvent& out) override {
@@ -277,7 +281,7 @@ class CuttableChannel final : public online::LobbyChannel {
       out = {online::ChannelEvent::Kind::kClosed, "cut"};
       return true;
     }
-    if (!inner_->Poll(out)) return false;
+    if (held_ || !inner_->Poll(out)) return false;
     if (const uint16_t dead = dead_port_; dead && out.text.find("\"ev\":\"match.peer\"") != std::string::npos) {
       out.text = std::regex_replace(out.text, std::regex("\"port\":\\d+"), "\"port\":" + std::to_string(dead));
     }
@@ -295,6 +299,7 @@ class CuttableChannel final : public online::LobbyChannel {
 
  private:
   const std::atomic<bool>& down_;
+  const std::atomic<bool>& held_;
   const std::atomic<uint16_t>& dead_port_;
   std::unique_ptr<online::LobbyChannel> inner_;
   bool reported_ = false;
@@ -323,6 +328,7 @@ struct LauncherSettings final : trg::SettingsStore {
 struct Player {
   netplay::OnlineGameSocket socket;
   std::atomic<bool> down{false};
+  std::atomic<bool> held{false};  // the service's messages wait
   std::atomic<int> verdict{0};
   std::atomic<uint16_t> dead_port{0};
   std::mutex log_mutex;
@@ -357,7 +363,7 @@ struct Player {
       return identity;
     };
     config.open_channel = [this](const std::string& target) -> std::unique_ptr<online::LobbyChannel> {
-      return std::make_unique<CuttableChannel>(target, down, dead_port);
+      return std::make_unique<CuttableChannel>(target, down, held, dead_port);
     };
     config.test = [this](const online::ConnectionTestRequest&) {
       online::ConnectionFacts facts = GoodFacts();
@@ -542,6 +548,7 @@ struct Harness {
   std::unique_ptr<Player> peer;
   rex::kernel::TitleRuntime* runtime = nullptr;
   uint32_t scratch = 0;
+  uint32_t invite_listener = 0;
   PPCContext* ctx = nullptr;
   uint8_t* base = nullptr;
   bool invite_delivered = false;
@@ -1144,6 +1151,190 @@ struct Harness {
     }
   }
 
+  bool FriendFinds(const std::string& session) {
+    return WaitFor([&] {
+      for (const auto& ad : peer->service->PlayerMatchResults()) {
+        if (ad.session == session) return true;
+      }
+      return false;
+    });
+  }
+
+  // The friend's connection drops while the game's own lobby waits for the match; then the friend tries again.
+  void LobbyOutlivesAFailedMatch() {
+    std::printf("the game's lobby outlives a match that never connected\n");
+    CHECK(dead_end.is_open() || dead_end.Open(0, true));
+    BlockDirectPath(true);
+    GuestSession(ssf2t::kSessionCreateHost, 0);
+    const std::string first = Hosted(*guest);
+    peer->service->SetPlayerMatchSearch(true);
+    EXPECT(FriendFinds(first) && peer->service->JoinPlayerMatch(first), "a friend joins the game's match");
+    CHECK(WaitFor([&] { return guest->snapshot().match.has_value(); }));
+    Cut(*peer);
+    EXPECT(WaitFor([&] { return !peer->snapshot().match; }, 20.0), "a match that cannot connect ends for both");
+    BlockDirectPath(false);
+    // The service holds a seat that was never used: the host is freed when the friend returns without the match.
+    Restore(*peer);
+    EXPECT(WaitFor([&] { return !guest->snapshot().match; }, 20.0), "a match that cannot connect ends for both");
+    const std::string again = Hosted(*guest);
+    peer->service->SetPlayerMatchSearch(true);
+    EXPECT(!again.empty() && FriendFinds(again) && peer->service->JoinPlayerMatch(again), "the friend finds the same lobby again");
+    EXPECT(Paired(online::MatchTransport::kDirect) && PlayFights(online::MatchTransport::kDirect), "the second try carries both players' inputs");
+    peer->service->SetPlayerMatchSearch(false);
+    Unpair();
+    EXPECT(OnlineMatch(), kOnlineMatchReached);
+  }
+
+  // The player leaves the friend's lobby while the service still answers the join.
+  void LeavingWhileJoining() {
+    std::printf("a lobby the game left opens no match\n");
+    peer->service->HostPlayerMatch({{"rounds", 2}});
+    const std::string theirs = Hosted(*peer);
+    uint32_t info = 0;
+    CHECK(WaitFor([&] {
+      for (const auto& [session, at] : GuestSearch()) {
+        if (session == theirs) info = at;
+      }
+      return info != 0;
+    }));
+    if (!info) return;
+    guest->held = true;
+    GuestSession(0, info);
+    CHECK(WaitFor([&] { return peer->snapshot().match.has_value(); }));
+    GuestLeaves();
+    guest->held = false;
+    bool opened = false;
+    const bool offered = WaitFor([&] {
+      opened = opened || guest->snapshot().match.has_value();
+      const online::Snapshot friends = peer->snapshot();
+      return !friends.match && !friends.player_match.session.empty() && friends.player_match.session != theirs;
+    });
+    EXPECT(offered && !opened, "a lobby the game left opens no match");
+    if (JoinFriendsMatch(online::MatchTransport::kDirect)) {
+      EXPECT(PlayFights(online::MatchTransport::kDirect), "the next match carries both players' inputs");
+    }
+    Unpair();
+    EXPECT(OnlineMatch(), kOnlineMatchReached);
+  }
+
+  void ListenForInvites() {
+    constexpr uint64_t kLiveNotifications = 2;
+    const auto listener = REX_RUNTIME()->GetNotificationBroadcaster().AddNotifyListener(kLiveNotifications, 1);
+    CHECK(listener.has_value());
+    if (listener) invite_listener = uint32_t(*listener);
+    InvitesHeard();
+  }
+
+  // How often the game was told of an accepted invite since the last call.
+  int InvitesHeard() {
+    const uint32_t out = Alloc(8);
+    int heard = 0;
+    while (Call(__imp__XNotifyGetNext, {invite_listener, 0, out, out + 4})) {
+      heard += ssf2t::LoadBE32(base, out) == ssf2t::kInviteAcceptedNotification;
+    }
+    return heard;
+  }
+
+  // The game reads the invite it was told of and joins; true when both players' fights work.
+  bool JoinInvited(const std::string& session) {
+    const uint32_t info = Alloc(128);
+    if (Call(build.invite_info, {0, info}) != 0 || ssf2t::SessionIdText(base + info + 20) != session) return false;
+    GuestLeaves();
+    Call(build.set_in_online_zone, {0});
+    GuestSession(0, info + 20);
+    const bool played = Paired(online::MatchTransport::kDirect) && PlayFights(online::MatchTransport::kDirect);
+    Unpair();
+    ssf2t::EndMatchInput("test");
+    return played;
+  }
+
+  // Accepted while the game still starts, and again while the service is away: the game hears of it when it can join.
+  void InvitesTheGameCannotTakeYet() {
+    constexpr char kHeard[] = "the game hears of an accepted invite once it can join";
+    std::printf("an invite accepted before the game runs, and one accepted as the connection drops\n");
+    for (const bool starting : {true, false}) {
+      const auto invite = Invited();
+      const auto ad = invite ? guest->service->AcceptInvite(invite->id) : std::nullopt;
+      EXPECT(ad.has_value(), "the invite is accepted");
+      if (!ad) return;
+      ssf2t::DeliverAcceptedInvite(*ad, ssf2t::InputSource::kController);
+      if (starting) {
+        EXPECT(InvitesHeard() == 0, kHeard);
+      } else {
+        EXPECT(InvitesHeard() == 1, kHeard);
+        Cut(*guest);
+        const uint32_t info = Alloc(128);
+        Call(build.invite_info, {0, info});
+        EXPECT(ssf2t::SessionIdText(base + info + 20) != ad->session, kHeard);
+        Press(0);
+        EXPECT(InvitesHeard() == 0, kHeard);
+        Restore(*guest);
+      }
+      Press(0);
+      EXPECT(InvitesHeard() == 1, kHeard);
+      EXPECT(JoinInvited(ad->session), "the invited match carries both players' inputs");
+    }
+  }
+
+  // The game waits in a lobby of its own and both friends accept each other's invite, this one first.
+  std::optional<online::PlayerMatchAd> CrossInvites() {
+    GuestSession(ssf2t::kSessionCreateHost, 0);
+    CHECK(!Hosted(*guest).empty());
+    const auto mine = Invited();
+    CHECK(mine && guest->service->SendInvite(peer->id));
+    CHECK(WaitFor([&] { return !peer->service->Invites().empty(); }));
+    if (!mine || peer->service->Invites().empty()) return std::nullopt;
+    const std::string theirs = peer->service->Invites().back().id;
+    peer->held = true;
+    CHECK(!guest->service->AcceptInvite(mine->id));
+    std::optional<online::PlayerMatchAd> won;
+    WaitFor([&] { return (won = guest->service->TakeReservedInvite()).has_value(); });
+    CHECK(!peer->service->AcceptInvite(theirs));
+    peer->held = false;
+    CHECK(WaitFor([&] { return peer->snapshot().match.has_value(); }));
+    return won;
+  }
+
+  void InvitesThatCross() {
+    constexpr char kCrossed[] = "the game reaches the one match of two crossed invites";
+    constexpr char kDeclined[] = "both lobbies are open again when the game declines a crossed invite";
+    std::printf("two friends accept each other's invite: joined, then declined in the game\n");
+    for (const bool joins : {true, false}) {
+      const auto won = CrossInvites();
+      EXPECT(won.has_value(), kCrossed);
+      if (!won) return;
+      InvitesHeard();
+      ssf2t::DeliverAcceptedInvite(*won, ssf2t::InputSource::kController);
+      EXPECT(InvitesHeard() == 1 && !guest->service->Assignment(), kCrossed);
+      if (joins) {
+        EXPECT(JoinInvited(won->session), kCrossed);
+        continue;
+      }
+      // The game declines the invite it has read.
+      CHECK(Call(build.invite_info, {0, Alloc(128)}) == 0);
+      ssf2t::StoreBE32(base, InviteFlag(), 1);
+      Call(build.decline_invite, {build.net_manager});
+      EXPECT(!Hosted(*guest).empty() && !Hosted(*peer).empty() && !guest->snapshot().match && !peer->snapshot().match, kDeclined);
+      Unpair();
+      ssf2t::EndMatchInput("test");
+    }
+  }
+
+  void TwoFriends() {
+    const fs::path install = work / "licensed" / "plain";
+    if (!fs::exists(install)) MakeInstall(install);
+    CHECK(StartsFull(install));
+    CHECK(BecomeFriends(*guest, *peer));
+    Restore(*guest);
+    ListenForInvites();
+    InvitesTheGameCannotTakeYet();
+    InvitesThatCross();
+    EXPECT(OnlineMatch(), kOnlineMatchReached);
+    LobbyOutlivesAFailedMatch();
+    LeavingWhileJoining();
+    EXPECT(g_marketplace == 0, kNoMarketplace);
+  }
+
   std::optional<online::Invite> Invited() {
     peer->service->HostPlayerMatch({});
     if (Hosted(*peer).empty()) return std::nullopt;
@@ -1475,6 +1666,7 @@ struct Harness {
     // The controller that drives the menus, as SetControllerMask leaves it.
     ssf2t::StoreBE32(base, build.user_index, 0);
     if (g_report) return Report();
+    if (g_two_friends) return TwoFriends();
     Walk();
   }
 
@@ -1561,12 +1753,14 @@ int main(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--report=SSF2-28576Y") g_report = true;
+    else if (arg == "--report=SSF2-9VLGXF") g_two_friends = true;
     else if (arg == "--defect=license-from-settings-file") g_defect = Defect::kLicenseFromSettingsFile;
     else if (arg == "--defect=license-lost") g_defect = Defect::kLicenseLost;
     else if (arg == "--defect=trial-always-full") g_defect = Defect::kTrialAlwaysFull;
     else return 2;
   }
   if (g_report ? g_defect == Defect::kTrialAlwaysFull : g_defect == Defect::kLicenseLost) return 2;
+  if (g_two_friends && (g_report || g_defect != Defect::kNone)) return 2;
   const char* url = std::getenv("SSF2T_LOBBY_TEST_URL");
   if (!url || !*url) return NotRun("set SSF2T_LOBBY_TEST_URL to a local lobby server");
 
@@ -1584,7 +1778,7 @@ int main(int argc, char** argv) {
   if (!registry.Register(ssf2t::Settings())) return SetupFailed("port settings");
 
   const fs::path work = rex::platform::GetExecutableFolder() / "online-access-tmp" /
-                        (mode + "-" + std::to_string(int(g_defect)) + (g_report ? "-report" : ""));
+                        (mode + "-" + std::to_string(int(g_defect)) + (g_report ? "-report" : g_two_friends ? "-friends" : ""));
   std::error_code ec;
   fs::remove_all(work, ec);
   fs::create_directories(work, ec);
