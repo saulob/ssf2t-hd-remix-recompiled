@@ -221,14 +221,15 @@ void TestLauncherAchievementsRuntimeOnlyFromItsPage() {
 }
 
 void TestControllerIgnoredInBackground() {
-  std::printf("a controller drives the launcher and overlays only while the program is in front\n");
+  std::printf("a controller drives the launcher and overlays only while the program is in front, or in a local session\n");
   const std::string gamepad = ReadSource("imgui_gamepad.cpp");
   const std::string foreground = Between(gamepad, "bool ProgramInForeground()", "}  // namespace");
   CHECK(Has(foreground, "GetForegroundWindow()"));
   CHECK(Has(foreground, "GetCurrentProcessId()"));
 
   const std::string update = Between(gamepad, "void ImGuiGamepad::Update(", "void ImGuiGamepad::Release(");
-  const size_t gate = update.find("if (!ProgramInForeground()) {");
+  const size_t gate = update.find(
+      "if (!ProgramInForeground() && !local_session::NavigatesInBackground(local_session::Current())) {");
   const size_t feed = update.find("io.AddKeyEvent(kButtons[i].key");
   CHECK(feed != std::string::npos);
   CHECK(gate < feed);

@@ -1,7 +1,8 @@
 // Bug report SSF2-8DAU7J on a recompiled image: the sounds of the fighters on both sides of the screen, from the place of
 // the fighter to the samples of an output in memory. The game's own fight, sound code and XAudio play with the port's
 // hooks. Exits 77 without the game files.
-// Run: ssf2t_character_pan_tests base013|tu023 [surround|real|guile] [--defect=<name in kDefects>]
+// "muted" is the silent game of a local session: the same fight with its output muted.
+// Run: ssf2t_character_pan_tests base013|tu023 [surround|real|guile|muted] [--defect=<name in kDefects>]
 
 #include <algorithm>
 #include <array>
@@ -30,7 +31,9 @@
 #include "fight_arena.h"
 #include "capture_audio.h"
 #include "character/fighter_identity.h"
+#include "local_session.h"
 #include "match_end_fade_sound.h"
+#include "netplay/guest_netplay.h"
 #include "port_settings.h"
 #include "sound_voices.h"
 
@@ -72,6 +75,9 @@ enum class Defect {
   kWrongMatrix,
   kNotInOutput,
   kSilentAfterRecovery,
+  kMutedStopsSimulation,
+  kMutedStopsMixer,
+  kMutedOutputLeaks,
 };
 Defect g_defect = Defect::kNone;
 bool Has(Defect defect) { return g_defect == defect; }
@@ -383,6 +389,9 @@ constexpr char kRecovery[] = "both sides return after a pause and after the devi
 constexpr char kOverMusic[] = "music under a sound changes neither";
 constexpr char kEvery[] = "every sound of every fighter is heard whole from both sides of the screen";
 constexpr char kFight[] = "no attack of a fight loses its sound on either side";
+constexpr char kMutedSilent[] = "the silent game's output is silent";
+constexpr char kMutedMixer[] = "the silent game's sound runs as the heard one's: the same sounds and frames, none left to pile up";
+constexpr char kMutedFight[] = "the same buttons give the same fight, heard or silent";
 constexpr char kFront[] = "an output with more channels has the sounds on its front left and right only";
 
 const DefectCase<Defect> kDefects[] = {
@@ -403,13 +412,17 @@ const DefectCase<Defect> kDefects[] = {
     {Defect::kWrongMatrix, "wrong-matrix", {kHeard, kMirror}, {}},
     {Defect::kNotInOutput, "not-in-output", {kHeard, kMirror}, {}},
     {Defect::kSilentAfterRecovery, "silent-after-recovery", {kHeard, kRecovery}, {}},
+    {Defect::kMutedStopsSimulation, "muted-stops-simulation", {kMutedFight}, {}, {kMutedMixer}, "a fight that stands still asks for no sound"},
+    {Defect::kMutedStopsMixer, "muted-stops-mixer", {kMutedMixer}, {kMutedFight, kMutedSilent}},
+    {Defect::kMutedOutputLeaks, "muted-output-leaks", {kMutedSilent}, {kMutedFight, kMutedMixer}},
 };
 const DefectCase<Defect>* g_case = nullptr;
 int g_baseline_failures = 0;
 
-enum class Variant { kStereo, kSurround, kReal, kGuile };
+enum class Variant { kStereo, kSurround, kReal, kGuile, kMuted };
 constexpr std::pair<Variant, const char*> kVariants[] = {
-    {Variant::kStereo, "stereo"}, {Variant::kSurround, "surround"}, {Variant::kReal, "real"}, {Variant::kGuile, "guile"}};
+    {Variant::kStereo, "stereo"}, {Variant::kSurround, "surround"}, {Variant::kReal, "real"}, {Variant::kGuile, "guile"},
+    {Variant::kMuted, "muted"}};
 Variant g_variant = Variant::kStereo;
 
 std::string Text(const Play& play) {
@@ -521,6 +534,7 @@ struct Stage : FightArena {
   double full = 0;    // the level of a tone at full volume on one side
   int stalls = 0;
   uint8_t clock = 0;
+  bool muted = false;
 
   Stage(const Build& game, PPCContext& guest_ctx, uint8_t* guest_base, rex::apu::IAudioSystem& output)
       : FightArena{game.fight, guest_ctx, guest_base}, build(game), audio(output) {}
@@ -697,9 +711,11 @@ struct Stage : FightArena {
   // A frame of the fight and the sound of a sixtieth of a second.
   void Frame(uint16_t first = 0, uint16_t second = 0) {
     Half(block + kPadWord[0], first), Half(block + kPadWord[1], second);
-    Call(fight.step);
+    const bool still = muted && Has(Defect::kMutedStopsSimulation) && Half(block + kFightPhase) == kFighting;
+    if (!still) Call(fight.step);
     Call(build.run_queue);
     SetCrashState(Describe());
+    if (muted && Has(Defect::kMutedStopsMixer)) return;
     for (played += kRate / 60 / double(kWindow); played >= 1.0; played -= 1.0) {
       const Pcm period = Pull();
       tape.channels = period.channels;
@@ -1164,8 +1180,111 @@ struct Stage : FightArena {
     Drain();
   }
 
+  // One tick of a fight, as far as a player can tell.
+  struct Tick {
+    uint16_t phase = 0;
+    uint8_t clock = 0;
+    std::array<uint16_t, 2> x{}, health{};
+    std::array<uint32_t, 2> animation{};
+    std::array<uint8_t, 2> state{};
+    std::vector<uint8_t> random;
+    bool operator==(const Tick&) const = default;
+  };
+  Tick Now() const {
+    const uint32_t random = fight.guest == ssf2t::GuestVersion::kTitleUpdate023
+                                ? ssf2t::netplay::TitleUpdate023Netplay::kRngState
+                                : ssf2t::netplay::Base013Netplay::kRngState;
+    Tick tick;
+    tick.phase = Half(block + kFightPhase);
+    tick.clock = Byte(block + kClock);
+    for (size_t side = 0; side < 2; ++side) {
+      const uint32_t fighter = Fighter(int(side));
+      tick.x[side] = Half(fighter + kX);
+      tick.health[side] = Half(fighter + kHealth);
+      tick.animation[side] = Word(fighter + kAnimation);
+      tick.state[side] = Byte(fighter + kState);
+    }
+    tick.random.assign(At(random), At(random) + ssf2t::netplay::kRngStateBytes);
+    return tick;
+  }
+
+  struct FightRun {
+    std::vector<Tick> ticks;
+    std::vector<uint32_t> sounds;
+    size_t frames = 0;  // that the output took
+    uint32_t most_queued = 0;
+    double peak = 0;
+    int stalls = 0;
+  };
+  // From the first tick of a rematch, both players at once. Nobody is knocked out.
+  FightRun RunFight() {
+    constexpr int kTicks = 600;
+    constexpr uint16_t kHeavyPunch = 0x40, kHeavyKick = 0x400;
+    Rematch();
+    tape = {};
+    g_tape_frames = 0;
+    played = 0;
+    const size_t before = g_plays.size();
+    const int stalls_before = stalls;
+    FightRun run;
+    for (int i = 0; i < kTicks; ++i) {
+      const int beat = i % 40;
+      const uint16_t first = beat < 24 ? kRight : beat < 27 ? kHeavyPunch : uint16_t(0);
+      const uint16_t second = beat < 3 ? uint16_t(kUp | kLeft) : beat > 30 && beat < 34 ? kHeavyKick : uint16_t(0);
+      for (int side = 0; side < 2; ++side) {
+        if (Half(Fighter(side) + kHealth) < 60) Half(Fighter(side) + kHealth, uint16_t(kFullHealth));
+      }
+      Frame(first, second);
+      run.ticks.push_back(Now());
+      run.most_queued = std::max(run.most_queued, audio.GetStats().queued_frames);
+    }
+    for (size_t i = before; i < g_plays.size(); ++i) run.sounds.push_back(g_plays[i].sound);
+    run.frames = tape.frames();
+    run.peak = tape.Peak();
+    run.stalls = stalls - stalls_before;
+    return run;
+  }
+
+  void Mute(bool on) {
+    ssf2t::local_session::Session session;
+    session.muted = on;
+    bool set = rex::GetSettingsRegistry().SetText(rex::SettingLayer::kRuntime, "apu.mute", "false").has_value();
+    if (!Has(Defect::kMutedOutputLeaks)) {
+      for (const auto& [name, value] : ssf2t::local_session::AudioSettings(session)) {
+        set = set && rex::GetSettingsRegistry().SetText(rex::SettingLayer::kRuntime, name, value).has_value();
+      }
+    }
+    muted = on;
+    Expect(set, kSetup, Where("the session's sound settings"));
+  }
+
+  void Muted() {
+    Scene("the same fight, heard and silent");
+    (void)RunFight();  // from here on every rematch starts alike
+    const FightRun heard = RunFight(), again = RunFight();
+    const bool fought = std::ranges::any_of(heard.ticks, [](const Tick& tick) { return tick.health[1] < kFullHealth; }) && heard.sounds.size() > 4 && heard.peak > 0.01;
+    Expect(fought && heard.ticks == again.ticks && heard.sounds == again.sounds, kSetup, Where("a fight that repeats itself"));
+
+    Mute(true);
+    const FightRun silent = RunFight();
+    Mute(false);
+    const auto parts = std::ranges::mismatch(heard.ticks, silent.ticks);
+    Expect(heard.ticks == silent.ticks, kMutedFight, Where("tick " + std::to_string(parts.in1 - heard.ticks.begin())));
+    Expect(silent.peak == 0.0, kMutedSilent, Where("peak " + std::to_string(silent.peak)));
+    Expect(silent.sounds == heard.sounds && silent.frames == heard.frames && silent.stalls == 0 &&
+               silent.most_queued <= std::max(heard.most_queued, again.most_queued) + 4,
+           kMutedMixer,
+           Where(std::to_string(silent.sounds.size()) + " sounds of " + std::to_string(heard.sounds.size()) + ", " +
+                 std::to_string(silent.frames) + " frames of " + std::to_string(heard.frames) + ", at most " +
+                 std::to_string(silent.most_queued) + " queued"));
+    Expect(RunFight().peak > 0.01, kMutedSilent, Where("heard again after it"));
+  }
+
   void RunCase() {
     switch (g_case->defect) {
+      case Defect::kMutedStopsSimulation:
+      case Defect::kMutedStopsMixer:
+      case Defect::kMutedOutputLeaks: return Muted();
       case Defect::kOldPan: return Crossing();
       case Defect::kFirstPlayGain:
       case Defect::kRecreatedVoice: return Recreated();
@@ -1178,6 +1297,7 @@ struct Stage : FightArena {
   void RunAll() {
     if (g_variant == Variant::kReal) return RealSounds();
     if (g_variant == Variant::kGuile) return Fights();
+    if (g_variant == Variant::kMuted) return Muted();
     Positions();
     Crossing();
     Together();
@@ -1253,7 +1373,7 @@ bool RunSession(rex::kernel::RecompiledModule& code, const fs::path& install) {
 }
 
 int Usage(const char* program) {
-  std::printf("usage: %s base013|tu023 [surround|real|guile|--defect=<name>], where <name> is one of:\n", program);
+  std::printf("usage: %s base013|tu023 [surround|real|guile|muted|--defect=<name>], where <name> is one of:\n", program);
   for (const DefectCase<Defect>& known : kDefects) std::printf("  %s\n", known.name);
   return 2;
 }

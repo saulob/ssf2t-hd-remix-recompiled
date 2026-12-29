@@ -7,6 +7,8 @@
 
 #include <imgui.h>
 
+#include "local_session.h"
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -174,7 +176,7 @@ void ImGuiGamepad::Update(ImGuiIO& io) {
     return;
   }
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
-  if (!ProgramInForeground()) {
+  if (!ProgramInForeground() && !local_session::NavigatesInBackground(local_session::Current())) {
     input.down = {};
     input.amount = {};
   }
@@ -214,6 +216,9 @@ void ImGuiGamepad::Release(ImGuiIO& io) {
 
 bool ImGuiGamepad::Read(Input& input) {
   scan_.Poll(ImGui::GetTime(), [&input](int slot) {
+    if (!local_session::NavigatesWithPad(local_session::Current(), size_t(slot))) {
+      return false;
+    }
     XINPUT_STATE state{};
     if (GetPadState(DWORD(slot), &state) != ERROR_SUCCESS) {
       return false;
@@ -258,7 +263,11 @@ bool ImGuiGamepad::Read(Input& input) {
     SDL_free(ids);
   }
   DrainEvents();
+  const local_session::Session* self = local_session::Current();
   for (SDL_Gamepad* pad : pads_) {
+    if (self && (self->keyboard || SDL_GetGamepadID(pad) != local_session::g_claimed_pad)) {
+      continue;
+    }
     for (size_t i = 0; i < std::size(kButtons); ++i) {
       input.down[i] = input.down[i] || SDL_GetGamepadButton(pad, kButtons[i].button);
     }

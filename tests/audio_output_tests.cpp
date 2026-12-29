@@ -188,7 +188,9 @@ void Volume(Output& output, rex::apu::IAudioSystem& audio) {
   }
   EXPECT(audio.GetSettings().mute.Set(true), "mute is set");
   output.Play(stream, three);
+  const int muted_from = output.played;
   EXPECT(Silent(output.Play(stream, three)), "mute is silent");
+  EXPECT(output.played - muted_from == int(three.size()), "a muted frame is consumed and gives its credit back");
   EXPECT(audio.GetSettings().mute.Set(false), "mute is cleared");
   EXPECT(LargestError(output.Play(stream, three), 1, {tone, tone}) < kExact, "the level returns after mute");
   for (int i = 0; i < 200; ++i) {

@@ -444,6 +444,28 @@ $Suites = @(
     @('SSF2-9VLGXF: counterproof: notices the game never shows are caught', 'invite_ui_defect --defect=notices_not_shown', 'Player Match', 'Online protocol', 'Localization pt-BR'),
     @('SSF2-9VLGXF: counterproof: a notice said again and again is caught', 'invite_ui_defect --defect=notice_said_again', 'Player Match', 'Online protocol', 'Localization pt-BR'),
     @('SSF2-9VLGXF: counterproof: a notice wider than its place is caught', 'invite_ui_defect --defect=notice_text_cut', 'Player Match', 'Online protocol', 'Localization pt-BR'),
+    @('online-instances: each player''s variables, controllers and windows, and normal play without them', 'local_session', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: two players on one controller is caught', 'local_controller_defect --defect=shared_controller', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a controller taken although the other player holds it is caught', 'local_session_defect --defect=claim_ignored', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a controller lost with the focus is caught', 'local_controller_defect --defect=lost_in_background', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a keyboard that plays beside the controller of its player is caught', 'local_controller_defect --defect=keyboard_plays_too', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a window outside its display is caught', 'local_session_defect --defect=window_off_display', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a player who moves to another controller while its own is there is caught', 'local_session_defect --defect=moved_to_other', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: one of two controllers that cannot be told apart being taken is caught', 'local_session_defect --defect=alike_taken', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a game muted when it loses the focus is caught', 'local_session_defect --defect=focus_mutes', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a normal start taken for a test instance is caught', 'local_session_defect --defect=normal_play_is_local', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a profile that is not the player''s own being used is caught', 'local_session_defect --defect=wrong_profile_accepted', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: each player''s controller on the real input driver: two virtual controllers, unplugged, replaced, alike and the keyboard', 'local_controller', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a game that opens every controller is caught', 'local_controller_defect --defect=filter_lets_all', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a controller the other player holds that is opened is caught', 'local_controller_defect --defect=held_claim_ignored', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: an unplugged controller that stays is caught', 'local_controller_defect --defect=removal_hidden', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: counterproof: a closed game that keeps its controller is caught', 'local_controller_defect --defect=claim_kept', 'Launcher controls', 'Player Match', 'Settings', 'Display / Graphics'),
+    @('online-instances: the launcher''s updater checks in normal play and is never created in a test instance', 'local_updater', 'Launcher controls', 'Player Match', 'Settings'),
+    @('online-instances: counterproof: a test instance that starts the updater is caught', 'local_updater_defect --defect=local_updater_enabled', 'Launcher controls', 'Player Match', 'Settings'),
+    @('online-instances: counterproof: normal play without its updater is caught', 'local_updater_defect --defect=normal_updater_disabled', 'Launcher controls', 'Player Match', 'Settings'),
+    @('online-instances: two games at once on one PC keep 60 vertical blanks a second each, late wakes and stalls included', 'dual_pacing', 'Display / Graphics', 'Player Match'),
+    @('online-instances: counterproof: a blank schedule that drifts with late wakes is caught', 'dual_pacing_schedule_drifts_mutant', 'Display / Graphics', 'Player Match'),
+    @('online-instances: counterproof: a stall replayed as a burst is caught', 'dual_pacing_burst_after_stall_mutant', 'Display / Graphics', 'Player Match'),
     @('SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught', 'arena_log_defect --defect=not_scrubbed', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a crash report without the fight area is caught', 'arena_log_defect --defect=crash_field_lost', 'Settings', 'Core runtime', 'Saves / user data'),
     @('SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught', 'arena_log_defect --defect=console_flood', 'Settings', 'Core runtime', 'Saves / user data'),
@@ -633,6 +655,33 @@ Add-ScriptStep 'windows/rexglue_0161' 'rexglue-0161: the pinned generator, the g
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
+Add-ScriptStep 'windows/online_instances' 'online-instances: two profiles, the official service, linked and held profiles, and which process is each player''s' @('Player Match', 'Online protocol', 'Saves / user data') 'test-online-instances.ps1'
+foreach ($case in @(
+        @('localhost_service', 'a game sent to a service of this PC'),
+        @('shared_profile', 'two players on one profile'),
+        @('identity_copied', 'the online identity of the main folder being copied'),
+        @('same_controller', 'one controller given to two players'),
+        @('linked_profile', 'a profile that is a link being used'),
+        @('main_profile', 'the main user folder being used'),
+        @('held_profile_opened', 'a second program on a profile in use'),
+        @('other_process_taken', 'a process of someone else being taken for a player'),
+        @('both_audible', 'both games heard when one was chosen'),
+        @('other_program_selected', '-Stop reaching another program'),
+        @('reused_pid_accepted', '-Stop reaching a process that took the id of a closed game'),
+        @('player_ignored', 'an open game -Stop leaves alone'),
+        @('repeat_has_effect', 'a repeated -Stop that still asks something to close'),
+        @('wrong_target', '-Stop asking the wrong process to close'),
+        @('forced_although_closed', 'a game that closed being ended by force'),
+        @('failure_stops_the_rest', 'one game that cannot be closed leaving the other open'),
+        @('left_open_reported_closed', 'a game still open reported as closed'),
+        @('temporaries_kept', 'a test that leaves its temporary files behind'),
+        @('persistent_as_temporary', 'a lasting file taken for a temporary one'))) {
+    $defect, $title = $case
+    Add-Step (New-ValidationStep -Id "windows/online_instances_$defect" -Name "online-instances: counterproof: $title is caught" `
+            -Stage 'Scripts and Worker' -Areas 'Player Match', 'Online protocol', 'Saves / user data' -File $Pwsh -Directory $Root -Timeout 900 `
+            -Arguments @('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-online-instances.ps1'), '-Defect', $defect) -Data @{ Requires = @() })
+}
+
 Add-ScriptStep 'windows/worker_script' 'Worker deploy script (stand-in commands, nothing deployed)' @('Worker') 'test-worker-script.ps1'
 
 function Add-NodeStep([string]$Id, [string]$Name, [string[]]$In, [string[]]$NodeArgs) {
@@ -868,6 +917,34 @@ foreach ($case in @(
             if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
             & $SuiteReady $step
         })
+}
+
+# The UDP ports of two test instances on one PC (tools/online-instances.ps1).
+foreach ($case in @(
+        @('', 'two instances take their own ports, a spare one when both are held, and report the one they hold'),
+        @('spare_port_off', 'counterproof: an instance left without a port while both usual ones are held is caught'),
+        @('normal_takes_spare', 'counterproof: normal play that leaves its two ports is caught'),
+        @('wrong_port_told', 'counterproof: a reported port that is not the held one is caught'),
+        @('port_shared', 'counterproof: a held port that another program can share is caught'),
+        @('port_kept', 'counterproof: a closed game that keeps its UDP port is caught'))) {
+    $defect, $title = $case
+    $suite = if ($defect) { 'instance_port_defect' } else { 'instance_port' }
+    Add-Step (New-SuiteStep -Id "windows/$suite$(if ($defect) { "_--defect=$defect" })" -Name "online-instances: $title" `
+            -In 'Player Match', 'Direct / Relay', 'Online protocol' -Target "ssf2t_${suite}_tests" `
+            -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) -Alone)
+}
+
+# From one program of a player to the next: real processes with the port's own locks, sockets and controllers.
+foreach ($case in @(
+        @('', 'a player''s controller, UDP port, profile and logs from the launcher to the game and back, killed, failed and started twice'),
+        @('controller_kept', 'counterproof: a program that keeps its controller from the next one is caught'),
+        @('does_not_wait', 'counterproof: a program that does not wait for the one before it is caught'),
+        @('controller_lost', 'counterproof: a controller lost when the next program does not start is caught'))) {
+    $defect, $title = $case
+    $suite = if ($defect) { 'local_handover_defect' } else { 'local_handover' }
+    Add-Step (New-SuiteStep -Id "windows/$suite$(if ($defect) { "_--defect=$defect" })" -Name "online-instances: $title" `
+            -In 'Launcher controls', 'Player Match', 'Core runtime' -Target "ssf2t_${suite}_tests" `
+            -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) -Alone)
 }
 
 # The same friends against a lobby whose clock and life the suite controls.
@@ -1155,6 +1232,30 @@ foreach ($image in 'base013', 'tu023') {
         Add-Step (New-SuiteStep -Id "windows/ssf2_cjutr7_$image$(if ($what) { "_$what" })" -Name "SSF2-CJUTR7: $title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_select_audio_tests' `
                 -SuiteArgs (@($image) + @($option | Where-Object { $_ })) -Alone)
+    }
+    foreach ($case in @(
+            @('pad1', 'player 1 with controller 1, from XInput to the fighter'),
+            @('pad2', 'player 2 with controller 2, from XInput to the fighter'),
+            @('keyboard', 'player 2 with the keyboard, from XInput to the fighter'),
+            @('normal', 'normal play reads its pads as ReXGlue gives them'),
+            @('other_index', 'counterproof: a read of another player''s pad is caught'),
+            @('buttons_changed', 'counterproof: a changed pad state is caught'),
+            @('return_changed', 'counterproof: a changed answer of XInput is caught'),
+            @('writes_past_state', 'counterproof: a write past the pad state is caught'))) {
+        $what, $title = $case
+        $option = if ($what -in 'pad1', 'pad2', 'keyboard', 'normal') { @($what) } else { @('pad1', "--defect=$what") }
+        Add-Step (New-SuiteStep -Id "windows/local_play_${image}_$what" -Name "online-instances: $title ($image)" `
+                -In $buildArea, 'Launcher controls', 'Player Match' -Target 'ssf2t_local_play_tests' -SuiteArgs (@($image) + $option) -Alone)
+    }
+    foreach ($case in @(
+            @('', 'a silent game fights on as the heard one, and its mixer and output go on'),
+            @('muted-stops-simulation', 'counterproof: a silent game that stands still is caught'),
+            @('muted-stops-mixer', 'counterproof: a silent game whose mixer stops is caught'),
+            @('muted-output-leaks', 'counterproof: a silent game that is heard is caught'))) {
+        $defect, $title = $case
+        $option = if ($defect) { "--defect=$defect" } else { 'muted' }
+        Add-Step (New-SuiteStep -Id "windows/local_sound_$image$(if ($defect) { "_$defect" })" -Name "online-instances: $title ($image)" `
+                -In $buildArea, 'Hooks and patches', 'Core runtime' -Target 'ssf2t_character_pan_tests' -SuiteArgs $image, $option -Alone)
     }
     foreach ($case in @(
             @('', 'pads, fights and the hand-over of a frame on the recompiled game (press to fighter, moves, startup, guards, swap)'),

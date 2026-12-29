@@ -53,6 +53,7 @@ class UdpTransport final : public Transport {
   void Close();
   bool is_open() const { return open_; }
   uint16_t bound_port() const { return bound_port_; }
+  intptr_t native_handle() const { return socket_; }  // tests read the socket's options
 
   bool Send(const Endpoint& to, const uint8_t* data, size_t size) override;
   size_t Receive(uint8_t* buffer, size_t capacity, Endpoint& from) override;

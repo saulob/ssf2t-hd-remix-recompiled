@@ -152,7 +152,7 @@ The measurements, the reasons behind them and what the tests cover are in [docs/
 
 ## Online play
 
-Online Match plays one friend at a time. The online service handles sign-in, friends, presence, finding a match, signalling and the relay fallback. The fight itself runs directly between the two PCs over UDP whenever possible, so you never type an IP address. Full details are in [docs/online.md](docs/online.md).
+Online Match plays one friend at a time. The online service handles sign-in, friends, presence, finding a match, signalling and the relay fallback. The fight itself runs directly between the two PCs over UDP whenever possible, so you never type an IP address. Full details are in [docs/online.md](docs/online.md). To try it alone on one PC, see [docs/online-instances.md](docs/online-instances.md).
 
 1. Launcher, **Online** page: set **Online play** to On and choose an **Online name**.
 2. Run the **Connection test**. With Online play on, **PLAY** waits until one test has finished, whatever its result (Ready, Limited or Failed).

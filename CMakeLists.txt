@@ -269,6 +269,8 @@ set(SSF2T_SOURCES
     src/launcher_achievements.cpp
     src/launcher_host.cpp
     src/launcher_journal.cpp
+    src/local_session_host.cpp
+    src/local_session_pads.cpp
     src/game_license.cpp
     src/log_filter.cpp
     src/match_end_fade_hook.cpp
@@ -1371,6 +1373,12 @@ ssf2t_add_sdk_component_test(audio_driver "0079;0082"
 ssf2t_add_sdk_component_test(present_latency 0083 FILES src/gpu/xenos/host/present_policy.h)
 ssf2t_add_sdk_mutant_test(present_latency vsync_off_waits src/gpu/xenos/host/present_policy.h
     "return PresentSync{0, tearing_supported && !vsync};" "return PresentSync{vsync ? 0u : 1u, false};")
+# Two games on one PC: each one's 60 Hz comes from the runtime's own vertical blank schedule.
+ssf2t_add_sdk_component_test(dual_pacing "" FILES src/gpu/xenos/vblank_pacing.h)
+ssf2t_add_sdk_mutant_test(dual_pacing schedule_drifts src/gpu/xenos/vblank_pacing.h
+    "last_frame_time += interval_ticks;" "last_frame_time = now;")
+ssf2t_add_sdk_mutant_test(dual_pacing burst_after_stall src/gpu/xenos/vblank_pacing.h
+    "if (delivered == max_catch_up) {" "if (delivered == max_catch_up && !running()) {")
 # The key binds of the runtime with the left and right modifier keys that ReXGlue 0.16 reports.
 ssf2t_add_sdk_component_test(key_chord "" FILES src/base/key_chord.cpp)
 ssf2t_add_sdk_mutant_test(key_chord modifiers_ignored src/base/key_chord.cpp
@@ -2006,6 +2014,135 @@ ssf2t_add_friend_invite_test(ssf2t_friend_invite_tests src/online/online_service
 ssf2t_add_friend_invite_test(ssf2t_friend_invite_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/friend_invite/online/online_service.cpp")
 ssf2t_enable_defects(ssf2t_friend_invite_defect_tests)
 
+# The test instances of tools/online-instances: what each one's program decides, and its ports. Headless.
+ssf2t_defective_source(local_session local_session.h
+    "settings{{\"apu.mute_unfocused\", \"false\"}};"
+    "settings{{\"apu.mute_unfocused\", DEFECT(focus_mutes) ? \"true\" : \"false\"}};"
+    "const char* const keyboard = self.keyboard ? \"true\" : \"false\";"
+    "const char* const keyboard = self.keyboard || DEFECT(keyboard_plays_too) || DEFECT(shared_controller) ? \"true\" : \"false\";"
+    "{\"hid.shared_pads\", \"true\"}," "{\"hid.shared_pads\", DEFECT(shared_controller) ? \"false\" : \"true\"},"
+    "{\"hid.input_keyboard_own_user\", \"false\"},"
+    "{\"hid.input_keyboard_own_user\", DEFECT(shared_controller) ? \"true\" : \"false\"},"
+    "const char* const background = self.keyboard ? \"false\" : \"true\";"
+    "const char* const background = self.keyboard || DEFECT(lost_in_background) ? \"false\" : \"true\";"
+    "return profile.is_absolute() && profile != logs && profile.parent_path() == logs.parent_path();"
+    "return DEFECT(wrong_profile_accepted) || (profile.is_absolute() && profile != logs && profile.parent_path() == logs.parent_path());"
+    "work.left + slot * half +" "work.left + slot * (DEFECT(window_off_display) ? 3 * half : half) +"
+    "if (player.empty()) return {};" "if (player.empty() && !DEFECT(normal_play_is_local)) return {};")
+ssf2t_defective_source(local_session local_session_pads.h
+    "if (next == i + 1) usable.push_back(connected[i]);"
+    "if (next == i + 1 || DEFECT(alike_taken)) usable.push_back(connected[i]);"
+    "return (held_.empty() || !std::ranges::binary_search(usable, held_)) && Take(key);"
+    "return (DEFECT(moved_to_other) || held_.empty() || !std::ranges::binary_search(usable, held_)) && Take(key);"
+    "if (!claim_(key)) return false;"
+    "if (!claim_(key) && !DEFECT(claim_ignored)) return false;")
+add_executable(ssf2t_local_session_tests EXCLUDE_FROM_ALL tests/local_session_tests.cpp)
+add_executable(ssf2t_local_session_defect_tests EXCLUDE_FROM_ALL tests/local_session_tests.cpp)
+target_include_directories(ssf2t_local_session_defect_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_session")
+ssf2t_enable_defects(ssf2t_local_session_defect_tests)
+foreach(_name ssf2t_local_session_tests ssf2t_local_session_defect_tests)
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_options(${_name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${_name} PRIVATE Threads::Threads)
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# The controller of each player, on the SDK's SDL3 driver with SDL virtual controllers.
+ssf2t_defective_source(local_controller local_session_pads.cpp
+    "if (!claim) return false;" "if (!claim && !DEFECT(held_claim_ignored)) return false;"
+    "if (!g_owner || !g_owner->Takes(key, pads.keys)) return false;"
+    "if ((!g_owner || !g_owner->Takes(key, pads.keys)) && !DEFECT(filter_lets_all)) return false;"
+    "if (g_let_through.erase(id) == 0) return false;"
+    "if (g_let_through.erase(id) == 0 || DEFECT(removal_hidden)) return false;"
+    "g_claim.reset();" "if (!DEFECT(claim_kept)) g_claim.reset();")
+add_executable(ssf2t_local_controller_tests EXCLUDE_FROM_ALL tests/local_controller_tests.cpp
+    src/local_session_pads.cpp src/online/instance.cpp)
+add_executable(ssf2t_local_controller_defect_tests EXCLUDE_FROM_ALL tests/local_controller_tests.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_controller/local_session_pads.cpp" src/online/instance.cpp)
+target_include_directories(ssf2t_local_controller_defect_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_session")
+ssf2t_enable_defects(ssf2t_local_controller_defect_tests)
+foreach(_name ssf2t_local_controller_tests ssf2t_local_controller_defect_tests)
+    target_include_directories(${_name} PRIVATE src tests)
+    ssf2t_link_test_runtime(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# The same controllers up to the fighter, on both recompiled images.
+if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
+    add_executable(ssf2t_local_play_tests EXCLUDE_FROM_ALL tests/local_play_tests.cpp src/guest_image.cpp
+        src/local_session_pads.cpp src/online/instance.cpp)
+    target_include_directories(ssf2t_local_play_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_local_play_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SSF2T_TITLE_UPDATE_IMAGE=1)
+    ssf2t_link_test_runtime(ssf2t_local_play_tests)
+    target_link_libraries(ssf2t_local_play_tests PRIVATE ${SSF2T_GUEST_IMAGES})
+    ssf2t_enable_thinlto(ssf2t_local_play_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_local_play_tests)
+endif()
+
+# What a player's program holds, when another one takes its place: real processes. Headless.
+ssf2t_defective_source(local_handover local_session_pads.h
+    "if (self) ReleaseClaim();" "if (self && !DEFECT(controller_kept)) ReleaseClaim();"
+    "if (self && !started) StartPads(*self);" "if (self && !started && !DEFECT(controller_lost)) StartPads(*self);")
+ssf2t_defective_source(local_handover online/instance.cpp
+    "attempt < attempts && !lock" "attempt < (DEFECT(does_not_wait) ? 1 : attempts) && !lock")
+function(ssf2t_add_local_handover_test name instance)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/local_handover_tests.cpp "${instance}" src/active_log.cpp
+        src/local_session_pads.cpp src/log_filter.cpp src/log_path.cpp src/netplay/udp_transport.cpp src/path_text.cpp
+        src/port_settings.cpp src/relaunch.cpp src/session_log.cpp src/setting_access.cpp)
+    target_include_directories(${name} PRIVATE ${ARGN} src tests)
+    ssf2t_link_test_runtime(${name})
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE ws2_32)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_local_handover_test(ssf2t_local_handover_tests src/online/instance.cpp)
+ssf2t_add_local_handover_test(ssf2t_local_handover_defect_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_handover/online/instance.cpp" "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_handover")
+ssf2t_enable_defects(ssf2t_local_handover_defect_tests)
+
+ssf2t_defective_source(instance_port local_session.h
+    "return self && socket.Open({0}, loopback_only);"
+    "return !DEFECT(spare_port_off) && (self || DEFECT(normal_takes_spare)) && socket.Open({0}, loopback_only);")
+ssf2t_defective_source(instance_port netplay/udp_transport.cpp
+    "setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);"
+    "if (!DEFECT(port_shared)) setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);"
+    "bound_port_ = ntohs(bound.sin_port);" "bound_port_ = DEFECT(wrong_port_told) ? port : ntohs(bound.sin_port);"
+    "CloseNative(static_cast<NativeSocket>(socket_));"
+    "if (!DEFECT(port_kept)) CloseNative(static_cast<NativeSocket>(socket_));")
+function(ssf2t_add_instance_port_test name transport)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/instance_port_tests.cpp "${transport}" src/netplay/online_game_socket.cpp
+        src/netplay/relay_frame.cpp)
+    target_include_directories(${name} PRIVATE src tests)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE Threads::Threads $<$<BOOL:${WIN32}>:ws2_32>)
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_instance_port_test(ssf2t_instance_port_tests src/netplay/udp_transport.cpp)
+ssf2t_add_instance_port_test(ssf2t_instance_port_defect_tests
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/instance_port/netplay/udp_transport.cpp")
+target_include_directories(ssf2t_instance_port_defect_tests BEFORE PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/instance_port")
+ssf2t_enable_defects(ssf2t_instance_port_defect_tests)
+
+# The launcher's updater, the real one on a release of this PC: normal play checks, a test instance never creates it.
+ssf2t_defective_source(local_updater launcher_updater.h
+    "if (session.session || !session.problem.empty()) return nullptr;"
+    "if (DEFECT(normal_updater_disabled) || (!DEFECT(local_updater_enabled) && (session.session || !session.problem.empty()))) return nullptr;")
+foreach(_name ssf2t_local_updater_tests ssf2t_local_updater_defect_tests)
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/local_updater_tests.cpp
+        src/updater/github_release.cpp src/updater/json.cpp src/updater/sha256.cpp src/updater/update_controller.cpp
+        src/updater/update_job.cpp src/updater/update_paths.cpp src/updater/update_platform.cpp src/updater/update_zip.cpp
+        src/updater/version.cpp src/updater/third_party/miniz/miniz.c)
+    if(_name MATCHES defect)
+        target_include_directories(${_name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/local_updater")
+        ssf2t_enable_defects(${_name})
+    endif()
+    target_include_directories(${_name} PRIVATE src tests)
+    target_link_libraries(${_name} PRIVATE trg::launcher $<$<BOOL:${WIN32}>:shell32>)
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
 # Bug report SSF2-9VLGXF: the invite prompt, the friend picker and the service's notices over the game. Headless.
 ssf2t_defective_source(invite_ui invite_ui.cpp
     "if (!StillOpen()) {" "if (!DEFECT(prompt_outlives_invite) && !StillOpen()) {"
@@ -2038,6 +2175,8 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_defective_source(fight_player online/online_service.cpp
         "if (now >= direct_deadline_ || punch_failed) {"
         "if (!DEFECT(relay_ignored) && (now >= direct_deadline_ || punch_failed)) {"
+        "if (unchanged) return;"
+        "if (DEFECT(relay_service_bypassed)) peer_->same_network = true, peer_->ip = \"127.0.0.1\"; if (unchanged) return;"
         "if (message.transport == \"relay\") {" "if (!DEFECT(transport_differs) && message.transport == \"relay\") {")
     ssf2t_defective_source(fight_player netplay/session.cpp
         "packet.header.fight != uint16_t(fights_begun_)"

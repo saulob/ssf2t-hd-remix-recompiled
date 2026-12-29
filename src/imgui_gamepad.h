@@ -23,7 +23,7 @@ namespace ssf2t {
 // own, no thread, no hidden window. Elsewhere it uses the one SDL shared with the runtime and starts and quits the
 // gamepad subsystem on its own; SDL counts the starts, so the runtime's input is unaffected. Every connected
 // controller is read and their inputs combined, so any of them navigates. Nothing is fed while another program is in
-// the foreground.
+// the foreground. A player of a local session (local_session.h) navigates with its own controller only, always.
 //
 // Call Update() at least once per frame while the dialog is open and Release() when it closes. Release() lets go of every
 // key, so nothing read here is left held in the game. A pad unplugged while a button is held has its key released

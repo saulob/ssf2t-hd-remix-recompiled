@@ -5,6 +5,7 @@
 #include <string>
 
 #include "aspect_ratio.h"
+#include "local_session.h"
 #include "window_host.h"
 
 namespace ssf2t {
@@ -17,7 +18,7 @@ inline std::string RenderResolutionText(int resolution_scale, AspectRatio aspect
 
 // The game title, then the render resolution and the frame rate when they are shown, separated by " | ".
 inline std::string WindowTitleText(std::optional<std::string> resolution, std::optional<double> fps) {
-  std::string title = kWindowTitle;
+  std::string title = local_session::Title(kWindowTitle, local_session::Current());
   if (resolution) {
     title += " | " + *resolution;
   }

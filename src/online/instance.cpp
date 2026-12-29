@@ -1,6 +1,7 @@
 #include "online/instance.h"
 
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -40,6 +41,16 @@ std::unique_ptr<InstanceLock> InstanceLock::TryAcquire(const std::filesystem::pa
   lock->handle_ = fd;
   return lock;
 #endif
+}
+
+std::unique_ptr<InstanceLock> InstanceLock::Acquire(const std::filesystem::path& user_dir, int attempts,
+                                                    std::chrono::milliseconds retry) {
+  std::unique_ptr<InstanceLock> lock;
+  for (int attempt = 0; attempt < attempts && !lock; ++attempt) {
+    if (attempt) std::this_thread::sleep_for(retry);
+    lock = TryAcquire(user_dir);
+  }
+  return lock;
 }
 
 InstanceLock::~InstanceLock() {

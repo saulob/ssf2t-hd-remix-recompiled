@@ -24,6 +24,8 @@ class LauncherView {
   virtual bool PollController(int64_t now) = 0;
   // A controller is connected and has to be read between frames.
   virtual bool ControllerConnected() const = 0;
+  // The controller navigates also while another window has the focus.
+  virtual bool ControllerInBackground() const { return false; }
   // Inside an ImGui frame.
   virtual void Draw() = 0;
 };
@@ -91,7 +93,7 @@ class LauncherLoop {
       return view_.open();
     }
     int64_t wait = std::min(next.wait_ns, ticked_at_ + kTickNs - now);
-    if (inputs.visible && inputs.focused && view_.ControllerConnected()) {
+    if (inputs.visible && (inputs.focused || view_.ControllerInBackground()) && view_.ControllerConnected()) {
       wait = std::min(wait, kControllerNs);
     }
     platform_.Wait(wait);

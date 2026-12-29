@@ -424,6 +424,11 @@ inline constexpr Feature kFeatures[] = {
     {"Release packaging", "", "", "", "", "", "", "", "tools/check-release-folder.ps1,tools/package-linux.sh",
      "tools/package-release.ps1,packaging/README.txt", "packaging/linux/AppRun", "", "",
      "tests/platform_parity_tests.cpp"},
+    {"Two online instances on one PC", "", "", "", "", "", "", "",
+     "src/local_session_host.cpp,src/local_session_host.h,src/local_session.h,src/local_session_window.h,"
+     "src/local_session_pads.cpp,src/local_session_pads.h,src/launcher_updater.h",
+     "tools/online-instances.ps1", "tools/online-instances.sh", "", "", "tests/local_session_tests.cpp,tests/instance_port_tests.cpp,tests/local_controller_tests.cpp,tests/local_play_tests.cpp,"
+     "tests/local_handover_tests.cpp,tests/local_updater_tests.cpp,tests/dual_pacing_tests.cpp"},
 };
 
 // Features a platform cannot offer. Each needs a technical reason and the source that shows it.

@@ -846,6 +846,20 @@ exit (Complete-Validation $run)
             'sound_voices_base013', 'sound_voices_tu023_original', 'save_content_tu023' | Where-Object { $cleanup.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($cleanup.Ids | Where-Object { $_ -match '^windows/(rexglue_|guest_code|fight_match|save_content_[a-z0-9]+_|sound_voices_[a-z0-9]+_(volume|selection|stage))' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
         @($minor.Ids | Where-Object { $_ -match '^windows/(log_digest|handle_ownership|controller_mappings|dispatch_shutdown_)' }).Count -eq 0)
+    $local = Invoke-Gate '-Filter', 'online-instances', '-List', '-Platform', 'Windows'
+    Check "-Filter online-instances selects its suites, their counterproofs and what they rest on alone ($($local.Ids.Count))" ($local.Code -eq 0 -and
+        @('online_instances', 'online_instances_localhost_service', 'online_instances_other_process_taken',
+            'online_instances_reused_pid_accepted', 'online_instances_persistent_as_temporary', 'local_session',
+            'local_session_defect_--defect=normal_play_is_local', 'local_controller', 'local_controller_defect_--defect=shared_controller',
+            'local_controller_defect_--defect=filter_lets_all', 'local_controller_defect_--defect=claim_kept', 'instance_port',
+            'instance_port_defect_--defect=spare_port_off', 'instance_port_defect_--defect=port_shared', 'local_updater',
+            'local_updater_defect_--defect=local_updater_enabled', 'local_handover', 'local_handover_defect_--defect=controller_kept',
+            'local_play_base013_pad1', 'local_play_tu023_other_index', 'local_sound_base013', 'local_sound_tu023_muted-output-leaks',
+            'netplay_online_game_socket', 'online_rendezvous', 'friend_invite', 'friend_match', 'dual_pacing', 'dual_pacing_schedule_drifts_mutant',
+            'dual_pacing_burst_after_stall_mutant', 'fight_match_base013_direct', 'fight_match_tu023_transports',
+            'global_feature_parity_static' | Where-Object { $local.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($local.Ids | Where-Object { $_ -match '^windows/(rexglue_|guest_code|local_match|local_transport|local_multiplayer|friend_match_defect|friend_invite_defect|fight_match_[a-z0-9]+_(evening|resources|stability)$)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
+        @(@($friends.Ids) + $minor.Ids + $cleanup.Ids | Where-Object { $_ -match '/(local_(play|sound|handover|updater)|instance_port|online_instances)' }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

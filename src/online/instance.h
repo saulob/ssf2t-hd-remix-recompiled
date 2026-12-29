@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -11,6 +12,9 @@ namespace ssf2t::online {
 class InstanceLock {
  public:
   static std::unique_ptr<InstanceLock> TryAcquire(const std::filesystem::path& user_dir);
+  // Waits for an instance that is still ending.
+  static std::unique_ptr<InstanceLock> Acquire(const std::filesystem::path& user_dir, int attempts,
+                                               std::chrono::milliseconds retry);
   ~InstanceLock();
   InstanceLock(const InstanceLock&) = delete;
   InstanceLock& operator=(const InstanceLock&) = delete;

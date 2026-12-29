@@ -197,6 +197,9 @@ budget_ms=2500`, `relay establishment begin ... relay_budget_remaining_ms= absol
 
 ## Testing two instances on one PC
 
+For two players side by side, each with its own controller and window, see [online-instances.md](online-instances.md).
+The script below starts one named instance at a time.
+
 ```
 tools\online-instance.ps1 -Name a      # terminal 1
 tools\online-instance.ps1 -Name b      # terminal 2

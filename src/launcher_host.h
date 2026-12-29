@@ -31,6 +31,7 @@ struct LauncherHostOptions {
   int height = 0;
   double max_share = 1.0;  // of the display's work area
   WindowPlacement placement;  // where the player left the window
+  std::optional<int> slot;    // without a placement: 0 the left half of the display, 1 the right half
   bool fullscreen = false;
   std::string renderer = std::string(kRendererAuto);
   std::string version;
@@ -95,6 +96,7 @@ class LauncherHost final : public LauncherPlatform {
   std::optional<std::string> OpenWindow();
   std::optional<std::string> OpenImGui();
   void PlaceWindow();
+  float ContentScale() const;
   WindowPlacement CurrentPlacement() const;
   void ReleaseWindow();
   void ReleaseContext();

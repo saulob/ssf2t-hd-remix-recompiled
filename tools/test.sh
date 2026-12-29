@@ -184,6 +184,7 @@ step() {  # id what areas limit alone needs exes command...   (needs: "x" must p
 }
 
 in_lobby() { cd "$SRC/server/ssf2t-lobby" && "$NODE" "$@"; }
+online_instances() { bash "$SRC/tools/test-online-instances.sh" "$TMP/online-instances-$BASHPID" "$@"; }
 suite_run() { local exe="$1"; shift; "$BUILD/$exe" "$@"; }
 runtime_check() { bash "$SRC/tools/build-patched-rexruntime.sh" --check "$SDK"; }
 codegen_selftest() { python3 -I "$SRC/tools/find-missing-functions.py" --self-test; }
@@ -647,6 +648,28 @@ SUITES=(
   "SSF2-9VLGXF: counterproof: notices the game never shows are caught|ssf2t_invite_ui_defect_tests --defect=notices_not_shown|$A_PM;$A_NET;$A_LOC"
   "SSF2-9VLGXF: counterproof: a notice said again and again is caught|ssf2t_invite_ui_defect_tests --defect=notice_said_again|$A_PM;$A_NET;$A_LOC"
   "SSF2-9VLGXF: counterproof: a notice wider than its place is caught|ssf2t_invite_ui_defect_tests --defect=notice_text_cut|$A_PM;$A_NET;$A_LOC"
+  "online-instances: each player's variables, controllers and windows, and normal play without them|ssf2t_local_session_tests|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: two players on one controller is caught|ssf2t_local_controller_defect_tests --defect=shared_controller|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a controller taken although the other player holds it is caught|ssf2t_local_session_defect_tests --defect=claim_ignored|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a controller lost with the focus is caught|ssf2t_local_controller_defect_tests --defect=lost_in_background|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a keyboard that plays beside the controller of its player is caught|ssf2t_local_controller_defect_tests --defect=keyboard_plays_too|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a window outside its display is caught|ssf2t_local_session_defect_tests --defect=window_off_display|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a player who moves to another controller while its own is there is caught|ssf2t_local_session_defect_tests --defect=moved_to_other|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: one of two controllers that cannot be told apart being taken is caught|ssf2t_local_session_defect_tests --defect=alike_taken|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a game muted when it loses the focus is caught|ssf2t_local_session_defect_tests --defect=focus_mutes|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a normal start taken for a test instance is caught|ssf2t_local_session_defect_tests --defect=normal_play_is_local|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a profile that is not the player's own being used is caught|ssf2t_local_session_defect_tests --defect=wrong_profile_accepted|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: each player's controller on the real input driver: two virtual controllers, unplugged, replaced, alike and the keyboard|ssf2t_local_controller_tests|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a game that opens every controller is caught|ssf2t_local_controller_defect_tests --defect=filter_lets_all|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a controller the other player holds that is opened is caught|ssf2t_local_controller_defect_tests --defect=held_claim_ignored|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: an unplugged controller that stays is caught|ssf2t_local_controller_defect_tests --defect=removal_hidden|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: counterproof: a closed game that keeps its controller is caught|ssf2t_local_controller_defect_tests --defect=claim_kept|$A_CTRL;$A_PM;$A_SET;$A_DISP"
+  "online-instances: the launcher's updater checks in normal play and is never created in a test instance|ssf2t_local_updater_tests|$A_CTRL;$A_PM;$A_SET"
+  "online-instances: counterproof: a test instance that starts the updater is caught|ssf2t_local_updater_defect_tests --defect=local_updater_enabled|$A_CTRL;$A_PM;$A_SET"
+  "online-instances: counterproof: normal play without its updater is caught|ssf2t_local_updater_defect_tests --defect=normal_updater_disabled|$A_CTRL;$A_PM;$A_SET"
+  "online-instances: two games at once on one PC keep 60 vertical blanks a second each, late wakes and stalls included|ssf2t_dual_pacing_tests|$A_DISP;$A_PM"
+  "online-instances: counterproof: a blank schedule that drifts with late wakes is caught|ssf2t_dual_pacing_schedule_drifts_mutant_tests|$A_DISP;$A_PM"
+  "online-instances: counterproof: a stall replayed as a burst is caught|ssf2t_dual_pacing_burst_after_stall_mutant_tests|$A_DISP;$A_PM"
   "SSF2-AMZHP5: counterproof: private data in the lines of a shortened report is caught|ssf2t_arena_log_defect_tests --defect=not_scrubbed|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a crash report without the fight area is caught|ssf2t_arena_log_defect_tests --defect=crash_field_lost|$A_SET;$A_CORE;$A_CRASH"
   "SSF2-AMZHP5: counterproof: a suite that writes every line of the log to its output is caught|ssf2t_arena_log_defect_tests --defect=console_flood|$A_SET;$A_CORE;$A_CRASH"
@@ -1006,6 +1029,29 @@ step node_reports "bug reports (protocol, answers, admin Bugs page, migrations, 
 step node_report_counterproofs "bug report counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/report_counterproofs.mjs
 step node_dumps "crash dumps (upload, limits, storage, migrations, admin download, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/dumps.test.js
 step node_dump_counterproofs "crash dump counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/dump_counterproofs.mjs
+step online_instances "online-instances: two profiles, the official service, linked and held profiles" "$A_PM;$A_NET;$A_DATA" 600 1 "" "" online_instances
+for case in "localhost_service|a game sent to a service of this PC" \
+  "shared_profile|two players on one profile" \
+  "identity_copied|the online identity of the main folder being copied" \
+  "same_controller|one controller given to two players" \
+  "linked_profile|a profile that is a link being used" \
+  "main_profile|the main user folder being used" \
+  "held_profile_opened|a second program on a profile in use" \
+  "both_audible|both games heard when one was chosen" \
+  "other_process_taken|a process of someone else being taken for a player" \
+  "other_program_selected|-Stop reaching another program" \
+  "reused_pid_accepted|-Stop reaching a process that took the id of a closed game" \
+  "player_ignored|an open game -Stop leaves alone" \
+  "repeat_has_effect|a repeated -Stop that still asks something to close" \
+  "wrong_target|-Stop asking the wrong process to close" \
+  "forced_although_closed|a game that closed being ended by force" \
+  "failure_stops_the_rest|one game that cannot be closed leaving the other open" \
+  "left_open_reported_closed|a game still open reported as closed" \
+  "temporaries_kept|a test that leaves its temporary files behind" \
+  "persistent_as_temporary|a lasting file taken for a temporary one"; do
+  step "online_instances_${case%%|*}" "online-instances: counterproof: ${case#*|} is caught" "$A_PM;$A_NET;$A_DATA" 600 1 "" "" \
+    online_instances --defect "${case%%|*}"
+done
 step mutations_node "fight telemetry mutations (Worker and dashboard)" "$A_FIGHT;$A_WORKER;$A_DASH;$A_RECENT" 1800 1 "" "" in_lobby test/mutations.mjs node
 
 ALL_SUITE_IDS=()
@@ -1044,6 +1090,23 @@ for case in "|two friends from the invite to the fight (every kind of router, th
   [ -z "$defect" ] || suite=friend_match_defect
   step "$suite${defect:+_--defect=$defect}" "SSF2-9VLGXF: ${case#*|}" "$INTEGRATION_AREAS" 600 1 "~build_suites" \
     "ssf2t_${suite}_tests" with_lobby "ssf2t_${suite}_tests" ${defect:+"--defect=$defect"}
+done
+step local_handover "online-instances: a player's controller, UDP port, profile and logs from the launcher to the game and back, killed, failed and started twice" \
+  "$A_CTRL;$A_PM;$A_CORE" 600 1 "~build_suites" ssf2t_local_handover_tests suite_run ssf2t_local_handover_tests
+for case in "controller_kept|a program that keeps its controller from the next one" \
+  "does_not_wait|a program that does not wait for the one before it" \
+  "controller_lost|a controller lost when the next program does not start"; do
+  step "local_handover_defect_--defect=${case%%|*}" "online-instances: counterproof: ${case#*|} is caught" "$A_CTRL;$A_PM;$A_CORE" 600 1 \
+    "~build_suites" ssf2t_local_handover_defect_tests suite_run ssf2t_local_handover_defect_tests "--defect=${case%%|*}"
+done
+step instance_port "online-instances: two instances take their own ports, a spare one when both are held, and report the one they hold" \
+  "$INTEGRATION_AREAS" 600 1 "~build_suites" ssf2t_instance_port_tests suite_run ssf2t_instance_port_tests
+for case in "spare_port_off|an instance left without a port while both usual ones are held" \
+  "normal_takes_spare|normal play that leaves its two ports" \
+  "wrong_port_told|a reported port that is not the held one" \
+  "port_kept|a closed game that keeps its UDP port"; do
+  step "instance_port_defect_--defect=${case%%|*}" "online-instances: counterproof: ${case#*|} is caught" "$INTEGRATION_AREAS" 600 1 \
+    "~build_suites" ssf2t_instance_port_defect_tests suite_run ssf2t_instance_port_defect_tests "--defect=${case%%|*}"
 done
 for case in "|invites that cross, come late, twice or too late, a service that stops, and a second lobby at once" \
   "crossed_invites_lost|counterproof: two friends who accept each other at once and never play are caught" \
@@ -1250,6 +1313,28 @@ for image in base013 tu023; do
     case "$what" in '' | stress | two-processors | leave) option="$what" ;; *) option="--defect=$what" ;; esac
     step "ssf2_cjutr7_$image${what:+_$what}" "SSF2-CJUTR7: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
       "~build_suites" ssf2t_select_audio_tests suite_run ssf2t_select_audio_tests "$image" ${option:+"$option"}
+  done
+  for case in "pad1|player 1 with controller 1, from XInput to the fighter" \
+    "pad2|player 2 with controller 2, from XInput to the fighter" \
+    "keyboard|player 2 with the keyboard, from XInput to the fighter" \
+    "normal|normal play reads its pads as ReXGlue gives them" \
+    "other_index|counterproof: a read of another player's pad is caught" \
+    "buttons_changed|counterproof: a changed pad state is caught" \
+    "return_changed|counterproof: a changed answer of XInput is caught" \
+    "writes_past_state|counterproof: a write past the pad state is caught"; do
+    what="${case%%|*}"
+    case "$what" in pad1 | pad2 | keyboard | normal) options=("$what") ;; *) options=(pad1 "--defect=$what") ;; esac
+    step "local_play_${image}_$what" "online-instances: ${case#*|} ($image)" "$build_area;$A_CTRL;$A_PM" 600 1 \
+      "~build_suites" ssf2t_local_play_tests suite_run ssf2t_local_play_tests "$image" "${options[@]}"
+  done
+  for case in "|a silent game fights on as the heard one, and its mixer and output go on" \
+    "muted-stops-simulation|counterproof: a silent game that stands still is caught" \
+    "muted-stops-mixer|counterproof: a silent game whose mixer stops is caught" \
+    "muted-output-leaks|counterproof: a silent game that is heard is caught"; do
+    defect="${case%%|*}"
+    option="${defect:+--defect=$defect}"
+    step "local_sound_$image${defect:+_$defect}" "online-instances: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_CORE" 600 1 \
+      "~build_suites" ssf2t_character_pan_tests suite_run ssf2t_character_pan_tests "$image" "${option:-muted}"
   done
   for case in "|pads, fights and the hand-over of a frame on the recompiled game (press to fighter, moves, startup, guards, swap)" \
     "late-one-frame|a pad read one frame late is caught" \

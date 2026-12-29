@@ -15,6 +15,7 @@
 #include "launcher_draw_data.h"
 #include "launcher_events.h"
 #include "launcher_journal.h"
+#include "local_session_window.h"
 #include "third_party/imgui-backends/imgui_impl_sdl3.h"
 #include "third_party/imgui-backends/imgui_impl_sdlrenderer3.h"
 #include "ui_texture.h"
@@ -300,12 +301,27 @@ void LauncherHost::PlaceWindow() {
     SDL_SetWindowPosition(window_, plan.normal->left, plan.normal->top);
 #endif
   }
+  if (options_.slot && !plan.normal) {
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(window_, &width, &height);
+    (void)local_session::PlaceWindow(window_, *options_.slot, width, height, false);
+  }
   if (plan.maximized) {
     SDL_MaximizeWindow(window_);
   }
   if (options_.fullscreen) {
     SDL_SetWindowFullscreen(window_, true);
   }
+}
+
+float LauncherHost::ContentScale() const {
+  const float scale = ValidDpiScale(SDL_GetWindowDisplayScale(window_));
+  int width = 0;
+  if (!options_.slot || !SDL_GetWindowSizeInPixels(window_, &width, nullptr)) {
+    return scale;
+  }
+  return local_session::LauncherScale(scale, width);
 }
 
 // On Windows in physical pixels, as the saved placement is.
@@ -331,7 +347,7 @@ WindowPlacement LauncherHost::CurrentPlacement() const {
 
 // ImGui draws a first frame of its own, which uploads the font atlas and goes through both backends.
 std::optional<std::string> LauncherHost::OpenImGui() {
-  scale_ = ValidDpiScale(SDL_GetWindowDisplayScale(window_));
+  scale_ = ContentScale();
   if (!context_) {
     IMGUI_CHECKVERSION();
     context_ = ImGui::CreateContext();
@@ -560,7 +576,7 @@ void LauncherHost::Wait(int64_t ns) {
 }
 
 void LauncherHost::BeginFrame() {
-  if (const float scale = ValidDpiScale(SDL_GetWindowDisplayScale(window_)); scale != scale_) {
+  if (const float scale = ContentScale(); scale != scale_) {
     scale_ = scale;
     if (options_.scale_changed) {
       options_.scale_changed(scale);

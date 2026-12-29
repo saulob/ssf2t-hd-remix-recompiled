@@ -15,6 +15,10 @@ const char* OnlinePlatformName();
 // Called when the launcher opens: the service then knows the user folder and which game image will run.
 void ConfigureOnline(const std::filesystem::path& user_dir, GuestVersion guest);
 
+// Takes the user folder for this process before the service does, waiting for a launcher that is still closing. False
+// when another program keeps it.
+bool ClaimOnlineProfile(const std::filesystem::path& user_dir);
+
 // The process-wide service. Valid only after ConfigureOnline; it outlives the launcher so a lobby survives Play.
 online::OnlineService& Online();
 

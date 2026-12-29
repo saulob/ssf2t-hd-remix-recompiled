@@ -230,6 +230,14 @@
     "worker-admin": [
       "node_reports", "node_report_counterproofs", "node_dashboard", "node_abuse", "worker_script", "bug_report",
       "log_scrubber", "report_tracker", "report_page", "localization", "global_feature_parity"
+    ],
+    "online-instances": [
+      "online-instances", "*/online_setting", "*/player_match", "*/player_match_lobby",
+      "*/launcher_gamepad", "*/launcher_host", "*/launcher_process", "*/lifecycle", "*/log_filter", "*/window_host", "*/window_placement", "*/invite_ui",
+      "*/friend_match", "*/online_protocol", "*/online_service", "*/friend_invite", "*/fight_match_*_direct", "*/fight_match_*_transports",
+      "*/localization_*", "audio_output_stereo", "audio_output_surround", "*/dual_pacing", "*/dual_pacing_schedule_drifts_mutant",
+      "*/dual_pacing_burst_after_stall_mutant", "*/netplay_online_game_socket", "*/netplay_session", "*/online_rendezvous",
+      "global_feature_parity"
     ]
   }
 }

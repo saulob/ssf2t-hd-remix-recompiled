@@ -842,6 +842,8 @@ Cannot reproduce	Não foi possível reproduzir
 Duplicate	Duplicado
 Not a bug	Não é um bug
 Closed	Fechado
+Both players use the same game files. Close both instances to install or remove them.	Os dois jogadores usam os mesmos arquivos do jogo. Feche as duas instâncias para instalá-los ou removê-los.
+Another window already uses this player's profile. Close it and try again.	Outra janela já usa o perfil deste jogador. Feche-a e tente novamente.
 )PTBR";
 
 }  // namespace ssf2t::localization

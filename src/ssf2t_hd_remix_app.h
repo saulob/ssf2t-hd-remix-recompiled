@@ -66,6 +66,9 @@
 #include "launcher_arguments.h"
 #include "launcher_services.h"
 #include "launcher_session.h"
+#include "local_session.h"
+#include "local_session_host.h"
+#include "local_session_pads.h"
 #include "localization/ui_text.h"
 #include "log_filter.h"
 #include "log_path.h"
@@ -128,6 +131,12 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     REX_TRY_VOID(registry.Register(Settings()));
     settings_registered_ = true;
 
+    if (const std::string problem = LocalSessionProblem(); !problem.empty()) {
+      failure_shown_ = true;
+      rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, problem));
+      return rex::Err(rex::ErrorCategory::kRuntime, "the test instance cannot be used");
+    }
+
     constexpr rex::SettingLayer kTitle = rex::SettingLayer::kTitle;
     const std::filesystem::path port_folder = PortFolder();
     ChooseUserData(port_folder);
@@ -136,7 +145,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     REX_TRY_VOID(REX_PATHS().cache_root.SetText(kTitle, Utf8(user_data_.root / "cache")));
     REX_TRY_VOID(REX_PATHS().config_file.SetText(kTitle, ""));
     REX_TRY_VOID(GetTitleRuntime().GetTitlePaths().game_root.SetText(kTitle, Utf8(game_data_root_)));
-    REX_TRY_VOID(GetUI().GetSettings().title.SetText(kTitle, kWindowTitle));
+    REX_TRY_VOID(GetUI().GetSettings().title.SetText(
+        kTitle, local_session::Title(kWindowTitle, local_session::Current())));
     // The session log is the port's own file, which can be handed to a restarted process and discarded.
     REX_TRY_VOID(REX_LOGGER().file.SetText(rex::SettingLayer::kRuntime, "false"));
     OpenSessionLog(port_folder);
@@ -147,6 +157,11 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     shipped_config_ = rex::platform::GetExecutableFolder() / "ssf2t_hd_remix.toml";
     (void)LoadSettingsFile(shipped_config_, kTitle);
     LoadPlayerSettings(PlayerSettingsPath(user_data_.root));
+    if (!TakeLocalSessionProfile()) {
+      EndWithMessage(Tr("Another window already uses this player's profile. Close it and try again."),
+                     int(rex::ExitCode::kUsage));
+      return rex::Ok();
+    }
     ApplyCommandLineSettings(args_);
     ApplyDetailedLogging();
     InstallSessionLogCleanup();
@@ -175,6 +190,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
       ApplyStartupSettings();
     }
     ApplyWindow(rex::SettingLayer::kFile, MonitorForSetting(Settings().monitor.Get()).scale);
+    local_session::ApplySettings();
     return rex::Ok();
   }
 
@@ -187,6 +203,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
 #if !defined(_WIN32)
     // SDL lists the displays only once it has started, which on Linux is after OnConfigure.
     ApplyWindow(rex::SettingLayer::kRuntime, WindowContentScale(ui));
+    local_session::StartWindowed();
 #endif
     if (!show_launcher_ && ShiftHeldAfterWindowOpened() && ReturnToLauncher()) {
       rex::app::RequestShutdown(0);
@@ -209,6 +226,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
                       {ImGuiKey_F7, [this] { ToggleAchievements(); }},
                       {ImGuiKey_F10, [this] { ToggleInfiniteTimeFromKey(); }}});
     CheckWindowDisplay(WindowNativeHandle(ui), Settings().monitor.Get());
+    local_session::PlaceGameWindow(ui);
     CreateFrameCounter(ui);
     CreatePingDisplay(ui);
     CreateInviteUi(ui);
@@ -239,6 +257,7 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     CloseTitleUi();
     listener_guard_ = {};
     DetachWindowHost();
+    local_session::ReleaseController();
     REXLOG_INFO("{}", FormatCleanExit(ProcessUptimeText()));
   }
 
@@ -324,8 +343,11 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     restart_requested_ = std::chrono::steady_clock::now();
     REXLOG_INFO("Restart: starting the game in a new process, {} replaces {}",
                 GuestExecutableVersion(CheckGameFiles(game_data_root_).guest), GuestExecutableVersion(guest_));
-    const std::optional<ProcessId> game = RelaunchSelf(L"--ssf2t_skip_launcher=true");
-    if (!game) {
+    std::optional<ProcessId> game;
+    if (!local_session::HandOver(local_session::Current(), [&game] {
+          game = RelaunchSelf(L"--ssf2t_skip_launcher=true");
+          return game.has_value();
+        })) {
       REXLOG_ERROR("Restart: the game process was not started, the launcher stays open");
       return false;
     }
@@ -335,7 +357,10 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
   }
 
   // The game did not start and the player has read why. A new process shows the launcher, to change a setting or quit.
-  bool ReturnToLauncher() { return OpenLauncherAgain(returning_, kRestartShutdownLimit); }
+  bool ReturnToLauncher() {
+    return local_session::HandOver(local_session::Current(),
+                                   [this] { return OpenLauncherAgain(returning_, kRestartShutdownLimit); });
+  }
 
   void ReportGameGraphicsFailure(std::string_view message) {
     failure_shown_ = true;
@@ -514,12 +539,41 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     CloseAchievements();
   }
 
+  std::string LocalSessionProblem() const {
+    const local_session::Session* session = local_session::Current();
+    if (session) {
+      const auto profile = PathArgument(args_, "user_data_root", "app.user_root");
+      if (!profile || !local_session::IsOwnProfile(*session, *profile)) {
+        return "A test instance needs the --user_data_root of its player. Start it with tools/online-instances.";
+      }
+    }
+    return local_session::FromEnvironment().problem;
+  }
+
+  bool TakeLocalSessionProfile() const {
+    if (!local_session::Current()) {
+      return true;
+    }
+    if (!ClaimOnlineProfile(user_data_.root)) {
+      return false;
+    }
+    if (!local_session::WriteProcessRecord(user_data_.root)) {
+      REXLOG_WARN("Test instance: the profile's process record could not be written");
+    }
+    local_session::ClaimController();
+    return true;
+  }
+
   void OpenSessionLog(const std::filesystem::path& port_folder) {
     std::filesystem::path file;
-    if (const auto inherited = TakeInheritedSessionLog({port_folder / "logs", user_data_.root / "logs"})) {
+    const local_session::Session* session = local_session::Current();
+    const std::filesystem::path own_logs = session ? session->logs : user_data_.root / "logs";
+    if (const auto inherited = TakeInheritedSessionLog({port_folder / "logs", user_data_.root / "logs", own_logs})) {
       file = *inherited;
     } else if (const auto chosen = args_.Get("log_file"); chosen && !chosen->empty()) {
       file = PathFromUtf8(std::string(*chosen));
+    } else if (session) {
+      file = NextLogFile(session->logs, "ssf2t_hd_remix");
     } else {
       file = NextLogFile(LogsFolder(port_folder, user_data_.root, {}, IsAppImage(port_folder)), "ssf2t_hd_remix");
     }

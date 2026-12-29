@@ -7,7 +7,6 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 
 #include <rex/logging/log_category.h>
 
@@ -15,6 +14,7 @@
 #include "character/character_packages.h"
 #include "character/ultra_fighters.h"
 #include "character/violent_ken_data.h"
+#include "local_session.h"
 #include "netplay/online_game_socket.h"
 #include "netplay/packet.h"
 #include "netplay_setting.h"
@@ -46,6 +46,7 @@ bool g_runtime_signed_in = false;
 
 // After Play restarts the process, the launcher that holds the lock may still be exiting.
 constexpr int kLockAttempts = 12;
+constexpr int kClaimAttempts = 40;
 constexpr auto kLockRetry = std::chrono::milliseconds(250);
 constexpr double kBindRetrySeconds = 5.0;
 
@@ -53,12 +54,13 @@ const char* GuestName(GuestVersion guest) {
   return guest == GuestVersion::kTitleUpdate023 ? online::kGuestTu023 : online::kGuestBase013;
 }
 
+bool TakeLock(const std::filesystem::path& user_dir, int attempts) {
+  if (!g_lock) g_lock = online::InstanceLock::Acquire(user_dir, attempts, kLockRetry);
+  return g_lock != nullptr;
+}
+
 online::Identity ResolveIdentity() {
-  for (int attempt = 0; attempt < kLockAttempts && !g_lock; ++attempt) {
-    if (attempt) std::this_thread::sleep_for(kLockRetry);
-    g_lock = online::InstanceLock::TryAcquire(g_user_dir);
-  }
-  if (!g_lock) {
+  if (!TakeLock(g_user_dir, kLockAttempts)) {
     REXLOG_INFO("online second instance on this user folder: temporary identity");
     return online::MakeEphemeralIdentity();
   }
@@ -123,6 +125,8 @@ void ConfigureOnline(const std::filesystem::path& user_dir, GuestVersion guest) 
   if (g_service) g_service->SetGuest(GuestName(guest), netplay::kNetplayBuild);
 }
 
+bool ClaimOnlineProfile(const std::filesystem::path& user_dir) { return TakeLock(user_dir, kClaimAttempts); }
+
 online::OnlineService& Online() {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_service) g_service = std::make_unique<online::OnlineService>(MakeConfig());
@@ -179,7 +183,8 @@ bool EnsureOnlineGameSocket() {
   const double now = OnlineNowSeconds();
   if (now < g_next_bind_try) return false;
   // A second instance on this PC finds the first port taken and takes the other; the advertised endpoint says which.
-  if (g_game_socket.Open({kNetplayHostPort, kNetplayJoinPort})) {
+  if (g_game_socket.Open({kNetplayHostPort, kNetplayJoinPort}) ||
+      local_session::TakeSparePort(g_game_socket, local_session::Current())) {
     REXLOG_INFO("udp socket bound local=0.0.0.0:{}", g_game_socket.bound_port());
     return true;
   }

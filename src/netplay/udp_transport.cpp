@@ -31,6 +31,7 @@ namespace {
 #if defined(_WIN32)
 using NativeSocket = SOCKET;
 constexpr NativeSocket kInvalid = INVALID_SOCKET;
+constexpr int kDatagram = SOCK_DGRAM;
 
 std::atomic<int> g_wsa_users{0};
 
@@ -64,6 +65,8 @@ void IgnoreConnReset(NativeSocket s) {
 #else
 using NativeSocket = int;
 constexpr NativeSocket kInvalid = -1;
+// A program this one starts would keep the port.
+constexpr int kDatagram = SOCK_DGRAM | SOCK_CLOEXEC;
 
 bool AcquireSockets() { return true; }
 void ReleaseSockets() {}
@@ -168,7 +171,7 @@ UdpTransport::~UdpTransport() { Close(); }
 bool UdpTransport::Open(uint16_t port, bool loopback_only) {
   Close();
   if (!AcquireSockets()) return false;
-  const NativeSocket s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  const NativeSocket s = socket(AF_INET, kDatagram, IPPROTO_UDP);
   if (s == kInvalid) {
     ReleaseSockets();
     return false;
@@ -177,6 +180,11 @@ bool UdpTransport::Open(uint16_t port, bool loopback_only) {
   addr.sin_family = AF_INET;
   addr.sin_port = htons(port);
   addr.sin_addr.s_addr = htonl(loopback_only ? INADDR_LOOPBACK : INADDR_ANY);
+#if defined(_WIN32)
+  // Otherwise another program can bind one address of this port and receive the datagrams sent to it.
+  const BOOL exclusive = TRUE;
+  setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
+#endif
   if (!SetNonBlocking(s) || bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0) {
     CloseNative(s);
     ReleaseSockets();

@@ -377,8 +377,9 @@ void TestLobbyKeepsProtocolThreeAndCannotTakeTheServiceOffline() {
   const std::string service = ReadSource("online/online_service.cpp");
   const size_t list = service.find("    case Purpose::kLobbyList:");
   const size_t publish = service.find("    case Purpose::kLobbyPublish:");
-  CHECK(list != std::string::npos && publish != std::string::npos && publish < list);
-  const std::string handlers = service.substr(publish, service.find("    case Purpose::kInviteDecline:", list) - publish);
+  const size_t after = service.find("    case Purpose::kInviteCheck:", list);
+  CHECK(list != std::string::npos && publish != std::string::npos && after != std::string::npos && publish < list);
+  const std::string handlers = service.substr(publish, after - publish);
   CHECK(!Has(handlers, "connection_") && !Has(handlers, "OnLinkLost") && !Has(handlers, "Notice("));
   CHECK(Has(ReadSource("online/protocol.cpp"), "kLobbyProtocol"));
 }

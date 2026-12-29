@@ -19,6 +19,7 @@
 #include "guest_memory.h"
 #include "input_owner.h"
 #include "invite_lifecycle.h"
+#include "local_session.h"
 #include "localization/ui_text.h"
 #include "match_input.h"
 #include "online_match_visit.h"
@@ -757,6 +758,7 @@ void DeliverAcceptedInvite(const online::PlayerMatchAd& ad, InputSource accepted
   {
     std::lock_guard<std::mutex> lock(g_owner_mutex);
     choice = ChooseInviteOwner(accepted_by, g_owner.user(), g_activity, int32_t(g_live_user.load()));
+    if (local_session::Current()) choice = {kKeyboardUser, "local-session"};  // its controller is user 0 too
     last_input = g_activity.last_user();
     last_pad = g_activity.last_pad_user();
     g_invite_owner_at = NowSeconds();

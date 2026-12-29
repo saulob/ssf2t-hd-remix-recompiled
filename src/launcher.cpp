@@ -57,6 +57,7 @@
 #include "online_setting.h"
 #include "player_name_setting.h"
 #include "launcher_achievements.h"
+#include "local_session.h"
 #include "log_filter.h"
 #include "launcher_assets.h"
 #include "launcher_host.h"
@@ -64,6 +65,7 @@
 #include "launcher_page_icons.h"
 #include "launcher_pages.h"
 #include "launcher_quit.h"
+#include "launcher_updater.h"
 #include "platform.h"
 #include "play_page.h"
 #include "presentation_setting.h"
@@ -215,8 +217,9 @@ class LauncherDialog final : public LauncherView {
     bug_report_page_ = std::make_unique<BugReportPage>(
         BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), paths_.user_dir, {paths_.game_dir, PortFolder()}});
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
-    updater_ = std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
-    updater_->StartCheck();
+    updater_ = StartUpdater(local_session::FromEnvironment(), [] {
+      return std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
+    });
     if (fullscreen_pref_.wanted()) {
       fullscreen_gate_.Request(true);  // the host opened the window that way
     }
@@ -257,6 +260,10 @@ class LauncherDialog final : public LauncherView {
 
   bool ControllerConnected() const override { return gamepad_.connected(); }
 
+  bool ControllerInBackground() const override {
+    return local_session::NavigatesInBackground(local_session::Current());
+  }
+
   void Draw() override {
     ImGuiIO& io = ImGui::GetIO();
     LoadImages();
@@ -277,7 +284,7 @@ class LauncherDialog final : public LauncherView {
     launcher_->SetPixelRatio(g_font_density);
     const trg::Result result = launcher_->Frame();
     ImGui::EndDisabled();
-    if (result == trg::Result::kNone && !starting_) {
+    if (updater_ && result == trg::Result::kNone && !starting_) {
       HandleUpdateAction(
           trg::update::DrawUpdateBanner(updater_->snapshot(), launcher_->config().theme, g_fonts));
     }
@@ -299,6 +306,15 @@ class LauncherDialog final : public LauncherView {
   }
 
  private:
+  // Both test instances run the same game files.
+  bool RefuseSharedChange() {
+    if (!local_session::Current()) {
+      return false;
+    }
+    launcher_->SetStatus("Both players use the same game files. Close both instances to install or remove them.", 8.0);
+    return true;
+  }
+
   // Every PLAY (mouse, Enter, Xbox Start) ends here. The one save happens here; StartGame never saves.
   void RequestPlay() {
     if (starting_ || install_.running() || !playable_) {
@@ -654,7 +670,7 @@ class LauncherDialog final : public LauncherView {
 
   void BrowseAndInstall(InstallKind kind) {
     PollInstall();
-    if (install_.running()) {
+    if (install_.running() || RefuseSharedChange()) {
       return;
     }
     const char* title = kind == InstallKind::kGame
@@ -696,6 +712,9 @@ class LauncherDialog final : public LauncherView {
   }
 
   void RemoveTitleUpdateClicked() {
+    if (RefuseSharedChange()) {
+      return;
+    }
     const RemoveResult result = RemoveTitleUpdate(paths_.game_dir);
     install_failure_.clear();
     install_failure_text_.clear();
@@ -1283,7 +1302,11 @@ bool ShiftHeldAfterWindowOpened() {
 std::optional<std::string> RunLauncher(const LauncherPaths& paths, GameSettings& settings, LauncherCallbacks callbacks,
                                        const std::string& renderer) {
   LauncherHostOptions options;
-  options.title = kWindowTitle;
+  const local_session::Session* session = local_session::Current();
+  options.title = local_session::Title(kWindowTitle, session);
+  if (session) {
+    options.slot = session->slot();
+  }
   options.width = kLauncherWindowSize.first;
   options.height = kLauncherWindowSize.second;
   options.max_share = kLauncherMaxShare;
