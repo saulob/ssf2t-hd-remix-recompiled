@@ -238,6 +238,45 @@
       "*/localization_*", "audio_output_stereo", "audio_output_surround", "*/dual_pacing", "*/dual_pacing_schedule_drifts_mutant",
       "*/dual_pacing_burst_after_stall_mutant", "*/netplay_online_game_socket", "*/netplay_session", "*/online_rendezvous",
       "global_feature_parity"
+    ],
+    "rollback-counterproof-safety": [
+      "*/secret_determinism_base013", "*/secret_determinism_tu023", "*/secret_determinism_base013_rollback_forgets_moves",
+      "*/secret_determinism_tu023_rollback_forgets_moves", "*/rollback_verdict"
+    ],
+    "pre-release-stability": [
+      "pre-release-stability", "*/secret_select", "*/select_grid", "*/select_screen_base013", "*/select_screen_tu023",
+      "*/ultra_navigation", "*/ultra_select_presentation", "*/character_packages", "*/fighter_identity",
+      "*/evil_ryu_palette", "*/evil_ryu_results", "*/cpu_palette_base013", "*/cpu_palette_tu023",
+      "*/cpu_palette_*_game-random", "*/match_end_fade_base013", "*/match_end_fade_tu023", "*/netplay_state",
+      "*/netplay_session", "*/netplay_guest", "*/netplay_input", "*/fight_telemetry", "*/fight_match_*_direct",
+      "windows/fight_match_*_evening", "linux/fight_match_*_evening", "*/fight_match_*_wrong_state_restored",
+      "*/fight_match_*_last_fight_kept", "cross/fight_match_*_hosts", "*/online_restart", "*/game_files",
+      "*/game_files_base_only", "*/user_data", "*/save_content_base013", "*/save_content_tu023", "*/platform_parity",
+      "*/linux_appimage", "global_feature_parity"
+    ],
+    "pre-release-performance": [
+      "pre-release-performance", "*/netplay_rollback", "*/online_latency", "*/present_latency",
+      "*/present_latency_--defect=busy-loop", "*/dual_pacing", "*/gpu_fence_wait", "*/gpu_fence_wait_wake_removed_mutant",
+      "*/input_source_latency", "*/audio_worker", "*/audio_progress", "*/audio_progress_line_every_frame_mutant",
+      "*/audio_pass_base013", "*/audio_pass_tu023", "*/xma_context", "*/gpu_diagnostics",
+      "*/gpu_diagnostics_every_failure_logged_mutant", "*/page_entry", "*/log_filter", "*/log_digest", "*/arena_log",
+      "*/arena_log_defect_--defect=line_every_frame", "*/fight_match_*_resources", "global_feature_parity"
+    ],
+    "pre-release-stability-performance": [
+      "pre-release-stability", "pre-release-performance", "*/secret_select", "*/select_grid", "*/select_screen_base013",
+      "*/select_screen_tu023", "*/ultra_navigation", "*/ultra_select_presentation", "*/character_packages",
+      "*/fighter_identity", "*/evil_ryu_palette", "*/evil_ryu_results", "*/cpu_palette_base013", "*/cpu_palette_tu023",
+      "*/cpu_palette_*_game-random", "*/match_end_fade_base013", "*/match_end_fade_tu023", "*/netplay_state",
+      "*/netplay_session", "*/netplay_guest", "*/netplay_input", "*/fight_telemetry", "*/fight_match_*_direct",
+      "windows/fight_match_*_evening", "linux/fight_match_*_evening", "*/fight_match_*_wrong_state_restored",
+      "*/fight_match_*_last_fight_kept", "cross/fight_match_*_hosts", "*/online_restart", "*/game_files",
+      "*/game_files_base_only", "*/user_data", "*/save_content_base013", "*/save_content_tu023", "*/platform_parity",
+      "*/linux_appimage", "global_feature_parity", "*/netplay_rollback", "*/online_latency", "*/present_latency",
+      "*/present_latency_--defect=busy-loop", "*/dual_pacing", "*/gpu_fence_wait", "*/gpu_fence_wait_wake_removed_mutant",
+      "*/input_source_latency", "*/audio_worker", "*/audio_progress", "*/audio_progress_line_every_frame_mutant",
+      "*/audio_pass_base013", "*/audio_pass_tu023", "*/xma_context", "*/gpu_diagnostics",
+      "*/gpu_diagnostics_every_failure_logged_mutant", "*/page_entry", "*/log_filter", "*/log_digest", "*/arena_log",
+      "*/arena_log_defect_--defect=line_every_frame", "*/fight_match_*_resources"
     ]
   }
 }

@@ -32,6 +32,8 @@
 #include <rex/ui/ui_system.h>
 
 #include "aspect_ratio.h"
+#include "character/ultra_fighters.h"
+#include "character/ultra_move_memory.h"
 #include "cursor_input.h"
 #include "fight_area_state.h"
 #include "input_activity.h"
@@ -350,5 +352,6 @@ REX_HOOK_RAW(__imp__VdSwap) {
     original(ctx, base);
   }
   CountGuestFrame();
+  if (ssf2t::character::UltraFightersEnabled()) ssf2t::character::ReserveUltraMoveMemory();
   ssf2t::PumpNetplayNetwork(base);
 }

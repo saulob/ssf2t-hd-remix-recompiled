@@ -1377,6 +1377,11 @@ void OnlineService::LeaveMatch() {
   ClearMatch();
 }
 
+void OnlineService::Tell(const std::string& text) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  Notice(text);
+}
+
 void OnlineService::SetNetplayLink(NetplayLink link, std::optional<int> rtt_ms) {
   std::lock_guard<std::mutex> lock(mutex_);
   const NetplayLink before = link_;

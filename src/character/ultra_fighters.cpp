@@ -3,6 +3,7 @@
 #include "character/akuma.h"
 #include "character/character_packages.h"
 #include "character/secret_select.h"
+#include "character/ultra_move_memory.h"
 #include "character/violent_ken_data.h"
 #include "netplay_setting.h"
 #include "online_runtime.h"
@@ -17,7 +18,7 @@ SecretCells SecretCellsFor(uint8_t game_mode) {
   in.online_select = OnlineSelectMode(game_mode);
   in.developer_netplay = NetplayTestRole(Settings().netplay_role.Get());
   in.akuma_option = AkumaEnabled();
-  in.ultra_option = UltraFightersEnabled();
+  in.ultra_option = UltraFightersEnabled() && !UltraMoveMemoryRefused();
   in.evil_ryu_packages = EvilRyuPackagesReady();
   in.violent_ken_packages = ViolentKenPackagesReady();
   in.violent_ken_gameplay = ViolentKenGameplayReady();

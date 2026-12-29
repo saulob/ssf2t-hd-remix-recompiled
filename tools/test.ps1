@@ -219,6 +219,26 @@ $Suites = @(
     @('SSF2-3HBC4R: menus without guest memory and the end of the game an unsafe menu causes (headless processes, English and pt-BR)', 'unsafe_menus', 'Base013', 'TU023', 'Hooks and patches', 'Player Match'),
     @('SSF2-3HBC4R counterproof: a menu text written past the guest''s own buffer is caught', 'unsafe_menus_defect --defect=in_place_overflow', 'Base013', 'TU023', 'Hooks and patches'),
     @('SSF2-3HBC4R: the Play page for every state of the install (keyboard, controller, scales, pt-BR)', 'play_page', 'Launcher controls', 'Settings', 'Localization pt-BR'),
+    @('pre-release-stability: a closed Akuma online, his portrait beside Evil Ryu, game folders with names of any language', 'select_safety', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: an Akuma nobody agreed on in reach online is caught', 'select_safety_defect --defect=closed_akuma_reachable', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: the guest''s own way to a closed Akuma is caught', 'select_safety_defect --defect=guest_grid_left_open', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: an Akuma who loses his palette beside Evil Ryu is caught', 'select_safety_defect --defect=akuma_palette_lent', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: a file name of another language that stops the port is caught', 'select_safety_defect --defect=names_need_code_page', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability: an online fight starts from one state on both sides, or ends for both in a limited time', 'fight_start', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability counterproof: a refused fight that holds both players is caught', 'fight_start_defect --defect=refusal_never_ends', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability counterproof: a player left waiting for an answer is caught', 'fight_start_defect --defect=no_answer_never_ends', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability counterproof: a slow start cut short is caught', 'fight_start_defect --defect=stage_time_carried', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability counterproof: a fight from two different states is caught', 'fight_start_defect --defect=different_state_accepted', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability counterproof: a match given up because its host was busy is caught', 'fight_start_defect --defect=busy_host_given_up', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('pre-release-stability: the sound cut held at the end of a match, with threads that meet at chosen points', 'fade_cut', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: a held cut read after its lock is caught', 'fade_cut --defect=cut_read_after_unlock', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: a lock held while the game runs its sounds is caught', 'fade_cut --defect=lock_over_the_game', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: a cut of the last match in the next one is caught', 'fade_cut --defect=cut_outlives_its_music', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: a held cut that is lost is caught', 'fade_cut --defect=cut_lost_without_music', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability: the extra fighters are not offered without the memory of their moves', 'ultra_offer', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-stability counterproof: extra fighters offered without that memory are caught', 'ultra_offer_defect --defect=offered_without_memory', 'Base013', 'TU023', 'Hooks and patches'),
+    @('pre-release-performance: frames played again, saved states and lines written on good and bad links', 'rollback_work', 'Rollback'),
+    @('pre-release-performance counterproof: a line for every frame taken back is caught', 'rollback_work_defect --defect=every_rollback_logged', 'Rollback'),
     @('akuma bug fixes (setting, Remix frame patches on both builds, Classic and online safety, rejection)', 'akuma_bug_fixes', 'Base013', 'TU023', 'Hooks and patches', 'Settings'),
     @('versus cpu (opponent model, lobby patches, guest AI path on both images, hooks)', 'versus_cpu', 'Local multiplayer', 'Base013', 'TU023', 'Hooks and patches'),
     @('character moves page, winner quotes and legacy text lines', 'character_moves', 'Base013', 'TU023'),
@@ -243,6 +263,7 @@ $Suites = @(
     @('violent ken audio (package, Ken event map, side routing, announcer)', 'violent_ken_audio', 'Base013', 'TU023'),
     @('akuma setting', 'akuma_setting', 'Settings', 'Base013', 'TU023'),
     @('fighter identity', 'fighter_identity', 'Base013', 'TU023'),
+    @('rollback counterproof: a crash, a hang, a cut trace or another failure proves nothing', 'rollback_verdict', 'Base013', 'TU023', 'Rollback'),
     @('ultra navigation', 'ultra_navigation', 'Base013', 'TU023'),
     @('ultra portraits', 'ultra_portraits', 'Base013', 'TU023'),
     @('ultra select presentation', 'ultra_select_presentation', 'Base013', 'TU023'),
@@ -1054,6 +1075,79 @@ foreach ($case in @(
     }
 }
 
+# Evil Ryu and Violent Ken after different histories, and a match that a fault ends.
+foreach ($image in 'base013', 'tu023') {
+    $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+    foreach ($case in @(
+            @('', '', 'pre-release-stability: Evil Ryu and Violent Ken in the same state whatever a player did before (histories, heaps, sides, styles, frames taken back)'),
+            @('_work', '--work', 'pre-release-performance: what Evil Ryu and Violent Ken cost a frame, and no memory kept'),
+            @('_addresses_from_heap', '--defect=addresses_from_heap', 'pre-release-stability counterproof: copies wherever the heap has room are caught'),
+            @('_taken_memory_overwritten', '--defect=taken_memory_overwritten', 'pre-release-stability counterproof: copies over memory in use are caught'),
+            @('_draws_follow_seed', '--defect=draws_follow_seed', 'pre-release-stability counterproof: random draws that follow the seed of the select are caught'),
+            @('_trail_in_the_fight', '--defect=trail_in_the_fight', 'pre-release-stability counterproof: a fight that depends on the trail behind a fighter is caught'),
+            @('_copy_too_long', '--defect=copy_too_long', 'pre-release-stability counterproof: a write past the copies is caught'),
+            @('_rollback_forgets_moves', '--defect=rollback_forgets_moves', 'pre-release-stability counterproof: a rollback without the extra fighters'' moves is caught'),
+            @('_memory_grows', '--defect=memory_grows', 'pre-release-performance counterproof: memory kept after every fight is caught'))) {
+        $suffix, $mode, $title = $case
+        $suite = 'secret_determinism'
+        $target = if ($mode -like '--defect=*') { "ssf2t_${suite}_defect_tests" } else { "ssf2t_${suite}_tests" }
+        $step = New-SuiteStep -Id "windows/secret_determinism_$image$suffix" -Name "$title ($image)" -In $buildArea, 'Rollback', 'Hooks and patches' `
+            -Target $target -SuiteArgs (@($image) + @($mode | Where-Object { $_ })) -Alone:($mode -eq '--work')
+        $step.Timeout = 1800
+        Add-Step $step
+    }
+    foreach ($case in @(
+            @('', 'pre-release-stability: the record of a match with Evil Ryu and Violent Ken, offline and in a session'),
+            @('counted_without_the_game', 'pre-release-stability counterproof: a match counted that the game does not count is caught'),
+            @('session_row_left', 'pre-release-stability counterproof: a win of an extra fighter left on his carrier''s row is caught'),
+            @('winner_swapped', 'pre-release-stability counterproof: a win recorded for the loser is caught'),
+            @('counted_twice', 'pre-release-stability counterproof: a match counted twice is caught'))) {
+        $defect, $title = $case
+        $suffix = if ($defect) { "_$defect" } else { '' }
+        $suite = 'match_record'
+        $target = if ($defect) { "ssf2t_${suite}_defect_tests" } else { "ssf2t_${suite}_tests" }
+        Add-Step (New-SuiteStep -Id "windows/match_record_$image$suffix" -Name "$title ($image)" -In $buildArea, 'Hooks and patches' `
+                -Target $target -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', 'pre-release-stability: the buffer of a replaced text table goes back to the game, once'),
+            @('original_left', 'pre-release-stability counterproof: a replaced text buffer that is kept is caught'),
+            @('unchanged_given_back', 'pre-release-stability counterproof: a text buffer given back while the game reads it is caught'),
+            @('copy_given_back', 'pre-release-stability counterproof: the wrong text buffer given back is caught'))) {
+        $defect, $title = $case
+        $suffix = if ($defect) { "_$defect" } else { '' }
+        $suite = 'text_buffer'
+        $target = if ($defect) { "ssf2t_${suite}_defect_tests" } else { "ssf2t_${suite}_tests" }
+        Add-Step (New-SuiteStep -Id "windows/text_buffer_$image$suffix" -Name "$title ($image)" -In $buildArea, 'Hooks and patches' `
+                -Target $target -SuiteArgs (@($image) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" })))
+    }
+    foreach ($case in @(
+            @('', '--scenario', 'fault', 'ssf2t_fight_player', 'pre-release-stability: two recompiled games: a fight that breaks ends the match, and the next one plays'),
+            @('_defect', '--defect', 'fault_keeps_match', 'ssf2t_fight_player_defect', 'pre-release-stability counterproof: a match kept after its fight broke is caught'))) {
+        $suffix, $kind, $what, $target, $title = $case
+        $step = New-FightMatchStep -Id "windows/pre_release_fault_$image$suffix" -Name '' -In $buildArea, 'Player Match', 'Rollback' -Image $image -What $kind, $what -Target $target
+        $step.Name = "$title ($image)"
+        Add-Step $step
+    }
+    foreach ($case in @(
+            @('secrets', '--scenario', 'pre-release-stability: two recompiled games: Evil Ryu, Violent Ken and Akuma in whole matches after different histories'),
+            @('endings', '--scenario', 'pre-release-stability: two recompiled games: a win on time, a draw, a double knockout, a super, and the match after them'),
+            @('one_sided', '--scenario', 'pre-release-stability: two recompiled games: extra fighters only one player turned on or has'),
+            @('refused', '--scenario', 'pre-release-stability: two recompiled games: a fight that cannot start ends for both, and the next match plays'),
+            @('refusal_holds', '--defect', 'pre-release-stability counterproof: players held by a refused fight are caught'),
+            @('different_start_accepted', '--defect', 'pre-release-stability counterproof: a fight from two different starts is caught'),
+            @('time_over_reported_wrong', '--defect', 'pre-release-stability counterproof: a wrong winner after rounds that end on time is caught'),
+            @('result_reported_twice', '--defect', 'pre-release-stability counterproof: a result the service hears twice is caught'),
+            @('tables_differ', '--defect', 'pre-release-stability counterproof: move tables at another address in one of the games are caught'),
+            @('identity_lost', '--defect', 'pre-release-stability counterproof: Evil Ryu reported as Ryu is caught'))) {
+        $what, $kind, $title = $case
+        $target = if ($kind -eq '--defect') { 'ssf2t_fight_player_defect' } else { 'ssf2t_fight_player' }
+        $step = New-FightMatchStep -Id "windows/pre_release_match_${image}_$what" -Name '' -In $buildArea, 'Player Match', 'Rollback' -Image $image -What $kind, $what -Target $target
+        $step.Name = "$title ($image)"
+        Add-Step $step
+    }
+}
+
 # The recompiled game code itself, with the port's hooks, against the local lobby; --defect runs reintroduce a
 # regression and pass only when the checks catch it.
 foreach ($image in 'base013', 'tu023') {
@@ -1753,6 +1847,18 @@ if ($IncludeLinux -and $IncludeWindows) {
             '--linux-node', $LinuxInfo['node_path'], '--linux-source', $LinuxWork.Work)
     }
     foreach ($image in 'base013', 'tu023') {
+        $digests = New-ValidationStep -Id "cross/secret_determinism_$image" -Name "pre-release-stability: the same fights of Evil Ryu and Violent Ken on Windows and on Linux ($image)" `
+            -Stage 'Windows against Linux' -Areas $CrossArea -File $Node -Directory $Root -Timeout 900 -Precheck {
+            param($step)
+            if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
+            Get-BuildBlock $step.Data.Target
+        } -OnStart {
+            param($step)
+            $step.Arguments += @('--distro', $LinuxWork.Distro, '--linux', $LinuxWork.Build)
+        } -Arguments @((Join-Path $Root 'tests\fight_digests.mjs'), '--image', $image, '--windows', $BuildDir) `
+            -Data @{ Target = 'ssf2t_secret_determinism_tests'; Requires = @('windows/build', "linux/secret_determinism_$image", "linux/secret_determinism_${image}_addresses_from_heap"); Targets = @{} }
+        $digests.Needs = @('linux/gate')
+        Add-Step $digests
         foreach ($side in 'windows', 'linux') {
             $first, $other = if ($side -eq 'windows') { 'Windows', 'Linux' } else { 'Linux', 'Windows' }
             foreach ($case in @(
@@ -1765,6 +1871,12 @@ if ($IncludeLinux -and $IncludeWindows) {
                 $match.Data.Requires = @('windows/build', "linux/fight_match_${image}_$(if ($scenario -eq 'cross') { 'direct' } else { $scenario })")
                 Add-Step $match
             }
+            $match = New-FightMatchStep -Id "cross/pre_release_match_${image}_${side}_secrets" -Name '' `
+                -In $CrossArea -Image $image -What '--scenario', 'secrets_cross', '--host', $side -Stage 'Windows against Linux' -OnStart $PlayWithLinux
+            $match.Name = "pre-release-stability: Evil Ryu and Violent Ken in a match, $first hosts and $other joins ($image)"
+            $match.Needs = @('linux/gate')
+            $match.Data.Requires = @('windows/build', "linux/pre_release_match_${image}_secrets")
+            Add-Step $match
         }
         foreach ($case in @(
                 @('platform_sends_inputs_swapped', 'inputs Linux sends in another byte order'),

@@ -168,7 +168,8 @@ TickStatus Session::RunFrame(InputWord local_sample, uint64_t now_ms) {
 
 void Session::Stop(uint64_t now_ms) {
   now_ms_ = now_ms;
-  if (state_ == SessionState::kRunning || state_ == SessionState::kConnected) {
+  // A faulted fight can follow nothing more, so the peer is told at once instead of waiting out its timeout.
+  if (state_ == SessionState::kRunning || state_ == SessionState::kConnected || state_ == SessionState::kFaulted) {
     Send(Bye{ByeReason::kQuit}, session_id_);
     Send(Bye{ByeReason::kQuit}, session_id_);
   }

@@ -13,6 +13,7 @@
 #include "character/akuma.h"
 #include "character/character_packages.h"
 #include "character/ultra_fighters.h"
+#include "character/ultra_move_memory.h"
 #include "character/violent_ken_data.h"
 #include "local_session.h"
 #include "netplay/online_game_socket.h"
@@ -80,9 +81,9 @@ const char* PlatformName() {
 online::SecretCapabilities LocalSecretCapabilities() {
   online::SecretCapabilities secret;
   secret.supports = {true, true, true};
-  secret.enabled = {character::AkumaEnabled(), character::UltraFightersEnabled() && character::EvilRyuPackagesReady(),
-                    character::UltraFightersEnabled() && character::ViolentKenPackagesReady() &&
-                        character::ViolentKenGameplayReady()};
+  const bool extra = character::UltraFightersEnabled() && !character::UltraMoveMemoryRefused();
+  secret.enabled = {character::AkumaEnabled(), extra && character::EvilRyuPackagesReady(),
+                    extra && character::ViolentKenPackagesReady() && character::ViolentKenGameplayReady()};
   return secret;
 }
 

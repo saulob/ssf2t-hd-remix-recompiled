@@ -1,8 +1,8 @@
-#include <array>
 #include <cstdint>
 
 #include <rex/kernel/heap.h>
-#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
 #include "character/evil_ryu_actions.h"
@@ -11,6 +11,7 @@
 #include "character/ultra_audio.h"
 #include "character/ultra_navigation.h"
 #include "character/ultra_fight.h"
+#include "character/ultra_move_memory.h"
 #include "character/violent_ken_actions.h"
 #include "guest_memory.h"
 #include "netplay/fight_snapshot.h"
@@ -73,6 +74,34 @@ REX_EXTERN(tu023_sub_82379B80);
 #endif
 
 namespace ssf2t::character {
+namespace {
+
+bool ReserveRange() {
+  using namespace rex::kernel;
+  const ThreadState* thread = ThreadState::Get();
+  GuestAddressSpace* memory = thread ? thread->GetAddressSpace() : nullptr;
+  BaseHeap* heap = memory ? memory->LookupHeap(UltraMoveMemory::kBase) : nullptr;
+  if (!heap) return false;
+  // Only a reserve on its own fails over pages in use; together with a commit the SDK takes them over.
+  const auto take = [heap](uint32_t type) {
+    return heap->AllocFixed(UltraMoveMemory::kBase, UltraMoveMemory::kBytes, UltraMoveMemory::kPageBytes, type,
+                            kMemoryProtectRead | kMemoryProtectWrite);
+  };
+  return take(kMemoryAllocationReserve) && take(kMemoryAllocationCommit);
+}
+
+}  // namespace
+
+bool ReserveUltraMoveMemory() {
+  static const bool reserved = [] {
+    const bool taken = ReserveRange();
+    g_ultra_move_memory_refused = !taken;
+    if (!taken) REXLOG_ERROR("Evil Ryu and Violent Ken: guest memory at {:08X} is not free", UltraMoveMemory::kBase);
+    return taken;
+  }();
+  return reserved;
+}
+
 namespace {
 
 struct Base013Moves {
@@ -262,70 +291,58 @@ uint32_t ActionTableAddress(const uint8_t* base, uint32_t fighter) {
   return LoadBE32(GuestHost(base, H::kActionTables + uint32_t(slot) * 4), 0);
 }
 
-uint32_t GuestAlloc(uint32_t bytes) { return REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(bytes); }
+bool InUltraMoveMemory(uint32_t address) { return address - UltraMoveMemory::kBase < UltraMoveMemory::kBytes; }
+
+template <typename H>
+int SideOf(const uint8_t* base, uint32_t fighter) {
+  const uint32_t block = LoadBE32(GuestHost(base, H::Netplay::kFighterBlockPointer), 0);
+  return fighter == block + netplay::kFighterOffsets[1] ? 1 : 0;
+}
 
 template <typename H>
 const EvilActionTable* TableFor(uint8_t* base, uint32_t fighter) {
   const uint32_t address = ActionTableAddress<H>(base, fighter);
-  if (address < 0x10000 || address >= 0xFFFF0000u) return nullptr;
-  auto& tables = GlobalEvilActionTables();
-  for (const EvilActionTable& table : tables) {
-    if (table.table() == address) return &table;
-  }
-  static std::array<uint32_t, 2> memory{};
-  static size_t next = 0;
-  const size_t slot = next++ % tables.size();
-  if (memory[slot] == 0) memory[slot] = GuestAlloc(kEvilActionBytes);
-  if (memory[slot] == 0 || !tables[slot].Build(base, address, memory[slot], kEvilActionBytes)) return nullptr;
-  return &tables[slot];
+  if (!netplay::PlausibleGuestPointer(address)) return nullptr;
+  const int side = SideOf<H>(base, fighter);
+  EvilActionTable& table = GlobalEvilActionTables()[size_t(side)];
+  if (table.table() == address) return &table;
+  if (!ReserveUltraMoveMemory()) return nullptr;
+  const uint32_t memory = UltraMoveMemory::At(side, UltraMoveMemory::kEvilActions);
+  return table.Build(base, address, memory, kEvilActionBytes) ? &table : nullptr;
+}
+
+// Moves the guest pointer at `field` of the fighter to the side's own copy. `build` writes the copy on every move, so
+// nothing of an earlier fight stays in it.
+template <typename H, typename Build>
+void UseOwnCopy(uint8_t* base, uint32_t fighter, uint32_t field, uint32_t offset, Build build) {
+  const uint32_t source = LoadBE32(GuestHost(base, fighter + field), 0);
+  if (!netplay::PlausibleGuestPointer(source) || InUltraMoveMemory(source) || !ReserveUltraMoveMemory()) return;
+  const uint32_t copy = UltraMoveMemory::At(SideOf<H>(base, fighter), offset);
+  if (build(source, copy)) GuestStoreBE32(base, fighter + field, copy);
 }
 
 // The fighter reads its boxes through its own pack pointer, so swapping it changes Evil Ryu without touching Ryu.
+template <typename H>
 void UseEvilPack(uint8_t* base, uint32_t fighter) {
-  static std::array<uint32_t, 2> source{};
-  static std::array<uint32_t, 2> memory{};
-  static size_t next = 0;
-  const uint32_t pack = LoadBE32(GuestHost(base, fighter + kBoxPack), 0);
-  if (pack < 0x10000 || pack >= 0xFFFF0000u || pack == memory[0] || pack == memory[1]) return;
-  for (size_t i = 0; i < source.size(); ++i) {
-    if (source[i] == pack) return GuestStoreBE32(base, fighter + kBoxPack, memory[i]);
-  }
-  const size_t slot = next++ % source.size();
-  if (memory[slot] == 0) memory[slot] = GuestAlloc(kEvilPackBytes);
-  if (memory[slot] == 0) return;
-  BuildEvilPack(base, pack, memory[slot]);
-  source[slot] = pack;
-  GuestStoreBE32(base, fighter + kBoxPack, memory[slot]);
+  UseOwnCopy<H>(base, fighter, kBoxPack, UltraMoveMemory::kEvilPack, [base](uint32_t pack, uint32_t copy) {
+    BuildEvilPack(base, pack, copy);
+    return true;
+  });
 }
-
-struct WalkRows {
-  std::array<uint32_t, 2> source{};
-  std::array<uint32_t, 2> memory{};
-  size_t next = 0;
-};
 
 // Walk speeds are read through the fighter's own row pointer, so the carrier keeps the shared table.
-void UseWalkRow(uint8_t* base, uint32_t fighter, WalkRows& rows, int16_t forward, int16_t back) {
-  const uint32_t row = LoadBE32(GuestHost(base, fighter + kWalkRow), 0);
-  if (row < 0x10000 || row >= 0xFFFF0000u || row == rows.memory[0] || row == rows.memory[1]) return;
-  for (size_t i = 0; i < rows.source.size(); ++i) {
-    if (rows.source[i] == row) return GuestStoreBE32(base, fighter + kWalkRow, rows.memory[i]);
-  }
-  const size_t slot = rows.next++ % rows.source.size();
-  if (rows.memory[slot] == 0) rows.memory[slot] = GuestAlloc(kEvilWalkBytes);
-  if (rows.memory[slot] == 0 || !BuildWalkRow(base, row, rows.memory[slot], forward, back)) return;
-  rows.source[slot] = row;
-  GuestStoreBE32(base, fighter + kWalkRow, rows.memory[slot]);
-}
-
+template <typename H>
 void UseEvilWalk(uint8_t* base, uint32_t fighter) {
-  static WalkRows rows;
-  UseWalkRow(base, fighter, rows, kEvilWalkForward, kEvilWalkBack);
+  UseOwnCopy<H>(base, fighter, kWalkRow, UltraMoveMemory::kEvilWalk, [base](uint32_t row, uint32_t copy) {
+    return BuildWalkRow(base, row, copy, kEvilWalkForward, kEvilWalkBack);
+  });
 }
 
+template <typename H>
 void UseViolentWalk(uint8_t* base, uint32_t fighter) {
-  static WalkRows rows;
-  UseWalkRow(base, fighter, rows, kViolentWalkForward, kViolentWalkBack);
+  UseOwnCopy<H>(base, fighter, kWalkRow, UltraMoveMemory::kViolentWalk, [base](uint32_t row, uint32_t copy) {
+    return BuildWalkRow(base, row, copy, kViolentWalkForward, kViolentWalkBack);
+  });
 }
 
 template <typename H>
@@ -381,38 +398,25 @@ template <typename H>
 const ViolentActionTable* ViolentTableFor(uint8_t* base, uint32_t fighter) {
   const uint32_t address = ActionTableAddress<H>(base, fighter);
   const ViolentKenGameplay* gameplay = LoadedViolentKenGameplay();
-  if (!gameplay || address < 0x10000 || address >= 0xFFFF0000u) return nullptr;
-  auto& tables = GlobalViolentActionTables();
-  for (const ViolentActionTable& table : tables) {
-    if (table.table() == address) return &table;
-  }
-  static std::array<uint32_t, 2> memory{};
-  static size_t next = 0;
-  const size_t slot = next++ % tables.size();
-  if (memory[slot] == 0) memory[slot] = GuestAlloc(kViolentActionBytes);
-  if (memory[slot] == 0 || !tables[slot].Build(base, address, memory[slot], kViolentActionBytes, *gameplay)) {
-    return nullptr;
-  }
-  return &tables[slot];
+  if (!gameplay || !netplay::PlausibleGuestPointer(address)) return nullptr;
+  const int side = SideOf<H>(base, fighter);
+  ViolentActionTable& table = GlobalViolentActionTables()[size_t(side)];
+  if (table.table() == address) return &table;
+  if (!ReserveUltraMoveMemory()) return nullptr;
+  const uint32_t memory = UltraMoveMemory::At(side, UltraMoveMemory::kViolentActions);
+  return table.Build(base, address, memory, kViolentActionBytes, *gameplay) ? &table : nullptr;
 }
 
 // The fighter reads its boxes through its own pack pointer, so swapping it changes Violent Ken without touching Ken.
+template <typename H>
 void UseViolentPack(uint8_t* base, uint32_t fighter) {
-  static std::array<uint32_t, 2> source{};
-  static std::array<uint32_t, 2> memory{};
-  static size_t next = 0;
   const ViolentKenGameplay* gameplay = LoadedViolentKenGameplay();
-  const uint32_t pack = LoadBE32(GuestHost(base, fighter + kBoxPack), 0);
-  if (!gameplay || pack < 0x10000 || pack >= 0xFFFF0000u || pack == memory[0] || pack == memory[1]) return;
-  for (size_t i = 0; i < source.size(); ++i) {
-    if (source[i] == pack) return GuestStoreBE32(base, fighter + kBoxPack, memory[i]);
-  }
-  const size_t slot = next++ % source.size();
-  if (memory[slot] == 0) memory[slot] = GuestAlloc(kViolentPackBytes);
-  if (memory[slot] == 0) return;
-  BuildViolentPack(base, pack, memory[slot], *gameplay);
-  source[slot] = pack;
-  GuestStoreBE32(base, fighter + kBoxPack, memory[slot]);
+  if (!gameplay) return;
+  UseOwnCopy<H>(base, fighter, kBoxPack, UltraMoveMemory::kViolentPack,
+                [base, gameplay](uint32_t pack, uint32_t copy) {
+                  BuildViolentPack(base, pack, copy, *gameplay);
+                  return true;
+                });
 }
 
 int32_t FacingSign(const uint8_t* base, uint32_t fighter) { return U8(base, fighter + kFacing) != 0 ? 1 : -1; }
@@ -565,8 +569,8 @@ void TrackSpecials(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint32_t fighter = ActiveFighter<H>(base);
   const int side = EvilSide<H>(base, fighter);
   if (side < 0) return original(ctx, base);
-  UseEvilPack(base, fighter);
-  UseEvilWalk(base, fighter);
+  UseEvilPack<H>(base, fighter);
+  UseEvilWalk<H>(base, fighter);
   TrackGround<H>(base, fighter, GlobalHostMoves().For(side));
   if (GlobalHostMoves().Active(side) && U8(base, fighter + kState) != kClassSpecial) {
     EndHostMove(base, fighter, side);
@@ -582,8 +586,8 @@ void TrackKenSpecials(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint32_t fighter = ActiveFighter<H>(base);
   const int violent = ViolentKenSide<typename H::Netplay>(base, fighter);
   if (violent < 0) return original(ctx, base);
-  UseViolentPack(base, fighter);
-  UseViolentWalk(base, fighter);
+  UseViolentPack<H>(base, fighter);
+  UseViolentWalk<H>(base, fighter);
   TrackGround<H>(base, fighter, GlobalHostMoves().For(violent));
   if (GlobalHostMoves().Active(violent) && U8(base, fighter + kState) != kClassSpecial) {
     EndHostMove(base, fighter, violent);
@@ -1011,8 +1015,8 @@ void LookupAction(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint32_t fighter = ActiveFighter<H>(base);
   if (ViolentKenSide<typename H::Netplay>(base, fighter) >= 0) {
     if (CpuControlled(base, fighter)) {
-      UseViolentPack(base, fighter);
-      UseViolentWalk(base, fighter);
+      UseViolentPack<H>(base, fighter);
+      UseViolentWalk<H>(base, fighter);
     }
     if (!LookupViolentAction<H>(ctx, base, original, fighter)) original(ctx, base);
     ApplyViolentMovement(base, fighter, H::Netplay::kFightWork);
@@ -1021,8 +1025,8 @@ void LookupAction(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const int side = EvilSide<H>(base, fighter);
   if (side < 0) return original(ctx, base);
   if (CpuControlled(base, fighter)) {
-    UseEvilPack(base, fighter);
-    UseEvilWalk(base, fighter);
+    UseEvilPack<H>(base, fighter);
+    UseEvilWalk<H>(base, fighter);
   }
   const EvilActionTable* table = TableFor<H>(base, fighter);
   if (!table) return original(ctx, base);

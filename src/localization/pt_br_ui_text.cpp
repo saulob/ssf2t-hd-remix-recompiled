@@ -523,6 +523,7 @@ Online Match	Partida Online
 In game	Em jogo
  · v	 · v
 Game versions do not match.	As versões do jogo não são compatíveis.
+The fight could not start on both sides. The match was closed.	A luta não pôde começar nos dois lados. A partida foi encerrada.
 No player has that friend code.	Nenhum jogador tem esse código de amigo.
 That player is not your friend.	Esse jogador não é seu amigo.
 Your friend is not online.	Seu amigo não está online.

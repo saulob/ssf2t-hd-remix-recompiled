@@ -860,6 +860,36 @@ exit (Complete-Validation $run)
             'global_feature_parity_static' | Where-Object { $local.Ids -notcontains "windows/$_" }).Count -eq 0 -and
         @($local.Ids | Where-Object { $_ -match '^windows/(rexglue_|guest_code|local_match|local_transport|local_multiplayer|friend_match_defect|friend_invite_defect|fight_match_[a-z0-9]+_(evening|resources|stability)$)' -or $gate.Ids -notcontains $_ }).Count -eq 0 -and
         @(@($friends.Ids) + $minor.Ids + $cleanup.Ids | Where-Object { $_ -match '/(local_(play|sound|handover|updater)|instance_port|online_instances)' }).Count -eq 0)
+    $stable = Invoke-Gate '-Filter', 'pre-release-stability', '-List', '-Platform', 'Windows'
+    $fast = Invoke-Gate '-Filter', 'pre-release-performance', '-List', '-Platform', 'Windows'
+    $release = Invoke-Gate '-Filter', 'pre-release-stability-performance', '-List', '-Platform', 'Windows'
+    Check "-Filter pre-release-stability selects its suites, their counterproofs and single scenarios of the reports ($($stable.Ids.Count))" ($stable.Code -eq 0 -and
+        @('select_safety', 'select_safety_defect_--defect=closed_akuma_reachable', 'select_safety_defect_--defect=guest_grid_left_open', 'select_safety_defect_--defect=akuma_palette_lent',
+            'select_safety_defect_--defect=names_need_code_page', 'secret_determinism_base013', 'secret_determinism_tu023', 'secret_determinism_base013_addresses_from_heap',
+            'secret_determinism_tu023_taken_memory_overwritten', 'secret_determinism_base013_rollback_forgets_moves', 'pre_release_fault_base013', 'pre_release_fault_tu023',
+            'fight_start', 'fight_start_defect_--defect=refusal_never_ends', 'fade_cut', 'fade_cut_--defect=cut_read_after_unlock', 'ultra_offer',
+            'ultra_offer_defect_--defect=offered_without_memory', 'secret_determinism_base013_copy_too_long', 'secret_determinism_tu023_draws_follow_seed',
+            'secret_determinism_tu023_trail_in_the_fight', 'pre_release_match_base013_secrets', 'pre_release_match_tu023_endings',
+            'match_record_base013', 'match_record_tu023_session_row_left', 'text_buffer_base013', 'text_buffer_tu023_original_left', 'pre_release_match_tu023_one_sided', 'pre_release_match_base013_refused', 'pre_release_match_tu023_tables_differ',
+            'pre_release_fault_base013_defect', 'pre_release_fault_tu023_defect', 'fight_match_base013_evening', 'match_end_fade_tu023', 'cpu_palette_base013' |
+                Where-Object { $stable.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($stable.Ids | Where-Object { $_ -match '^windows/(rollback_work|secret_determinism_[a-z0-9]+_(work|memory_grows)|rexglue_|guest_code|friend_|fight_match_[a-z0-9]+_(resources|stability|transports)$)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    Check "-Filter pre-release-performance selects its suites, their counterproofs and single scenarios of the reports ($($fast.Ids.Count))" ($fast.Code -eq 0 -and
+        @('rollback_work', 'rollback_work_defect_--defect=every_rollback_logged', 'secret_determinism_base013_work', 'secret_determinism_tu023_work', 'secret_determinism_base013_memory_grows',
+            'secret_determinism_tu023_memory_grows', 'present_latency', 'gpu_fence_wait', 'audio_worker', 'online_latency', 'log_digest', 'fight_match_tu023_resources' |
+                Where-Object { $fast.Ids -notcontains "windows/$_" }).Count -eq 0 -and
+        @($fast.Ids | Where-Object { $_ -match '^windows/(select_|pre_release_|fight_start|fade_cut|ultra_offer|match_record|text_buffer|cpu_palette|rexglue_|guest_code|fight_match_[a-z0-9]+_(evening|direct)$)' -or $gate.Ids -notcontains $_ }).Count -eq 0)
+    $either = @(@($stable.Ids) + $fast.Ids | Sort-Object -Unique)
+    Check "-Filter pre-release-stability-performance is the other two together, each step once ($($release.Ids.Count))" ($release.Code -eq 0 -and
+        (@($release.Ids | Sort-Object) -join ' ') -ceq ($either -join ' '))
+    $verdict = Invoke-Gate '-Filter', 'rollback-counterproof-safety', '-List', '-Platform', 'Windows'
+    $verdictSteps = @('secret_determinism_base013', 'secret_determinism_tu023', 'secret_determinism_base013_rollback_forgets_moves',
+        'secret_determinism_tu023_rollback_forgets_moves', 'rollback_verdict' | ForEach-Object { "windows/$_" })
+    Check "-Filter rollback-counterproof-safety selects the determinism suites, the forgotten moves and their verdict alone ($($verdict.Ids.Count))" ($verdict.Code -eq 0 -and
+        @($verdictSteps | Where-Object { $verdict.Ids -notcontains $_ }).Count -eq 0 -and
+        @($verdict.Ids | Where-Object { $_ -match '^windows/(secret_determinism|pre_release_|fight_|select_|match_record|text_buffer)' -and $verdictSteps -notcontains $_ }).Count -eq 0)
+    Check 'no earlier filter gained a step of the pre-release suites' (@(@($friends.Ids) + $visits.Ids + $minor.Ids + $cleanup.Ids + $local.Ids + $sdk.Ids + $latency.Ids |
+                Where-Object { $_ -match '/(select_safety|rollback_work|secret_determinism|pre_release_|fight_start|fade_cut|ultra_offer|match_record|text_buffer)' }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
     Check 'a filter name ignores case' (($upper.Ids -join ' ') -ceq ($old.Ids -join ' '))
     foreach ($arguments in @(@('-Issue', '99'), @('-Issue', 'two'), @('-Issue', '2', '-Filter', 'netplay'))) {

@@ -102,7 +102,7 @@ inline bool BuildEvilWalk(uint8_t* base, uint32_t row, uint32_t memory) {
 inline constexpr uint8_t kAttackSenpu = 74;
 inline constexpr uint8_t kAttackTatsuStart = 75;
 
-// Per ruleset table storage, shared by both sides: the two fighters may use the same table.
+// One per side, so that a side's addresses never depend on the other's fighter.
 std::array<EvilActionTable, 2>& GlobalEvilActionTables();
 EvilPose EvilPoseAtRecord(uint32_t record);
 

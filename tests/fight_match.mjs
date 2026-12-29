@@ -22,7 +22,8 @@ const LOBBY_REST_MS = 40_000;  // on its clock: it allows two new Online Matches
 const MEBIBYTE = 2 ** 20;
 const UNCONFIRMED = 10;  // frames at the end of a fight that the other player's inputs may still change
 const FULL_HEALTH = 144;
-const RYU = 0, KEN = 4;
+const RYU = 0, KEN = 4, AKUMA = 16, EVIL_RYU = 17, VIOLENT_KEN = 18;  // as the online service counts them
+const ALL_SECRETS = 'akuma,evil,violent';
 const SCENE = { select: 0, roundStart: 1, round: 2, over: 3 };
 // The games keep their files by player name under the temporary folder: each run has its own.
 const RUN_DIRECTORY = mkdtempSync(join(tmpdir(), 'ssf2t_fight_'));
@@ -42,7 +43,18 @@ const PLANS = {
   short: { fighters: [RYU, KEN], wins: [1, 0] },
   revenge: { fighters: [KEN, RYU], wins: [0, 1] },
   natural: { fighters: [RYU, KEN], wins: null },
+  evil_violent: { who: [EVIL_RYU, VIOLENT_KEN], needs: 2 },
+  violent_evil: { who: [VIOLENT_KEN, EVIL_RYU], needs: 1 },
+  evil_evil: { who: [EVIL_RYU, EVIL_RYU], needs: 1 },
+  violent_violent: { who: [VIOLENT_KEN, VIOLENT_KEN], needs: 1 },
+  evil_ryu: { who: [EVIL_RYU, RYU], needs: 1 },
+  violent_ken: { who: [VIOLENT_KEN, KEN], needs: 1 },
+  akuma_evil: { who: [AKUMA, EVIL_RYU], needs: 1 },
+  akuma_violent: { who: [AKUMA, VIOLENT_KEN], needs: 1 },
+  clock: { who: [EVIL_RYU, VIOLENT_KEN], clock: true },
+  super: { who: [RYU, EVIL_RYU], needs: 1, spends: 1 },
 };
+const planOf = (plan) => PLANS[plan.split(' ')[0]];
 
 const CHECK = {
   friends: 'two players become friends and see each other online',
@@ -70,6 +82,13 @@ const CHECK = {
   steady: 'a game and the service hold no more after many matches than after the first ones',
   gone: 'no process of a closed or killed game is left',
   closes: 'a game that is closed ends by itself, at any moment of a match',
+  secrets: 'only the extra fighters both players turned on are offered, to both alike',
+  who: 'the extra fighters fight, and are reported, as themselves',
+  moves: 'the extra fighters play their own moves in a match',
+  clock: 'rounds end in a draw on time, in a double knockout and by time',
+  super: 'a super ends a fight',
+  stuck: 'a fight that cannot start ends the match for both, in a limited time',
+  told: 'a player is told why a match was closed',
 };
 
 class CheckFailed extends Error {
@@ -133,7 +152,10 @@ class Player {
         this.current = null;
         break;
       case 'started': this.current.started = true; break;
-      case 'report': this.reports.push(words[0]); break;
+      case 'report':
+        this.reports.push(words[0]);
+        this.reported = words[1];
+        break;
       case 'match':
         this.facts.match = fields.generation ? fields : null;
         this.facts.way = fields.transport ?? this.facts.way;
@@ -202,7 +224,8 @@ const both = async (players, done, seconds) =>
 // ---- What two fights must have in common -------------------------------------------------------------------------
 
 const COLUMNS = ['frame', 'input 1', 'input 2', 'pad 1', 'pad 2', 'state', 'x 1', 'x 2', 'health 1', 'health 2', 'phase', 'round',
-  'wins 1', 'wins 2', 'winner', 'first winner', 'scene', 'beat', 'replays'];
+  'wins 1', 'wins 2', 'winner', 'first winner', 'scene', 'beat', 'replays', 'y 1', 'y 2', 'picture 1', 'picture 2', 'boxes 1',
+  'boxes 2', 'walk 1', 'walk 2', 'who 1', 'who 2', 'move 1', 'move 2', 'meter 1', 'meter 2', 'time over', 'random'];
 const AT = Object.fromEntries(COLUMNS.map((name, index) => [name, index]));
 const OF_ONE_SIDE = [AT['first winner'], AT.replays];
 const number = (record, name) => Number(record[AT[name]]);
@@ -278,6 +301,34 @@ function checkNaturalFight(frames, where) {
   must(Math.min(...health.flat()) < 0, CHECK.natural, `${where}: nobody is knocked out`);
 }
 
+function checkExtraFighters({ who, clock, spends }, frames, where) {
+  const rounds = frames.filter((record) => number(record, 'scene') === SCENE.round);
+  for (const side of [1, 2]) {
+    // Between rounds the fighter is cleared for a moment: who fights is read while the fight runs.
+    const fighting = rounds.filter((record) => number(record, 'phase') === 10);
+    const seen = [...new Set(fighting.map((record) => number(record, `who ${side}`)))];
+    must(seen.join() === `${who[side - 1]}`, CHECK.who, `${where}: fighter ${side} is ${seen.join(' and ')}, wanted ${who[side - 1]}`);
+  }
+  // A round's first frame still holds the result of the one before it.
+  const of = (round) => {
+    const its = rounds.filter((record) => number(record, 'round') === round);
+    return its.slice(Math.max(0, its.findIndex((record) => number(record, 'phase') === 10)));
+  };
+  if (clock) {
+    const [even, down, last] = [0, 1, 2].map(of);
+    const seenIn = (round) => ['winner', 'time over', 'health 1', 'health 2', 'phase']
+      .map((name) => `${name} ${[...new Set(round.map((record) => number(record, name)))].slice(-6).join('/')}`).join(', ');
+    must(even.some((record) => number(record, 'time over')) && even.some((record) => number(record, 'winner') === 255), CHECK.clock, `${where}: no draw on time`);
+    must(down.some((record) => number(record, 'winner') === 255) && !down.some((record) => number(record, 'time over')), CHECK.clock, `${where}: no double knockout in ${down.length} frames (${seenIn(down)}); the round before: ${seenIn(even)}`);
+    must(last.some((record) => number(record, 'time over')) && !last.some((record) => number(record, 'winner') === 255), CHECK.clock, `${where}: no win by time in ${last.length} frames (${seenIn(last)})`);
+  } else if (spends) {
+    const meters = rounds.map((record) => number(record, `meter ${spends}`));
+    must(meters.some((meter, index) => index && meter < meters[index - 1]), CHECK.super, `${where}: the meter is never spent`);
+  }
+}
+
+const movesIn = (frames, side) => frames.some((record) => number(record, `move ${side}`));
+
 const winsOf = (frames) => [1, 2].map((side) => Math.max(...frames.map((record) => number(record, `wins ${side}`))));
 
 // ---- Two players, their lobby and their network ----------------------------------------------------------------------
@@ -309,6 +360,7 @@ class Match {
       ...this.network.optionsFor(index), `--port=${7001 + index}`];
     if (network.behindFirewall) args.push('--any-interface');
     if (this.setup.defect) args.push(`--defect=${this.setup.defect}`);
+    if (this.secrets?.[index]) args.push(`--secrets=${this.secrets[index]}`);
     return new Player({ name, token, command: player.command, args, cwd: player.cwd });
   }
 
@@ -382,6 +434,7 @@ class Match {
     must(number(frames.at(-1), 'scene') === SCENE.over, CHECK.end, `${where}: the compared frames end before the match`);
     if (plan === 'full') checkFullFight(frames, where);
     if (plan === 'natural') checkNaturalFight(frames, where);
+    if (planOf(plan).who) checkExtraFighters(planOf(plan), frames, where);
     await this.checkResult(plan, fights, frames, reports, where);
     must(guest.reports.length === others, CHECK.result, `${where}: the guest reports too`);
     this.checkFresh(frames, where);
@@ -396,14 +449,17 @@ class Match {
   }
 
   async checkResult(plan, fights, frames, reports, where) {
-    const { fighters, wins } = PLANS[plan];
+    const { fighters, wins, who, needs, clock } = planOf(plan);
     const host = this.players[this.host];
-    must(fights.every((fight) => fight.fighters === fighters.join(',')), CHECK.result, `${where}: fighters ${fights.map((fight) => fight.fighters).join(' and ')}`);
+    must(who || fights.every((fight) => fight.fighters === fighters.join(',')), CHECK.result, `${where}: fighters ${fights.map((fight) => fight.fighters).join(' and ')}`);
     const won = winsOf(frames);
-    must(wins ? won.join() === wins.join() : Math.max(...won) === 1 && Math.min(...won) === 0, CHECK.result, `${where}: ${won.join(':')} rounds`);
+    const fair = wins ? won.join() === wins.join() : clock ? won[0] === won[1] + 1 :
+      Math.max(...won) === (needs ?? 1) && Math.min(...won) < Math.max(...won);
+    must(fair, CHECK.result, `${where}: ${won.join(':')} rounds`);
     await host.until(() => host.reports.length > reports, 5);
     const winner = won[0] > won[1] ? 'p1' : 'p2';
     must(host.reports.slice(reports).join() === winner, CHECK.result, `${where}: the service hears "${host.reports.slice(reports).join()}" for ${winner}`);
+    must(!who || host.reported === who.join(), CHECK.who, `${where}: the service hears ${host.reported} for ${who?.join()}`);
   }
 
   checkFresh(frames, where) {
@@ -479,6 +535,14 @@ class Match {
     await Promise.all(this.players.map(async (player) => { if (!player.exit) await player.close(4); }));
     this.network?.close();
     await this.lobby?.close();
+  }
+
+  // Both games again, with what `secrets` turns on.
+  async restart() {
+    await this.close();
+    this.players = [this.spawn(0), this.spawn(1)];
+    await this.arrive(this.players);
+    must(await both(this.players, (player) => player.facts.friends === '1', 20), CHECK.friends, 'after a restart');
   }
 
   async comesBack(index) {
@@ -679,6 +743,103 @@ const SCENARIOS = {
 
   resources: (match) => holdsNoMore(match, 3, 8),
 
+  // A frame one game cannot save ends the match for both at once, not when the other game gives up on it.
+  async fault(match) {
+    match.network.routers(...HOUSES);
+    await match.meet(0, 'direct', 'a game that cannot save a frame');
+    for (const player of match.players) player.seen = player.fights.length;
+    must(await match.begin('full'), CHECK.start, match.where);
+    await sleep(500);
+    match.players[1].say('spoil');
+    must(await both(match.players, (player) => player.fights.length > player.seen, 3), CHECK.alone, match.where);
+    must(match.players.every((player) => player.fights.at(-1).reason === 'match_ended'), CHECK.alone, match.where);
+    await match.leave([]);
+    await match.rest();
+    await match.once(1, HOUSES, 'direct', ['short'], 'the match after it');
+  },
+
+  // The extra fighters against each other, themselves, Akuma and the guest's own, in both styles, after different
+  // histories, with late inputs, through the relay, and with either player as the host.
+  async secrets(match) {
+    match.secrets = [ALL_SECRETS, ALL_SECRETS];
+    await match.restart();
+    const [one, two] = match.players;
+    one.say('alone arcade');
+    must(await one.until(() => one.facts.alone, 60), CHECK.fight, 'a fight alone before the match');
+    match.network.condition = { delay: 4 * FRAME_MS, jitter: FRAME_MS, loss: 0.02, repeats: 0.02 };
+    match.network.routers(...HOUSES);
+    await match.meet(0, 'direct', 'one of them played the Arcade first');
+    const [fight] = await match.fight('evil_violent');
+    must(movesIn(fight.frames, 1) && movesIn(fight.frames, 2), CHECK.moves, match.where);
+    must(match.replays(fight) + match.replays(match.last[1]) > 0, CHECK.rollback, match.where);
+    must(match.players.every(({ facts }) => facts.secrets === '7'), CHECK.secrets, match.where);
+    await match.fight('akuma_evil', 'rematch');
+    await match.fight('evil_ryu classic', 'another rematch');
+    await match.leave([0]);
+    await match.rest();
+    two.say('alone training');
+    must(await two.until(() => two.facts.alone, 60), CHECK.fight, 'a fight alone between two matches');
+    match.network.condition = CALM;
+    await match.once(1, [Router.carrier, Router.cone], 'relay', ['violent_evil classic', 'akuma_violent'], 'the other one trained, on the relay');
+    await match.rest();
+    await match.once(0, HOUSES, 'direct', ['evil_evil', 'violent_violent', 'violent_ken classic', 'short'], 'mirrors, then no extra fighter');
+  },
+
+  // Rounds without a winner, by time and by a super, and nothing of them in the next fight.
+  async endings(match) {
+    match.secrets = [ALL_SECRETS, ALL_SECRETS];
+    await match.restart();
+    match.network.condition = { ...CALM, delay: 4 * FRAME_MS };
+    await match.once(0, HOUSES, 'direct', ['clock', 'super', 'clock classic', 'short'], 'time, double knockout and super');
+  },
+
+  // What only one of the two turned on, or has the files of, is not in the match.
+  async one_sided(match) {
+    for (const [index, [first, second, offered]] of [[ALL_SECRETS, 'evil', '2'], ['akuma', 'evil,violent', '0'], [ALL_SECRETS, '', '0']].entries()) {
+      match.secrets = [first, second];
+      await match.restart();
+      match.network.routers(...HOUSES);
+      await match.meet(index % 2, 'direct', `"${first}" and "${second}"`);
+      await match.fight(offered === '2' ? 'evil_ryu' : 'short');
+      const seen = match.players.map(({ facts }) => facts.secrets);
+      must(seen.every((secrets) => secrets === offered), CHECK.secrets, `${match.where}: ${seen.join(' and ')}, wanted ${offered}`);
+      await match.leave([0]);
+      await match.rest();
+    }
+  },
+
+  // The two games cannot agree on the first frame, whichever of them is the odd one.
+  async refused(match) {
+    for (const odd of [0, 1]) {
+      match.network.routers(...HOUSES);
+      await match.meet(0, 'direct', `player ${odd + 1} starts differently`);
+      for (const player of match.players) {
+        player.seen = player.fights.length;
+        player.facts.notice = '';
+      }
+      match.players[odd].say('differ');
+      for (const player of match.players) player.say('fight short');
+      must(await both(match.players, (player) => player.fights.length > player.seen, 12), CHECK.stuck, match.where);
+      const reasons = match.players.map((player) => player.fights.at(-1).reason);
+      must(reasons.every((reason) => reason === 'match_ended'), CHECK.stuck, `${match.where}: ${reasons.join(' and ')}`);
+      must(await match.players[0].until(() => match.players.some(({ facts }) => /could not start/.test(facts.notice ?? '')), 3), CHECK.told, match.where);
+      must(match.players.every(({ facts }) => facts.signed_in && facts.friends === '1'), CHECK.back, match.where);
+      await match.leave([]);
+      await match.rest();
+    }
+    await match.once(1, HOUSES, 'direct', ['short'], 'the match after it');
+  },
+
+  async secrets_cross(match) {
+    match.secrets = [ALL_SECRETS, ALL_SECRETS];
+    await match.restart();
+    match.players[0].say('alone training');
+    must(await match.players[0].until(() => match.players[0].facts.alone, 60), CHECK.fight, 'a fight alone before the match');
+    match.network.condition = { delay: 4 * FRAME_MS, jitter: FRAME_MS, loss: 0.02, repeats: 0.02 };
+    await match.once(0, HOUSES, 'direct', ['evil_violent', 'akuma_evil classic', 'clock'], 'Windows and Linux');
+    await match.once(1, [Router.carrier, Router.cone], 'relay', ['violent_evil'], 'Windows and Linux through the relay');
+  },
+
   async cross(match) {
     await match.once(0, HOUSES, 'direct', ['full', 'revenge'], 'Windows and Linux');
     match.network.condition = { delay: 4 * FRAME_MS, jitter: FRAME_MS, loss: 0.02, repeats: 0.02 };
@@ -738,6 +899,13 @@ const one = (plans, routers = HOUSES, expected = 'direct') => async (match) => {
 };
 const noUdp = one(['short'], [Router.blocked, Router.blocked], 'relay');
 
+const extra = (...plans) => async (match) => {
+  match.secrets = [ALL_SECRETS, ALL_SECRETS];
+  await match.restart();
+  match.network.condition = { ...CALM, delay: 4 * FRAME_MS };
+  await match.once(0, HOUSES, 'direct', plans, 'counterproof');
+};
+
 // What each defect of the ssf2t_fight_player_defect breaks: exactly one check, and what it says about it.
 const fourFramesAway = async (match) => {
   match.network.condition = { ...CALM, delay: 4 * FRAME_MS };
@@ -756,6 +924,13 @@ const DEFECTS = {
   // What the last fight left may stop the rematch before its first frame.
   last_fight_played_again: { walk: one(['short', 'revenge']), check: [CHECK.inputs, CHECK.start], says: /comes from the last fight|revenge($|:)/ },
   report_differs: { walk: one(['short']), check: CHECK.result, says: /"p2" for p1/ },
+  time_over_reported_wrong: { walk: extra('clock'), check: CHECK.result, says: /for p[12]/ },
+  result_reported_twice: { walk: one(['short']), check: CHECK.result, says: /p1,p1/ },
+  fault_keeps_match: { walk: SCENARIOS.fault, check: CHECK.alone },
+  refusal_holds: { walk: SCENARIOS.refused, check: CHECK.stuck },
+  different_start_accepted: { walk: SCENARIOS.refused, check: [CHECK.stuck, CHECK.told] },
+  tables_differ: { walk: extra('evil_violent'), check: CHECK.state },
+  identity_lost: { walk: extra('evil_ryu'), check: CHECK.who },
   session_outlives_match: { walk: one(['short']), check: CHECK.quiet },
   natural_fight_helped: { walk: one(['natural']), check: CHECK.natural, says: /gets health/ },
   rollback_buffers_pile_up: { walk: (match) => holdsNoMore(match, 2, 4), check: CHECK.steady, says: /memory \+/ },

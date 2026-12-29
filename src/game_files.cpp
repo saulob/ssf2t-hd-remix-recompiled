@@ -27,6 +27,12 @@ constexpr const char* kXexName = "default.xex";
 constexpr uint32_t kExecutionInfoHeader = 0x00040006;
 constexpr uint32_t kDeltaPatchHeader = 0x000005FF;
 
+// path::string() throws on Windows for names the system's code page lacks.
+std::string Text(const std::filesystem::path& path) {
+  const std::u8string utf8 = path.u8string();
+  return std::string(utf8.begin(), utf8.end());
+}
+
 uint32_t Crc32(std::istream& in) {
   static const auto table = [] {
     std::array<uint32_t, 256> t{};
@@ -105,7 +111,7 @@ bool NormalizeName(const std::filesystem::path& dir, const char* name) {
   std::filesystem::path variant;
   int found = 0;
   for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-    if (EqualsIgnoreAsciiCase(entry.path().filename().string(), name)) {
+    if (EqualsIgnoreAsciiCase(Text(entry.path().filename()), name)) {
       variant = entry.path();
       ++found;
     }
@@ -195,12 +201,12 @@ InstallResult PrepareStaging(const std::filesystem::path& parent, uint64_t bytes
   std::error_code ec;
   std::filesystem::create_directories(parent, ec);
   if (ec) {
-    return Failure(InstallStatus::kWriteFailed, "cannot create " + parent.string() + ": " + ec.message());
+    return Failure(InstallStatus::kWriteFailed, "cannot create " + Text(parent) + ": " + ec.message());
   }
   const std::filesystem::path staging = parent / kStagingFolder;
   std::filesystem::remove_all(staging, ec);
   if (ec || std::filesystem::exists(staging, ec)) {
-    return Failure(InstallStatus::kWriteFailed, "cannot clear " + staging.string());
+    return Failure(InstallStatus::kWriteFailed, "cannot clear " + Text(staging));
   }
   const auto space = std::filesystem::space(parent, ec);
   if (!ec && space.available < bytes + kSpaceMargin) {
@@ -209,7 +215,7 @@ InstallResult PrepareStaging(const std::filesystem::path& parent, uint64_t bytes
   }
   std::filesystem::create_directories(staging, ec);
   if (ec) {
-    return Failure(InstallStatus::kWriteFailed, "cannot create " + staging.string() + ": " + ec.message());
+    return Failure(InstallStatus::kWriteFailed, "cannot create " + Text(staging) + ": " + ec.message());
   }
   return {};
 }
@@ -221,7 +227,7 @@ InstallResult InstallGame(stfs::Package& pkg, const std::filesystem::path& targe
   const std::filesystem::path backup = parent / kBackupFolder;
   std::error_code ec;
   if (std::filesystem::exists(target, ec) && !IsReplaceable(target)) {
-    return Failure(InstallStatus::kForeignFolder, target.string());
+    return Failure(InstallStatus::kForeignFolder, Text(target));
   }
   if (InstallResult prepared = PrepareStaging(parent, pkg.total_bytes()); !prepared.ok()) {
     return prepared;
@@ -269,14 +275,14 @@ InstallResult InstallGame(stfs::Package& pkg, const std::filesystem::path& targe
   if (replacing) {
     std::filesystem::remove_all(backup, ec);
     if (!RenameWithRetry(target, backup)) {
-      return Failure(InstallStatus::kWriteFailed, "cannot move aside " + target.string());
+      return Failure(InstallStatus::kWriteFailed, "cannot move aside " + Text(target));
     }
   }
   if (!RenameWithRetry(staging, target)) {
     if (replacing) {
       RenameWithRetry(backup, target);
     }
-    return Failure(InstallStatus::kWriteFailed, "cannot activate " + target.string());
+    return Failure(InstallStatus::kWriteFailed, "cannot activate " + Text(target));
   }
   guard.Release();
   if (replacing) {
@@ -297,7 +303,7 @@ InstallResult InstallTitleUpdate(stfs::Package& pkg, const std::filesystem::path
   const std::filesystem::path staging = parent / kStagingFolder;
   std::error_code ec;
   if (std::filesystem::exists(target, ec) && !IsReplaceable(target)) {
-    return Failure(InstallStatus::kForeignFolder, target.string());
+    return Failure(InstallStatus::kForeignFolder, Text(target));
   }
   if (InstallResult prepared = PrepareStaging(parent, pkg.total_bytes()); !prepared.ok()) {
     return prepared;
@@ -328,20 +334,20 @@ InstallResult InstallTitleUpdate(stfs::Package& pkg, const std::filesystem::path
   phase(Tr("Finishing..."));
   std::filesystem::create_directories(target, ec);
   if (ec) {
-    return Failure(InstallStatus::kWriteFailed, "cannot create " + target.string() + ": " + ec.message());
+    return Failure(InstallStatus::kWriteFailed, "cannot create " + Text(target) + ": " + ec.message());
   }
   const std::filesystem::path installed = target / kTitleUpdateFile;
   const std::filesystem::path previous = target / (std::string(kTitleUpdateFile) + ".previous");
   const bool replacing = std::filesystem::exists(installed, ec);
   std::filesystem::remove(previous, ec);
   if (replacing && !RenameWithRetry(installed, previous)) {
-    return Failure(InstallStatus::kWriteFailed, "cannot move aside " + installed.string());
+    return Failure(InstallStatus::kWriteFailed, "cannot move aside " + Text(installed));
   }
   if (!RenameWithRetry(patch, installed)) {
     if (replacing) {
       RenameWithRetry(previous, installed);
     }
-    return Failure(InstallStatus::kWriteFailed, "cannot activate " + installed.string());
+    return Failure(InstallStatus::kWriteFailed, "cannot activate " + Text(installed));
   }
   std::filesystem::remove(previous, ec);
 

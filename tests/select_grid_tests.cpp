@@ -409,7 +409,7 @@ constexpr uint8_t ExpectedMove(uint8_t from, PadDirection direction, const Secre
   }
 }
 
-// Up from E. Honda, in Arcade from Guile, and in Classic Arcade from nobody.
+// Up from E. Honda, in Arcade from Guile, and in Classic Arcade and online from nobody.
 struct Screen {
   uint8_t mode;
   uint8_t style;
@@ -417,7 +417,7 @@ struct Screen {
 };
 constexpr Screen kScreens[] = {{kVersusMode, kRemixStyle, kHonda},  {kVersusMode, kClassicStyle, kHonda},
                                {kArcadeMode, kRemixStyle, kGuile},  {kArcadeMode, kClassicStyle, -1},
-                               {2, kRemixStyle, kHonda},            {3, kRemixStyle, kHonda}};
+                               {2, kRemixStyle, kHonda},            {3, kRemixStyle, -1}};
 
 constexpr bool GuestRoute(uint8_t from, PadDirection direction, const SecretCells& cells, int route = kHonda) {
   return !cells.akuma && from == route && direction == PadDirection::kUp;

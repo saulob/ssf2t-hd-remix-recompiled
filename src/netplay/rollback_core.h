@@ -57,6 +57,9 @@ struct CoreStats {
   uint32_t mismatches = 0;
 };
 
+// A bad link rolls back on most frames, so only a rollback deeper than any before it in the fight is worth a log line.
+constexpr bool DeeperRollback(const CoreStats& before, const CoreStats& now) { return now.max_depth > before.max_depth; }
+
 struct ChecksumPoint {
   Frame frame = 0;
   uint32_t value = 0;

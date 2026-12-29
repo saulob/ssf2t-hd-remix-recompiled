@@ -18,9 +18,11 @@
 #include "character/host_rollback.h"
 #include "character/secret_select.h"
 #include "guest_memory.h"
+#include "localization/ui_text.h"
 #include "match_input.h"
 #include "netplay/determinism.h"
 #include "netplay/fight_snapshot.h"
+#include "netplay/fight_start_limit.h"
 #include "netplay/guest_netplay.h"
 #include "netplay/guest_simulation.h"
 #include "netplay/input_model.h"
@@ -346,18 +348,21 @@ class FightRuntime {
       ResetFight();
       return false;
     }
-    if (session_->state() != np::SessionState::kRunning) return BeginWhenBothReady(ctx, base, calls, now_ms);
+    if (session_->state() != np::SessionState::kRunning) {
+      const bool held = BeginWhenBothReady(ctx, base, calls, now_ms);
+      return LeaveStuckStart(now_ms) ? false : held;
+    }
     if (!live_sim_) live_sim_ = MakeSimulation(ctx, base, calls);
     const np::InputWord local_sample =
         online_driven_ ? OnlineLocalInput(base)
                        : live_sim_->TableWord(uint32_t(session_->local_player()), np::kInputCurrentOffset);
-    const uint32_t rollbacks_before = session_->core() ? session_->core()->stats().rollbacks : 0;
+    const np::CoreStats stats_before = session_->core() ? session_->core()->stats() : np::CoreStats{};
     const np::TickStatus status = session_->RunFrame(local_sample, now_ms);
     if (session_->core()) {
       fight_stats_ = session_->core()->stats();
-      if (fight_stats_.rollbacks != rollbacks_before) {
-        REXLOG_INFO("netplay rollback to={} depth={}", session_->core()->confirmed_frame(),
-                    fight_stats_.max_depth);
+      if (np::DeeperRollback(stats_before, fight_stats_)) {
+        REXLOG_INFO("netplay rollback to={} deepest={} rollbacks={}", session_->core()->confirmed_frame(),
+                    fight_stats_.max_depth, fight_stats_.rollbacks);
       }
     }
     ObserveFight(base);
@@ -365,6 +370,12 @@ class FightRuntime {
     LogTransitions();
     if (status == np::TickStatus::kFault) {
       REXLOG_INFO("netplay fault frame={}", session_->core() ? session_->core()->current_frame() : 0);
+      session_->Stop(now_ms);
+      // The game can no longer follow the peer: the match ends here, or a second session would start inside it.
+      if (online_driven_) {
+        ssf2t::Online().LeaveMatch();
+        ssf2t::EndMatchInput("fault");
+      }
       Shutdown(now_ms, "fault");
       return false;
     }
@@ -373,7 +384,7 @@ class FightRuntime {
 
  private:
   // kBarrier: the game's NetSync start passed. kAgreement: frame 0 is offered and the peers agree on its setup and
-  // state. kRefused: they could not; the fight holds until it is left. kRollback: the rollback core runs the fight.
+  // state. kRefused: they could not; the match is about to end. kRollback: the rollback core runs the fight.
   enum class FightPhase { kIdle, kBarrier, kAgreement, kRefused, kRollback };
 
   static const char* PhaseName(FightPhase phase) {
@@ -448,6 +459,14 @@ class FightRuntime {
         return false;
       }
       const np::SessionState state = session_->state();
+      if (online_driven_ && wanted && np::RejectedForGood(state, session_->reject_reason())) {
+        EndMatch(now_ms, "versions_differ", ssf2t::Tr("Game versions do not match."));
+        return false;
+      }
+      if (online_driven_ && wanted && state == np::SessionState::kRejected) {
+        Shutdown(now_ms, "host_busy");
+        return false;
+      }
       if (online_driven_ && wanted && (state == np::SessionState::kTimedOut || state == np::SessionState::kClosed)) {
         // A peer that was connected and is gone ends the match; restarting would wait for it forever.
         if (peer_seen_) {
@@ -549,7 +568,35 @@ class FightRuntime {
                 locked_secrets_.evil_ryu ? 1 : 0, generation_, session_ ? session_->fight_index() : 0, G::kName);
   }
 
+  void EndMatch(uint64_t now_ms, const char* reason, const char* notice) {
+    ssf2t::Online().LeaveMatch();
+    ssf2t::Online().Tell(notice);
+    ssf2t::EndMatchInput(reason);
+    Shutdown(now_ms, reason);
+  }
+
+  np::FightStart StartStage() const {
+    if (!online_driven_ || !session_ || session_->state() == np::SessionState::kRunning) return np::FightStart::kNone;
+    switch (phase_) {
+      case FightPhase::kBarrier: return np::FightStart::kWaiting;
+      case FightPhase::kAgreement: return np::FightStart::kAgreeing;
+      case FightPhase::kRefused: return np::FightStart::kRefused;
+      default: return np::FightStart::kNone;
+    }
+  }
+
+  // The match ends, never the service connection, so both players can start another one.
+  bool LeaveStuckStart(uint64_t now_ms) {
+    const np::FightStart stage = StartStage();
+    if (!start_limit_.Expired(stage, now_ms)) return false;
+    const char* reason = np::FightStartLimit::Reason(stage);
+    REXLOG_INFO("netplay fight not started reason={} generation={} guest={}", reason, generation_, G::kName);
+    EndMatch(now_ms, reason, ssf2t::Tr(kNotStarted));
+    return true;
+  }
+
   void ResetFight() {
+    start_limit_ = {};
     live_sim_.reset();
     EnterPhase(FightPhase::kIdle);
     locked_secrets_ = {};
@@ -565,8 +612,8 @@ class FightRuntime {
   // Frame 0 must be the same state on both peers: the fight runs natively only up to NetSync start, then holds without
   // stepping (and without the frame tail's simulation work) while the peers agree, however long each side waits for
   // the other. Their setup words must be equal; their states may differ only by what each one's previous fight left
-  // behind, which the joiner then takes from the host. Anything else holds the fight for good: a rollback session
-  // started from it would only desync.
+  // behind, which the joiner then takes from the host. Anything else ends the match: a rollback session started from
+  // it would only desync.
   bool BeginWhenBothReady(PPCContext& ctx, uint8_t* base, const GuestCalls& calls, uint64_t now_ms) {
     if (online_driven_ && phase_ == FightPhase::kIdle) return false;
     const np::SessionState state = session_->state();
@@ -590,6 +637,7 @@ class FightRuntime {
     if (!session_->BeginFight(*live_sim_, now_ms)) {
       ResetFight();
       REXLOG_INFO("netplay takeover stopped reason=begin_fight_failed");
+      if (online_driven_) EndMatch(now_ms, "begin_fight_failed", ssf2t::Tr(kNotStarted));
       return false;
     }
     EnterPhase(FightPhase::kRollback);
@@ -923,8 +971,8 @@ class FightRuntime {
       } else if (state == np::SessionState::kRunning) {
         REXLOG_INFO("netplay takeover started player={}", session_->local_player());
       } else if (logged_state_ == np::SessionState::kRunning && state == np::SessionState::kConnected) {
-        REXLOG_INFO("netplay takeover stopped reason=fight_ended checksums={} mismatches={}",
-                    fight_stats_.checksums, fight_stats_.mismatches);
+        REXLOG_INFO("netplay takeover stopped reason=fight_ended checksums={} mismatches={} rollbacks={} deepest={}",
+                    fight_stats_.checksums, fight_stats_.mismatches, fight_stats_.rollbacks, fight_stats_.max_depth);
       } else if (state == np::SessionState::kTimedOut || state == np::SessionState::kClosed ||
                 state == np::SessionState::kRejected) {
         REXLOG_INFO("netplay disconnect reason={}",
@@ -959,6 +1007,7 @@ class FightRuntime {
     }
   }
 
+  static constexpr char kNotStarted[] = "The fight could not start on both sides. The match was closed.";
   static constexpr np::Frame kConfirmedLogInterval = 300;
   static constexpr uint8_t kOnlineGameMode = 3;
   static constexpr uint64_t kRetryDelayMs = 2000;
@@ -989,6 +1038,7 @@ class FightRuntime {
   uint32_t generation_ = 0;
   uint32_t frames_outside_fight_ = 0;
   FightPhase phase_ = FightPhase::kIdle;
+  np::FightStartLimit start_limit_;
   uint32_t logged_game_state_ = 0;
   bool logged_tail_override_ = false;
   bool logged_pump_tail_ = false;

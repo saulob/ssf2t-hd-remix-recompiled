@@ -73,6 +73,14 @@ inline SelectPresentation ResolveSelectPresentation(const std::array<FighterIden
   return result;
 }
 
+// The guest finds a portrait's palette at row id, column colour, of a table ten columns wide. Akuma's colours start at
+// ten, so his palettes lie in the row of the Evil Ryu slot; beside him, Evil Ryu borrows Ryu's id.
+constexpr uint32_t EvilPortraitId(const SelectPresentation& presentation, const std::array<uint32_t, 2>& hover) {
+  const bool akuma_shown = (!presentation.evil[0] && hover[0] == uint32_t(kAkumaGuestCharacter)) ||
+                           (!presentation.evil[1] && hover[1] == uint32_t(kAkumaGuestCharacter));
+  return akuma_shown ? uint32_t(kRyuGuestCharacter) : kEvilPortraitSlot;
+}
+
 // Violent Ken has no large id of his own, so he borrows Ken's unless a side is really showing Ken.
 constexpr uint32_t ViolentPortraitId(const SelectPresentation& presentation, const std::array<uint32_t, 2>& hover) {
   const uint32_t ken = uint32_t(kKenGuestCharacter);

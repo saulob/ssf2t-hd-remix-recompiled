@@ -20,6 +20,8 @@ struct Base013Results {
   static constexpr uint32_t kMatchWinner = 0x83C133F4;
   static constexpr std::array<uint32_t, 2> kMatchCharacter = {0x83C133F0, 0x83C133EC};
   static constexpr uint32_t kLocalRecords = 0x83C235D0;
+  static constexpr uint32_t kSessionRecords = 0x83C23A90;
+  static constexpr uint32_t kShownRecords = 0x83C22248;
   static constexpr uint32_t kRecordBytes = 608;
 };
 
@@ -28,6 +30,8 @@ struct TitleUpdate023Results {
   static constexpr uint32_t kMatchWinner = 0x83C13474;
   static constexpr std::array<uint32_t, 2> kMatchCharacter = {0x83C13470, 0x83C1346C};
   static constexpr uint32_t kLocalRecords = 0x83C23690;
+  static constexpr uint32_t kSessionRecords = 0x83C23DC8;
+  static constexpr uint32_t kShownRecords = 0x83C222C8;
   static constexpr uint32_t kRecordBytes = 616;
 };
 #endif
@@ -48,16 +52,45 @@ struct GuestRow {
   std::array<GuestCells, kResultsHostRows> cells{};
 };
 
+// The guest counts a match by side offline and by session player online, or not at all, so the row it raised is found
+// by comparing. The Results screen of a session reads a copy of the player's record.
+constexpr size_t kLocalPlayers = 2;
+constexpr size_t kRecords = kLocalPlayers + 8;
+using Counts = std::array<uint32_t, kRecords>;
+
 template <typename H>
-void TakeBack(uint8_t* base, int side, uint32_t counter) {
-  const uint32_t address = H::kLocalRecords + uint32_t(side) * H::kRecordBytes + counter;
-  const uint32_t value = LoadBE32(GuestHost(base, address), 0);
-  if (value > 0) GuestStoreBE32(base, address, value - 1);
+uint32_t CountAddress(size_t record, uint32_t counter) {
+  const bool local = record < kLocalPlayers;
+  const size_t player = local ? record : record - kLocalPlayers;
+  return (local ? H::kLocalRecords : H::kSessionRecords) + uint32_t(player) * H::kRecordBytes + counter;
+}
+
+template <typename H>
+Counts ReadCounts(const uint8_t* base, uint32_t counter) {
+  Counts counts;
+  for (size_t record = 0; record < kRecords; ++record) {
+    counts[record] = LoadBE32(GuestHost(base, CountAddress<H>(record, counter)), 0);
+  }
+  return counts;
+}
+
+// True when the guest counted; the count then goes back to what it was.
+template <typename H>
+bool TakeBack(uint8_t* base, const Counts& before, uint32_t counter) {
+  const Counts after = ReadCounts<H>(base, counter);
+  for (size_t record = 0; record < kRecords; ++record) {
+    if (after[record] != before[record] + 1) continue;
+    const size_t player = record < kLocalPlayers ? record : record - kLocalPlayers;
+    GuestStoreBE32(base, CountAddress<H>(record, counter), before[record]);
+    GuestStoreBE32(base, H::kShownRecords + uint32_t(player) * H::kRecordBytes + counter, before[record]);
+    return true;
+  }
+  return false;
 }
 
 // The match record the guest keeps for the results table. It raises the carrier's row for an Ultra fighter, so such a
 // match is moved to that fighter's host book afterwards, by side and identity. Totals stay, since both are that player's
-// wins.
+// wins. A match the guest does not count is not counted here either.
 template <typename H>
 void RecordMatch(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   std::array<std::array<bool, 2>, kResultsHostRows> fought{};
@@ -72,14 +105,22 @@ void RecordMatch(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
       }
     }
   }
+  std::array<Counts, kResultsHostRows> wins{}, losses{};
+  for (size_t host = 0; any && host < fought.size(); ++host) {
+    const uint32_t carrier = uint32_t(kHostResultsRows[host].carrier) * 4;
+    wins[host] = ReadCounts<H>(base, kRecordWins + carrier);
+    losses[host] = ReadCounts<H>(base, kRecordLosses + carrier);
+  }
   original(ctx, base);
   const int winner = any ? int(LoadBE32(GuestHost(base, H::kMatchWinner), 0)) : -1;
   for (size_t host = 0; host < fought.size(); ++host) {
-    HostResultsBook& book = GlobalHostResults(int(host));
-    const ResultsCorrection correction = book.Record(winner, fought[host]);
     const uint32_t carrier = uint32_t(kHostResultsRows[host].carrier) * 4;
-    if (correction.carrier_win_side >= 0) TakeBack<H>(base, correction.carrier_win_side, kRecordWins + carrier);
-    if (correction.carrier_loss_side >= 0) TakeBack<H>(base, correction.carrier_loss_side, kRecordLosses + carrier);
+    bool counted = false;
+    if (winner == 0 || winner == 1) {
+      if (fought[host][size_t(winner)]) counted = TakeBack<H>(base, wins[host], kRecordWins + carrier);
+      if (fought[host][size_t(1 - winner)]) counted = TakeBack<H>(base, losses[host], kRecordLosses + carrier) || counted;
+    }
+    GlobalHostResults(int(host)).Record(counted ? winner : -1, fought[host]);
   }
 }
 

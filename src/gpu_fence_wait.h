@@ -22,7 +22,7 @@
 
 namespace ssf2t {
 
-// A Direct3D wait on a word the command processor writes and wakes (runtime patches 0009 and 0049). Swap waits at the
+// A Direct3D wait on a word the command processor writes and wakes (runtime patches 0018 and 0038). Swap waits at the
 // fence for the flip of the frame before, which holds until the next vblank. Other waits keep the guest's polling.
 struct GpuWaitSite {
   const char* name;

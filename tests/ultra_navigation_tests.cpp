@@ -113,7 +113,7 @@ struct Reached {
 // One pad move as the navigation hook makes it.
 Reached Move(uint8_t mode, uint8_t style, const SecretCells& cells, UltraNavigation& ultra, int side, uint8_t live,
              PadDirection direction) {
-  if (!UsesExtendedGrid(cells)) return {live, false};
+  if (!HostMovesCursor(mode, cells, live, direction)) return {live, false};
   const std::optional<uint8_t> next = MoveOnGrid(ultra, side, live, direction, cells, SecretRouteLive(mode, style));
   return {next.value_or(live), ultra.OnUltraCell(side)};
 }

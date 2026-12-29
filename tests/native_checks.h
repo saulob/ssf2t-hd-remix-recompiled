@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <random>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -80,6 +81,12 @@ int Verdict(const DefectCase<Defect>* known, int baseline_failures) {
 
 inline bool GameFilesAreHere(const std::filesystem::path& game, bool update) {
   return std::filesystem::exists(game / "default.xex") && (!update || std::filesystem::exists(game / "default.xexp"));
+}
+
+// Steps of the gate run side by side, so each process keeps its files under a name of its own.
+inline std::string RunTag() {
+  static const std::string tag = std::to_string(std::random_device{}());
+  return tag;
 }
 
 inline bool MakeInstall(const std::filesystem::path& game, const std::filesystem::path& install, bool update) {

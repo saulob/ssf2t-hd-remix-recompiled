@@ -390,6 +390,26 @@ SUITES=(
   "AppImage paths and the Linux self-updater (real folders)|ssf2t_linux_appimage_tests|$A_DATA;$A_UPD"
   "clipboard (src/clipboard_sdl.cpp on SDL's offscreen video driver)|ssf2t_clipboard_sdl_tests|$A_CLIP;$A_NET"
   "netplay packets|ssf2t_netplay_packet_tests|$A_NET;$A_RB"
+  "pre-release-stability: a closed Akuma online, his portrait beside Evil Ryu, game folders with names of any language|ssf2t_select_safety_tests|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: an Akuma nobody agreed on in reach online is caught|ssf2t_select_safety_defect_tests --defect=closed_akuma_reachable|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: the guest's own way to a closed Akuma is caught|ssf2t_select_safety_defect_tests --defect=guest_grid_left_open|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: an Akuma who loses his palette beside Evil Ryu is caught|ssf2t_select_safety_defect_tests --defect=akuma_palette_lent|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: a file name of another language that stops the port is caught|ssf2t_select_safety_defect_tests --defect=names_need_code_page|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability: an online fight starts from one state on both sides, or ends for both in a limited time|ssf2t_fight_start_tests|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability counterproof: a refused fight that holds both players is caught|ssf2t_fight_start_defect_tests --defect=refusal_never_ends|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability counterproof: a player left waiting for an answer is caught|ssf2t_fight_start_defect_tests --defect=no_answer_never_ends|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability counterproof: a slow start cut short is caught|ssf2t_fight_start_defect_tests --defect=stage_time_carried|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability counterproof: a fight from two different states is caught|ssf2t_fight_start_defect_tests --defect=different_state_accepted|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability counterproof: a match given up because its host was busy is caught|ssf2t_fight_start_defect_tests --defect=busy_host_given_up|$A_RB;$A_FZ;$A_PM"
+  "pre-release-stability: the sound cut held at the end of a match, with threads that meet at chosen points|ssf2t_fade_cut_tests|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: a held cut read after its lock is caught|ssf2t_fade_cut_tests --defect=cut_read_after_unlock|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: a lock held while the game runs its sounds is caught|ssf2t_fade_cut_tests --defect=lock_over_the_game|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: a cut of the last match in the next one is caught|ssf2t_fade_cut_tests --defect=cut_outlives_its_music|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: a held cut that is lost is caught|ssf2t_fade_cut_tests --defect=cut_lost_without_music|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability: the extra fighters are not offered without the memory of their moves|ssf2t_ultra_offer_tests|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-stability counterproof: extra fighters offered without that memory are caught|ssf2t_ultra_offer_defect_tests --defect=offered_without_memory|$A_B13;$A_TU;$A_HOOK"
+  "pre-release-performance: frames played again, saved states and lines written on good and bad links|ssf2t_rollback_work_tests|$A_RB"
+  "pre-release-performance counterproof: a line for every frame taken back is caught|ssf2t_rollback_work_defect_tests --defect=every_rollback_logged|$A_RB"
   "netplay rollback|ssf2t_netplay_rollback_tests|$A_RB"
   "netplay session|ssf2t_netplay_session_tests|$A_RB;$A_FZ;$A_MULTI"
   "netplay guest|ssf2t_netplay_guest_tests|$A_RB;$A_FZ;$A_B13;$A_TU"
@@ -454,6 +474,7 @@ SUITES=(
   "violent ken audio (package, Ken event map, side routing, announcer)|ssf2t_violent_ken_audio_tests|$A_B13;$A_TU"
   "akuma setting|ssf2t_akuma_setting_tests|$A_SET;$A_B13;$A_TU"
   "fighter identity|ssf2t_fighter_identity_tests|$A_B13;$A_TU"
+  "rollback counterproof: a crash, a hang, a cut trace or another failure proves nothing|ssf2t_rollback_verdict_tests|$A_B13;$A_TU;$A_RB"
   "ultra navigation|ssf2t_ultra_navigation_tests|$A_B13;$A_TU"
   "ultra portraits|ssf2t_ultra_portraits_tests|$A_B13;$A_TU"
   "ultra select presentation|ssf2t_ultra_select_presentation_tests|$A_B13;$A_TU"
@@ -1171,6 +1192,70 @@ for case in "one_never_starts|a fight that starts for one player alone" \
     [ "$image" = base013 ] || build_area="$A_TU"
     step "fight_match_${image}_${case%%|*}" "SSF2-9VLGXF: counterproof: ${case#*|} is caught ($image)" "$build_area;$A_PM;$A_RELAY;$A_RB" 900 0 \
       "~build_suites" ssf2t_fight_player_defect fight_match ssf2t_fight_player_defect --image "$image" --defect "${case%%|*}"
+  done
+done
+for image in base013 tu023; do
+  build_area="$A_B13"
+  [ "$image" = base013 ] || build_area="$A_TU"
+  for case in "|pre-release-stability: Evil Ryu and Violent Ken in the same state whatever a player did before (histories, heaps, sides, styles, frames taken back)" \
+    "work|pre-release-performance: what Evil Ryu and Violent Ken cost a frame, and no memory kept" \
+    "addresses_from_heap|pre-release-stability counterproof: copies wherever the heap has room are caught" \
+    "taken_memory_overwritten|pre-release-stability counterproof: copies over memory in use are caught" \
+    "draws_follow_seed|pre-release-stability counterproof: random draws that follow the seed of the select are caught" \
+    "trail_in_the_fight|pre-release-stability counterproof: a fight that depends on the trail behind a fighter is caught" \
+    "copy_too_long|pre-release-stability counterproof: a write past the copies is caught" \
+    "rollback_forgets_moves|pre-release-stability counterproof: a rollback without the extra fighters' moves is caught" \
+    "memory_grows|pre-release-performance counterproof: memory kept after every fight is caught"; do
+    mode="${case%%|*}"
+    alone=0 target=ssf2t_secret_determinism_defect_tests option="--defect=$mode"
+    case "$mode" in
+      "") target=ssf2t_secret_determinism_tests option="" ;;
+      work) target=ssf2t_secret_determinism_tests option=--work alone=1 ;;
+    esac
+    step "secret_determinism_$image${mode:+_$mode}" "${case#*|} ($image)" "$build_area;$A_RB;$A_HOOK" 1800 "$alone" \
+      "~build_suites" "$target" suite_run "$target" "$image" ${option:+"$option"}
+  done
+  for case in "|pre-release-stability: the record of a match with Evil Ryu and Violent Ken, offline and in a session" \
+    "counted_without_the_game|pre-release-stability counterproof: a match counted that the game does not count is caught" \
+    "session_row_left|pre-release-stability counterproof: a win of an extra fighter left on his carrier's row is caught" \
+    "winner_swapped|pre-release-stability counterproof: a win recorded for the loser is caught" \
+    "counted_twice|pre-release-stability counterproof: a match counted twice is caught"; do
+    defect="${case%%|*}"
+    target=ssf2t_match_record_tests
+    [ -z "$defect" ] || target=ssf2t_match_record_defect_tests
+    step "match_record_$image${defect:+_$defect}" "${case#*|} ($image)" "$build_area;$A_HOOK" 300 0 \
+      "~build_suites" "$target" suite_run "$target" "$image" ${defect:+"--defect=$defect"}
+  done
+  for case in "|pre-release-stability: the buffer of a replaced text table goes back to the game, once" \
+    "original_left|pre-release-stability counterproof: a replaced text buffer that is kept is caught" \
+    "unchanged_given_back|pre-release-stability counterproof: a text buffer given back while the game reads it is caught" \
+    "copy_given_back|pre-release-stability counterproof: the wrong text buffer given back is caught"; do
+    defect="${case%%|*}"
+    target=ssf2t_text_buffer_tests
+    [ -z "$defect" ] || target=ssf2t_text_buffer_defect_tests
+    step "text_buffer_$image${defect:+_$defect}" "${case#*|} ($image)" "$build_area;$A_HOOK" 300 0 \
+      "~build_suites" "$target" suite_run "$target" "$image" ${defect:+"--defect=$defect"}
+  done
+  step "pre_release_fault_$image" "pre-release-stability: two recompiled games: a fight that breaks ends the match, and the next one plays ($image)" \
+    "$build_area;$A_PM;$A_RB" 900 0 "~build_suites" ssf2t_fight_player fight_match ssf2t_fight_player --image "$image" --scenario fault
+  step "pre_release_fault_${image}_defect" "pre-release-stability counterproof: a match kept after its fight broke is caught ($image)" \
+    "$build_area;$A_PM;$A_RB" 900 0 "~build_suites" ssf2t_fight_player_defect \
+    fight_match ssf2t_fight_player_defect --image "$image" --defect fault_keeps_match
+  for case in "secrets|--scenario|pre-release-stability: two recompiled games: Evil Ryu, Violent Ken and Akuma in whole matches after different histories" \
+    "endings|--scenario|pre-release-stability: two recompiled games: a win on time, a draw, a double knockout, a super, and the match after them" \
+    "one_sided|--scenario|pre-release-stability: two recompiled games: extra fighters only one player turned on or has" \
+    "refused|--scenario|pre-release-stability: two recompiled games: a fight that cannot start ends for both, and the next match plays" \
+    "refusal_holds|--defect|pre-release-stability counterproof: players held by a refused fight are caught" \
+    "different_start_accepted|--defect|pre-release-stability counterproof: a fight from two different starts is caught" \
+    "time_over_reported_wrong|--defect|pre-release-stability counterproof: a wrong winner after rounds that end on time is caught" \
+    "result_reported_twice|--defect|pre-release-stability counterproof: a result the service hears twice is caught" \
+    "tables_differ|--defect|pre-release-stability counterproof: move tables at another address in one of the games are caught" \
+    "identity_lost|--defect|pre-release-stability counterproof: Evil Ryu reported as Ryu is caught"; do
+    IFS='|' read -r what kind title <<< "$case"
+    target=ssf2t_fight_player
+    [ "$kind" = --scenario ] || target=ssf2t_fight_player_defect
+    step "pre_release_match_${image}_$what" "$title ($image)" "$build_area;$A_PM;$A_RB" 900 0 "~build_suites" "$target" \
+      fight_match "$target" --image "$image" "$kind" "$what"
   done
 done
 for image in base013 tu023; do

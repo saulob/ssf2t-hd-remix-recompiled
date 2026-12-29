@@ -82,7 +82,7 @@ inline constexpr Feature kFeatures[] = {
      "Hd::kLoserPortraitSlot,Hd::kLosingPortraits,Hd::kMysteryLargePortrait,Hd::kPortraitPaletteRows,"
      "Hd::kRyuPaletteSlot10,Hud::kFightHudActive,Hud::kWidgets,Labels::kGridLayout,Labels::kSprites,Labels::kStringIndex,"
      "Labels::kStrings,Labels::kText,Labels::kTextCopy,Labels::kTextCursor,Moves::kActionTables,"
-     "Palette::kPaletteRamPointer,Quote::kTaunts,Results::kLocalRecords,Results::kMatchWinner,"
+     "Palette::kPaletteRamPointer,Quote::kTaunts,Results::kLocalRecords,Results::kMatchWinner,Results::kSessionRecords,Results::kShownRecords,"
      "Roster::kLive,Roster::kMode,Roster::kMysteryCell,Roster::kUi,Select::kMode,UltraHooks::kPlayerCharacterIndex1,"
      "UltraHooks::kAnnounceWinnerName1,UltraHooks::kLoadSounds1,UltraHooks::kRequestSound1,"
      "UltraHooks::kRoundEndScream1,UltraHooks::kObserveLock1,UltraHooks::kAskLockedSide1,"
@@ -136,7 +136,9 @@ inline constexpr Feature kFeatures[] = {
      "src/character/violent_ken_moves.cpp",
      "", "", "", "", "tests/violent_ken_tests.cpp,tests/violent_ken_audio_tests.cpp,tests/secret_select_tests.cpp,"
      "tests/ultra_ending_tests.cpp,tests/evil_ryu_moves_tests.cpp,tests/debug_hotkeys_removed_tests.cpp,"
-     "tests/local_join_select_tests.cpp,tests/select_grid_tests.cpp,tests/select_screen_tests.cpp",
+     "tests/local_join_select_tests.cpp,tests/select_grid_tests.cpp,tests/select_screen_tests.cpp,"
+     "tests/secret_determinism_tests.cpp,tests/select_safety_tests.cpp,tests/ultra_offer_tests.cpp,"
+     "tests/match_record_tests.cpp",
      "kEnableUltraFightersLabel"},
     {"Game files and Title Update", "", "", "", "", "", "", "",
      "src/game_files.cpp,src/stfs.cpp,src/guest_image.cpp,src/title_update_image.h", "", "", "", "",
@@ -202,7 +204,7 @@ inline constexpr Feature kFeatures[] = {
      "src/localization/game_text.cpp,src/localization/game_text.h,src/localization/game_text_guest.h,"
      "src/localization/game_text_hook.cpp,src/localization/pt_br_game_text.cpp,src/localization/pt_br_ui_text.cpp,"
      "src/localization/ui_text.cpp,src/localization/ui_text.h,src/localization/active_language.h",
-     "", "", "", "", "tests/localization_tests.cpp"},
+     "", "", "", "", "tests/localization_tests.cpp,tests/text_buffer_tests.cpp"},
     {"Title bar and frame counter", "", "", "ssf2t_show_fps,ssf2t_show_render_resolution,ssf2t_show_frame_counter", "",
      "", "", "F2=src/ssf2t_hd_remix_app.h", "src/frame_counter.cpp,src/window_title.h", "", "", "", "",
      "tests/window_host_tests.cpp", "Frame rate in title,Render resolution in title,Frame counter"},
@@ -230,7 +232,7 @@ inline constexpr Feature kFeatures[] = {
      "kMatchEndFadeSetting", "", "", "", "", "src/match_end_fade_hook.cpp", "", "", "", "",
      "tests/match_end_fade_tests.cpp,tests/match_end_fade_live_tests.cpp,tests/match_end_fade_audio_tests.cpp,"
      "tests/match_end_fade_timing_tests.cpp,tests/match_end_fade_rollback_tests.cpp,"
-     "tests/match_end_fade_setting_tests.cpp",
+     "tests/match_end_fade_setting_tests.cpp,tests/fade_cut_tests.cpp",
      "kMatchEndFadeLabel"},
     {"CPU opponent in Local Match",
      "VersusCpu::kUpdateLocalLobby,VersusCpu::kInitLocalLobby,VersusCpu::kIsSlotOccupied,"
@@ -392,7 +394,7 @@ inline constexpr Feature kFeatures[] = {
      "Netplay::kArenaPointer,Netplay::kSnapshotPointer,Netplay::kGlobalsSnapshot,Netplay::kStateFunction,"
      "Netplay::kDrawListLow,Netplay::kDrawListHigh",
      "", "", "", "", "", "", "src/netplay/rollback_core.cpp,src/netplay/guest_simulation.h", "", "", "", "",
-     "tests/netplay_rollback_tests.cpp,tests/netplay_state_tests.cpp"},
+     "tests/netplay_rollback_tests.cpp,tests/netplay_state_tests.cpp,tests/rollback_work_tests.cpp"},
     {"Rollback: input",
      "Netplay::kInputTable,Netplay::kControllerInputTable,Netplay::kInputRing,Netplay::kInputDecode,"
      "Netplay::kInputHistoryStep,Netplay::kActiveUser,Netplay::kUiInputPointer",
@@ -412,7 +414,8 @@ inline constexpr Feature kFeatures[] = {
     {"Frame Zero",
      "Netplay::kFightWork,Netplay::kOnlineStage,Netplay::kButtonConfigFlag,Netplay::kButtonConfigA,"
      "Netplay::kButtonConfigB,Netplay::kGameMode",
-     "", "", "", "", "", "", "src/netplay/frame_zero.cpp", "", "", "", "", "tests/netplay_session_tests.cpp"},
+     "", "", "", "", "", "", "src/netplay/frame_zero.cpp,src/netplay/fight_start_limit.h", "", "", "", "",
+     "tests/netplay_session_tests.cpp,tests/fight_start_tests.cpp"},
     {"Online fight telemetry",
      "Netplay::kFighterBlockPointer,Netplay::kRoundWinPlayer1,Netplay::kRoundWinPlayer2,Netplay::kFightCharacterInit",
      "", "", "", "", "", "",

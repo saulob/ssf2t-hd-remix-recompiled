@@ -457,9 +457,9 @@ uint8_t Neighbour(uint8_t from, PadDirection direction) {
 }
 
 // With the Akuma option off, the game's own hidden way to him still works: Up from E. Honda, in Arcade from Guile.
-// Classic Arcade has none.
+// Classic Arcade has none, and online only an agreed Akuma can be chosen.
 bool GuestRoute(uint8_t mode, uint8_t style, uint8_t from, PadDirection direction) {
-  if (g_offer.akuma || direction != PadDirection::kUp) return false;
+  if (g_offer.akuma || mode == 3 || direction != PadDirection::kUp) return false;
   return mode == 0 ? style != 0 && from == kGuile : from == kHonda;
 }
 
@@ -1519,6 +1519,24 @@ void TestOnline(Screen& screen) {
   Expect(host.back()[0] == expected[0] && host.back()[1] == expected[1], kReplay, screen.Where("the locked fighters"));
 }
 
+// Up from E. Honda wraps to Fei Long, on the open grid and on the game's own.
+void TestClosedAkumaOnline(Screen& screen) {
+  std::printf("the online select without Akuma\n");
+  for (const uint8_t style : {kRemix, kClassic}) {
+    for (const int bits : {0, 2, 4, 6}) {
+      screen.Start(kOnline, style, Offer(bits));
+      for (int side = 0; side < 2; ++side) {
+        screen.Put(side, kHonda);
+        screen.TickSide(side, PadBit(PadDirection::kUp));
+        const std::string where = screen.Where("offer " + std::to_string(bits) + ", side " + std::to_string(side));
+        Expect(screen.On(side) == kFeiLong, kMoves, where + ", up from E. Honda");
+        screen.TickSide(side, PadBit(PadDirection::kDown));
+        Expect(screen.On(side) == kHonda, kMoves, where + ", down from Fei Long");
+      }
+    }
+  }
+}
+
 struct DefectCase {
   Defect defect;
   const char* name;
@@ -1564,6 +1582,7 @@ REX_FUNC(HarnessEntry) {
   TestTheGuestsOwnScreens(screen);
   for (const uint8_t mode_id : {kArcade, kLocalMatch}) TestNarrowPicture(screen, mode_id);
   TestOnline(screen);
+  TestClosedAkumaOnline(screen);
   if (g_defect == Defect::kNone) TestLateJoin(screen);
   std::fflush(stdout);
 }

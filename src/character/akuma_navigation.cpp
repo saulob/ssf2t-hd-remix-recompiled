@@ -69,18 +69,19 @@ bool ReadDirection(uint8_t pad, PadDirection& direction) {
   return true;
 }
 
-// Returns true when the move was made on the extended grid.
+// Returns true when the host decided the move.
 template <typename G, typename S>
 bool NavigateGrid(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   const uint8_t game_mode = *GuestHost(base, G::kGameMode);
   const SecretCells cells = SecretCellsFor(game_mode);
   uint8_t* pad = GuestHost(base, S::kPad);
   PadDirection direction;
-  if (!UsesExtendedGrid(cells) || ctx.r3.u32 != 0 || !ReadDirection(*pad, direction)) return false;
+  if (ctx.r3.u32 != 0 || !ReadDirection(*pad, direction)) return false;
   const int side = MovingSide<G>(base);
   if (side == kNoSide) return false;
 
   uint8_t* live = GuestHost(base, S::kLive + side);
+  if (!HostMovesCursor(game_mode, cells, *live, direction)) return false;
   const uint8_t route = SecretRouteLive(game_mode, *GuestHost(base, S::kHdStyle));
   const std::optional<uint8_t> next = MoveOnGrid(GlobalUltraNavigation(), side, *live, direction, cells, route);
   if (!next) {

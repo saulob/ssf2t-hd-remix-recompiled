@@ -5,6 +5,7 @@
 //
 // Run: ssf2t_fight_player base013|tu023 --lobby=<url> --name=<name> --token=<64 hex digits> --stun=<ip:port>
 //      --silent=<port> --door=<public ip:port>=<ip:port> [--port=<own port>] [--any-interface] [--defect=<name>]
+//      [--secrets=akuma,evil,violent]: the extra fighters this player turned on
 // It takes one command per line on stdin and prints its answers as lines that start with '@'.
 
 #include <algorithm>
@@ -43,12 +44,15 @@
 #define SSF2T_ARENA_LIVE_SESSION
 #include "fight_arena.h"
 
+#include "character/akuma_navigation.h"
 #include "character/evil_ryu_moves.h"
 #include "character/host_rollback.h"
 #include "character/secret_select.h"
+#include "character/ultra_audio.h"
 #include "character/ultra_fighters.h"
 #include "character/ultra_navigation.h"
 #include "character/versus_cpu.h"
+#include "character/violent_ken_data.h"
 #include "fight_area.h"
 #include "match_end_fade.h"
 #include "match_input.h"
@@ -62,6 +66,7 @@
 #include "process_load.h"
 
 namespace fs = std::filesystem;
+namespace character = ssf2t::character;
 namespace np = ssf2t::netplay;
 namespace online = ssf2t::online;
 namespace work = ssf2t::fight_work;
@@ -71,6 +76,7 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 constexpr uint32_t kFastMusic = 1367, kRoundOver = 1411, kDrawKind = 1414, kTimeOver = 1415;
+constexpr uint32_t kClock = 1408, kClockTicks = 1409, kY = 0xC, kWalkRow = 0x30;
 constexpr uint32_t kSettled = 0x1A0;  // of a fighter: he has finished falling, or his pose
 constexpr uint16_t kNextRoundPhase = 16, kMatchOverPhase = 18, kMatchOverScreen = 8;
 
@@ -111,6 +117,8 @@ struct Beat {
   int frames;
   int16_t health[2];
   std::span<const Input> pads[2];
+  bool out_of_time = false;
+  bool full_meter = false;
 };
 
 constexpr Input kStill[] = {{0, 1}};
@@ -144,12 +152,41 @@ constexpr Input kWalksIn[] = {{0, 12}, {kRight, 40}, {0, 4}, {kHeavyPunch, 3}, {
 constexpr Input kJumpsIn[] = {{0, 50}, {kUp | kRight, 4}, {0, 24}, {kHeavyPunch, 3}};
 constexpr Beat kNatural[] = {{"walks in", 0, 110, {}, {kFireball, kWalksIn}}, {"jumps in", 0, 110, {}, {kFireball, kJumpsIn}}};
 
+// Of the extra fighters, for who looks right.
+constexpr uint16_t kLightKick = 0x100, kPunchButtons = 0x70, kKickButtons = 0x700;
+constexpr Input kTeleports[] = {{0, 10}, {kRight, 3}, {kDown, 3}, {kDown | kRight, 2}, {kDown | kRight | kPunchButtons, 3}};
+constexpr Input kTeleportsBack[] = {{0, 30}, {kRight, 3}, {kDown, 3}, {kDown | kRight, 2}, {kDown | kRight | kKickButtons, 3}};
+constexpr Input kDemon[] = {{0, 10}, {kLightPunch, 1}, {0, 1}, {kLightPunch, 1}, {0, 1}, {kRight, 1}, {kRight | kLightKick, 1},
+                            {0, 1}, {kHeavyPunch, 1}};
+constexpr Input kSuperFireball[] = {{0, 10}, {kDown, 3}, {kDown | kRight, 3}, {kRight, 2}, {kDown, 3}, {kDown | kRight, 3},
+                                    {kRight, 2}, {kRight | kHeavyPunch, 3}};
+constexpr Input kSuperKicks[] = {{0, 10}, {kDown, 3}, {kDown | kRight, 3}, {kRight, 2}, {kDown, 3}, {kDown | kRight, 3},
+                                 {kRight, 2}, {kRight | kLightKick, 3}};
+constexpr Input kStepsAheadAndPunches[] = {{0, 25}, {kRight, 30}, {0, 4}, {kHeavyPunch, 3}};
+constexpr Beat kSecretRound[] = {
+    {"teleports", 240, 110, {kFullHealth, kFullHealth}, {kTeleports, kTeleportsBack}},
+    {"demon", 90, 200, {kFullHealth, kFullHealth}, {kDemon, kSuperKicks}, false, true},
+    {"other demon", 90, 200, {kFullHealth, kFullHealth}, {kSuperKicks, kDemon}, false, true},
+    {"fireballs", 240, 120, {kFullHealth, kFullHealth}, {kFireball, kStill}},
+    {"blows", 45, 90, {kFullHealth, 0}, {kPunches, kStepsAheadAndPunches}},
+    {"finishes", 120, 120, {kFullHealth, 0}, {kFireball, kStill}},  // the blows alone may never end it
+};
+constexpr Beat kFirstFinishes[] = {{"first finishes", 120, 120, {kFullHealth, 0}, {kFireball, kStill}}};
+constexpr Beat kSecondFinishes[] = {{"second finishes", 120, 120, {0, kFullHealth}, {kStill, kFireball}}};
+constexpr Beat kSuperFinishes[] = {{"super finishes", 120, 140, {kFullHealth, 0}, {kSuperFireball, kStill}, false, true}};
+constexpr Beat kEvenOnTime[] = {{"even on time", 240, 60, {60, 60}, {kStill, kStill}, true}};
+constexpr Beat kBothDown[] = {{"both down", 240, 60, {-1, -1}, {kStill, kStill}}};
+constexpr Beat kFirstOnTime[] = {{"first on time", 240, 60, {90, 30}, {kStill, kStill}, true}};
+constexpr uint8_t kEvilCell = character::kEvilRyuCursorLive, kViolentCell = character::kViolentKenCursorLive;
+constexpr uint8_t kAkumaCell = character::kAkumaSelect;
+
 struct Plan {
   const char* name;
   uint8_t fighters[2];
   int to_beat;  // wins that do not end the match yet
   std::vector<std::span<const Beat>> rounds;
   bool natural = false;  // the game alone places the fighters and takes their health
+  bool turns = false;    // the pads are for who looks right, whichever side he is on
 };
 
 const std::vector<Plan>& Plans() {
@@ -158,6 +195,16 @@ const std::vector<Plan>& Plans() {
       {"short", {kRyu, kKen}, 0, {kLateGuard}},
       {"revenge", {kKen, kRyu}, 0, {kSecondWins}},
       {"natural", {kRyu, kKen}, 0, {kNatural}, true},
+      {"evil_violent", {kEvilCell, kViolentCell}, 1, {kSecretRound, kSecondFinishes, kFirstFinishes}, false, true},
+      {"violent_evil", {kViolentCell, kEvilCell}, 0, {kSecretRound}, false, true},
+      {"evil_evil", {kEvilCell, kEvilCell}, 0, {kSecretRound}, false, true},
+      {"violent_violent", {kViolentCell, kViolentCell}, 0, {kSecretRound}, false, true},
+      {"evil_ryu", {kEvilCell, kRyu}, 0, {kSecretRound}, false, true},
+      {"violent_ken", {kViolentCell, kKen}, 0, {kSecondFinishes}, false, true},
+      {"akuma_evil", {kAkumaCell, kEvilCell}, 0, {kSecretRound}, false, true},
+      {"akuma_violent", {kAkumaCell, kViolentCell}, 0, {kSecondFinishes}, false, true},
+      {"clock", {kEvilCell, kViolentCell}, 0, {kEvenOnTime, kBothDown, kFirstOnTime}, false, true},
+      {"super", {kRyu, kEvilCell}, 0, {kSuperFinishes}, false, true},
   };
   return plans;
 }
@@ -195,6 +242,10 @@ struct FrameRecord {
   Scene scene = Scene::kSelect;
   uint8_t beat = 0;
   uint32_t replays = 0;
+  int16_t y[2] = {};
+  uint32_t picture[2] = {}, boxes[2] = {}, walk[2] = {};
+  uint8_t who[2] = {}, move[2] = {}, meter[2] = {}, time_over = 0;
+  uint64_t rng = 0;
 };
 
 struct Options {
@@ -204,8 +255,11 @@ struct Options {
   uint16_t port = 0;  // any other when it is taken
   std::vector<std::array<std::string, 4>> doors;  // a player's public address and port, and where they are reached here
   bool any_interface = false;
+  online::SecretSet secrets;
 };
 Options g_options;
+online::SecretSet g_locked_secrets;
+bool g_secrets_locked = false;
 bool g_booted = false;
 
 void Say(const std::string& line) {
@@ -220,6 +274,7 @@ uint64_t Hash(const uint8_t* bytes, size_t count, uint64_t hash) {
 
 class FightPlayer;
 FightPlayer* g_player = nullptr;
+int g_me = 0;
 np::HostStateCodec g_port_state;
 
 void RunScene(PPCContext& ctx, uint8_t* base, PPCFunc* original);
@@ -269,7 +324,11 @@ class Link final : public online::LobbyChannel {
   void Send(const std::string& text) override {
     if (text.contains("\"telemetry.fight\"") && text.contains("\"result\":")) {
       std::smatch result;
-      if (std::regex_search(text, result, std::regex("\"result\":\"([^\"]*)\""))) Say("@report " + result[1].str());
+      std::smatch one, two;
+      std::regex_search(text, one, std::regex("\"p1\":(\\d+)")), std::regex_search(text, two, std::regex("\"p2\":(\\d+)"));
+      if (std::regex_search(text, result, std::regex("\"result\":\"([^\"]*)\""))) {
+        Say("@report " + result[1].str() + " " + one[1].str() + "," + two[1].str());
+      }
     }
     inner_->Send(text);
   }
@@ -304,6 +363,7 @@ online::ServiceConfig MakeConfig() {
     identity.player_id = online::DerivePlayerId(identity.token);
     return identity;
   };
+  if (g_options.secrets.Any()) config.secret = [] { return online::SecretCapabilities{{true, true, true}, g_options.secrets}; };
   config.log = [](const std::string& line) { Say("  " + line); };
   config.open_channel = [](const std::string& url) { return std::make_unique<Link>(url); };
   return config;
@@ -319,8 +379,12 @@ void PumpOnlineService() {
   Online().Apply({true, g_options.name});
   Online().Update(Seconds());
 }
-void LockOnlineSecrets(online::SecretSet) {}
-void UnlockOnlineSecrets() {}
+void LockOnlineSecrets(online::SecretSet secrets) {
+  g_locked_secrets = secrets;
+  g_secrets_locked = true;
+  Say("@secrets " + std::to_string(secrets.Bits()));
+}
+void UnlockOnlineSecrets() { g_secrets_locked = false; }
 int32_t MatchInputUser() { return 0; }
 int32_t MatchFightUser(int32_t) { return 0; }
 void EndMatchInput(const char* reason) { Say(std::string("@ended ") + reason); }
@@ -329,14 +393,26 @@ void EndMatchInput(const char* reason) { Say(std::string("@ended ") + reason); }
 
 namespace ssf2t::character {
 
-SecretCells SecretCellsFor(uint8_t) { return {}; }
-bool UltraFightersEnabled() { return false; }
+SecretCells SecretCellsFor(uint8_t) {
+  SecretCellInputs in;
+  in.online_select = true;
+  in.violent_ken_gameplay = ViolentKenGameplayReady();
+  in.negotiated = g_secrets_locked ? g_locked_secrets : Online().SecretEffective();
+  return ResolveSecretCells(in);
+}
+bool UltraFightersEnabled() { return g_options.secrets.evil_ryu || g_options.secrets.violent_ken; }
+bool MarkRagingDemonVoice(int) { return false; }
+bool MarkViolentMoveVoice(int, ViolentMoveVoice) { return false; }
 VersusCpuOpponent& GlobalVersusCpu() {
   static VersusCpuOpponent opponent;
   return opponent;
 }
 
 }  // namespace ssf2t::character
+
+namespace ssf2t::test {
+int LocalPlayer() { return g_me; }  // for tables_differ
+}  // namespace ssf2t::test
 
 #define SCENE_HOOK(name)       \
   REX_EXTERN(__imp__##name);   \
@@ -525,7 +601,7 @@ class FightPlayer {
     arena_.Word(arena_.fight.game_state, arena_.block);
     ShowSelect();
     arena_.Byte(arena_.fight.mode, kOnline);
-    arena_.Byte(arena_.fight.style, kRemix);
+    arena_.Byte(arena_.fight.style, classic_ ? kClassic : kRemix);
     arena_.Byte(arena_.Variable(kGridLayout), 1);
     arena_.Byte(arena_.block + kJoinedSides, 3);
     for (int side = 0; side < 2; ++side) {
@@ -578,9 +654,14 @@ class FightPlayer {
       arena_.Byte(fighter + kHumanFlag, 1);
       arena_.Byte(fighter + kJoined, 1);
       arena_.Half(fighter + kOpponent, uint16_t(kFighterBlock[1 - side]));
-      arena_.Byte(fighter + kHidden, 0);
+      arena_.Byte(fighter + kHidden, plan_->fighters[side] == kAkumaCell);
+      if (plan_->fighters[side] == kAkumaCell) arena_.Byte(fighter + kCharacter, FightArena::Seat(kAkuma));
     }
+    if (g_options.secrets.Any()) arena_.LoadFighters();
     arena_.Call(arena_.fight.enter_fight);
+    for (int side = 0; side < 2; ++side) {
+      if (plan_->fighters[side] == kAkumaCell) arena_.SeatAkuma(side);
+    }
     arena_.Half(arena_.block + kSubPhase, 4);
     arena_.Half(arena_.block + work::kRound, 0);
     for (int side = 0; side < 2; ++side) arena_.Byte(Wins(side), 0);
@@ -611,7 +692,8 @@ class FightPlayer {
     if (fight_init || Phase() < kFighting) return;
     arena_.Half(arena_.block + work::kRound, uint16_t(progress_.round));
     arena_.Half(arena_.block + np::kWinsToBeatOffset, uint16_t(plan_->to_beat));
-    arena_.Half(arena_.block + work::kLastRound, uint16_t(plan_->to_beat * 2 + 1));
+    // A draw in the last round ends the match, so no round the plan still has to play may count as the last.
+    arena_.Half(arena_.block + work::kLastRound, uint16_t(std::max<size_t>(plan_->to_beat * 2 + 1, plan_->rounds.size())));
     for (int side = 0; side < 2; ++side) arena_.Byte(arena_.Fighter(side) + kSettled, 0);
     Enter(Scene::kRound);
   }
@@ -642,6 +724,8 @@ class FightPlayer {
       for (int side = 0; side < 2; ++side) arena_.Half(arena_.Fighter(side) + kHealth, uint16_t(kFullHealth));
     }
     if (plan_->natural) return;
+    if (beat.out_of_time) arena_.Byte(arena_.block + kClock, 0), arena_.Byte(arena_.block + kClockTicks, 1);
+    if (beat.full_meter) arena_.Byte(arena_.Fighter(0) + kMeter, 0x30), arena_.Byte(arena_.Fighter(1) + kMeter, 0x30);
     arena_.Half(arena_.Fighter(0) + kX, uint16_t(640 - beat.gap / 2));
     arena_.Half(arena_.Fighter(1) + kX, uint16_t(640 + beat.gap / 2));
     for (int side = 0; side < 2; ++side) arena_.Half(arena_.Fighter(side) + kHealth, uint16_t(beat.health[side]));
@@ -676,11 +760,28 @@ class FightPlayer {
       record.x[side] = int16_t(arena_.Half(arena_.Fighter(side) + kX));
       record.health[side] = int16_t(arena_.Half(arena_.Fighter(side) + kHealth));
       record.wins[side] = arena_.Byte(Wins(side));
+      record.y[side] = int16_t(arena_.Half(arena_.Fighter(side) + kY));
+      record.picture[side] = arena_.Word(arena_.Fighter(side) + kAnimation);
+      record.boxes[side] = arena_.Word(arena_.Fighter(side) + kBoxes);
+      record.walk[side] = arena_.Word(arena_.Fighter(side) + kWalkRow);
+      record.meter[side] = arena_.Byte(arena_.Fighter(side) + kMeter);
+      record.move[side] = uint8_t(character::GlobalHostMoves().For(side).kind);
+      record.who[side] = Who(side, arena_.Byte(arena_.Fighter(side) + kCharacter), arena_.Byte(arena_.Fighter(side) + kHidden) != 0);
     }
+    record.time_over = arena_.Byte(arena_.block + kTimeOver);
+    record.rng = Hash(arena_.At(g_image->rng), np::kRngStateBytes, 0xCBF29CE484222325ull);
     record.phase = Phase();
     record.round = progress_.round;
     record.winner = arena_.Byte(arena_.block + work::kRoundWinner);
   }
+
+  static uint8_t Who(int side, uint8_t fighter, bool hidden) {
+    const character::FighterIdentity asked = character::RequestedIdentity(side);
+    if (hidden) return kAkuma;
+    if (character::ReportsEvilRyu(fighter, asked, UltraFightersOn())) return kEvilRyu;
+    return character::ReportsViolentKen(fighter, asked, UltraFightersOn()) ? kViolentKen : fighter;
+  }
+  static bool UltraFightersOn() { return character::UltraFightersEnabled(); }
 
   // ---- The player -----------------------------------------------------------------------------------------------
 
@@ -699,7 +800,12 @@ class FightPlayer {
     if (progress_.since < kFirstPress || (progress_.since - kFirstPress) % kBetween != 0) return 0;
     const int press = (progress_.since - kFirstPress) / kBetween;
     if (press < 2) return (press == 0) == (side == 0) ? kRight : kLeft;
-    return TowardsFighter(arena_.Byte(arena_.Variable(kLive) + uint32_t(side)), plan_->fighters[side]);
+    return TowardsFighter(CellOf(side), plan_->fighters[side]);
+  }
+  uint8_t CellOf(int side) const {
+    if (character::GlobalUltraNavigation().OnEvilRyu(side)) return kEvilCell;
+    if (character::GlobalUltraNavigation().OnViolentKen(side)) return kViolentCell;
+    return arena_.Byte(arena_.Variable(kLive) + uint32_t(side));
   }
   static uint16_t TowardsFighter(uint8_t on, uint8_t wanted) {
     constexpr int kColumns = 7;
@@ -714,7 +820,7 @@ class FightPlayer {
   uint16_t RoundPad(int side) const {
     if (arena_.Byte(arena_.block + work::kRoundWinner) != 0) return 0;
     const Beat& beat = CurrentBeat();
-    if (plan_->natural) {
+    if (plan_->natural || plan_->turns) {
       const auto x = [&](int fighter) { return int16_t(arena_.Half(arena_.Fighter(fighter) + kX)); };
       const uint16_t pad = PadOf(beat.pads[side], progress_.since);
       return x(side) > x(1 - side) ? MirroredPad(pad) : pad;
@@ -728,14 +834,16 @@ class FightPlayer {
     if (ssf2t::Online().netplay_info().first != online::NetplayLink::kConnected) return Say("@over reason=not_connected");
     const auto assignment = ssf2t::Online().Assignment();
     if (!assignment) return Say("@over reason=no_match");
-    const int me = assignment->host ? 0 : 1;
+    const int me = g_me = assignment->host ? 0 : 1;
     SetCrashScene("a fight, plan " + std::string(plan.name));
     plan_ = &plan;
     progress_ = {};
     records_.clear(), accepted_.clear();
     forward_ = 0;
     std::memset(chosen_, 0xFF, sizeof chosen_);
+    if (std::ranges::contains(plan.fighters, kAkumaCell)) LoadAkuma(plan);
     EnterSelect();
+    if (std::exchange(differs_, false)) arena_.Byte(g_image->buttons[0][0], 1), arena_.Byte(g_image->buttons[1][0], 1);
     // What another last fight left with the joiner: he takes the host's state before the first frame.
     if (fights_++ > 0 && me == 1) arena_.Half(arena_.Fighter(0) + kHealth, 77);
     playing_ = true;
@@ -751,6 +859,60 @@ class FightPlayer {
     Report(reason);
   }
 
+  // Outside the frames a rollback plays again: his files are read once for each style.
+  void LoadAkuma(const Plan& plan) {
+    arena_.Byte(arena_.fight.mode, kOnline);
+    arena_.Byte(arena_.fight.style, classic_ ? kClassic : kRemix);
+    for (int side = 0; side < 2; ++side) {
+      arena_.Byte(arena_.Fighter(side) + kHumanFlag, 1);
+      arena_.Byte(arena_.Fighter(side) + kHidden, plan.fighters[side] == kAkumaCell);
+      arena_.Byte(arena_.Fighter(side) + kCharacter, FightArena::Seat(kAkuma));
+    }
+    arena_.LoadFighters();
+  }
+
+  // A fight of this player alone, whose rest stays in the game's and the port's memory when he goes online. Only the
+  // stand-in for the game's heap starts again where it was.
+  void PlayAlone(const std::string& what) {
+    const uint32_t next = g_heap.next;
+    const bool training = what == "training";
+    std::memcpy(arena_.At(arena_.block), fresh_block_.data(), fresh_block_.size());
+    arena_.Word(arena_.fight.game_state, arena_.block);
+    arena_.Word(arena_.Variable(kUi), boot_ui_);
+    arena_.Word(ssf2t::kHdBackground, boot_background_);
+    arena_.Byte(arena_.fight.mode, training ? kTraining : kArcade);
+    arena_.Byte(arena_.fight.style, training ? kRemix : kClassic);
+    character::SetRequestedIdentity(0, training ? character::FighterIdentity::kViolentKen : character::FighterIdentity::kEvilRyu);
+    character::SetRequestedIdentity(1, training ? character::FighterIdentity::kEvilRyu : character::FighterIdentity::kViolentKen);
+    arena_.Byte(arena_.block + kSidesInPlay, 3);
+    arena_.Byte(arena_.block + kDifficulty, 3);
+    for (int side = 0; side < 2; ++side) {
+      const uint32_t fighter = arena_.Fighter(side);
+      arena_.Byte(fighter + kSide, uint8_t(side));
+      arena_.Byte(fighter + kCharacter, FightArena::Seat((side == 0) == training ? kViolentKen : kEvilRyu));
+      arena_.Byte(fighter + kHumanFlag, 1);
+      arena_.Byte(fighter + kJoined, 1);
+      arena_.Half(fighter + kOpponent, uint16_t(kFighterBlock[1 - side]));
+      arena_.Byte(fighter + kHidden, 0);
+    }
+    arena_.LoadFighters();
+    arena_.Call(arena_.fight.enter_fight);
+    arena_.Half(arena_.block + kSubPhase, 4);
+    arena_.Call(arena_.fight.step);
+    const bool fought = arena_.StartRound(12345);
+    for (int frame = 0; fought && frame < 400; ++frame) {
+      const Beat& beat = kSecretRound[size_t(frame / 80)];
+      for (int side = 0; side < 2; ++side) {
+        const uint16_t pad = PadOf(beat.pads[side], frame % 80);
+        arena_.Half(arena_.block + kPadWord[side], side == 1 ? MirroredPad(pad) : pad);
+      }
+      arena_.Call(arena_.fight.step);
+    }
+    std::memset(arena_.At(next), 0, g_heap.next - next);
+    g_heap.next = next;
+    Say(fought ? "@alone " + what : "@failed a fight alone");
+  }
+
   std::string PlayUntilOver(int me) {
     const auto began = Clock::now();
     auto moved = began;
@@ -761,7 +923,7 @@ class FightPlayer {
       Press(pad);
       const uint32_t before = forward_;
       ssf2t::PumpNetplayNetwork(arena_.base);
-      arena_.Call(arena_.fight.step);
+      StepGame();
       const auto now = Clock::now();
       if (forward_ != before) {
         if (before == 0) Say("@started");
@@ -779,16 +941,27 @@ class FightPlayer {
       Wait();
     }
   }
+  // A spoiled step has nowhere to save its frame, which the rollback cannot recover from.
+  void StepGame() {
+    const uint32_t buffer = arena_.Word(arena_.fight.boot_buffer);
+    if (std::exchange(spoiled_, false)) arena_.Word(arena_.fight.boot_buffer, 0);
+    arena_.Call(arena_.fight.step);
+    arena_.Word(arena_.fight.boot_buffer, buffer);
+  }
   void Press(uint16_t pad) const { arena_.Word(np::ControllerWordAddress(g_image->controller_table, 0), pad); }
 
   void Report(const std::string& reason) const {
     std::string text;
-    char line[256];
+    char line[512];
     for (size_t i = 0; i < records_.size(); ++i) {
       const FrameRecord& r = records_[i];
-      std::snprintf(line, sizeof line, "@f %zu %x %x %x %x %016llx %d %d %d %d %u %u %u %u %u %u %u %u %u\n", i, r.words[0], r.words[1],
+      std::snprintf(line, sizeof line, "@f %zu %x %x %x %x %016llx %d %d %d %d %u %u %u %u %u %u %u %u %u", i, r.words[0], r.words[1],
                     r.pads[0], r.pads[1], static_cast<unsigned long long>(r.state), r.x[0], r.x[1], r.health[0], r.health[1], r.phase,
                     r.round, r.wins[0], r.wins[1], r.winner, r.first_winner, unsigned(r.scene), r.beat, r.replays);
+      text += line;
+      std::snprintf(line, sizeof line, " %d %d %x %x %x %x %x %x %u %u %u %u %u %u %u %016llx\n", r.y[0], r.y[1], r.picture[0],
+                    r.picture[1], r.boxes[0], r.boxes[1], r.walk[0], r.walk[1], r.who[0], r.who[1], r.move[0], r.move[1],
+                    r.meter[0], r.meter[1], r.time_over, static_cast<unsigned long long>(r.rng));
       text += line;
     }
     for (size_t i = 0; i < accepted_.size(); ++i) {
@@ -811,8 +984,8 @@ class FightPlayer {
   void Obey() {
     while (const auto line = g_commands.Take()) {
       std::istringstream words(*line);
-      std::string verb, what;
-      words >> verb >> what;
+      std::string verb, what, style;
+      words >> verb >> what >> style;
       online::OnlineService& service = ssf2t::Online();
       if (verb == "quit") quit_ = true;
       else if (verb == "friend") service.AddFriend(what);
@@ -823,7 +996,10 @@ class FightPlayer {
       else if (verb == "decline") Decline(service);
       else if (verb == "leave") service.LeaveMatch();
       else if (verb == "load") TellLoad();
-      else if (verb == "fight") next_ = FindPlan(what);
+      else if (verb == "spoil") spoiled_ = true;
+      else if (verb == "differ") differs_ = true;
+      else if (verb == "alone") PlayAlone(what);
+      else if (verb == "fight") next_ = FindPlan(what), classic_ = style == "classic";
       else Say("@unknown " + *line);
     }
   }
@@ -866,6 +1042,7 @@ class FightPlayer {
     if (changed(match_, match)) Say("@match " + match_);
     if (changed(in_match_, now.match ? "1" : "0")) Say("@in_match " + in_match_);
     constexpr const char* kLinks[] = {"none", "connecting", "connected", "fighting"};
+    if (changed(notice_, now.notice)) Say("@notice " + notice_);
     if (changed(link_, kLinks[size_t(service.netplay_info().first)])) Say("@link " + link_);
   }
 
@@ -885,6 +1062,9 @@ class FightPlayer {
   Progress progress_;
   bool playing_ = false;
   bool quit_ = false;
+  bool spoiled_ = false;
+  bool differs_ = false;  // this player's buttons are not what the other one is told
+  bool classic_ = false;
   int fights_ = 0;
   uint8_t chosen_[2] = {};
   uint32_t forward_ = 0;  // frames run for the first time
@@ -893,7 +1073,7 @@ class FightPlayer {
 
   Clock::time_point due_{};
   std::set<std::string> answered_;
-  std::string signed_in_, friends_, hosting_, invite_, match_, in_match_, link_;
+  std::string signed_in_, friends_, hosting_, invite_, match_, in_match_, link_, notice_;
 };
 
 void RunScene(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
@@ -948,6 +1128,8 @@ bool ReadOptions(int argc, char** argv) {
     else if (key == "--stun" && EndpointOf(value)) g_options.stun = *EndpointOf(value);
     else if (std::smatch door; key == "--door" && std::regex_match(value, door, std::regex("([^:]+):(\\d+)=([^:]+):(\\d+)"))) {
       g_options.doors.push_back({door[1], door[2], door[3], door[4]});
+    } else if (key == "--secrets") {
+      g_options.secrets = {value.contains("akuma"), value.contains("evil"), value.contains("violent")};
     } else if (key == "--defect") {
       static std::string name;
       name = value;
@@ -977,6 +1159,7 @@ int main(int argc, char** argv) {
   SetCrashScene("the start of the runtime");
   KeepCrashScene();
   ssf2t::g_guest = g_image->guest;
+  character::SetViolentKenDirectory(fs::path(SSF2T_SOURCE_DIR) / "assets/characters");
   if (!ssf2t::GameSocket().Open({g_options.port, 0}, !g_options.any_interface)) return SetupFailed("a UDP socket");
 
   const std::string folder = "ssf2t_fight_player_" + g_options.name;

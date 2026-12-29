@@ -244,6 +244,8 @@ class OnlineService {
   // The game left the wait; logged once per match.
   void NoteGuestWaitComplete(bool connected);
   void LeaveMatch();
+  // A line for the player, shown over the game like the service's own.
+  void Tell(const std::string& text);
   void TestConnection();
   // A line from the launcher page, in the same log.
   void LogLine(const std::string& line) { Log(line); }

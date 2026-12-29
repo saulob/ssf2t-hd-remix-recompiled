@@ -164,14 +164,22 @@ constexpr SpriteShift ArcadeSpriteShift(uint32_t index, int x, int y) {
   return index < kFirstTextSprite && beside_grid && y >= kArcadePlayerTop ? kArcadePlayerShift : SpriteShift{};
 }
 
-// The cell under the guest's own Akuma, whose Up is the game's secret route to him. Classic Arcade has no such route.
+// The cell under the guest's own Akuma, whose Up is the game's secret route to him. Classic Arcade has no such
+// route; online only an agreed Akuma is open, and he has his own cell.
 inline constexpr uint8_t kHondaLive = 1;
 inline constexpr uint8_t kGuileLive = 3;
 inline constexpr uint8_t kNoRoute = 0xFF;
 
 constexpr uint8_t SecretRouteLive(uint8_t game_mode, uint8_t hd_style) {
+  if (OnlineSelectMode(game_mode)) return kNoRoute;
   if (game_mode != kArcadeGameMode) return kHondaLive;
   return ClassicStyle(hd_style) ? kNoRoute : kGuileLive;
+}
+
+// Whether the host makes the move: on the open grid, and online on the guest's own, whose table leads to a closed Akuma.
+constexpr bool HostMovesCursor(uint8_t game_mode, const SecretCells& cells, uint8_t live, PadDirection direction) {
+  return UsesExtendedGrid(cells) ||
+         (OnlineSelectMode(game_mode) && live == kHondaLive && direction == PadDirection::kUp);
 }
 
 // Rows and columns wrap as in the guest's 3x6 move table, past the cells that cannot be selected. Returns nothing when

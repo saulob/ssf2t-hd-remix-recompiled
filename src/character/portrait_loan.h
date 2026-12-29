@@ -75,7 +75,7 @@ template <typename Draw>
 void DrawWithPortraitLoans(const PortraitTables& tables, const SelectPresentation& presentation,
                            const std::array<uint32_t, 2>& hover, const LoanArt& evil, const LoanArt& violent,
                            uint8_t* base, Draw&& draw) {
-  PortraitLoan evil_loan(tables, kEvilPortraitSlot, evil, base);
+  PortraitLoan evil_loan(tables, EvilPortraitId(presentation, hover), evil, base);
   PortraitLoan violent_loan(tables, ViolentPortraitId(presentation, hover), violent, base);
   for (size_t side = 0; side < 2; ++side) {
     if (presentation.evil[side]) GuestStoreBE32(base, tables.hover[side], evil_loan.Replacement());

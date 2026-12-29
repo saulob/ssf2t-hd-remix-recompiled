@@ -507,6 +507,10 @@ add_executable(ssf2t_fighter_identity_tests EXCLUDE_FROM_ALL tests/fighter_ident
 target_include_directories(ssf2t_fighter_identity_tests PRIVATE src)
 add_dependencies(ssf2t_runtime_tests ssf2t_fighter_identity_tests)
 
+add_executable(ssf2t_rollback_verdict_tests EXCLUDE_FROM_ALL tests/rollback_verdict_tests.cpp)
+target_include_directories(ssf2t_rollback_verdict_tests PRIVATE tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_rollback_verdict_tests)
+
 add_executable(ssf2t_ultra_navigation_tests EXCLUDE_FROM_ALL tests/ultra_navigation_tests.cpp
     src/character/ultra_navigation.cpp src/character/fighter_identity.cpp)
 target_include_directories(ssf2t_ultra_navigation_tests PRIVATE src)
@@ -1021,6 +1025,109 @@ target_include_directories(ssf2t_input_source_latency_tests PRIVATE src tests)
 ssf2t_link_test_runtime(ssf2t_input_source_latency_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_input_source_latency_tests)
 
+# Akuma closed online, his portrait beside Evil Ryu's, and game folders with any name, again with one defect at a time.
+ssf2t_defective_source(select_safety character/select_grid.h
+    "if (OnlineSelectMode(game_mode)) return kNoRoute;"
+    "if (OnlineSelectMode(game_mode) && !DEFECT(closed_akuma_reachable)) return kNoRoute;"
+    "(OnlineSelectMode(game_mode) && live == kHondaLive && direction == PadDirection::kUp);"
+    "(OnlineSelectMode(game_mode) && !DEFECT(guest_grid_left_open) && live == kHondaLive && direction == PadDirection::kUp);")
+ssf2t_defective_source(select_safety character/ultra_select_presentation.h
+    "return akuma_shown ? uint32_t(kRyuGuestCharacter) : kEvilPortraitSlot;"
+    "return akuma_shown && !DEFECT(akuma_palette_lent) ? uint32_t(kRyuGuestCharacter) : kEvilPortraitSlot;")
+ssf2t_defective_source(select_safety game_files.cpp
+    "const std::u8string utf8 = path.u8string();"
+    "const std::u8string utf8 = path.u8string(); if (DEFECT(names_need_code_page) && std::ranges::any_of(utf8, [](char8_t c) { return c >= 0x80; })) throw std::system_error(std::make_error_code(std::errc::illegal_byte_sequence));")
+function(ssf2t_add_select_safety_test name dir)
+    add_executable(${name} EXCLUDE_FROM_ALL tests/select_safety_tests.cpp "${dir}/game_files.cpp" src/stfs.cpp
+        src/character/ultra_navigation.cpp src/character/fighter_identity.cpp src/localization/game_text.cpp
+        src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
+    target_include_directories(${name} PRIVATE "${dir}" src tests)
+    target_compile_options(${name} PRIVATE -Wall -Wextra)
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_select_safety_test(ssf2t_select_safety_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+ssf2t_add_select_safety_test(ssf2t_select_safety_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/select_safety")
+ssf2t_enable_defects(ssf2t_select_safety_defect_tests)
+
+# What rollbacks cost on a bad link: replayed frames and log lines, counted.
+ssf2t_defective_source(rollback_work netplay/rollback_core.h
+    "return now.max_depth > before.max_depth;"
+    "return DEFECT(every_rollback_logged) ? now.rollbacks > before.rollbacks : now.max_depth > before.max_depth;")
+foreach(_name ssf2t_rollback_work_tests ssf2t_rollback_work_defect_tests)
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/rollback_work_tests.cpp src/netplay/rollback_core.cpp)
+    if(_name MATCHES defect)
+        target_include_directories(${_name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/rollback_work")
+        ssf2t_enable_defects(${_name})
+    endif()
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_options(${_name} PRIVATE -Wall -Wextra)
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# An online fight that cannot start, on two real sessions and a clock the test drives.
+ssf2t_defective_source(fight_start netplay/fight_start_limit.h
+    "case FightStart::kRefused: return kRefusedMs;"
+    "case FightStart::kRefused: return DEFECT(refusal_never_ends) ? ~uint64_t{0} : kRefusedMs;"
+    "case FightStart::kAgreeing: return kAgreeingMs;"
+    "case FightStart::kAgreeing: return DEFECT(no_answer_never_ends) ? ~uint64_t{0} : kAgreeingMs;"
+    "      since_ms_ = now_ms;" "      if (!DEFECT(stage_time_carried)) since_ms_ = now_ms;"
+    "&& reason != RejectReason::kBusy;" "&& (DEFECT(busy_host_given_up) || reason != RejectReason::kBusy);")
+ssf2t_defective_source(fight_start netplay/frame_zero.cpp
+    "if (!SetupMatches()) return FrameZeroVerdict::kMismatch;"
+    "if (!DEFECT(different_state_accepted) && !SetupMatches()) return FrameZeroVerdict::kMismatch;")
+foreach(_name ssf2t_fight_start_tests ssf2t_fight_start_defect_tests)
+    set(_sources ${SSF2T_NETPLAY_SOURCES})
+    if(_name MATCHES defect)
+        list(REMOVE_ITEM _sources src/netplay/frame_zero.cpp)
+        list(APPEND _sources "${CMAKE_CURRENT_BINARY_DIR}/mutants/fight_start/netplay/frame_zero.cpp")
+    endif()
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/fight_start_tests.cpp ${_sources})
+    if(_name MATCHES defect)
+        target_include_directories(${_name} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/fight_start")
+        ssf2t_enable_defects(${_name})
+    endif()
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_options(${_name} PRIVATE -Wall -Wextra)
+    if(WIN32)
+        target_link_libraries(${_name} PRIVATE ws2_32)
+    else()
+        target_link_libraries(${_name} PRIVATE Threads::Threads)
+    endif()
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
+# The cut of the sound at the end of a match, held by one thread and used by another. The copy of the hook lets a thread
+# in between, with and without a defect.
+ssf2t_defective_source(fade_cut match_end_fade_hook.cpp
+    "if (const std::optional<uint64_t> cut = FollowMatch<G>(base)) {"
+    "if (const std::optional<uint64_t> cut = FollowMatch<G>(base)) {\n    std::unique_lock<std::mutex> over_the_game(g_state.mutex, std::defer_lock);\n    if (DEFECT(lock_over_the_game)) over_the_game.lock();\n    ssf2t::test::BetweenLockAndUse();"
+    "ctx.r3.u64 = *cut;" "ctx.r3.u64 = DEFECT(cut_read_after_unlock) ? g_state.cut_argument : *cut;"
+    "g_state.result_used = MatchIsOver<G>({base});"
+    "g_state.result_used = MatchIsOver<G>({base}); if (DEFECT(cut_outlives_its_music) && g_state.cut_argument != 0) g_state.cut_held = true;"
+    "return cut_held ? std::optional(g_state.cut_argument) : std::nullopt;"
+    "return cut_held && !DEFECT(cut_lost_without_music) ? std::optional(g_state.cut_argument) : std::nullopt;")
+add_executable(ssf2t_fade_cut_tests EXCLUDE_FROM_ALL tests/fade_cut_tests.cpp src/port_settings.cpp)
+target_include_directories(ssf2t_fade_cut_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/fade_cut" src tests)
+ssf2t_enable_defects(ssf2t_fade_cut_tests)
+ssf2t_link_test_runtime(ssf2t_fade_cut_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_fade_cut_tests)
+
+# The extra fighters without the guest memory of their moves.
+ssf2t_defective_source(ultra_offer character/ultra_fighters.cpp
+    "UltraFightersEnabled() && !UltraMoveMemoryRefused();"
+    "UltraFightersEnabled() && (DEFECT(offered_without_memory) || !UltraMoveMemoryRefused());")
+foreach(_name ssf2t_ultra_offer_tests ssf2t_ultra_offer_defect_tests)
+    set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if(_name MATCHES defect)
+        set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/ultra_offer")
+    endif()
+    add_executable(${_name} EXCLUDE_FROM_ALL tests/ultra_offer_tests.cpp "${_dir}/character/ultra_fighters.cpp" src/port_settings.cpp)
+    target_include_directories(${_name} PRIVATE src tests)
+    ssf2t_link_test_runtime(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+ssf2t_enable_defects(ssf2t_ultra_offer_defect_tests)
+
 # Issue #23: the 7x3 Character Select grid, and again with one defect at a time. An optional last argument names a check
 # the defect must leave alone.
 add_executable(ssf2t_select_grid_tests EXCLUDE_FROM_ALL tests/select_grid_tests.cpp
@@ -1281,6 +1388,88 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     target_link_libraries(ssf2t_akuma_combat_tests PRIVATE ${SSF2T_GUEST_IMAGES})
     ssf2t_enable_thinlto(ssf2t_akuma_combat_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_akuma_combat_tests)
+
+    # Evil Ryu and Violent Ken after different histories, and rolled back, on both recompiled images.
+    ssf2t_defective_source(secret_determinism character/ultra_move_memory.h
+        "#include \"character/violent_ken_actions.h\""
+        "#include \"character/violent_ken_actions.h\"\nnamespace ssf2t::test { uint32_t HeapCopies(int side); bool InHeapCopies(uint32_t address); void KeepOnePage(); }"
+        "static constexpr uint32_t At(int side, uint32_t offset) { return kBase"
+        "static uint32_t At(int side, uint32_t offset) { return DEFECT(addresses_from_heap) ? ssf2t::test::HeapCopies(side) + offset : kBase")
+    ssf2t_defective_source(secret_determinism character/ultra_moves_hook.cpp
+        "return address - UltraMoveMemory::kBase < UltraMoveMemory::kBytes;"
+        "return address - UltraMoveMemory::kBase < UltraMoveMemory::kBytes || ssf2t::test::InHeapCopies(address);"
+        "if (build(source, copy)) GuestStoreBE32"
+        "if (DEFECT(memory_grows)) ssf2t::test::KeepOnePage();\n  if (DEFECT(copy_too_long) && offset == UltraMoveMemory::kViolentWalk && SideOf<H>(base, fighter) == 1) for (uint32_t i = 0; i < UltraMoveMemory::kPageBytes; ++i) base[copy + kEvilWalkBytes + i] = 0;\n  if (build(source, copy)) GuestStoreBE32"
+        "return take(kMemoryAllocationReserve) && take(kMemoryAllocationCommit);"
+        "return DEFECT(taken_memory_overwritten) ? take(kMemoryAllocationReserve | kMemoryAllocationCommit) : take(kMemoryAllocationReserve) && take(kMemoryAllocationCommit);")
+    ssf2t_defective_source(secret_determinism character/host_rollback.cpp
+        "LoadHostRollback(GlobalUltraNavigation(), GlobalHostMoves(), in);"
+        "if (!DEFECT(rollback_forgets_moves)) LoadHostRollback(GlobalUltraNavigation(), GlobalHostMoves(), in);")
+    function(ssf2t_add_secret_determinism_test name dir)
+        add_executable(${name} EXCLUDE_FROM_ALL tests/secret_determinism_tests.cpp
+            "${dir}/character/ultra_moves_hook.cpp" "${dir}/character/host_rollback.cpp"
+            src/character/evil_ryu_actions.cpp src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp
+            src/character/evil_ryu_sprites.cpp src/character/fighter_identity.cpp src/character/ultra_navigation.cpp
+            src/character/violent_ken_actions.cpp src/character/violent_ken_data.cpp src/character/violent_ken_moves.cpp
+            src/guest_image.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+        target_include_directories(${name} PRIVATE "${dir}" src tests)
+        target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${name})
+        target_link_libraries(${name} PRIVATE ${SSF2T_GUEST_IMAGES})
+        ssf2t_enable_thinlto(${name})
+        add_dependencies(ssf2t_runtime_tests ${name})
+    endfunction()
+    ssf2t_add_secret_determinism_test(ssf2t_secret_determinism_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    ssf2t_add_secret_determinism_test(ssf2t_secret_determinism_defect_tests "${CMAKE_CURRENT_BINARY_DIR}/mutants/secret_determinism")
+    ssf2t_enable_defects(ssf2t_secret_determinism_defect_tests)
+
+    # The record the game keeps of a match, with and without the extra fighters, on both recompiled images.
+    ssf2t_defective_source(match_record character/ultra_results_hook.cpp
+        "bool counted = false;" "bool counted = DEFECT(counted_without_the_game);"
+        "if (after[record] != before[record] + 1) continue;"
+        "if (after[record] != before[record] + 1 || (DEFECT(session_row_left) && record >= kLocalPlayers)) continue;"
+        "const int winner = any ? int(LoadBE32(GuestHost(base, H::kMatchWinner), 0)) : -1;"
+        "int winner = any ? int(LoadBE32(GuestHost(base, H::kMatchWinner), 0)) : -1; if (DEFECT(winner_swapped) && (winner == 0 || winner == 1)) winner = 1 - winner;"
+        "GlobalHostResults(int(host)).Record(counted ? winner : -1, fought[host]);"
+        "GlobalHostResults(int(host)).Record(counted ? winner : -1, fought[host]); if (DEFECT(counted_twice)) GlobalHostResults(int(host)).Record(counted ? winner : -1, fought[host]);")
+    foreach(_name ssf2t_match_record_tests ssf2t_match_record_defect_tests)
+        set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        if(_name MATCHES defect)
+            set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/match_record")
+        endif()
+        add_executable(${_name} EXCLUDE_FROM_ALL tests/match_record_tests.cpp "${_dir}/character/ultra_results_hook.cpp"
+            src/character/evil_ryu_results.cpp src/character/fighter_identity.cpp src/guest_image.cpp
+            src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+        target_include_directories(${_name} PRIVATE src tests)
+        target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${_name})
+        target_link_libraries(${_name} PRIVATE ${SSF2T_GUEST_IMAGES})
+        ssf2t_enable_thinlto(${_name})
+        add_dependencies(ssf2t_runtime_tests ${_name})
+    endforeach()
+    ssf2t_enable_defects(ssf2t_match_record_defect_tests)
+
+    # The buffer a text table was read into, in the game's own loader on both recompiled images.
+    ssf2t_defective_source(text_buffer localization/game_text_hook.cpp
+        "if (!english_table && moves == 0 && lobby_help == 0) return;"
+        "if (!english_table && moves == 0 && lobby_help == 0) { if (DEFECT(unchanged_given_back)) release(ctx, base); return; }"
+        "ctx.r3.u64 = buffer;" "ctx.r3.u64 = DEFECT(original_left) ? 0 : DEFECT(copy_given_back) ? copy : buffer;")
+    foreach(_name ssf2t_text_buffer_tests ssf2t_text_buffer_defect_tests)
+        set(_dir "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        if(_name MATCHES defect)
+            set(_dir "${CMAKE_CURRENT_BINARY_DIR}/mutants/text_buffer")
+        endif()
+        add_executable(${_name} EXCLUDE_FROM_ALL tests/text_buffer_tests.cpp "${_dir}/localization/game_text_hook.cpp"
+            src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/guest_image.cpp
+            src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
+        target_include_directories(${_name} PRIVATE src tests)
+        target_compile_definitions(${_name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${_name})
+        target_link_libraries(${_name} PRIVATE ${SSF2T_GUEST_IMAGES})
+        ssf2t_enable_thinlto(${_name})
+        add_dependencies(ssf2t_runtime_tests ${_name})
+    endforeach()
+    ssf2t_enable_defects(ssf2t_text_buffer_defect_tests)
 
     # Issue #20: the colors of the CPU's fighter on both recompiled images, down to the palettes the game draws with.
     add_executable(ssf2t_cpu_palette_tests EXCLUDE_FROM_ALL tests/cpu_palette_tests.cpp
@@ -2168,10 +2357,22 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     ssf2t_defective_source(fight_player netplay_hook.cpp
         "if (!session_->BeginFight(*live_sim_, now_ms)) {"
         "if (DEFECT(one_never_starts) && session_->local_player() == 1) return true; if (!session_->BeginFight(*live_sim_, now_ms)) {"
+        "a second session would start inside it.\n      if (online_driven_) {"
+        "a second session would start inside it.\n      if (online_driven_ && !DEFECT(fault_keeps_match)) {"
+        "session_->Stop(now_ms);" "if (!DEFECT(fault_keeps_match)) session_->Stop(now_ms);"
         "if (!wanted && (!online_driven_ || unfinished)) {"
         "if (!wanted && !DEFECT(session_outlives_match) && (!online_driven_ || unfinished)) {"
         "[](const ssf2t::online::FightReport& report) { return ssf2t::Online().ReportFight(report); }"
-        "[](ssf2t::online::FightReport report) { using R = ssf2t::online::FightResult; if (DEFECT(report_differs) && report.result != R::kNone) report.result = report.result == R::kPlayer1 ? R::kPlayer2 : R::kPlayer1; return ssf2t::Online().ReportFight(report); }")
+        "[](ssf2t::online::FightReport report) { using R = ssf2t::online::FightResult; if ((DEFECT(report_differs) || DEFECT(time_over_reported_wrong)) && report.result != R::kNone) report.result = report.result == R::kPlayer1 ? R::kPlayer2 : R::kPlayer1; if (DEFECT(result_reported_twice) && report.result != R::kNone) (void)ssf2t::Online().ReportFight(report); return ssf2t::Online().ReportFight(report); }"
+        "last_snapshot_.character[side] = ssf2t::online::kEvilRyuCharacter;"
+        "if (!DEFECT(identity_lost)) last_snapshot_.character[side] = ssf2t::online::kEvilRyuCharacter;"
+        "if (!start_limit_.Expired(stage, now_ms)) return false;"
+        "if (DEFECT(refusal_holds) || !start_limit_.Expired(stage, now_ms)) return false;")
+    ssf2t_defective_source(fight_player character/ultra_move_memory.h
+        "#include \"character/violent_ken_actions.h\""
+        "#include \"character/violent_ken_actions.h\"\nnamespace ssf2t::test { int LocalPlayer(); }"
+        "static constexpr uint32_t At(int side, uint32_t offset) { return kBase + uint32_t(side)"
+        "static uint32_t At(int side, uint32_t offset) { return kBase + uint32_t(DEFECT(tables_differ) ? side ^ ssf2t::test::LocalPlayer() : side)")
     ssf2t_defective_source(fight_player online/online_service.cpp
         "if (now >= direct_deadline_ || punch_failed) {"
         "if (!DEFECT(relay_ignored) && (now >= direct_deadline_ || punch_failed)) {"
@@ -2186,6 +2387,8 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         "input.words.assign(words, words + count);"
         "input.words.assign(words, words + count); if (DEFECT(platform_sends_inputs_swapped) && ssf2t::test::kOnLinux && input.first > 300) for (InputWord& word : input.words) word = InputWord(word << 8 | word >> 8);")
     ssf2t_defective_source(fight_player netplay/frame_zero.cpp
+        "if (!SetupMatches()) return FrameZeroVerdict::kMismatch;"
+        "if (DEFECT(different_start_accepted)) return FrameZeroVerdict::kMatch;\n  if (!SetupMatches()) return FrameZeroVerdict::kMismatch;"
         "if (remote_->regions == digest_.regions) return FrameZeroVerdict::kMatch;"
         "if (DEFECT(last_fight_kept) || remote_->regions == digest_.regions) return FrameZeroVerdict::kMatch;")
     # The first 64 KB of a saved frame are the fight itself.
@@ -2202,11 +2405,14 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         list(REMOVE_DUPLICATES _sources)
         list(TRANSFORM _changed PREPEND "${dir}/")
         add_executable(${name} EXCLUDE_FROM_ALL tests/fight_player.cpp ${_changed} ${_sources}
-            src/character/akuma_navigation.cpp src/character/akuma_select.cpp src/character/evil_ryu_moves.cpp
+            src/character/akuma_navigation.cpp src/character/akuma_select.cpp src/character/evil_ryu_actions.cpp
+            src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp src/character/evil_ryu_sprites.cpp
             src/character/fighter_identity.cpp src/character/host_rollback.cpp src/character/select_activity.cpp
-            src/character/ultra_confirm_hook.cpp src/character/ultra_navigation.cpp src/guest_image.cpp
+            src/character/ultra_confirm_hook.cpp src/character/ultra_moves_hook.cpp src/character/ultra_navigation.cpp
+            src/character/violent_ken_actions.cpp src/character/violent_ken_data.cpp src/character/violent_ken_moves.cpp
+            src/guest_image.cpp
             src/player_match.cpp src/player_match_net.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
-        target_include_directories(${name} PRIVATE src tests)
+        target_include_directories(${name} PRIVATE "${dir}" src tests)
         target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
         ssf2t_link_test_runtime(${name})
         target_link_libraries(${name} PRIVATE ${SSF2T_GUEST_IMAGES} ${SSF2T_ONLINE_LIBS})

@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #include <rex/ppc/hook.h>
@@ -93,27 +94,28 @@ bool HoldCut(uint8_t* base, uint64_t argument) {
   return true;
 }
 
-// True when a held cut has to happen after all: the match goes on, or it ends without a fade.
+// The argument of a held cut that has to happen after all: the match goes on, or it ends without a fade.
 template <typename G>
-bool FollowMatch(uint8_t* base) {
+std::optional<uint64_t> FollowMatch(uint8_t* base) {
   const netplay::GuestMemory memory{base};
   const std::scoped_lock lock(g_state.mutex);
   if (!MatchIsOver<G>(memory)) {
     g_state.result_used = false;
-    return std::exchange(g_state.cut_held, false) && RoundResultShown<G>(memory);
+    const bool cut_held = std::exchange(g_state.cut_held, false);
+    return cut_held && RoundResultShown<G>(memory) ? std::optional(g_state.cut_argument) : std::nullopt;
   }
-  if (g_state.result_used || FramesSinceResult<G>(memory) < FinalResultFrames()) return false;
+  if (g_state.result_used || FramesSinceResult<G>(memory) < FinalResultFrames()) return std::nullopt;
   g_state.result_used = true;
   const bool cut_held = std::exchange(g_state.cut_held, false);
   const Music current = CurrentMusic<G>(base);
   if (!Settings().match_end_music_fade.Get() || current.voice == 0 || base[current.slot + kMusicSlotPlaying] == 0) {
-    return cut_held;
+    return cut_held ? std::optional(g_state.cut_argument) : std::nullopt;
   }
   g_state.stage = Stage::kFading;
   g_state.music = current;
   g_state.fade.Start();
   g_state.last_seconds = g_seconds();
-  return false;
+  return std::nullopt;
 }
 
 template <typename G>
@@ -145,8 +147,8 @@ struct Guest {
 template <typename G>
 void ConsumeSounds(PPCContext& ctx, uint8_t* base, PPCFunc* original, const Guest& guest) {
   const uint64_t caller = ctx.lr;
-  if (FollowMatch<G>(base)) {
-    ctx.r3.u64 = g_state.cut_argument;
+  if (const std::optional<uint64_t> cut = FollowMatch<G>(base)) {
+    ctx.r3.u64 = *cut;
     guest.fade_out(ctx, base);
     ctx.lr = caller;
   }

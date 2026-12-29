@@ -26,7 +26,7 @@ namespace {
 constexpr uint32_t kEnglishSlot = 0;
 
 template <typename G>
-void ReadTextTable(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+void ReadTextTable(PPCContext& ctx, uint8_t* base, PPCFunc* original, PPCFunc* release) {
   const uint32_t size_address = ctx.r4.u32;
   const bool text_table = ctx.lr == G::kTextTableReadReturn;
   const bool english_table =
@@ -57,6 +57,11 @@ void ReadTextTable(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   std::memcpy(destination, table.text.data(), table.text.size());
   destination[table.text.size()] = '\0';
   ssf2t::StoreBE32(base, size_address, uint32_t(table.text.size()));
+  // Nothing else in the game holds the buffer it read into.
+  const uint64_t caller = ctx.lr;
+  ctx.r3.u64 = buffer;
+  release(ctx, base);
+  ctx.lr = caller;
   ctx.r3.u64 = copy;
   if (english_table) {
     REXLOG_INFO("Language: pt-BR game text replaced={} kept={} stale={} guest={}", table.replaced, table.kept,
@@ -130,9 +135,11 @@ void InitArcadeQuotes(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
 
 }  // namespace
 
+// The game allocates the buffer with the first entry of its allocator table and frees it with the second, below.
+REX_EXTERN(base013_sub_824384B0);
 REX_EXTERN(__imp__base013_sub_8247E4B0);
 REX_HOOK_RAW(base013_sub_8247E4B0) {
-  ReadTextTable<ssf2t::Base013GameText>(ctx, base, __imp__base013_sub_8247E4B0);
+  ReadTextTable<ssf2t::Base013GameText>(ctx, base, __imp__base013_sub_8247E4B0, base013_sub_824384B0);
 }
 
 REX_EXTERN(__imp__base013_sub_823FFDC8);
@@ -156,9 +163,10 @@ REX_HOOK_RAW(base013_sub_8362C0B0) {
 }
 
 #if SSF2T_TITLE_UPDATE_IMAGE
+REX_EXTERN(tu023_sub_82438BC8);
 REX_EXTERN(__imp__tu023_sub_8247EFE0);
 REX_HOOK_RAW(tu023_sub_8247EFE0) {
-  ReadTextTable<ssf2t::TitleUpdate023GameText>(ctx, base, __imp__tu023_sub_8247EFE0);
+  ReadTextTable<ssf2t::TitleUpdate023GameText>(ctx, base, __imp__tu023_sub_8247EFE0, tu023_sub_82438BC8);
 }
 
 REX_EXTERN(__imp__tu023_sub_82400478);
