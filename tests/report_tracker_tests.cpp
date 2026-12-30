@@ -118,6 +118,21 @@ void TestRequest() {
   Check(PlayerTestOf(desk.Of(kA)) == PlayerTest::kNone, "a closed test request asks nothing");
 }
 
+// As the service words it, so that the 0.4.0 launcher shows the message too.
+void TestRequestForEveryLauncher() {
+  Desk desk({Report(kA, 1000)});
+  desk.service->Statuses("{\"ticket\":\"SSF2-AAAAAA\",\"status\":\"investigating\",\"current_status\":\"awaiting_player_test\","
+                         "\"status_updated_at\":2000,\"player_message\":\"Please test 0.50\",\"test_feedback\":\"pending\"}");
+  desk.Check();
+  Check(PlayerTestOf(desk.Of(kA)) == PlayerTest::kAwaitingAnswer, "the newer status is read behind the older one");
+  TempTree tree;
+  ReportHistory(tree.root() / kReportHistoryFile).Add(Report(kA, 1000));
+  ssf2t_0_4_0::ReportHistory old(tree.root() / kReportHistoryFile);
+  old.Load();
+  Check(old.Apply({Status(kA, "investigating", 2000, "Please test 0.50")}) && old.reports()[0].player_message == "Please test 0.50",
+        "the 0.4.0 launcher shows the message of a test request");
+}
+
 void TestAnswers() {
   for (const char* result : {kTestFixed, kTestNotFixed}) {
     const bool fixed = result == std::string(kTestFixed);
@@ -427,6 +442,7 @@ int main() {
       {"opening", TestOpening},
       {"show", TestShow},
       {"test request", TestRequest},
+      {"request for every launcher", TestRequestForEveryLauncher},
       {"answers", TestAnswers},
       {"restart", TestRestart},
       {"new request", TestNewRequest},

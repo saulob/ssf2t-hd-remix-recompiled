@@ -223,8 +223,9 @@ The protocol number stays 3 and no other operation changed.
   it sends the report alone, and an older client is not affected.
 
 `status_updated_at` always moves forward when a status, version or message changes, so it is the revision of a test request.
-`test_feedback` (`pending`, `fixed` or `not_fixed`) is sent only while the status is `awaiting_player_test`. An answer
-never changes the status: only the developer marks a report Fixed.
+`test_feedback` (`pending`, `fixed` or `not_fixed`) is sent only while the status is `awaiting_player_test`. Launchers up to 0.4.0
+do not know that status, so `incident.status` answers `status: "investigating"` with `current_status: "awaiting_player_test"`; newer launchers read
+`current_status`. An answer never changes the status: only the developer marks a report Fixed.
 
 `incident.status`, `incident.read`, `incident.feedback`, `incident.dump` and `incident.dump_end` need no `hello`: the receipt is the proof. Only `incident.file` may exceed the
 usual 4096-character frame, up to 160 Ki characters; the frame must begin `{"op":"incident.file"`, which lets the object
@@ -240,8 +241,9 @@ so earlier reports, receipts and statuses stay as they were and read as never an
 
 **Crash dumps** use two more tables, created when missing: `incident_dumps` (ticket, file name, size, whether it is whole, time)
 and `incident_dump_chunks` (the bytes, in pieces of up to 64 KiB). `incident_quota.dump` counts them.
-At most 100 dumps, 256 MiB together and 60 a day are kept; the oldest go first and their reports stay. An upload that is not
-finished 24 hours after its report is dropped, a dump goes with its report, and a restart of the object keeps what was stored
+At most 100 finished dumps, 256 MiB together, and 60 a day are kept; the oldest go first and their reports stay. Unfinished
+uploads share a further 128 MiB of announced size, so announcing one never pushes a finished dump out. Every part is 64 KiB
+except the one that ends the dump. An upload that is not finished 24 hours after its report is dropped, a dump goes with its report, and a restart of the object keeps what was stored
 so the client continues from there. Lists and the dashboard read only the first table. A full dump writes about 130 rows. No R2 or KV is used.
 256 MiB leaves most of the 1 GB a Durable Object has on the free plan (10 GB on the paid plan) to everything else.
 

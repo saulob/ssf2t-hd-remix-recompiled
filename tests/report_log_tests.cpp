@@ -263,7 +263,7 @@ void ShortenedReport() {
     Logs logs;
     const fs::path file = logs.Session(true, [] {
       GameLines();
-      REXLOG_INFO("Player settings: loaded from C:\\Users\\SauloB\\settings.toml");
+      REXLOG_INFO("Player settings: loaded from C:\\Users\\RobinB\\settings.toml");
       REXLOG_INFO("online_match refused reason=online_off service=offline license=1 guest=tu023");
       REXLOG_INFO("online_match refused reason=service_unavailable service=waiting license=1 guest=tu023");
       REXLOG_INFO("online_match ended reason=player last_error=none service=online find=1 create=0 license=1 guest=base013");
@@ -282,8 +282,8 @@ void ShortenedReport() {
     log.path = file;
     log.name = Name(file);
     PrivateFacts facts;
-    facts.user_names = {"SauloB"};
-    facts.profile_folders = {"C:\\Users\\SauloB"};
+    facts.user_names = {"RobinB"};
+    facts.profile_folders = {"C:\\Users\\RobinB"};
     const BuildResult built = BuildBugReport("I cannot play the online modes", log, {}, facts);
     if (!built.package) {
       Expect(false, kRefusal, where + ", the report");
@@ -294,7 +294,7 @@ void ShortenedReport() {
     Expect(Has(text, "online_match refused reason=service_unavailable") && !Has(text, "reason=online_off"), kRefusal, where);
     Expect(Has(text, "online_match ended reason=not_opened") && !Has(text, "ended reason=player"), kEnding, where);
     Expect(Has(text, "Game files:") && Has(text, "Game license:"), kRefusal, where + ", the files and the license");
-    Expect(Has(BugReportPreviewText(*built.package), text) && !Has(text, "SauloB"), kPreview, where);
+    Expect(Has(BugReportPreviewText(*built.package), text) && !Has(text, "RobinB"), kPreview, where);
   }
 }
 

@@ -9,6 +9,7 @@
 #include <thread>
 #include <utility>
 
+#include "local_session.h"
 #include "platform.h"
 #include "trg/file_dialog.h"
 
@@ -19,10 +20,7 @@ namespace fs = std::filesystem;
 
 constexpr size_t kMaxDrives = 16;
 
-fs::path EnvironmentPath(const char* name) {
-  const char* value = std::getenv(name);
-  return value ? fs::path(value) : fs::path();
-}
+fs::path EnvironmentPath(const char* name) { return PathFromUtf8(local_session::EnvironmentUtf8(name)); }
 
 bool IsFolder(const fs::path& path) {
   std::error_code ec;

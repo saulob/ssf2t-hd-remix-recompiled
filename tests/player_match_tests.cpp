@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "defect_proof.h"
 #include "guest_memory.h"
 #include "input_owner.h"
 #include "invite_lifecycle.h"
@@ -14,20 +15,15 @@
 namespace {
 
 int g_checks = 0;
-// A mutant build runs these checks against a deliberately broken source, so they must catch it.
-#ifdef SSF2T_EXPECT_FAILURE
-constexpr bool kExpectFailure = true;
-#else
-constexpr bool kExpectFailure = false;
-#endif
-
 int g_failures = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(expr)                                                     \
   do {                                                                  \
     ++g_checks;                                                         \
     if (!(expr)) {                                                      \
       ++g_failures;                                                     \
+      g_failed.insert(#expr);                                           \
       std::printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #expr);     \
     }                                                                   \
   } while (0)
@@ -403,6 +399,12 @@ int main() {
   TestSearchResultsLayout();
   TestEachImageHasItsOwnAddresses();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  if (kExpectFailure) std::printf("mutant build: the failures above are expected\n");
-  return g_checks > 0 && (g_failures != 0) == kExpectFailure ? 0 : 1;
+#ifdef SSF2T_EXPECT_FAILURE
+  return test::ProveMutant({"online_off_ignored",
+                            {"DecideOnlineGate(1, false, false) == OnlineGate::kOnlineOff",
+                             "DecideOnlineGate(1, false, true) == OnlineGate::kOnlineOff"}},
+                           g_failed);
+#else
+  return g_checks > 0 && g_failures == 0 ? 0 : 1;
+#endif
 }

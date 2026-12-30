@@ -37,11 +37,13 @@ Mutation g_mutation = Mutation::kNone;
 
 int g_checks = 0;
 int g_failures = 0;
+std::set<std::string> g_failed;
 
 void Expect(bool ok, const char* what, int line) {
   ++g_checks;
   if (ok) return;
   ++g_failures;
+  g_failed.insert(what);
   if (g_mutation == Mutation::kNone) std::printf("  FAIL line %d: %s\n", line, what);
 }
 #define EXPECT(condition, what) Expect(static_cast<bool>(condition), what, __LINE__)
@@ -340,23 +342,49 @@ int Mutations() {
   rex::apu::IAudioSystem& audio = session.app.audio();
   Output output(audio);
   int missed = 0;
-  const std::pair<Mutation, const char*> mutations[] = {
-      {Mutation::kNone, "unchanged output"},
-      {Mutation::kSwapSides, "left and right swapped"},
-      {Mutation::kNoFold, "no stereo fold (+4.65 dB)"},
-      {Mutation::kExtraGain, "1% louder"},
-      {Mutation::kRepeatPeriod, "a period played twice"},
-      {Mutation::kLosePeriod, "a period lost"},
-      {Mutation::kNotFinite, "a NaN sample"},
-      {Mutation::kCopyLeft, "left copied to the right"},
+  using Checks = std::set<std::string>;
+  const auto with = [](Checks checks, const Checks& more) {
+    checks.insert(more.begin(), more.end());
+    return checks;
   };
-  for (const auto& [mutation, name] : mutations) {
+  const Checks sequence{"frames play once each and in order", "sound returns whole after an underrun"};
+  const Checks sides = with(sequence, {"front left", "front right", "left surround", "right surround",
+                                       "an asymmetric 5.1 frame keeps every channel at its place and level",
+                                       "the mirrored frame is the mirrored output", "two streams add up"});
+  const Checks after_bad{"the level returns after samples that are not finite"};
+  const Checks level = with(with(sides, after_bad), {"center", "a full-scale frame stays in range"});
+  // The center plays alike on both sides, a stereo output has no LFE, and a repeated period only shows where the periods
+  // differ.
+  const struct {
+    Mutation mutation;
+    const char* name;
+    Checks caught;
+  } mutations[] = {
+      {Mutation::kNone, "unchanged output", {}},
+      {Mutation::kSwapSides, "left and right swapped", with(sides, after_bad)},
+      {Mutation::kNoFold, "no stereo fold (+4.65 dB)", level},
+      {Mutation::kExtraGain, "1% louder", level},
+      {Mutation::kRepeatPeriod, "a period played twice", sequence},
+      {Mutation::kLosePeriod, "a period lost", with(sides, {"center"})},
+      {Mutation::kNotFinite, "a NaN sample",
+       with(sides, {"center", "LFE", "a full-scale frame stays in range", "an empty queue is silence, not old sound",
+                    "samples that are not finite never reach the output"})},
+      {Mutation::kCopyLeft, "left copied to the right", with(sides, after_bad)},
+  };
+  for (const auto& [mutation, name, caught] : mutations) {
     g_mutation = mutation;
     g_checks = g_failures = 0;
+    g_failed.clear();
     Channels(output, audio, 2);
     Continuity(output, audio, audio.GetSettings().max_queued_frames.Get());
-    const bool right = (g_failures > 0) == (mutation != Mutation::kNone);
+    const bool right = g_failed == caught;
     std::printf("%s: %d of %d checks fail%s\n", name, g_failures, g_checks, right ? "" : " - WRONG");
+    for (const std::string& check : g_failed) {
+      if (!right && !caught.count(check)) std::printf("  not expected: %s\n", check.c_str());
+    }
+    for (const std::string& check : caught) {
+      if (!g_failed.count(check)) std::printf("  not caught: %s\n", check.c_str());
+    }
     missed += !right;
   }
   g_mutation = Mutation::kNone;

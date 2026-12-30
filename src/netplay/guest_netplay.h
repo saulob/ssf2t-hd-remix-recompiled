@@ -44,6 +44,14 @@ inline constexpr uint32_t kSimStateSize =
     kGuestStateSize + kInputTableStateBytes + kInputRingBytes + kRngStateBytes + kSideOrderBytes;
 inline constexpr uint32_t kSimBlobSize = kSimStateSize + 2 * sizeof(uint16_t);
 
+// The fade between two screens and the task table, which the step command moves on and the save callback leaves out. The
+// end of a match waits for the word the fade writes in the arena, so all three go back together.
+inline constexpr uint32_t kFadeStateBytes = 12;
+inline constexpr uint32_t kFadeRunsOffset = 10;
+inline constexpr uint32_t kTaskStateBytes = 0x2BC;
+inline constexpr uint32_t kCurrentTask = 0x83A2DA2C;  // the same in both images
+inline constexpr uint32_t kScreenStateBytes = kFadeStateBytes + kTaskStateBytes + 4;
+
 // Guest data scanned only by the diagnostic, to name state a restore leaves behind.
 inline constexpr uint32_t kDiagWindowLow = 0x83BE0000;
 inline constexpr uint32_t kDiagWindowHigh = 0x83E40000;
@@ -78,6 +86,10 @@ struct Base013Netplay {
   static constexpr uint32_t kNetActiveQuery = 0x8241CC08;
   static constexpr uint32_t kFrameTailNetCheck = 0x823EDF04;
   static constexpr uint32_t kFramePump = 0x82252B90;
+  static constexpr uint32_t kStepEffectsCheck = 0x823E9194;
+  static constexpr uint32_t kFadeStep = 0x821D1BF8;
+  static constexpr uint32_t kFadeState = 0x83C132C8;
+  static constexpr uint32_t kTaskState = 0x83C13D3C;
   static constexpr uint32_t kFightWork = 0x83CD52DC;
   static constexpr uint32_t kFighterBlockPointer = 0x83E09CC0;
   static constexpr uint32_t kRoundWinPlayer1 = 0x8224B340;
@@ -127,6 +139,9 @@ struct Base013Netplay {
   static constexpr uint32_t kFrameTailNetCheckWords[] = {0x4802ED05, 0x546B063F, 0x4082013C, 0x4BFFBAE9};
   static constexpr uint32_t kFramePumpWords[] = {0x7D8802A6, 0x9181FFF8, 0x9421FFA0,
                                                  0x90610074, 0x4819AF79, 0x481CA065};
+  static constexpr uint32_t kStepEffectsCheckWords[] = {0x48033AB5, 0x546B063F, 0x41820040};
+  static constexpr uint32_t kFadeStepWords[] = {0x7D8802A6, 0x9181FFF8, 0x9421FFA0, 0x3D6083C1,
+                                                0x816B32CC, 0x816B0004, 0x2B0B0000, 0x419A0024};
 };
 
 struct TitleUpdate023Netplay {
@@ -159,6 +174,10 @@ struct TitleUpdate023Netplay {
   static constexpr uint32_t kNetActiveQuery = 0x8241D2E0;
   static constexpr uint32_t kFrameTailNetCheck = 0x823EE670;
   static constexpr uint32_t kFramePump = 0x82252BD8;
+  static constexpr uint32_t kStepEffectsCheck = 0x823E98CC;
+  static constexpr uint32_t kFadeStep = 0x821D1D18;
+  static constexpr uint32_t kFadeState = 0x83C13348;
+  static constexpr uint32_t kTaskState = 0x83C13DBC;
   static constexpr uint32_t kFightWork = 0x83CD57F4;
   static constexpr uint32_t kFighterBlockPointer = 0x83E0A1D8;
   static constexpr uint32_t kRoundWinPlayer1 = 0x8224B388;
@@ -208,6 +227,9 @@ struct TitleUpdate023Netplay {
   static constexpr uint32_t kFrameTailNetCheckWords[] = {0x4802EC71, 0x546B063F, 0x4082013C, 0x4BFFBAB5};
   static constexpr uint32_t kFramePumpWords[] = {0x7D8802A6, 0x9181FFF8, 0x9421FFA0,
                                                  0x90610074, 0x4819B621, 0x481CA6F5};
+  static constexpr uint32_t kStepEffectsCheckWords[] = {0x48033A55, 0x546B063F, 0x41820040};
+  static constexpr uint32_t kFadeStepWords[] = {0x7D8802A6, 0x9181FFF8, 0x9421FFA0, 0x3D6083C1,
+                                                0x816B334C, 0x816B0004, 0x2B0B0000, 0x419A0024};
 };
 
 // `base` is the guest memory.
@@ -231,7 +253,9 @@ bool NetplayCodeMatches(const uint8_t* base) {
          WordsMatch(base, G::kRandStep, G::kRandStepWords) && WordsMatch(base, G::kSideSetup, G::kSideSetupWords) &&
          WordsMatch(base, G::kNetActiveQuery, G::kNetActiveQueryWords) &&
          WordsMatch(base, G::kFrameTailNetCheck, G::kFrameTailNetCheckWords) &&
-         WordsMatch(base, G::kFramePump, G::kFramePumpWords);
+         WordsMatch(base, G::kFramePump, G::kFramePumpWords) &&
+         WordsMatch(base, G::kStepEffectsCheck, G::kStepEffectsCheckWords) &&
+         WordsMatch(base, G::kFadeStep, G::kFadeStepWords);
 }
 
 // The frame tail asks whether the game's NetSync is active right after the sim step; when it is, the tail skips the

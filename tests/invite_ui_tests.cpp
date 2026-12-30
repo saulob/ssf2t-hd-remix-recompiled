@@ -195,7 +195,7 @@ constexpr const char* kLanguages[] = {"en", "pt-BR"};
 // The game with its overlays, signed in to a scripted service that recovers matches.
 class Game {
  public:
-  explicit Game(const char* language = "en", Size size = kSizes[0], std::string name = "SauloB") : friend_name(std::move(name)) {
+  explicit Game(const char* language = "en", Size size = kSizes[0], std::string name = "RobinB") : friend_name(std::move(name)) {
     ssf2t::localization::SetActiveLanguage(language);
     context_ = ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();

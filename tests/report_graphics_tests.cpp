@@ -40,7 +40,7 @@ const std::string kSound = "Audio output: driver=wasapi | 48000 Hz | 2 channels"
 const std::string kStall = "Audio engine: stands still while the game goes on, 812 passes, last 2000 ms ago, 2 waiting";
 const std::string kStart = kStamp + "Build: Release x86-64 | ReXGlue SDK 0.16.0 | Direct3D 12\n" + kStamp + kGpuLine + "\n" + kStamp +
                            "Runtime GPU: selected=Automatic | resolved=NVIDIA GeForce RTX 3060\n" + kStamp +
-                           "Runtime display: the screen of SauloB at 203.0.113.9 in C:\\Users\\SauloB\\x\n" + kStamp + kFirstChain + "\n" +
+                           "Runtime display: the screen of RobinB at 203.0.113.9 in C:\\Users\\RobinB\\x\n" + kStamp + kFirstChain + "\n" +
                            kStamp + kLastChain + "\n" + kStamp + kProcessor + "\n" + kStamp + kSound + "\n" + kStamp + "Audio engine: goes on after 2.1 s\n" + kStamp +
                            kStall + "\n" + kStamp + "a line that only mentions a Swap chain: nothing\n";
 const std::string kLoss = "[2026-12-25 11:00:00.000] [error] [gpu] [t42] GPU device lost: operation=present | "
@@ -68,8 +68,8 @@ std::string Reported(const std::string& log_text) {
   log.path = file;
   log.name = "ssf2t_hd_remix_001.log";
   PrivateFacts facts;
-  facts.user_names = {"SauloB"};
-  facts.profile_folders = {"C:\\Users\\SauloB"};
+  facts.user_names = {"RobinB"};
+  facts.profile_folders = {"C:\\Users\\RobinB"};
   const BuildResult built = BuildBugReport("The picture froze in the middle of a fight", log, {}, facts);
   std::error_code ec;
   fs::remove(file, ec);
@@ -83,7 +83,7 @@ void CheckLong(size_t filler) {
   Check(Has(text, kGpuLine) && Has(text, "Swap chain:") && Has(text, "Build: Release") && Has(text, "Runtime GPU: selected"), kSummary);
   Check(Has(text, kProcessor) && Has(text, kSound) && Has(text, kStall) && !Has(text, "goes on after"), kProcessorAndSound);
   if (Has(text, "Swap chain:")) Check(Has(text, kLastChain) && !Has(text, kFirstChain) && !Has(text, "only mentions"), kNewest);
-  Check(!Has(text, "SauloB") && !Has(text, "203.0.113.9"), kPrivate);
+  Check(!Has(text, "RobinB") && !Has(text, "203.0.113.9"), kPrivate);
   Check(text.ends_with(kLoss + kCrash), kEnd);
   if (const size_t gpu = text.find("DXGI adapter:"), loss = text.find("GPU device lost:"); gpu != std::string::npos) {
     Check(gpu < loss && !Has(std::string_view(text).substr(gpu, loss - gpu), "a routine line"), kPlace);

@@ -386,6 +386,18 @@ The latest release does not include 	A versão mais recente não inclui
 The update package address is not secure.	O endereço do pacote de atualização não é seguro.
 The update package has an invalid size.	O pacote de atualização tem um tamanho inválido.
 The checksum address is not secure.	O endereço do checksum não é seguro.
+The game's graphics could not start.	Não foi possível iniciar os gráficos do jogo.
+The game window could not be opened.	Não foi possível abrir a janela do jogo.
+The launcher opens again, where another graphics card can be selected.	O launcher abrirá novamente, onde outra placa de vídeo pode ser selecionada.
+The graphics system could not start.	Não foi possível iniciar o sistema gráfico.
+The game needs a working Vulkan graphics driver,	O jogo precisa de um driver gráfico Vulkan funcionando,
+such as Mesa (AMD and Intel) or the NVIDIA driver.	como o Mesa (AMD e Intel) ou o driver da NVIDIA.
+Install or update it, or select another graphics card.	Instale ou atualize o driver, ou selecione outra placa de vídeo.
+The log folder next to the AppImage has the details.	A pasta de logs ao lado do AppImage tem os detalhes.
+Press any button or key to return to the launcher.	Pressione qualquer botão ou tecla para voltar ao launcher.
+The launcher window could no longer be drawn.	A janela do launcher não pôde mais ser desenhada.
+The launcher window could not be drawn.	Não foi possível desenhar a janela do launcher.
+The launcher could not open a window.	O launcher não conseguiu abrir uma janela.
 The update check could not start.	Não foi possível iniciar a verificação de atualização.
 The update check failed.	Falha na verificação de atualização.
 The published checksum file does not match its own digest.	O arquivo de checksum publicado não corresponde ao seu próprio resumo.
@@ -845,6 +857,8 @@ Not a bug	Não é um bug
 Closed	Fechado
 Both players use the same game files. Close both instances to install or remove them.	Os dois jogadores usam os mesmos arquivos do jogo. Feche as duas instâncias para instalá-los ou removê-los.
 Another window already uses this player's profile. Close it and try again.	Outra janela já usa o perfil deste jogador. Feche-a e tente novamente.
+--launcher-renderer does not take "{}". Use auto, software or direct3d11.	--launcher-renderer não aceita "{}". Use auto, software ou direct3d11.
+--launcher-renderer does not take "{}". Use auto or software.	--launcher-renderer não aceita "{}". Use auto ou software.
 )PTBR";
 
 }  // namespace ssf2t::localization

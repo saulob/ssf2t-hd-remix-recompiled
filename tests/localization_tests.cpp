@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "language_setting.h"
+#include "launcher_arguments.h"
 #include "launcher_pages.h"
 #include "localization/active_language.h"
 #include "localization/arcade_quotes.h"
@@ -277,6 +278,45 @@ void TestActiveLanguage() {
   Check(std::string_view(Tr("zzz no such text")) == "zzz no such text", "text with no translation falls back to English");
   Check(Tr(std::string("zzz no such text")) == "zzz no such text", "a string without translation falls back to English");
   localization::SetActiveLanguage("en-US");
+}
+
+struct CommandLineOption {
+  std::string_view name;
+  std::optional<std::string_view> value;
+};
+
+void TestRefusedRenderer() {
+  using namespace ssf2t;
+  struct Case {
+    bool windows;
+    const char* english;
+    const char* portuguese;
+  };
+  const Case cases[] = {
+      {true, "--launcher-renderer does not take \"{x}\". Use auto, software or direct3d11.",
+       "--launcher-renderer n\xC3\xA3o aceita \"{x}\". Use auto, software ou direct3d11."},
+      {false, "--launcher-renderer does not take \"{x}\". Use auto or software.",
+       "--launcher-renderer n\xC3\xA3o aceita \"{x}\". Use auto ou software."},
+  };
+  for (const Case& expected : cases) {
+    const std::string system = expected.windows ? "Windows" : "Linux";
+    const auto shown = [&](const char* language) {
+      localization::SetActiveLanguage(language);
+      const LauncherArguments read = ReadLauncherArguments(
+          std::vector<CommandLineOption>{{kLauncherRendererArgument, "{x}"}}, expected.windows);
+      Check(read.error == expected.english, system + ": the log keeps the refused renderer in English");
+      return read.error_text ? WithValue(Tr(read.error_text), read.error_value) : std::string();
+    };
+    Check(shown("en-US") == expected.english, system + ": the refused renderer is explained in English");
+    Check(shown("fr-FR") == expected.english, system + ": a language without the text falls back to English");
+    Check(shown("pt-BR") == expected.portuguese, system + ": the refused renderer is explained in pt-BR");
+  }
+  localization::SetActiveLanguage("en-US");
+  const std::string app = ReadText("src/ssf2t_hd_remix_app.h");
+  const size_t loaded = app.find("LoadPlayerSettings(");
+  const size_t selected = app.find("SelectSavedLanguage();", loaded);
+  Check(loaded != std::string::npos && selected < app.find("EndWithMessage(kProfileInUse", loaded),
+        "the saved language is known before the first message that can end the start");
 }
 
 std::optional<uint32_t> TraitValue(const std::string& text, const char* strukt, const char* member) {
@@ -576,6 +616,43 @@ void TestTrCallsHaveRows() {
     }
   }
   Check(calls > 20, "the program translates its own text through Tr() (" + std::to_string(calls) + " literal calls)");
+}
+
+// Failures whose English text is logged, or drawn line by line, are translated only as they are shown.
+void TestShownFailuresHaveRows() {
+  std::map<std::string, std::string> rows;
+  for (const auto& row : ssf2t::localization::PortugueseBrazilUiText().rows) rows[row.english] = row.text;
+  const std::string platform = ReadText("src/platform.cpp");
+  const size_t begin = platform.find("kGraphicsFailureLines[] = {");
+  const size_t end = platform.find("};", begin);
+  Check(begin != std::string::npos && end != std::string::npos, "the lines of the Linux graphics failure are found");
+  if (begin == std::string::npos || end == std::string::npos) return;
+  std::vector<std::string> lines;
+  size_t at = platform.find('"', begin);
+  while (at < end) {
+    const auto line = DecodeCLiterals(platform, at);
+    if (!line) break;
+    lines.push_back(*line);
+    at = platform.find('"', at);
+  }
+  Check(lines.size() == 6, "all six lines are read (" + std::to_string(lines.size()) + ")");
+  constexpr size_t kLongestLine = 69;  // 7 pixels a character, inside the margins of the window
+  for (const std::string& line : lines) {
+    const std::string text = rows[line];
+    size_t characters = 0;
+    bool drawn = true;
+    for (const char c : text) {
+      characters += (uint8_t(c) & 0xC0) != 0x80;
+      drawn = drawn && (uint8_t(c) < 0x80 || (uint8_t(c) & 0xC0) == 0x80 || uint8_t(c) == 0xC2 || uint8_t(c) == 0xC3);
+    }
+    Check(!text.empty() && characters <= kLongestLine && drawn, "the graphics failure line \"" + line + "\" has a pt-BR row that fits");
+  }
+  Check(Has(platform, "text.Draw(surface, ssf2t::Tr(line)"), "the Linux graphics failure is drawn translated");
+  const std::string sources = ReadText("src/launcher_host.cpp") + ReadText("src/launcher_renderer.h");
+  for (const char* line : {"The launcher could not open a window.", "The launcher window could no longer be drawn.",
+                           "The launcher window could not be drawn."}) {
+    Check(Has(sources, std::string("\"") + line) && !rows[line].empty(), std::string("the launcher failure \"") + line + "\" has a pt-BR row");
+  }
 }
 
 // The TRG Launcher translates the text it draws, so the label, help and button text a page hands to ui.<widget>() carries
@@ -1530,12 +1607,14 @@ int main(int argc, char** argv) {
   if (mode == "source") {
     TestLanguageRegistration();
     TestActiveLanguage();
+    TestRefusedRenderer();
     TestHooksOfBothBuilds();
     TestBuildSourcesOnBothPlatforms();
     TestEmbeddedSourcesAreUtf8();
     TestGameTableShape();
     TestUiTableShape();
     TestTrCallsHaveRows();
+  TestShownFailuresHaveRows();
     TestWidgetTextHasRows();
     TestSidebarNamesFit();
     TestBugReportPageName();

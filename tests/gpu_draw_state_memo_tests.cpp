@@ -1,6 +1,6 @@
 // Common render target draw state memoization (patches/rexglue-sdk/0040-gpu-draw-state-memo.patch):
 // a draw claiming exactly the same render target ranges as the previous update, with the ownership
-// unchanged since, skips ChangeOwnership. The memo condition, its invalidation by a generation
+// unchanged since and no new use of stencil, skips ChangeOwnership. The memo condition, its invalidation by a generation
 // counter and the conservative recording are mirrored here; the cache runs only with a GPU, so the
 // patch text is inspected for the wiring.
 // Run: ssf2t_gpu_draw_state_memo_tests
@@ -46,14 +46,12 @@ int Count(const std::string& text, const char* needle) {
   return count;
 }
 
-// One claim of Update: the render target key and the used tile range.
+// One claim of Update: the render target key, which holds its base, and the used length.
 struct Claim {
   uint32_t key;
-  uint32_t start_tiles;
   uint32_t length_tiles;
   bool operator==(const Claim& other) const {
-    return key == other.key && start_tiles == other.start_tiles &&
-           length_tiles == other.length_tiles;
+    return key == other.key && length_tiles == other.length_tiles;
   }
 };
 
@@ -63,6 +61,7 @@ struct MemoState {
   bool enabled = true;
   uint64_t generation = 1;
   uint64_t memo_generation = 0;
+  uint32_t memo_stencil_used = 0;
   std::vector<Claim> memo;
 };
 
@@ -70,10 +69,10 @@ struct MemoState {
 // on a miss (claim, bumping the generation if something changed, then record). Returns whether the
 // full path ran.
 bool Update(MemoState& state, bool interlock_barrier_only, const std::vector<Claim>& claims,
-            bool ownership_changes) {
+            bool ownership_changes, uint32_t stencil_used = 0) {
   bool memo_hit = false;
   if (!interlock_barrier_only && state.enabled && state.memo_generation == state.generation &&
-      state.memo.size() == claims.size() && state.memo == claims) {
+      state.memo_stencil_used >= stencil_used && state.memo == claims) {
     memo_hit = true;
   }
   if (interlock_barrier_only) {
@@ -83,6 +82,7 @@ bool Update(MemoState& state, bool interlock_barrier_only, const std::vector<Cla
     ++state.generation;
   }
   if (!memo_hit) {
+    state.memo_stencil_used = stencil_used;
     state.memo = claims;
     state.memo_generation = state.generation;
   }
@@ -92,10 +92,10 @@ bool Update(MemoState& state, bool interlock_barrier_only, const std::vector<Cla
 // A clear, a resolve or a transfer is ownership work that claims tiles.
 void OwnershipChanges(MemoState& state) { ++state.generation; }
 
-const std::vector<Claim> kClaimsA = {{100, 2, 30}};
-const std::vector<Claim> kClaimsB = {{100, 2, 30}, {200, 40, 12}};
-const std::vector<Claim> kClaimsAOtherRange = {{100, 4, 30}};
-const std::vector<Claim> kClaimsAOtherKey = {{150, 2, 30}};
+const std::vector<Claim> kClaimsA = {{100, 30}};
+const std::vector<Claim> kClaimsB = {{100, 30}, {200, 12}};
+const std::vector<Claim> kClaimsAOtherRange = {{100, 34}};
+const std::vector<Claim> kClaimsAOtherKey = {{150, 30}};
 
 void TestReuse() {
   std::printf("identical ranges and unchanged ownership reuse the memo\n");
@@ -157,6 +157,15 @@ void TestClearResolveTransfer() {
   }
 }
 
+void TestStencilUse() {
+  std::printf("a draw that starts using stencil claims again\n");
+  MemoState state;
+  CHECK(!Update(state, false, kClaimsA, true, 0));
+  CHECK(!Update(state, false, kClaimsA, false, 1));
+  CHECK(Update(state, false, kClaimsA, false, 1));
+  CHECK(Update(state, false, kClaimsA, false, 0));  // What stencil claimed covers a draw without it.
+}
+
 void TestInterlockAndDisabled() {
   std::printf("the interlock-only path and the cvar never reuse the memo\n");
   MemoState state;
@@ -185,24 +194,23 @@ void TestPatchContent() {
   CHECK(Has(patch, "u64 ownership_memo_generation_ = 0;"));
   CHECK(Has(patch, "u32 ownership_memo_count_ = 0;"));
   CHECK(Has(patch, "RenderTargetKey ownership_memo_keys_[1 + xenos::kMaxColorRenderTargets];"));
-  CHECK(Has(patch, "u32 ownership_memo_start_tiles_[1 + xenos::kMaxColorRenderTargets] = {};"));
+  CHECK(Has(patch, "u32 ownership_memo_stencil_used_ = 0;"));
   CHECK(Has(patch, "u32 ownership_memo_length_tiles_[1 + xenos::kMaxColorRenderTargets] = {};"));
 
   // Every change of ownership_ranges_ increments the generation.
-  CHECK(Count(patch, "++ownership_generation_;") == 4);
+  CHECK(Count(patch, "++ownership_generation_;") == 5);
 
-  // The guard compares the generation, the count and every key, start and length.
+  // The guard compares the generation, the count, the stencil use and every key and length.
   CHECK(Has(patch, "if (!interlock_barrier_only && IsDrawStateMemoEnabled() &&"));
   CHECK(Has(patch, "ownership_memo_generation_ == ownership_generation_ &&"));
-  CHECK(Has(patch, "ownership_memo_count_ == edram_bases_sorted_count) {"));
+  CHECK(Has(patch, "ownership_memo_count_ == edram_bases_sorted_count &&"));
+  CHECK(Has(patch, "ownership_memo_stencil_used_ >= stencil_used_bit) {"));
   CHECK(Has(patch, "ownership_memo_keys_[i] != rt_keys[edram_bases_sorted[i].second] ||"));
-  CHECK(Has(patch, "ownership_memo_start_tiles_[i] != rt_skipped_tiles[i] ||"));
-  CHECK(Has(patch, "ownership_memo_length_tiles_[i] != rt_lengths_tiles[i] - rt_skipped_tiles[i]"));
+  CHECK(Has(patch, "ownership_memo_length_tiles_[i] != rt_lengths_tiles[i]) {"));
 
-  // On a hit, ChangeOwnership (and its transfers) is skipped, and the used tiles are still set.
-  CHECK(Has(patch, "if (!ownership_memo_hit) {"));
-  CHECK(Has(patch, "ChangeOwnership(rt_keys[rt_bit_index], rt_skipped_tiles[i],"));
-  CHECK(Has(patch, "last_update_used_start_tiles_[rt_bit_index] ="));
+  // On a hit, neither the overwritten targets nor ChangeOwnership (and its transfers) are worked out.
+  CHECK(Has(patch, "u32 overwritten_rts = interlock_barrier_only || ownership_memo_hit"));
+  CHECK(Has(patch, "for (u32 i = 0; i < edram_bases_sorted_count && !ownership_memo_hit; ++i) {"));
   // The memo is recorded only by the full path, after the claims it made.
   CHECK(Has(patch, "if (!interlock_barrier_only && !ownership_memo_hit) {"));
   CHECK(Has(patch, "ownership_memo_generation_ = ownership_generation_;"));
@@ -220,6 +228,7 @@ int main() {
   TestDifferentRanges();
   TestGenerationChange();
   TestClearResolveTransfer();
+  TestStencilUse();
   TestInterlockAndDisabled();
   TestPatchContent();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

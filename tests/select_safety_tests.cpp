@@ -9,15 +9,18 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "character/portrait_loan.h"
 #include "character/select_grid.h"
 #include "defect_switch.h"
 #include "game_files.h"
+#include "own_folder.h"
 
 namespace fs = std::filesystem;
 using namespace ssf2t::character;
@@ -30,6 +33,7 @@ constexpr char kOffline[] = "offline, the game's secret route to him stays the g
 constexpr char kPortraits[] = "Akuma beside Evil Ryu keeps his own palette, and each side its portrait";
 constexpr char kRestored[] = "every word lent for a portrait is back after the draw";
 constexpr char kNames[] = "a game folder with a file name of any language is read";
+constexpr char kOwnFolder[] = "copies of this suite that run at once keep to their own folders";
 
 struct Case {
   const char* name;
@@ -41,6 +45,7 @@ constexpr Case kDefects[] = {
     {"guest_grid_left_open", kGuestGrid},
     {"akuma_palette_lent", kPortraits},
     {"names_need_code_page", kNames},
+    {"folder_shared", kOwnFolder},
 };
 
 int g_checks = 0;
@@ -146,11 +151,11 @@ void TestPortraits() {
   }
 }
 
+const fs::path kFolderName(u8"ssf2t_select_safety_tests \u65E5\u672C\u8A9E");
+
 void TestFolderNames() {
-  const fs::path folder = fs::temp_directory_path() / fs::path(u8"ssf2t_select_safety_tests \u65E5\u672C\u8A9E");
-  std::error_code ec;
-  fs::remove_all(folder, ec);
-  fs::create_directories(folder, ec);
+  const ssf2t::test::OwnFolder own(kFolderName);
+  const fs::path& folder = own.path();
   std::ofstream(folder / fs::path(u8"\u30B9\u30C8\u30EA\u30FC\u30C8 \u0416\u00E7.txt")) << "notes";
   std::ofstream(folder / "Default.xex", std::ios::binary) << "not the game";
   try {
@@ -159,13 +164,31 @@ void TestFolderNames() {
   } catch (const std::exception& error) {
     Expect(false, kNames, error.what());
   }
-  fs::remove_all(folder, ec);
+}
+
+void TestFoldersAtOnce() {
+  std::array<std::unique_ptr<ssf2t::test::OwnFolder>, 8> runs;
+  std::vector<std::thread> threads;
+  for (size_t run = 0; run < runs.size(); ++run) {
+    threads.emplace_back([&runs, run] {
+      runs[run] = std::make_unique<ssf2t::test::OwnFolder>(kFolderName);
+      std::ofstream(runs[run]->path() / "run.txt") << run;
+    });
+  }
+  for (std::thread& thread : threads) thread.join();
+  runs[0].reset();
+  for (size_t run = 1; run < runs.size(); ++run) {
+    size_t kept = runs.size();
+    std::ifstream(runs[run]->path() / "run.txt") >> kept;
+    Expect(kept == run, kOwnFolder, "run " + std::to_string(run));
+  }
 }
 
 void RunTests() {
   TestRoutes();
   TestPortraits();
   TestFolderNames();
+  TestFoldersAtOnce();
 }
 
 }  // namespace

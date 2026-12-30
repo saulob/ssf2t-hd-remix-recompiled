@@ -33,13 +33,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// A mutant build runs these checks against a deliberately broken source, so they must catch it.
-#ifdef SSF2T_EXPECT_FAILURE
-constexpr bool kExpectFailure = true;
-#else
-constexpr bool kExpectFailure = false;
-#endif
-
 int g_failures = 0;
 int g_checks = 0;
 std::set<std::string> g_failed;
@@ -387,6 +380,28 @@ void TestBothGamesReadTheLicenseBit() {
   }
 }
 
+#ifdef SSF2T_EXPECT_FAILURE
+// Each mutant build is named after its defect. Only checks that need no game files run, so the failures are the same on
+// every machine.
+int RunMutant(const fs::path& program, const fs::path& dir) {
+  const std::string by_record = "Effective() == (licensed ? \"1\" : \"0\")";
+  const ssf2t::test::DefectProof proofs[] = {
+      {"fix_removed", {"Effective() == \"1\"", by_record}},
+      {"trial_unlocked", {"Effective() == \"0\"", by_record}},
+      {"record_ignored", {by_record}},
+  };
+  for (const ssf2t::test::DefectProof& proof : proofs) {
+    if (program.stem().string() != "ssf2t_game_license_" + std::string(proof.name) + "_mutant_tests") continue;
+    TestLicenseFollowsTheVerifiedFiles();
+    TestTheLicenseRecordDecides();
+    TestNoSettingsFileCanLockTheGame(dir);
+    return ssf2t::test::ProveMutant(proof, g_failed);
+  }
+  std::printf("no mutant is named %s\n", program.stem().string().c_str());
+  return 2;
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -417,6 +432,13 @@ int main(int argc, char** argv) {
   fs::remove_all(root, ec);
   return result;
 #endif
+#ifdef SSF2T_EXPECT_FAILURE
+  const int mutant = RunMutant(argv[0], dir);
+  app.Shutdown();
+  rex::Shutdown();
+  fs::remove_all(root, ec);
+  return mutant;
+#endif
   TestLicenseFollowsTheVerifiedFiles();
   TestTheLicenseRecordDecides();
   TestNoSettingsFileCanLockTheGame(dir);
@@ -434,6 +456,5 @@ int main(int argc, char** argv) {
   fs::remove_all(root, ec);
   CHECK(!fs::exists(root));
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  if (kExpectFailure) std::printf("mutant build: the failures above are expected\n");
-  return g_checks > 0 && (g_failures != 0) == kExpectFailure ? 0 : 1;
+  return g_checks > 0 && g_failures == 0 ? 0 : 1;
 }

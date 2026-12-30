@@ -229,19 +229,24 @@ function Get-ValidationPlatformState($V, [string]$Platform) {
 function Get-ValidationFinalLines($V, [string]$State, [int]$Width = 0) {
     $totals = Get-ValidationTotals $V
     $counts = $totals.ByStatus
-    $bad = $State -in 'FAILED', 'INTERRUPTED'
+    $bad = $State -in 'FAILED', 'INTERRUPTED', 'INCOMPLETE'
     $kind = if ($V.Issues) { 'ISSUE VALIDATION' } else { 'VALIDATION' }
     $lines = @("$(($V.Title -split ' ')[0]) $kind $State", '')
     if ($V.Issues) { $lines += @(Get-IssueLines @(Get-IssueResults $V)) + '' }
     $lines += @($V.Steps.Values | ForEach-Object { $_.Platform } | Select-Object -Unique | ForEach-Object { "$($_): $(Get-ValidationPlatformState $V $_)" })
     $lines += '', "Completed: $($totals.Executed)/$($totals.Planned)", "Passed: $($counts['PASS'])"
+    if ($totals.Reused) { $lines += "  run now: $($counts['PASS'] - $totals.Reused)", "  reused from earlier runs: $($totals.Reused)" }
     foreach ($entry in @(@('Failed', 'FAIL', $bad), @('Crashed', 'CRASH', $bad), @('Timed out', 'TIMEOUT', $false), @('Blocked', 'BLOCKED', $bad), @('Not run', 'NOT RUN', $false), @('Skipped', 'SKIPPED', $false))) {
         if ($entry[2] -or $counts[$entry[1]]) { $lines += "$($entry[0]): $($counts[$entry[1]])" }
     }
-    $lines += "Duration: $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)", ''
+    if ($V.Resume -or $V.Limit) {
+        if ($totals.Cancelled) { $lines += "  cancelled while running: $($totals.Cancelled)" }
+        if ($totals.Pending) { $lines += "  pending: $($totals.Pending)" }
+    }
+    $lines += "Duration: $(Format-ValidationTime $V.Clock.Elapsed.TotalSeconds)$(if ($V.Limit) { " of $(Format-ValidationTime $V.Limit)" })", ''
     $groups = @(Get-ValidationGroups $V)
     if ($V.Error) { $lines += "Runner error: $(($V.Error -split "`n")[0])", '' }
-    elseif ($V.StopReason -and $State -eq 'FAILED') { $lines += $V.StopReason, '' }
+    elseif ($V.StopReason -and $State -in 'FAILED', 'INCOMPLETE') { $lines += $V.StopReason, '' }
     if ($groups.Count) {
         $lines += 'Main failures:'
         $lines += @($groups | Select-Object -First 5 | ForEach-Object { "- $(Get-ValidationGroupText $_ ($Width - 2))" })
@@ -249,8 +254,9 @@ function Get-ValidationFinalLines($V, [string]$State, [int]$Width = 0) {
         if ($more -gt 0) { $lines += "- $more additional failure group$(if ($more -gt 1) { 's' })" }
         $lines += ''
     }
-    # A path is never cut: it has to stay usable.
-    return @($lines | ForEach-Object { Get-ValidationFit $_ $Width }) + @(Get-ValidationArtifactLines $V)
+    # A path or a command is never cut: it has to stay usable.
+    $continue = @(if ($V.ResumeCommand -and $State -notin 'PASSED', 'PARTIAL') { "Continue: $($V.ResumeCommand)" })
+    return @($lines | ForEach-Object { Get-ValidationFit $_ $Width }) + $continue + @(Get-ValidationArtifactLines $V)
 }
 
 function Get-ValidationProblemLines($Step, [int]$Shown) {
@@ -319,13 +325,13 @@ function Get-ValidationReport($V, [string]$State) {
     if ($unrun.Count) {
         ''
         'NOT EXECUTED (required, so the run does not pass)'
-        foreach ($step in $unrun) { "  $($step.Status)  $($step.Id): $($step.Detail)" }
+        foreach ($step in $unrun) { "  $($step.Outcome)  $($step.Id): $($step.Detail)" }
     }
     if ($V.Footer -and $State -ne 'RUNNING') { & $V.Footer }
     ''
     'STEPS'
     foreach ($step in @($V.Steps.Values | Where-Object { $_.Status -and $_.Status -ne 'SKIPPED' })) {
-        '  {0,-8} {1,8:N1} s  {2,-44} {3}' -f $step.Status, $step.Seconds, $step.Id, $step.Name
+        '  {0,-8} {1,8:N1} s  {2,-44} {3}' -f $step.Outcome, $step.Seconds, $step.Id, $step.Name
     }
     $skipped = @($V.Steps.Values | Where-Object Status -eq 'SKIPPED')
     if ($skipped.Count) {
@@ -403,8 +409,12 @@ function Write-ValidationSummary($V, [string]$State) {
     $now = $V.Clock.Elapsed.TotalSeconds
     if ($State -eq 'RUNNING' -and $now - $V.LastSummary -lt [Math]::Max(5, 20 * $V.SummarySeconds)) { return }
     $totals = [ordered]@{ total = $V.Steps.Count }
-    $counts = (Get-ValidationTotals $V).ByStatus
+    $all = Get-ValidationTotals $V
+    $counts = $all.ByStatus
     foreach ($status in $counts.Keys) { $totals[$status] = $counts[$status] }
+    $totals['reused'] = $all.Reused
+    $totals['cancelled'] = $all.Cancelled
+    $totals['pending'] = $all.Pending
     $groups = @(Get-ValidationGroups $V)
     $names = @('summary.txt', 'summary.json')
     if ($State -ne 'RUNNING') {
@@ -418,12 +428,12 @@ function Write-ValidationSummary($V, [string]$State) {
     $json = [ordered]@{
         title = $V.Title; command = $V.Command; commit = $V.Commit; result = $State; started = $V.Started
         seconds = [Math]::Round($now, 1); directory = $V.Directory; log = (Join-Path $V.Directory 'validation.log')
-        error = $V.Error; stopped = $V.StopReason; issues = @(if ($V.Issues) { Get-IssueResults $V }); totals = $totals; compileErrors = @(Get-ValidationCompileErrors $V)
+        limit = $V.Limit; resumed = $V.Resume; continueWith = $V.ResumeCommand; error = $V.Error; stopped = $V.StopReason; issues = @(if ($V.Issues) { Get-IssueResults $V }); totals = $totals; compileErrors = @(Get-ValidationCompileErrors $V)
         groups = @($groups | ForEach-Object {
                 [ordered]@{ suite = $_.Family; status = $_.Status; count = $_.Count; diagnosis = $_.Text; confirmed = $_.Confirmed; blocked = $_.Blocked
                     signatures = @($_.Signatures | Where-Object { $_ }); steps = @($_.Steps | ForEach-Object { $_.Id }) } })
         steps = @($V.Steps.Values | ForEach-Object {
-                [ordered]@{ id = $_.Id; name = $_.Name; stage = $_.Stage; platform = $_.Platform; status = $_.Status; exitCode = $_.Code
+                [ordered]@{ id = $_.Id; name = $_.Name; stage = $_.Stage; platform = $_.Platform; status = $_.Status; outcome = $_.Outcome; from = "$($_.Reused.run)"; key = "$($_.Key)"; exitCode = $_.Code
                     seconds = $_.Seconds; detail = $_.Detail; diagnosis = "$($_.Diagnosis.Text)"; log = $_.Log; failures = @($_.Failures) } })
     }
     [IO.File]::WriteAllText((Join-Path $V.Directory 'summary.json'), (ConvertTo-Json $json -Depth 6), $script:ValidationUtf8)

@@ -8,6 +8,7 @@
 #include "file_browser.h"
 #include "picker_test.h"
 #include "platform.h"
+#include "scoped_environment.h"
 #include "stfs.h"
 
 #if !defined(_WIN32)
@@ -219,6 +220,24 @@ void TestPlaces() {
   }
   Session s({}, PickKind::kFile, {tree.root(), home, {}});
   Check(s.browser.folder() == tree.root() / "userdata/roms/xbox360", "the picker starts in the Xbox 360 folder of Batocera");
+}
+
+void TestUserFolder() {
+  const TempTree tree;
+  const fs::path home = tree.Folder("home") / U8(u8"Jo\u00E3o\u5C71\u7530");
+  fs::create_directories(home / "Downloads");
+  const std::u8string utf8 = home.u8string();
+#if defined(_WIN32)
+  const char* variable = "USERPROFILE";
+#else
+  const char* variable = "HOME";
+#endif
+  const test::ScopedEnvironment user(variable, std::string(utf8.begin(), utf8.end()));
+  const PlaceSources sources = SystemPlaces();
+  Check(sources.home == home, "a user name outside the code page keeps its folder");
+  bool downloads = false;
+  for (const Place& place : FindPlaces({tree.root(), sources.home, {}})) downloads = downloads || place.path == home / "Downloads";
+  Check(downloads, "its Downloads folder is a place");
 }
 
 void TestLargeFolder() {
@@ -478,6 +497,7 @@ int main() {
       {"folder pick", TestFolderPick},
       {"typed paths", TestTypedPaths},
       {"places", TestPlaces},
+      {"user folder", TestUserFolder},
       {"large folder", TestLargeFolder},
       {"mount", TestReadingWritesNothing},
       {"names", TestNames},

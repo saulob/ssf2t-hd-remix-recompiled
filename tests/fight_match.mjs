@@ -3,7 +3,8 @@
 // both fights frame by frame. Everything stays on this computer. Exits 77 without the game files.
 //
 // Run: node tests/fight_match.mjs --image base013|tu023 --scenario <name> --player <ssf2t_fight_player>
-//      node tests/fight_match.mjs --image base013|tu023 --defect <name> --player <ssf2t_fight_player_defect>
+//      node tests/fight_match.mjs --image base013|tu023 --defect <name>[,<name>] --player <ssf2t_fight_player_defect>
+// The scenarios and defects results... are for ssf2t_results_match_player, whose players go through the game's own menus.
 // A match between Windows and Linux, of any scenario or defect: --host windows|linux --distro <WSL name>
 //      --linux-player <its path there> --linux-node <node> --linux-source <the source tree there>
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { CALM, Network, Router } from './fight_network.mjs';
 import { startMatchLobby } from './match_lobby.mjs';
+import { Ending } from './player_ending.mjs';
 
 const PUBLIC = ['198.51.100.10:11609', '198.51.100.20:7002'];  // the first is the PC of the report
 const FRAME_MS = 6;  // of the players, who run faster than the game's own 60 frames a second
@@ -24,6 +26,10 @@ const UNCONFIRMED = 10;  // frames at the end of a fight that the other player's
 const FULL_HEALTH = 144;
 const RYU = 0, KEN = 4, AKUMA = 16, EVIL_RYU = 17, VIOLENT_KEN = 18;  // as the online service counts them
 const ALL_SECRETS = 'akuma,evil,violent';
+// The port's moves (HostMoveKind) that only one of its fighters has.
+const RAGING_DEMON = 2;
+const OWN_MOVES = { [EVIL_RYU]: [1, RAGING_DEMON, 3], [VIOLENT_KEN]: [4, 5, 6] };
+const MOVES_SHOWN_IN = ['evil_violent', 'violent_evil', 'evil_evil', 'violent_violent', 'evil_ryu', 'akuma_evil', 'demon'];
 const SCENE = { select: 0, roundStart: 1, round: 2, over: 3 };
 // The games keep their files by player name under the temporary folder: each run has its own.
 const RUN_DIRECTORY = mkdtempSync(join(tmpdir(), 'ssf2t_fight_'));
@@ -53,6 +59,7 @@ const PLANS = {
   akuma_violent: { who: [AKUMA, VIOLENT_KEN], needs: 1 },
   clock: { who: [EVIL_RYU, VIOLENT_KEN], clock: true },
   super: { who: [RYU, EVIL_RYU], needs: 1, spends: 1 },
+  demon: { who: [EVIL_RYU, KEN], needs: 1, spends: 1, ends: RAGING_DEMON },
 };
 const planOf = (plan) => PLANS[plan.split(' ')[0]];
 
@@ -89,6 +96,8 @@ const CHECK = {
   super: 'a super ends a fight',
   stuck: 'a fight that cannot start ends the match for both, in a limited time',
   told: 'a player is told why a match was closed',
+  menus: "a match goes from the lobby to the game's own Results, the lobby and a rematch, and counts once",
+  recorded: 'a match counts once in the record of both games, for the winner and the fighters that played it',
 };
 
 class CheckFailed extends Error {
@@ -121,6 +130,7 @@ class Player {
     this.waiting = new Set();
     this.exit = null;
     this.child = spawn(command, args, { cwd, env: TEMPORARY, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    this.ending = new Ending(this.child);
     this.child.stdin.on('error', () => {});
     this.child.on('error', (error) => this.ended(`did not start: ${error.message}`));
     this.child.on('close', (code, signal) => this.ended(code ?? signal));
@@ -163,6 +173,7 @@ class Player {
       case 'ready': Object.assign(this.facts, fields, { ready: true }); break;
       default: this.facts[verb] = words.join(' ') || (['done', 'bye', 'accepted', 'no_game_files'].includes(verb) ? 'yes' : '');
     }
+    if (verb === 'bye') this.ending.saidGoodbye();
     this.changed();
   }
 
@@ -197,11 +208,10 @@ class Player {
     if (this.exit) return this.exit;
     this.say('quit');
     this.child.stdin.end();
-    await new Promise((resolve) => {
-      const timer = setTimeout(resolve, seconds * 1000);
-      this.child.once('close', () => { clearTimeout(timer); resolve(); });
-    });
-    if (!this.exit) this.kill();
+    if (await this.ending.within(seconds) !== 'ended') {
+      this.stuck = this.ending.describe();
+      this.kill();
+    }
     return this.exit;
   }
   kill() {
@@ -327,6 +337,27 @@ function checkExtraFighters({ who, clock, spends }, frames, where) {
   }
 }
 
+// Each extra fighter with moves of his own, and Akuma with the pictures of his own tables.
+function checkOwnMoves(plan, { who, ends }, frames, akuma, where) {
+  const fighting = frames.filter((record) => number(record, 'scene') === SCENE.round && number(record, 'phase') === 10);
+  for (const side of [1, 2]) {
+    const fighter = who[side - 1];
+    if (fighter === AKUMA) {
+      const [first, afterFirst, fourth] = (akuma ?? '').split(' ').map((address) => parseInt(address, 16));
+      const pictures = fighting.map((record) => parseInt(record[AT[`picture ${side}`]], 16));
+      const own = pictures.filter((at) => (at >= first && at < afterFirst) || (at >= fourth && at < fourth + 0x10000));
+      must(own.length > pictures.length * 0.9, CHECK.moves, `${where}: ${own.length} of Akuma's ${pictures.length} pictures are his`);
+    } else if (OWN_MOVES[fighter] && MOVES_SHOWN_IN.includes(plan.split(' ')[0])) {
+      const seen = [...new Set(frames.map((record) => number(record, `move ${side}`)))].filter(Boolean);
+      must(seen.some((move) => OWN_MOVES[fighter].includes(move)), CHECK.moves, `${where}: fighter ${side} plays none of his own (${seen.join()})`);
+    }
+  }
+  if (!ends) return;
+  const end = frames.findIndex((record) => number(record, 'winner') && number(record, 'scene') === SCENE.round);
+  must(end > 0 && frames.slice(Math.max(0, end - 90), end + 1).some((record) => number(record, 'move 1') === ends), CHECK.super,
+    `${where}: the round does not end by the super`);
+}
+
 const movesIn = (frames, side) => frames.some((record) => number(record, `move ${side}`));
 
 const winsOf = (frames) => [1, 2].map((side) => Math.max(...frames.map((record) => number(record, `wins ${side}`))));
@@ -410,7 +441,7 @@ class Match {
       player.current = null;
       player.say(`fight ${plan}`);
     }
-    return both(this.players, (player) => player.current?.started || player.fights.length > player.seen, 30);
+    return both(this.players, (player) => player.current?.started || player.fights.length > player.seen || player.facts.failed, 30);
   }
 
   async fight(plan, where = '') {
@@ -420,6 +451,7 @@ class Match {
     const [reports, others] = [host.reports.length, guest.reports.length];
     for (const player of this.players) player.seen = player.fights.length;
     const started = await this.begin(plan);
+    this.menusAreFine(where);
     must(started && this.players.every((player) => player.current?.started), CHECK.start, where);
     const finished = await both(this.players, (player) => player.fights.length > player.seen, 150);
     if (!finished) throw new Broken(`${where}: a game neither goes on nor gives up`);
@@ -434,7 +466,10 @@ class Match {
     must(number(frames.at(-1), 'scene') === SCENE.over, CHECK.end, `${where}: the compared frames end before the match`);
     if (plan === 'full') checkFullFight(frames, where);
     if (plan === 'natural') checkNaturalFight(frames, where);
-    if (planOf(plan).who) checkExtraFighters(planOf(plan), frames, where);
+    if (planOf(plan).who) {
+      checkExtraFighters(planOf(plan), frames, where);
+      checkOwnMoves(plan, planOf(plan), frames, host.facts.akuma, where);
+    }
     await this.checkResult(plan, fights, frames, reports, where);
     must(guest.reports.length === others, CHECK.result, `${where}: the guest reports too`);
     this.checkFresh(frames, where);
@@ -442,6 +477,24 @@ class Match {
     this.last = fights;
     console.log(`  ${where}: ${compared} frames alike, ${fights.map((fight) => this.replays(fight)).join(' and ')} played again`);
     return fights;
+  }
+
+  // After a fight the game's own menus show the result, go back to the lobby and say what they counted.
+  async results(plan, fights) {
+    const where = `${this.where}, ${plan}`;
+    await both(this.players, ({ facts }) => facts.results || facts.failed, 60);
+    this.menusAreFine(where);
+    const won = winsOf(fights[0].frames.slice(0, -UNCONFIRMED));
+    const said = this.players.map(({ facts }) => (facts.results ?? '').split(' ').map(Number));
+    for (const [index, [winner, ...counts]] of said.entries()) {
+      const who = `${where}, ${this.players[index].name}`;
+      must(counts.length === 12, CHECK.menus, `${who}: no result`);
+      must(winner === (won[0] > won[1] ? 0 : 1), CHECK.menus, `${who}: the winner is ${winner + 1}`);
+    }
+    must(said[0].join() === said[1].join(), CHECK.menus, `${where}: the two games count ${said.map((counts) => counts.join(' ')).join(' and ')}`);
+  }
+  menusAreFine(where) {
+    for (const { name, facts } of this.players) must(!facts.failed, CHECK.menus, `${where}, ${name}: ${facts.failed}`);
   }
 
   replays(fight) {
@@ -460,6 +513,21 @@ class Match {
     const winner = won[0] > won[1] ? 'p1' : 'p2';
     must(host.reports.slice(reports).join() === winner, CHECK.result, `${where}: the service hears "${host.reports.slice(reports).join()}" for ${winner}`);
     must(!who || host.reported === who.join(), CHECK.who, `${where}: the service hears ${host.reported} for ${who?.join()}`);
+  }
+
+  // What both games keep of the match, after the frames that were guessed wrong and taken back.
+  checkRecord(plan, fights) {
+    const { who } = planOf(plan);
+    const won = winsOf(fights[0].frames.slice(0, -UNCONFIRMED));
+    const winner = won[0] > won[1] ? 0 : 1;
+    for (const player of this.players) {
+      const [side, won1, lost1, extra1, won2, lost2, extra2] = (player.facts.record ?? '').split(' ').map(Number);
+      const where = `${this.where}, ${plan}, ${player.name}`;
+      must(won1 + lost1 === 1 && won2 + lost2 === 1, CHECK.recorded, `${where}: ${won1 + lost1} and ${won2 + lost2} matches`);
+      must(side === winner && won1 === 1 - winner && won2 === winner, CHECK.recorded, `${where}: the winner is ${side + 1}, not ${winner + 1}`);
+      const extras = [0, 1].map((index) => ([EVIL_RYU, VIOLENT_KEN].includes(who?.[index]) ? 1 : 0));
+      must(extra1 === extras[0] && extra2 === extras[1], CHECK.recorded, `${where}: ${extra1} and ${extra2} matches of extra fighters`);
+    }
   }
 
   checkFresh(frames, where) {
@@ -519,15 +587,15 @@ class Match {
     let left = 1;
     for (let turn = 0; turn < 60 && left; ++turn) {
       if (turn) await sleep(250);
-      left = (player.exit ? 0 : 1) + this.setup.sides[index].player.processes(player.token);
+      left = (player.exit ? 0 : 1) + this.setup.sides[index].player.processes(player.token, this.lobby.url);
     }
     must(left === 0, CHECK.gone, `${where}: ${left} processes of ${player.name}'s game`);
   }
 
   async close() {
     for (const player of this.players) {
-      const { code } = await player.close() ?? { code: 'never' };
-      must(code === 0 && player.facts.bye, CHECK.closes, `${player.name}: ${code}`);
+      const code = (await player.close())?.code;
+      must(!player.stuck && code === 0 && player.facts.bye, CHECK.closes, `${player.name}: ${player.stuck ?? code}`);
     }
   }
 
@@ -912,6 +980,66 @@ const fourFramesAway = async (match) => {
   await match.once(0, HOUSES, 'direct', ['short'], 'counterproof');
 };
 
+// Matches that end while the other player's inputs are eight frames away, and what both games record of them.
+const recorded = (...plans) => async (match) => {
+  match.secrets = [ALL_SECRETS, ALL_SECRETS];
+  await match.restart();
+  match.network.condition = { ...CALM, delay: 8 * FRAME_MS };
+  match.network.routers(...HOUSES);
+  await match.meet(0, 'direct', 'results guessed eight frames ahead');
+  let takenBack = false;
+  for (const plan of plans) {
+    for (const player of match.players) player.facts.record = '';
+    const fights = await match.fight(`${plan} record`);
+    match.checkRecord(plan, fights);
+    takenBack ||= fights.some((fight) => fight.frames.some((record) => number(record, 'first winner') && !number(record, 'winner')));
+  }
+  must(takenBack, CHECK.rollback, 'no result was guessed and taken back');
+  await match.leave([0]);
+};
+SCENARIOS.record = recorded('short', 'super', 'demon', 'violent_ken', 'akuma_evil', 'short');
+
+// Knockouts a player saw on guessed inputs, in the middle of a round that went on without them.
+function knockoutsTakenBack({ frames }) {
+  const inRound = (record) => number(record, 'scene') === SCENE.round;
+  const end = frames.findIndex((record) => inRound(record) && number(record, 'winner'));
+  const guessed = frames.slice(0, Math.max(0, end)).map((record) => inRound(record) && number(record, 'phase') === 10 &&
+    number(record, 'first winner') > 0 && number(record, 'replays') > 0);
+  return guessed.filter((now, index) => now && !guessed[index - 1]).length;
+}
+
+// Whole visits to a lobby in the game's own menus, eight frames apart: [who hosts, the matches of that lobby].
+const throughTheMenus = (...lobbies) => Object.assign(async (match) => {
+  match.network.condition = { ...CALM, delay: 8 * FRAME_MS };
+  match.network.routers(...HOUSES);
+  let takenBack = 0;
+  for (const [host, ...plans] of lobbies) {
+    await match.meet(host, 'direct', `player ${host + 1} hosts`);
+    for (const plan of plans) {
+      for (const { facts } of match.players) facts.results = '';
+      const fights = await match.fight(plan);
+      await match.results(plan, fights);
+      if (plan !== 'short') continue;
+      // His opponent's late guard waits for the host's guesses, so the host always sees one.
+      const seen = knockoutsTakenBack(fights[0]);
+      must(seen > 0, CHECK.rollback, `${match.where}, ${plan}: no result was guessed and taken back`);
+      console.log(`  ${match.where}, ${plan}: ${seen} knockouts guessed by the host and taken back, one result counted`);
+      takenBack += seen;
+    }
+    for (const { facts } of match.players) facts.home = '';
+    await match.leave([host]);
+    const home = await both(match.players, ({ facts }) => facts.home || facts.failed, 30);
+    match.menusAreFine(match.where);
+    must(home, CHECK.menus, `${match.where}: a player does not get back to the main menu`);
+    await match.rest();
+  }
+  must(takenBack > 0, CHECK.rollback, 'no result was guessed and taken back');
+  await match.serviceHoldsNothing('after the lobbies');
+}, { secrets: [ALL_SECRETS, ALL_SECRETS] });
+SCENARIOS.results = throughTheMenus([0, 'short', 'violent_evil', 'demon classic'], [1, 'akuma_evil', 'revenge classic', 'super']);
+SCENARIOS.results_cross = throughTheMenus([0, 'evil_violent', 'short', 'super classic'], [1, 'akuma_violent', 'short', 'violent_evil', 'revenge']);
+const RESULTS_COUNTERPROOF = throughTheMenus([0, 'violent_evil', 'short']);
+
 const DEFECTS = {
   one_never_starts: { walk: one(['short']), check: CHECK.start },
   // The game left without the relay may fail before the other one names its connection.
@@ -923,6 +1051,13 @@ const DEFECTS = {
   last_fight_kept: { walk: one(['short', 'short']), check: CHECK.state, says: /frame 0,/ },
   // What the last fight left may stop the rematch before its first frame.
   last_fight_played_again: { walk: one(['short', 'revenge']), check: [CHECK.inputs, CHECK.start], says: /comes from the last fight|revenge($|:)/ },
+  original_moves: { walk: extra('evil_violent'), check: CHECK.moves, says: /none of his own/ },
+  original_moves_violent: { walk: extra('violent_evil'), defect: 'original_moves', check: CHECK.moves, says: /fighter 1 plays none of his own/ },
+  results_guess_counted: { walk: RESULTS_COUNTERPROOF, defect: 'predicted_result_kept', check: CHECK.menus, says: /counts once for each player/ },
+  results_for_the_loser: { walk: RESULTS_COUNTERPROOF, defect: 'result_for_the_loser', check: CHECK.menus, says: /go to the right players/ },
+  results_lobby_blocked: { walk: RESULTS_COUNTERPROOF, defect: 'lobby_blocked', check: CHECK.menus, says: /lead back to the lobby/ },
+  results_rematch_keeps_winner: { walk: RESULTS_COUNTERPROOF, defect: 'rematch_keeps_winner', check: CHECK.menus, says: /without the winner of the one before/ },
+  results_session_outlives_match: { walk: RESULTS_COUNTERPROOF, defect: 'session_outlives_match', check: CHECK.quiet },
   report_differs: { walk: one(['short']), check: CHECK.result, says: /"p2" for p1/ },
   time_over_reported_wrong: { walk: extra('clock'), check: CHECK.result, says: /for p[12]/ },
   result_reported_twice: { walk: one(['short']), check: CHECK.result, says: /p1,p1/ },
@@ -932,6 +1067,7 @@ const DEFECTS = {
   tables_differ: { walk: extra('evil_violent'), check: CHECK.state },
   identity_lost: { walk: extra('evil_ryu'), check: CHECK.who },
   session_outlives_match: { walk: one(['short']), check: CHECK.quiet },
+  predicted_result_kept: { walk: recorded('short'), check: CHECK.recorded, says: /2 and 2 matches/ },
   natural_fight_helped: { walk: one(['natural']), check: CHECK.natural, says: /gets health/ },
   rollback_buffers_pile_up: { walk: (match) => holdsNoMore(match, 2, 4), check: CHECK.steady, says: /memory \+/ },
   // Only between Windows and Linux: what one of the two does differently.
@@ -991,13 +1127,18 @@ function linuxSide(options) {
   const card = Object.values(networkInterfaces()).flat().find(({ family, address, netmask }) => family === 'IPv4' && game &&
     ((asNumber(address) ^ asNumber(game)) & asNumber(netmask)) === 0);
   if (!card) throw new Broken(`no network card of Windows reaches ${options.distro} (${game || said.stderr || 'no address'})`);
-  const processes = (token) => {
-    const found = spawnSync('wsl.exe', inLinux('pgrep', '-c', '-f', `^${options['linux-player']} .*--token=${token}`), { encoding: 'utf8', windowsHide: true });
+  // Another run may have the same player beside this one: the lobby tells them apart.
+  const processes = (token, lobby) => {
+    const found = spawnSync('wsl.exe', inLinux('pgrep', '-c', '-f', `^${options['linux-player']} .*--lobby=${lobby} .*--token=${token}`), { encoding: 'utf8', windowsHide: true });
     if (found.status !== 0 && found.status !== 1) throw new Broken(`pgrep in ${options.distro} ended with ${found.status}`);
     return Number(found.stdout.trim());
   };
+  const made = spawnSync('wsl.exe', inLinux('mktemp', '-d', '/tmp/ssf2t_fight_XXXXXXXX'), { encoding: 'utf8', windowsHide: true });
+  const folder = made.stdout?.trim() ?? '';
+  if (!/^\/tmp\/ssf2t_fight_\w{8}$/.test(folder)) throw new Broken(`no folder for the game in ${options.distro} (${made.stderr || folder})`);
+  process.on('exit', () => spawnSync('wsl.exe', inLinux('rm', '-rf', '--', folder), { windowsHide: true, timeout: 10000 }));
   return {
-    side: { player: { command: 'wsl.exe', args: inLinux(options['linux-player']), processes }, network: { address: card.address, game, behindFirewall: true } },
+    side: { player: { command: 'wsl.exe', args: inLinux('env', `TMPDIR=${folder}`, options['linux-player']), processes }, network: { address: card.address, game, behindFirewall: true } },
     async openLobby() {
       const child = spawn('wsl.exe', inLinux(options['linux-node'], `${options['linux-source']}/tests/match_lobby.mjs`, '--port', '0', '--control', '0',
         '--until-stdin-ends'), { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
@@ -1028,6 +1169,7 @@ function linuxSide(options) {
 
 async function play(setup, walk, closes = true) {
   const match = new Match(setup);
+  match.secrets = walk.secrets;
   try {
     await match.open();
     await walk(match);
@@ -1040,12 +1182,21 @@ async function play(setup, walk, closes = true) {
   }
 }
 
-async function prove(name, setup) {
-  const { walk, check, says } = DEFECTS[name];
-  await play(setup, walk);
+// Defects of the same walk share the run without one.
+async function prove(names, setup) {
+  let healthy = null, all = true;
+  for (const name of names) {
+    if (healthy !== DEFECTS[name].walk) await play(setup, healthy = DEFECTS[name].walk);
+    all = await isCaught(name, setup) && all;
+  }
+  return all;
+}
+
+async function isCaught(name, setup) {
+  const { walk, defect = name, check, says } = DEFECTS[name];
   console.log(`with the defect ${name}, whose failure is expected`);
   try {
-    await play({ ...setup, defect: name }, walk, false);
+    await play({ ...setup, defect }, walk, false);
   } catch (error) {
     if (!(error instanceof CheckFailed)) throw error;
     console.log(`  caught ${error.check} (first at: ${error.message})`);
@@ -1061,7 +1212,8 @@ const { values: options } = parseArgs({
   options: Object.fromEntries(['image', 'scenario', 'defect', 'player', 'host', 'distro', 'linux-player', 'linux-node', 'linux-source']
     .map((name) => [name, { type: 'string' }])),
 });
-const known = options.defect ? DEFECTS[options.defect] : SCENARIOS[options.scenario];
+const defects = options.defect?.split(',') ?? [];
+const known = defects.length ? defects.every((name) => DEFECTS[name]) : SCENARIOS[options.scenario];
 if (!known || !options.player || !['base013', 'tu023'].includes(options.image)) {
   console.log('see the top of tests/fight_match.mjs');
   process.exit(2);
@@ -1076,7 +1228,7 @@ try {
     setup = { ...setup, sides: options.host === 'linux' ? [linux.side, windows] : [windows, linux.side], openLobby: linux.openLobby };
   }
   if (options.defect) {
-    status = await prove(options.defect, setup) ? 0 : 1;
+    status = await prove(defects, setup) ? 0 : 1;
   } else {
     await play(setup, known);
     for (const check of passed) console.log(`  ok ${check}`);

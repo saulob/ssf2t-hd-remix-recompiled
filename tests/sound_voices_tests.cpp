@@ -36,6 +36,7 @@
 #include <rex/ppc/recompiled_code.h>
 
 #include "capture_audio.h"
+#include "defect_proof.h"
 #include "guest_image.h"
 #include "guest_memory.h"
 #include "sound_voices.h"
@@ -288,6 +289,8 @@ void Expect(bool ok, const char* what, int line) {
 constexpr char kFirstPlay[] = "every play of a sound has the gains the game asked for, the first one too";
 constexpr char kFirstPlayHeard[] = "the first play is as loud as the next ones";
 constexpr char kFighterKeepsVoices[] = "a loaded fighter keeps its voices when the stage changes";
+constexpr char kSameLoudness[] = "a selection sound is as loud every time";
+constexpr char kTwoChoices[] = "two selection sounds at once keep their own gains";
 constexpr char kChoiceHeard[] = "a selection sound reaches the output with the gains of its side, round after round";
 
 // The game's own menu and selection code, and where it reads the players from.
@@ -666,7 +669,7 @@ void CheckSelection(Title& title) {
     for (const uint32_t sound : kMenuSounds) {
       const double energy = title.HearSound(sound).Energy(0);
       const auto [known, added] = loudness.try_emplace(sound, energy);
-      EXPECT(energy > 0 && Near(Decibels(energy, known->second), 0.0, 0.5), "a selection sound is as loud every time");
+      EXPECT(energy > 0 && Near(Decibels(energy, known->second), 0.0, 0.5), kSameLoudness);
     }
 
     const std::vector<Choice> choices = Choices(title, first, second);
@@ -706,7 +709,7 @@ void CheckSelection(Title& title) {
       const Pcm both = title.Hear([&] { title.MoveCursor(0), title.Choose(title.build.menus.confirm, 1); });
       EXPECT(HasGains(ssf2t::test::Contribution(both, sounds[kCursorSound]), Asked(0, -31), 0.05) &&
                  HasGains(ssf2t::test::Contribution(both, sounds[kConfirmSound]), Asked(0, 31), 0.05),
-             "two selection sounds at once keep their own gains");
+             kTwoChoices);
     }
   }
 
@@ -977,14 +980,18 @@ bool RunSession(rex::kernel::RecompiledModule& code, const fs::path& install) {
   return true;
 }
 
-bool Detected() {
-  const bool base013 = g_build->guest == ssf2t::GuestVersion::kBase013;
-  const bool first = g_failed.contains(kFirstPlay) && g_failed.contains(kFirstPlayHeard);
-  const bool voices = g_failed.contains(kFighterKeepsVoices);
-  if (g_defect == Defect::kOriginal) return first && voices == base013;
-  if (g_defect == Defect::kVolumeBeforeVoice) return first && !voices;
-  if (g_defect == Defect::kSelectionFades) return g_failed.contains(kChoiceHeard) && !first && !voices;
-  return voices;
+// Exactly the checks that fail with the defect of this run.
+std::set<std::string> Caught() {
+  switch (g_defect) {
+    case Defect::kOriginal:
+      // Only the first image also frees the sounds of a loaded fighter.
+      if (g_build->guest == ssf2t::GuestVersion::kBase013) return {kFirstPlay, kFirstPlayHeard, kFighterKeepsVoices};
+      [[fallthrough]];
+    case Defect::kVolumeBeforeVoice: return {kFirstPlay, kFirstPlayHeard};
+    case Defect::kStageFreesFighter: return {kFighterKeepsVoices};
+    case Defect::kSelectionFades: return {kChoiceHeard, kSameLoudness, kTwoChoices};
+    default: return {};
+  }
 }
 
 }  // namespace
@@ -1043,7 +1050,5 @@ int main(int argc, char** argv) {
 
   std::printf("%s: %d checks, %d failures\n", mode.c_str(), g_checks, g_failures);
   if (g_defect == Defect::kNone) return g_failures == 0 ? 0 : 1;
-  const bool detected = Detected();
-  std::printf("%s\n", detected ? "the defect is detected" : "the defect went unnoticed");
-  return detected ? 0 : 1;
+  return ssf2t::test::ProveMutant({argv[2], Caught()}, g_failed);
 }

@@ -160,7 +160,7 @@ void TestLayoutConstantsAreSane() {
   CHECK(layout::kTextLabel > layout::kTextBody && layout::kTextBody > layout::kTextHelp);
   CHECK(layout::kTextSidebar >= layout::kTextBody && layout::kTextFooter <= layout::kTextBody);
   CHECK(layout::kTextBody == 16.0f && layout::kControlHeight >= layout::kTextBody + 12.0f);
-  CHECK(layout::kSidebarRowMin <= layout::kSidebarRow && layout::kSidebarIcon + 8.0f <= layout::kSidebarRowMin);
+  CHECK(layout::kSidebarRowMin <= layout::kSidebarRow && layout::kSidebarIcon < layout::kSidebarRowMin && layout::kTextSidebar < layout::kSidebarRowMin);
   CHECK(layout::SidebarLabelX() > layout::kSidebarIconInset + layout::kSidebarIcon);
   CHECK(layout::kFooterButtonHeight <= layout::kFooterHeight && layout::kPlayHeight <= layout::kFooterHeight);
   CHECK(layout::kKeycapHeight < layout::kFooterHeight && layout::kPlayHeight >= layout::kFooterButtonHeight);
@@ -211,6 +211,8 @@ void TestSidebarFitsEveryPage() {
   // The launcher's own window sizes: 1280x720 and down to the height where the rows shrink.
   CHECK(BodyHeight(720.0f, 1.0f) >= full);
   CHECK(BodyHeight(480.0f, 1.0f) >= tightest);
+  // 1920x1080 at 225% with the taskbar.
+  CHECK(BodyHeight(388.0f, 1.0f) >= tightest);
   for (const float scale : kScales) {
     for (const float height : {720.0f, 900.0f, 1080.0f}) {
       const float physical = height * scale;
@@ -255,7 +257,7 @@ void TestPatchedLauncherCarriesTheVisualSystem() {
        {"SidebarRowFor(", "layout::SidebarWidth(", "OutlinePanel(", "page.icon ? page.icon(icon_pixels)",
         "DisplayFramebufferScale", "DrawKeyHints(", "ParseKeyHints(", "StableContentWidth(", "SetNextWindowContentSize(",
         "DrawRowLines(", "PanelBorderWidth(", "RowEmphasized(", "InfoGrid(", "fits_note", "T(\"Quit\")", "T(\"Save\")",
-        "DrawPlayButton(", "ImGuiKey_S, false"}) {
+        "DrawPlayButton(", "ImGuiKey_S, false", "hints_w <= room", "status_w > room"}) {
     CHECK(Has(trg, marker));
   }
   const fs::path patches = fs::path(SSF2T_SOURCE_DIR) / "patches" / "trg-launcher";

@@ -406,6 +406,8 @@ void ApplyLanguage(rex::SettingLayer layer) {
   REXLOG_INFO("Language: {} (user_language {})", language.label, language.xconfig_language);
 }
 
+void SelectSavedLanguage() { localization::SetActiveLanguage(LanguageFor(Settings().language.Get()).key); }
+
 void ApplyPlayerNames(rex::SettingLayer layer) {
   std::string names;
   for (const PlayerNameSetting& player : kPlayerNames) {
@@ -602,7 +604,11 @@ void LogStartupDiagnostics(const GameSettings& settings, const MonitorInfo& disp
   diagnostics.graphics.msaa = settings.GetBool("ssf2t_msaa_compatibility", false) ? "4x compatibility" : "2x native";
   diagnostics.graphics.anti_aliasing = diagnostics.launcher_graphics.anti_aliasing;
   diagnostics.graphics.texture_filtering = diagnostics.launcher_graphics.texture_filtering;
+#if defined(_WIN32)
   diagnostics.graphics.render_target_path = TextOr("render_target_path_d3d12", "default");
+#else
+  diagnostics.graphics.render_target_path = TextOr("render_target_path_vulkan", "default");
+#endif
 
   diagnostics.input.keyboard_mode = settings.GetBool("mnk_mode", true) ? "On" : "Off";
   diagnostics.input.controller = window.controller;

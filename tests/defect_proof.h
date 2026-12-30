@@ -32,4 +32,18 @@ inline int ProveDefect(const DefectProof& proof, const std::function<void()>& wa
   return exact ? 0 : 1;
 }
 
+// The exit code of a build whose source already holds the defect; the normal build of the suite is the clean walk.
+inline int ProveMutant(const DefectProof& proof, const std::set<std::string>& failed) {
+  const bool exact = failed == proof.caught;
+  for (const std::string& check : proof.caught) {
+    if (!failed.count(check)) std::printf("not caught: %s\n", check.c_str());
+  }
+  for (const std::string& check : failed) {
+    if (!proof.caught.count(check)) std::printf("not expected: %s\n", check.c_str());
+  }
+  std::printf("mutant %.*s: %s\n", int(proof.name.size()), proof.name.data(),
+              exact ? "the defect is detected" : "the defect was not detected exactly");
+  return exact ? 0 : 1;
+}
+
 }  // namespace ssf2t::test

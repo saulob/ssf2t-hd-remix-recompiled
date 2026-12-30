@@ -280,6 +280,145 @@ try {
     $order = @(& $readOrder)
     Check "a step marked Alone never shares the machine ($($order -join ', '))" (($order -join ',') -eq 'start a,end a,start b,end b,start c,end c')
 
+    # ---- Earlier results, the time limit and the places of the machine ----
+    # Each run adds what it really started to one file.
+    $started = Join-Path $Work 'started.txt'
+    function New-CountedStep([string]$Id, [string]$Code = '', [hashtable]$Extra = @{}) {
+        New-ValidationStep -Id $Id -Name "fake $Id" -File $env:ComSpec -Directory $Work @Extra `
+            -Arguments @('/d', '/c', (@("echo $Id>>started.txt", $Code | Where-Object { $_ }) -join '& '))
+    }
+    function Invoke-KeyedRun([string]$In, [object[]]$Steps, [hashtable]$Keys = @{}, [switch]$Resume, [double]$Limit = 0, [string[]]$Changed = @(), [int]$Jobs = 1) {
+        [IO.File]::WriteAllText($started, '')
+        $console = [Console]::Out
+        $captured = [IO.StringWriter]::new()
+        [Console]::SetOut($captured)
+        try {
+            $run = New-Validation $In 'synthetic' 'synthetic run' $Jobs
+            $run.Resume = [bool]$Resume
+            $run.Limit = $Limit
+            $run.ResumeCommand = 'the command -Resume'
+            $run.KeyOf = { param($step) $Keys[$step.Id] }.GetNewClosure()
+            $run.ChangedKeys = { $Changed }.GetNewClosure()
+            foreach ($step in $Steps) { Add-ValidationStep $run $step }
+            Invoke-ValidationSteps $run $Steps
+            $code = Complete-Validation $run
+        } finally { [Console]::SetOut($console) }
+        $json = Get-Content -LiteralPath (Join-Path $run.Directory 'summary.json') -Raw | ConvertFrom-Json
+        $outcome = @{}
+        foreach ($step in $json.steps) { $outcome[$step.id] = $step.outcome }
+        return @{ Run = $run; Code = $code; Output = $captured.ToString(); Json = $json; Outcome = $outcome; Started = ([IO.File]::ReadAllText($started) -replace '\s+', ' ').Trim() }
+    }
+    # What a resumed run gets wrong; nothing with the real functions.
+    function Get-ResumeFaults([string]$Name) {
+        $in = Join-Path $Work "resume-$Name"
+        $keys = @{ good = 'program=1;library=1'; changed = 'program=1;library=1'; bad = 'program=1'; broken = 'program=1'; touched = 'program=1' }
+        $plan = { param($Bad = 'exit 1', $Broken = 'exit -1073741819') @((New-CountedStep 'good'), (New-CountedStep 'changed'), (New-CountedStep 'keyless'), (New-CountedStep 'bad' $Bad), (New-CountedStep 'broken' $Broken), (New-CountedStep 'touched')) }
+        $first = Invoke-KeyedRun $in (& $plan) $keys -Changed 'touched'
+        # A run that was killed leaves half a line.
+        [IO.File]::AppendAllText((Join-Path $in 'evidence.jsonl'), '{"id":"|bad","key":"program=1","ru')
+        $keys.changed = 'program=1;library=2'
+        $second = Invoke-KeyedRun $in (& $plan '' '') $keys -Resume
+        if ($second.Started -ne 'changed keyless bad broken touched') { "a resumed run starts '$($second.Started)'" }
+        if ($second.Outcome['good'] -ne 'REUSED' -or $second.Outcome['bad'] -ne 'PASS') { "good is $($second.Outcome['good']), bad is $($second.Outcome['bad'])" }
+        if ($second.Json.steps[0].from -ne 'run_001' -or $second.Json.totals.reused -ne 1 -or $second.Code -ne 0) { "good comes from '$($second.Json.steps[0].from)', $($second.Json.totals.reused) reused, exit $($second.Code)" }
+        if (-not (Get-OutputLines $second.Output).Contains('  reused from earlier runs: 1')) { 'the terminal does not tell a reused result' }
+        $log = Get-Content -LiteralPath (Join-Path $second.Run.Directory 'validation.log') -Raw
+        if (-not $log.Contains('[changed] runs again: library changed since run_001')) { 'the log does not say why a step runs again' }
+        $third = Invoke-KeyedRun $in (& $plan '' '') $keys -Resume
+        if ($third.Started -ne 'keyless') { "a run with nothing new starts '$($third.Started)'" }
+        $null = Invoke-KeyedRun $in @(New-CountedStep 'good' 'exit 1') $keys
+        $fifth = Invoke-KeyedRun $in (& $plan '' '') $keys -Resume
+        if ($fifth.Started -ne 'good keyless') { "after a failure of good, a resumed run starts '$($fifth.Started)'" }
+        $all = Invoke-KeyedRun $in (& $plan '' '') $keys
+        if ($all.Started -ne 'good changed keyless bad broken touched') { "a run without -Resume starts '$($all.Started)'" }
+    }
+    $faults = @(Get-ResumeFaults 'healthy')
+    Check "-Resume runs what failed, changed or has no result, and nothing else: $($faults -join '; ')" (-not $faults.Count)
+    foreach ($defect in @(
+            @('a failure kept as a result', { function Save-ValidationResult($V, $Step) { if (-not $Step.Reused -and $Step.Key) { Write-ValidationEvidence $V $Step $Step.Key } }; Get-ResumeFaults 'failures-kept' }),
+            @('a failure that leaves the earlier result', { function Save-ValidationResult($V, $Step) { if (-not $Step.Reused -and $Step.Key -and $Step.Status -eq 'PASS') { Write-ValidationEvidence $V $Step $Step.Key } }; Get-ResumeFaults 'failure-forgotten' }),
+            @('results of files that changed meanwhile', { function Remove-ValidationStaleResults($V) { }; Get-ResumeFaults 'stale-kept' }),
+            @('a reused result shown as run', { function Get-ValidationOutcome($V, $Step) { $Step.Status }; Get-ResumeFaults 'shown-as-run' }))) {
+        Check "counterproof: $($defect[0]) is caught" (@(& $defect[1]).Count -gt 0)
+    }
+
+    $in = Join-Path $Work 'limit'
+    New-Item -ItemType Directory -Path $in | Out-Null
+    Set-Content -LiteralPath (Join-Path $in 'timings.json') -Value '{"schema":1,"steps":{"|long":[500],"|short":[1]}}'
+    $keys = @{ short = 'a=1'; long = 'a=1'; after = 'a=1' }
+    $plan = { @((New-CountedStep 'long'), (New-CountedStep 'after' '' @{ Needs = 'long' }), (New-CountedStep 'short')) }
+    $limited = Invoke-KeyedRun $in (& $plan) $keys -Limit 100
+    Check "a step that would not end in time does not start, nor what needs it ($($limited.Started))" ($limited.Started -eq 'short' -and
+        $limited.Outcome['long'] -eq 'PENDING' -and $limited.Outcome['after'] -eq 'PENDING' -and $limited.Outcome['short'] -eq 'PASS')
+    $lines = Get-OutputLines $limited.Output
+    Check 'a run out of time is INCOMPLETE, never passed, and says how to go on' ($limited.Code -eq 1 -and $limited.Json.result -eq 'INCOMPLETE' -and
+        $lines -contains 'Continue: the command -Resume' -and $lines -contains '  pending: 2' -and $lines[-1] -eq "Log: $(Join-Path $limited.Run.Directory 'validation.log')")
+    $resumed = Invoke-KeyedRun $in (& $plan) $keys -Limit 1000 -Resume
+    Check "the next run goes on where it stopped ($($resumed.Started))" ($resumed.Started -eq 'long after' -and $resumed.Code -eq 0 -and $resumed.Outcome['short'] -eq 'REUSED')
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $stopped = Invoke-KeyedRun (Join-Path $Work 'stopped') @((New-CountedStep 'endless' 'ping -n 61 127.0.0.1 >nul'), (New-CountedStep 'later')) @{ endless = 'a=1'; later = 'a=1' } -Limit 4
+    Check "what runs at the limit is stopped ($([int]$watch.Elapsed.TotalSeconds) s)" ($watch.Elapsed.TotalSeconds -lt 30 -and $stopped.Code -eq 1 -and $stopped.Json.result -eq 'INCOMPLETE' -and
+        $stopped.Outcome['endless'] -eq 'CANCELLED' -and $stopped.Outcome['later'] -eq 'PENDING' -and $stopped.Started -eq 'endless')
+    $again = Invoke-KeyedRun (Join-Path $Work 'stopped') @((New-CountedStep 'endless'), (New-CountedStep 'later')) @{ endless = 'a=1'; later = 'a=1' } -Resume
+    Check 'neither a stopped nor a pending step counts as passed' ($again.Started -eq 'endless later')
+
+    # The same file name in the temporary folder, at the same time.
+    $claim = { param($Own, $Other)
+        "`$file = Join-Path ([IO.Path]::GetTempPath()) 'ssf2t_shared_name.txt'; if (Test-Path -LiteralPath `$file) { 'FAIL: taken'; exit 1 }; Set-Content -LiteralPath `$file -Value $Own; " +
+        "Set-Content -LiteralPath '$Work\claim-$Own' -Value ([IO.Path]::GetTempPath()); for (`$i = 0; `$i -lt 200 -and -not (Test-Path -LiteralPath '$Work\claim-$Other'); `$i++) { Start-Sleep -Milliseconds 100 }; " +
+        "if ((Get-Content -LiteralPath `$file) -ne '$Own') { 'FAIL: changed'; exit 1 }" }
+    $side = @((New-FakeStep 'one' (& $claim 'one' 'two')), (New-FakeStep 'two' (& $claim 'two' 'one')))
+    $null = Invoke-FakeRun $side 2
+    $folders = @(Get-Content -LiteralPath "$Work\claim-one", "$Work\claim-two")
+    Check "each step has a temporary folder of its own ($($folders -join ', '))" ($side[0].Status -eq 'PASS' -and $side[1].Status -eq 'PASS' -and $folders[0] -ne $folders[1])
+    Check 'the temporary folders of the steps are removed' (-not @($folders | Where-Object { Test-Path -LiteralPath $_ }).Count)
+    Remove-Item -LiteralPath "$Work\claim-one", "$Work\claim-two"
+    $shared = @(& { function New-ValidationTemp($V) { [IO.Path]::GetTempPath() }; function Remove-ValidationTemp($Job) { }
+            $steps = @((New-FakeStep 'one' (& $claim 'one' 'two')), (New-FakeStep 'two' (& $claim 'two' 'one')))
+            $null = Invoke-FakeRun $steps 2
+            $steps | ForEach-Object Status })
+    Remove-Item -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) 'ssf2t_shared_name.txt') -ErrorAction SilentlyContinue
+    Check "counterproof: steps that share the temporary folder are caught ($($shared -join ', '))" ($shared -contains 'FAIL')
+
+    $null = Invoke-FakeRun @((New-FakeStep 'a' (& $marker 'a' 'c') @{ Lane = 'x' }), (New-FakeStep 'b' (& $marker 'b') @{ Lane = 'x' }), (New-FakeStep 'c' (& $marker 'c' 'a'))) 3
+    $order = @(& $readOrder)
+    Check "steps of one lane take turns beside the others ($($order -join ', '))" ($order.IndexOf('start b') -gt $order.IndexOf('end a') -and $order.IndexOf('start c') -lt $order.IndexOf('end a'))
+    foreach ($case in @(@(32, 24, 8), @(32, 9, 4), @(32, 2, 1), @(64, 64, 8), @(8, 32, 2), @(6, 32, 2), @(2, 32, 1))) {
+        $places = Get-ValidationJobs $case[0] $case[1]
+        Check "$($case[0]) processors and $($case[1]) GB run $($case[2]) steps at once (was $places)" ($places -eq $case[2])
+    }
+    foreach ($case in @(@(8, 2, 2), @(4, 2, 1), @(1, 2, 1), @(8, 1, 1), @(16, 2, 2))) {
+        $weight = Get-ValidationWeight @{ Jobs = $case[0] } @{ Weight = $case[1] }
+        Check "of $($case[0]) places a step of weight $($case[1]) takes $($case[2]) (was $weight)" ($weight -eq $case[2])
+    }
+    $order = @(Get-ValidationOrder @{ Scope = ''; History = @{ '|short' = @(1); '|long' = @(50); '|alone' = @(500) } } @(
+            (New-FakeStep 'alone' '' @{ Alone = $true }), (New-FakeStep 'short' ''), (New-FakeStep 'long' '' @{ Data = @{ Requires = @('base') } }), (New-FakeStep 'base' '' @{ Alone = $true })) | ForEach-Object Id)
+    Check "what others need starts first, then the longest, then what runs alone ($($order -join ', '))" (($order -join ',') -eq 'base,long,short,alone')
+
+    $console = [Console]::Out
+    [Console]::SetOut([IO.StringWriter]::new())
+    try {
+        $in = Join-Path $Work 'remote'
+        $ids = 'same', 'other', 'edited', 'forged', 'late', 'stopped', 'lost'
+        New-Item -ItemType Directory -Path $in | Out-Null
+        foreach ($id in $ids | Where-Object { $_ -ne 'lost' }) { foreach ($stream in 'out', 'err') { [IO.File]::WriteAllText((Join-Path $in "$id.$stream"), '') } }
+        $outcomes = foreach ($turn in 1, 2) {
+            $run = New-Validation $in 'synthetic' 'synthetic remote' 1
+            $run.Resume = $true
+            foreach ($id in $ids) { Add-ValidationStep $run (New-ValidationStep -Id "linux/$id" -Name $id -Platform 'Linux' -External) }
+            $said = @($ids | ForEach-Object { "@@KEY $_ a=$(if ($_ -eq 'other') { $turn } else { 1 })" })
+            $said += if ($turn -eq 1) {
+                @('same', 'other', 'edited', 'lost' | ForEach-Object { "@@BEGIN $_"; "@@END $_|PASS|0|3|" }) + '@@UNKEY edited' + '@@REUSED forged' + '@@END forged|FAIL|1|1|' +
+                '@@END late|NOT RUN||0|PENDING: no time' + '@@BEGIN stopped' + '@@END stopped|NOT RUN||2|CANCELLED: no time'
+            } else { @($ids | ForEach-Object { "@@REUSED $_"; "@@END $_|FAIL|1|1|" }) }
+            foreach ($line in $said) { Read-ValidationRemoteLine $run $line 'linux/' $in 'Linux suites' }
+            $null = Complete-Validation $run
+            ($run.Steps.Values | ForEach-Object Outcome) -join ','
+        }
+    } finally { [Console]::SetOut($console) }
+    Check "results of the other system are kept, used again and taken back in the same way ($($outcomes -join ' / '))" (($outcomes -join ' / ') -eq
+        'PASS,PASS,PASS,FAIL,PENDING,CANCELLED,FAIL / REUSED,FAIL,FAIL,FAIL,FAIL,FAIL,FAIL')
+
     # ---- summary.json and latest ----
     $reports = Join-Path $Work 'reports'
     $console = [Console]::Out
@@ -610,9 +749,30 @@ exit (Complete-Validation $run)
 
     # ---- What test.ps1 sends to the Linux gate after a failed Windows build ----
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'test.ps1'), [ref]$null, [ref]$null)
-    $wanted = $ast.FindAll({ param($node)
-            ($node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'Get-LinuxSteps', 'Invoke-LinuxGate') -or
-            ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$LinuxPeerSteps') }, $true)
+    $isFunction = { param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }
+    $isCommand = { param($node) $node -is [System.Management.Automation.Language.CommandAst] }
+    $functions = @{}
+    foreach ($function in $ast.FindAll($isFunction, $true)) { $functions[$function.Name] = $function }
+    $shared = foreach ($script in Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1') {
+        [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$null, [ref]$null).FindAll($isFunction, $true).Name
+    }
+    $unknown = @($ast.FindAll($isCommand, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '^[A-Z][a-z]+-[A-Za-z0-9]+$' } |
+            Sort-Object -Unique | Where-Object { -not $functions.ContainsKey($_) -and $_ -notin $shared -and -not (Get-Command $_ -ErrorAction Ignore) })
+    Check "every function test.ps1 calls is defined ($($unknown -join ', '))" (-not $unknown.Count)
+
+    # The gate functions come with everything of test.ps1 they call; the two below are replaced by stubs.
+    $wanted = [Collections.Generic.List[object]]::new()
+    $pending = [Collections.Generic.Queue[string]]::new([string[]]@('Get-LinuxSteps', 'Invoke-LinuxGate'))
+    $taken = @{ 'Get-BuildBlock' = $true; 'ConvertTo-WslPath' = $true }
+    while ($pending.Count) {
+        $name = $pending.Dequeue()
+        if ($taken[$name] -or -not $functions.ContainsKey($name)) { continue }
+        $taken[$name] = $true
+        $wanted.Add($functions[$name])
+        foreach ($call in $functions[$name].FindAll($isCommand, $true)) { if ($call.GetCommandName()) { $pending.Enqueue($call.GetCommandName()) } }
+    }
+    $wanted.AddRange(@($ast.FindAll({ param($node)
+                    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$LinuxPeerSteps' }, $true)))
     $sent = & {
         foreach ($part in $wanted) { . ([scriptblock]::Create($part.Extent.Text)) }
         function Get-BuildBlock([string]$Target) { @{ Status = 'BLOCKED' } }
@@ -630,10 +790,66 @@ exit (Complete-Validation $run)
         $console = [Console]::Out
         [Console]::SetOut([IO.StringWriter]::new())
         try { Invoke-LinuxGate $gate } finally { [Console]::SetOut($console); $script:Run.Log.Dispose() }
-        @{ Only = $gate.Arguments[[Array]::IndexOf($gate.Arguments, '--only') + 1]; Peers = @($remote | Where-Object Status -eq 'BLOCKED') }
+        $many = @(1..600 | ForEach-Object { "synthetic_step_$_" })
+        @{ Only = $gate.Arguments[[Array]::IndexOf($gate.Arguments, '--only') + 1]; Peers = @($remote | Where-Object Status -eq 'BLOCKED')
+            Many = $many -join ','; Long = Get-LinuxIdArgument 'synthetic' $many 'long-ids.txt' }
     }
+    Check 'a long list of ids goes to the Linux gate in a file of the run' ($sent.Long.StartsWith('@') -and
+        (Get-Content -LiteralPath $sent.Long.Substring(1) -Raw) -ceq "$($sent.Many)`n")
     Check "no Windows vectors: the peer steps are not sent ($($sent.Only))" ($sent.Only -eq 'wire_vectors')
     Check 'no Windows vectors: the peer steps are BLOCKED' ($sent.Peers.Count -eq 2 -and $sent.Peers[0].Detail -match 'windows/build is FAIL')
+
+    # ---- Programs of a build that failed, and matches between the two systems ----
+    $isPart = { param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $node.Left.Extent.Text -in '$ReadLinuxLine', '$MatchReady', '$KeyOfStep' -and $node.Parent.Parent.Parent -eq $null }
+    $parts = @($functions['Test-ProgramReady'], $functions['Get-BuildBlock'], $functions['Get-LinuxBlock']) + @($ast.FindAll($isPart, $true))
+    Check "the parts of test.ps1 under test are there ($($parts.Count))" ($parts.Count -eq 6)
+    & {
+        . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
+        foreach ($part in $parts) { . ([scriptblock]::Create($part.Extent.Text)) }
+        $BuildDir = Join-Path $Work 'small build'
+        New-Item -ItemType Directory -Path $BuildDir | Out-Null
+        $edges = @('rule copy', '  command = cmd /c copy /y $in $out >nul', 'rule broken', '  command = cmd /c exit 1', 'rule check', '  command = cmd /c if not exist checked exit 1',
+            '  description = Generated game code check', 'build check: check', 'build good.exe: copy good.txt || check', 'build bad.exe: broken good.txt')
+        Set-Content -LiteralPath (Join-Path $BuildDir 'edges.ninja') -Value $edges
+        Set-Content -LiteralPath (Join-Path $BuildDir 'build.ninja') -Value ($edges + @('rule renew', '  command = cmd /c rem', '  generator = 1', 'build force: phony', 'build build.ninja: renew force'))
+        foreach ($name in 'good.txt', 'checked') { Set-Content -LiteralPath (Join-Path $BuildDir $name) -Value 'x' }
+        $ninja = Join-Path (Get-VisualStudioRoot) 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+        $null = & $ninja -C $BuildDir -f edges.ninja good.exe
+        Check "the small build is made and has an edge that always runs ($LASTEXITCODE)" ($LASTEXITCODE -eq 0 -and (@(& $ninja -C $BuildDir -n good.exe) -join ' ') -notmatch 'no work to do')
+        $build = [pscustomobject]@{ Status = 'FAIL'; Detail = 'exit code 1'; Data = @{ Compiled = $true; BadRuntime = $false; Ninja = $ninja; Ready = @{} } }
+        $script:Run = [pscustomobject]@{ Directory = $BuildDir; Steps = @{ 'windows/build' = $build } }
+        Check 'a failed build does not block a program that is up to date' (-not (Get-BuildBlock 'good'))
+        Check 'the program that failed, and one nobody knows, are BLOCKED' ((Get-BuildBlock 'bad').Status -eq 'BLOCKED' -and (Get-BuildBlock 'unknown').Status -eq 'BLOCKED')
+        Remove-Item -LiteralPath (Join-Path $BuildDir 'checked')
+        $build.Data.Ready = @{}
+        Check 'a program is BLOCKED when the check of the generated code fails' ((Get-BuildBlock 'good').Status -eq 'BLOCKED')
+        Set-Content -LiteralPath (Join-Path $BuildDir 'checked') -Value 'x'
+        [IO.File]::SetLastWriteTime((Join-Path $BuildDir 'good.txt'), [DateTime]::Now.AddHours(1))
+        $build.Data.Ready = @{}
+        Check 'a program older than its source is BLOCKED' ((Get-BuildBlock 'good').Status -eq 'BLOCKED')
+
+        $LinuxWork = @{ Ready = @{} }
+        $PlayersReady = { }
+        $match = @{ Id = 'cross/match'; Data = @{ Target = 'player'; Requires = @('windows/build', 'linux/player') } }
+        Check 'a match with a Linux program nobody confirmed is BLOCKED' ((& $MatchReady $match).Status -eq 'BLOCKED')
+        & $ReadLinuxLine '@@READY another'
+        Check 'another program that is confirmed does not let it start' ((& $MatchReady $match).Status -eq 'BLOCKED')
+        & $ReadLinuxLine '@@READY player'
+        Check 'the match starts once its Linux program is confirmed' (-not (& $MatchReady $match))
+        $PlayersReady = { @{ Status = 'BLOCKED' } }
+        Check 'and not without its Windows program' ((& $MatchReady $match).Status -eq 'BLOCKED')
+
+        function Add-StepKeys([bool]$Built) { }
+        $StepKeys = @{ 'cross/match' = 'player.exe=1' }
+        $script:Run.Steps['linux/player'] = [pscustomobject]@{ Key = 'player=1' }
+        $first = & $KeyOfStep $match
+        $same = & $KeyOfStep $match
+        $script:Run.Steps['linux/player'].Key = 'player=2'
+        $changed = & $KeyOfStep $match
+        $script:Run.Steps['linux/player'].Key = ''
+        Check "a match runs again when its Linux side changed, and always when that side is unknown ($first, $changed)" ($first -and $first -ceq $same -and $first -cne $changed -and -not (& $KeyOfStep $match))
+    }
 
     # ---- The issue registry: -Issue and -ListIssues ----
     $registryPath = Join-Path $Work 'issues.json'
@@ -888,6 +1104,89 @@ exit (Complete-Validation $run)
     Check "-Filter rollback-counterproof-safety selects the determinism suites, the forgotten moves and their verdict alone ($($verdict.Ids.Count))" ($verdict.Code -eq 0 -and
         @($verdictSteps | Where-Object { $verdict.Ids -notcontains $_ }).Count -eq 0 -and
         @($verdict.Ids | Where-Object { $_ -match '^windows/(secret_determinism|pre_release_|fight_|select_|match_record|text_buffer)' -and $verdictSteps -notcontains $_ }).Count -eq 0)
+    $review = Invoke-Gate '-Filter', 'post-040-review', '-List', '-Platform', 'Windows'
+    $reviewSteps = @(@('fight_start', 'fight_start_defect_--defect=held_start_dropped', 'node_dumps', 'node_dump_counterproofs',
+            'netplay_session', 'netplay_guest', 'netplay_setting', 'player_match_lobby', 'online_setting', 'release_check', 'akuma_bug_fixes', 'validation_runner', 'gpu_draw_state_memo', 'global_feature_parity_static',
+            'online_service', 'log_scrubber', 'log_scrubber_defect_--defect=earlier_name_kept') +
+        @('leave_not_resent', 'cancel_not_resent', 'failed_invite_kept' | ForEach-Object { "online_service_defect_--defect=$_" }) +
+        @('fade_cut') + @('cut_read_after_unlock', 'lock_over_the_game', 'cut_outlives_its_music', 'cut_lost_without_music' | ForEach-Object { "fade_cut_--defect=$_" }) +
+        @(foreach ($image in 'base013', 'tu023') { "ssf2_amzhp5_$image", "ssf2_amzhp5_${image}_high_sky_ends", "select_screen_${image}_arcade-rejected",
+                "sound_voices_${image}_original", "online_access_${image}_license-from-settings-file" }) +
+        @(foreach ($image in 'base013', 'tu023') { 'match_record', 'match_record_winner_swapped', 'text_buffer', 'text_buffer_unchanged_given_back' |
+                ForEach-Object { $_ -replace '^(match_record|text_buffer)', "`$1_$image" } }) +
+        @(foreach ($image in 'base013', 'tu023') { 'direct', 'rough', 'stability', 'record', 'predicted_result_kept' | ForEach-Object { "fight_match_${image}_$_" }; "pre_release_match_${image}_refused" }) |
+            ForEach-Object { "windows/$_" })
+    Check "-Filter post-040-review selects what the review changed, with its counterproofs ($($review.Ids.Count))" ($review.Code -eq 0 -and
+        @($reviewSteps | Where-Object { $review.Ids -notcontains $_ }).Count -eq 0 -and
+        @($review.Ids | Where-Object { $_ -match '^windows/(select_(?!screen_)|secret_determinism|sound_voices_(?!\w+_original$)|ssf2_(?!amzhp5_)|launcher_(?!host|visual|pages|renderer$|quit$|handover($|_messages_)))' }).Count -eq 0)
+    $parity = Invoke-Gate '-Filter', 'release-050-parity', '-List', '-Platform', 'Windows'
+    $paritySteps = @(@('version_update', 'public_updater', 'hook_equivalence_--case=all', 'node_next_version', 'launcher_host', 'launcher_visual', 'dpi', 'update', 'local_updater',
+            'report_tracker', 'node_reports', 'node_report_counterproofs', 'platform_parity', 'global_feature_parity_static', 'global_feature_parity_images', 'game_license', 'game_files', 'player_match') +
+        @('source', 'pairs', 'base013', 'tu023' | ForEach-Object { "guest_parity_$_" }) +
+        @('tag_of_two_numbers', 'package_renamed' | ForEach-Object { "public_updater_--defect=$_" }) +
+        @('numbers_compared_as_text', 'damaged_package_accepted', 'player_files_replaced', 'failed_update_left_half', 'player_file_removed', 'old_versions_shortened' |
+            ForEach-Object { "version_update_defect_--defect=$_" }) +
+        @('missing_base', 'missing_tu', 'shifted_address', 'other_function', 'twin_function', 'shifted_site', 'shifted_data', 'name_twin', 'status_twin', 'status_shifted', 'role_moved_in_both' | ForEach-Object { "hook_equivalence_--defect=$_" }) +
+        @('redraw_while_replaced', 'drawn_without_renderer', 'events_without_renderer' | ForEach-Object { "launcher_host_${_}_mutant" }) +
+        @('refused_sign_in_hammers', 'unanswered_room_kept', 'unanswered_room_kept_when_off' | ForEach-Object { "online_service_defect_--defect=$_" }) +
+        @('websocket_winhttp', 'launcher_pages', 'launcher_pages_--defect=last_pages_cut', 'launcher_pages_--defect=description_cut', 'launcher_pages_--defect=message_under_buttons',
+            'launcher_renderer', 'launcher_quit',
+            'launcher_handover', 'launcher_handover_messages_always_english_mutant') +
+        @('failed_send_goes_on', 'stuck_goodbye_holds_close', 'goodbye_during_send', 'sends_overlap', 'session_left_open' |
+            ForEach-Object { "websocket_winhttp_defect_--defect=$_" }) +
+        @(foreach ($image in 'base013', 'tu023') { '', '_defects', '_original_moves' | ForEach-Object { "results_match_$image$_" } }) +
+        @('websocket_threads', 'websocket_threads_defect_--defect=stuck_send_holds_stream', 'upnp_socket', 'upnp_socket_defect_--defect=truncated_head',
+            'upnp_socket_defect_--defect=truncated_description', 'log_scrubber', 'log_scrubber_defect_--defect=system_name_in_code_page', 'file_browser',
+            'file_browser_home_in_code_page_mutant', 'online_service', 'defect_verdict', 'audio_worker', 'audio_worker_one_signal_for_all_mutant', 'runtime_modules',
+            'crash_address', 'crash_address_whole_buffer_mutant') +
+        @(foreach ($image in 'base013', 'tu023') { 'menus', 'results-ignored', 'result-twice', 'wrong-winner', 'secret-lost', 'lobby-not-restored', 'session-kept',
+                'rematch-keeps-state', 'next-match-blocked' | ForEach-Object { "results_lobby_${image}_$_" } }) +
+        @(foreach ($image in 'base013', 'tu023') { 'matches', 'results-ignored', 'wrong-winner', 'winner-stays', 'fade-kept' | ForEach-Object { "results_fight_${image}_$_" } }) +
+        @('report_tracker_current_status_ignored_mutant') + @('base013', 'tu023' | ForEach-Object { "select_screen_$_", "select_screen_${_}_aspect-in-state" }) | ForEach-Object { "windows/$_" })
+    Check "-Filter release-050-parity selects the version, the parity and their counterproofs ($($parity.Ids.Count))" ($parity.Code -eq 0 -and
+        @($paritySteps | Where-Object { $parity.Ids -notcontains $_ }).Count -eq 0 -and
+        @($parity.Ids | Where-Object { $_ -match '^windows/(fight_|pre_release_|select_(?!screen_)|secret_determinism|sound_voices|ssf2_)' }).Count -eq 0)
+    Check '-Filter post-040-review holds every step of release-050-parity once' (@($parity.Ids | Where-Object { $review.Ids -notcontains $_ }).Count -eq 0 -and
+        @($review.Ids | Group-Object | Where-Object { $_.Count -gt 1 }).Count -eq 0)
+    $recovery = Invoke-Gate '-Filter', 'release-050-recovery', '-List', '-Platform', 'Windows'
+    $recoverySteps = @(@('websocket_threads', 'websocket_threads_defect_--defect=stuck_send_holds_stream', 'websocket_winhttp', 'version_update',
+            'public_updater', 'update', 'node_next_version', 'platform_parity', 'validation_runner', 'build') +
+        @(foreach ($image in 'base013', 'tu023') {
+                'menus', 'results-ignored', 'result-twice', 'wrong-winner', 'secret-lost', 'lobby-not-restored', 'session-kept', 'rematch-keeps-state',
+                'next-match-blocked' | ForEach-Object { "results_lobby_${image}_$_" }
+                'matches', 'results-ignored', 'wrong-winner', 'winner-stays', 'fade-kept' | ForEach-Object { "results_fight_${image}_$_" }
+                '', '_defects', '_original_moves' | ForEach-Object { "results_match_$image$_" }
+                '', '_high_sky_ends', '_transparency_opens', '_black_art_opens', '_far_wall_late', '_far_layer_ends' | ForEach-Object { "ssf2_amzhp5_$image$_" }
+                "ssf2_28576y_${image}_menus", "ssf2_7365ls_${image}_menus" }) | ForEach-Object { "windows/$_" })
+    Check "-Filter release-050-recovery selects the corrected suites and the version, each step once ($($recovery.Ids.Count))" ($recovery.Code -eq 0 -and
+        @($recoverySteps | Where-Object { $recovery.Ids -notcontains $_ }).Count -eq 0 -and
+        @($recovery.Ids | Group-Object | Where-Object { $_.Count -gt 1 }).Count -eq 0 -and
+        @($recovery.Ids | Where-Object { $_ -match '^windows/(fight_match|audio_|launcher_|sound_|select_|guest_parity|node_(?!next_version))' }).Count -eq 0)
+    $results = Invoke-Gate '-Filter', 'release-050-results-fix', '-List', '-Platform', 'Windows'
+    $resultsSteps = @(@('netplay_guest', 'guest_parity_source', 'guest_parity_pairs', 'guest_parity_base013', 'guest_parity_tu023', 'hook_equivalence_--case=all',
+            'global_feature_parity_static', 'global_feature_parity_images', 'validation_runner', 'build') +
+        @(foreach ($image in 'base013', 'tu023') {
+                'matches', 'results-ignored', 'wrong-winner', 'winner-stays', 'fade-kept' | ForEach-Object { "results_fight_${image}_$_" }
+                '', '_defects', '_original_moves' | ForEach-Object { "results_match_$image$_" }
+                "results_lobby_${image}_menus", "fight_match_${image}_direct", "secret_determinism_$image" }) | ForEach-Object { "windows/$_" })
+    Check "-Filter release-050-results-fix selects the fought matches and what their fix changed, and nothing else ($($results.Ids.Count))" (
+        $results.Code -eq 0 -and -not (Compare-Object @($resultsSteps | Sort-Object) @($results.Ids | Sort-Object)))
+    $final = Invoke-Gate '-Filter', 'release-050-results-final', '-List', '-Platform', 'Windows'
+    $finalSteps = @(@('build') + @(foreach ($image in 'base013', 'tu023') {
+                '', '_defects', '_original_moves' | ForEach-Object { "results_match_$image$_" }
+                "results_lobby_${image}_menus", "results_fight_${image}_matches", "pre_release_match_${image}_secrets" }) | ForEach-Object { "windows/$_" })
+    Check "-Filter release-050-results-final selects the matches up to the Results and the suites that share their scripts, and nothing else ($($final.Ids.Count))" (
+        $final.Code -eq 0 -and -not (Compare-Object @($finalSteps | Sort-Object) @($final.Ids | Sort-Object)))
+    $last = Invoke-Gate '-Filter', 'release-050-final-recovery', '-List', '-Platform', 'Windows'
+    $lastSteps = @(@('build', 'select_safety', 'dispatch_shutdown', 'd3d12_async_submission', 'fight_match_tu023_delays', 'player_ending', 'step_keys', 'validation_runner',
+            'runner_log_producer', 'runner_log_reference', 'runner_log_limits', 'runner_log_slots', 'runner_log_queue', 'runner_log_interrupt') + @($gate.Ids | Where-Object { $_ -match '^windows/(select_safety_defect|dispatch_shutdown|player_ending|step_keys)_--defect=' } |
+                ForEach-Object { $_ -replace '^windows/' }) | ForEach-Object { "windows/$_" })
+    Check "-Filter release-050-final-recovery selects the corrected suites, their counterproofs and the runner, and nothing else ($($last.Ids.Count))" (
+        $last.Code -eq 0 -and $lastSteps.Count -ge 32 -and -not (Compare-Object @($lastSteps | Sort-Object) @($last.Ids | Sort-Object)))
+    $small = Invoke-Gate '-Filter', 'release-050-run163-fix', '-List', '-Platform', 'Windows'
+    $smallSteps = @('windows/validation_runner') + @($gate.Ids | Where-Object { $_ -match '^windows/(player_ending|step_keys)(_--defect=|$)' })
+    Check "-Filter release-050-run163-fix repeats on Windows only what failed there and the key suite ($($small.Ids -join ', '))" (
+        $small.Code -eq 0 -and $smallSteps.Count -eq 12 -and -not (Compare-Object @($smallSteps | Sort-Object) @($small.Ids | Sort-Object)))
     Check 'no earlier filter gained a step of the pre-release suites' (@(@($friends.Ids) + $visits.Ids + $minor.Ids + $cleanup.Ids + $local.Ids + $sdk.Ids + $latency.Ids |
                 Where-Object { $_ -match '/(select_safety|rollback_work|secret_determinism|pre_release_|fight_start|fade_cut|ultra_offer|match_record|text_buffer)' }).Count -eq 0)
     $upper = Invoke-Gate '-Filter', 'ISSUE-2', '-List', '-Platform', 'Windows'
@@ -937,6 +1236,7 @@ function New-Child([string]$Id, [string]$Code, [hashtable]$Extra = @{}) {
 function Get-LeftOutReason($Step) { '-Filter' }
 $Root = $Dir; $Lobby = Join-Path $Dir 'lobby'; $BuildDir = Join-Path $Dir 'build'; $CommandLine = "harness $Case"; $JobCount = 2
 $ShowVerbose = $false; $ShowFailures = $true; $FailFast = $false; $ResolveSymbols = $null; $ParityFooter = $null; $Config = 'Release'
+$KeyOfStep = { param($step) 'a=1' }
 $Node = $null; $IncludeLinux = $true; $SkipLinux = $false; $Platform = 'All'
 $Plan = [Collections.Generic.List[object]]::new()
 $ready = Join-Path $Dir 'ready'
@@ -1065,6 +1365,8 @@ Start-ValidationInterrupt
             foreach ($step in $json.steps) { $by[$step.id] = $step }
             Check "${name}: finished steps keep their result, the rest are NOT RUN" ($by['windows/ok'].status -eq 'PASS' -and $by['windows/early_bad'].status -eq 'FAIL' -and
                 @('windows/build', 'windows/mutations', 'windows/suite' | Where-Object { $by[$_].status -ne 'NOT RUN' -or $by[$_].detail -notlike 'the run was interrupted*' }).Count -eq 0)
+            $kept = @(Get-Content -LiteralPath (Join-Path $case_.Dir 'build\logs\validation\evidence.jsonl') | Where-Object { $_ } | ForEach-Object { ($_ | ConvertFrom-Json).id })
+            Check "${name}: -Resume finds what passed before the Ctrl+C and nothing else ($($kept -join ', '))" (($kept -join ',') -eq 'Release|windows/ok')
             Check "${name}: failures.txt and the step logs are kept" ((Test-Path -LiteralPath "$run\failures.txt") -and (Test-Path -LiteralPath "$run\suites\windows-build.log"))
         }
         if ($name -eq 'terminal') { Check 'terminal: the cursor is shown again' ($output.LastIndexOf("$([char]27)[?25h") -gt $output.LastIndexOf("$([char]27)[?25l")) }
@@ -1186,6 +1488,12 @@ chmod +x "$bin/node"
                 $said = @(& wsl.exe -d $distro --exec env UB_RUN_ID=validation-selftest "PATH=$linuxWork/bin:/usr/local/bin:/usr/bin:/bin" bash "$linuxRoot/tools/test.sh" `
                         --build-dir "$linuxWork/build" --only appimage_pins --log-dir $spaced 2>&1 | ForEach-Object { "$_" })
             } finally { [Console]::OutputEncoding = $encoding }
+            $times = (@("guest_code`t500", "appimage_pins`t1") -join "`n") + "`n"
+            [IO.File]::WriteAllText((Join-Path $fixture 'times'), $times)
+            $timed = @(& wsl.exe -d $distro --exec env UB_RUN_ID=validation-selftest "PATH=$linuxWork/bin:/usr/local/bin:/usr/bin:/bin" bash "$linuxRoot/tools/test.sh" `
+                    --build-dir "$linuxWork/build" --only guest_code,appimage_pins --times "$linuxFixture/times" --limit 60 --log-dir "$linuxCaptures/timed" 2>&1 | ForEach-Object { "$_" })
+            Check "test.sh --limit leaves out what would not end in time and runs the rest ($(@($timed -like '@@END*') -join ' / '))" ($LASTEXITCODE -eq 1 -and
+                @($timed -like '@@END guest_code|NOT RUN||0|PENDING: *').Count -eq 1 -and @($timed -like '@@END appimage_pins|FAIL|1|*').Count -eq 1)
             Check 'test.sh names the one failed log with its full path, spaces and accents included' ($said -ccontains "Logs: $spaced" -and
                 $said -ccontains "Failed suite log: $spaced/appimage_pins.out" -and $said -ccontains "Failed suite errors: $spaced/appimage_pins.err" -and
                 (Test-Path -LiteralPath (Join-Path $captures 'uma falha só\appimage_pins.out')))

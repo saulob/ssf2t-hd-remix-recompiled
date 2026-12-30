@@ -37,7 +37,7 @@
       "title": "High CPU usage",
       "evidence": "the reporter confirmed the GPU fence wait fix that gpu_fence_wait tests",
       "tests": ["gpu_fence_wait"],
-      "counterproofs": []
+      "counterproofs": ["gpu_fence_wait_*_mutant"]
     },
     {
       "number": 17,
@@ -185,7 +185,7 @@
       "*/player_match", "*/report_log", "*/log_filter", "*/log_scrubber", "global_feature_parity"
     ],
     "issues-19-26": [
-      "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "online_service", "online_connection", "online_integration",
+      "online_access", "*/game_license", "*/game_license_*_mutant", "player_match", "*/online_service", "online_connection", "online_integration",
       "online_menu", "online_setting", "online_game_socket", "guest_ui", "log_filter", "localization",
       "global_feature_parity", "platform_parity", "*/game_files", "*/game_files_base_only", "*/game_files_*_mutant"
     ],
@@ -242,6 +242,63 @@
     "rollback-counterproof-safety": [
       "*/secret_determinism_base013", "*/secret_determinism_tu023", "*/secret_determinism_base013_rollback_forgets_moves",
       "*/secret_determinism_tu023_rollback_forgets_moves", "*/rollback_verdict"
+    ],
+    "release-050-parity": [
+      "release-050-parity", "*/launcher_host", "*/launcher_visual", "*/localization_source", "*/dpi", "*/diagnostics", "*/update",
+      "*/local_updater", "*/report_tracker", "*/node_reports", "*/node_report_counterproofs", "*/platform_parity", "*/guest_parity_*",
+      "global_feature_parity", "*/game_license", "*/game_license_*_mutant", "*/game_files", "*/game_files_*_mutant", "*/player_match",
+      "*/player_match_*_mutant", "*/audio_output_*",
+      "*/online_websocket_tls", "*/select_screen_base013", "*/select_screen_tu023", "*/select_screen_*_aspect-in-state",
+      "*/audio_worker", "*/runtime_modules", "*/online_service", "*/log_scrubber", "*/file_browser", "*/launcher_handover", "*/launcher_renderer",
+      "*/launcher_quit"
+    ],
+    "release-050-run163-fix": [
+      "*/player_ending", "*/player_ending_--defect=*", "*/step_keys", "*/step_keys_--defect=*", "windows/validation_runner",
+      "linux/gate_self_test", "linux/select_safety", "linux/select_safety_defect_*", "linux/d3d12_async_submission",
+      "linux/dispatch_shutdown", "linux/dispatch_shutdown_--defect=*", "linux/fight_match_*_direct", "linux/fight_match_*_record",
+      "linux/fight_match_*_evening", "linux/fight_match_*_wrong_state_restored", "linux/fight_match_tu023_delays",
+      "linux/pre_release_match_*_secrets", "linux/results_match_base013", "linux/results_match_tu023",
+      "linux/secret_determinism_tu023", "linux/secret_determinism_tu023_addresses_from_heap", "cross/secret_determinism_tu023"
+    ],
+    "release-050-final-recovery": [
+      "*/select_safety", "*/select_safety_defect_*", "*/dispatch_shutdown", "*/dispatch_shutdown_--defect=*", "*/d3d12_async_submission",
+      "*/fight_match_tu023_delays", "*/player_ending", "*/player_ending_--defect=*", "*/step_keys", "*/step_keys_--defect=*",
+      "windows/validation_runner", "windows/runner_log_reference", "windows/runner_log_limits", "windows/runner_log_slots",
+      "windows/runner_log_queue", "windows/runner_log_interrupt", "linux/gate_self_test",
+      "cross/secret_determinism_tu023", "cross/fight_match_base013_windows_evening", "cross/fight_match_base013_linux_*",
+      "cross/fight_match_base013_platform_*", "cross/fight_match_base013_transport_differs", "cross/fight_match_tu023_*",
+      "cross/pre_release_match_*_secrets", "cross/results_match_*"
+    ],
+    "release-050-results-final": [
+      "*/results_match_*", "*/results_lobby_*_menus", "*/results_fight_*_matches",
+      "windows/pre_release_match_*_secrets", "linux/pre_release_match_*_secrets"
+    ],
+    "release-050-results-fix": [
+      "*/results_match_*", "*/results_fight_*", "*/results_lobby_*_menus", "*/fight_match_*_direct",
+      "*/netplay_guest", "*/secret_determinism_base013", "*/secret_determinism_tu023", "*/guest_parity_*",
+      "*/hook_equivalence_--case=all", "*/global_feature_parity_*", "*/production", "windows/validation_runner"
+    ],
+    "release-050-recovery": [
+      "*/results_lobby_*", "*/results_fight_*", "*/results_match_*", "*/ssf2_28576y_*_menus", "*/ssf2_7365ls_*_menus",
+      "*/ssf2_amzhp5_base013", "*/ssf2_amzhp5_tu023", "*/ssf2_amzhp5_*_high_sky_ends", "*/ssf2_amzhp5_*_transparency_opens",
+      "*/ssf2_amzhp5_*_black_art_opens", "*/ssf2_amzhp5_*_far_wall_late", "*/ssf2_amzhp5_*_far_layer_ends",
+      "*/websocket_threads", "*/websocket_threads_defect_--defect=stuck_send_holds_stream", "*/websocket_winhttp",
+      "*/websocket_winhttp_defect_*", "*/version_update", "*/version_update_defect_*", "*/public_updater", "*/public_updater_*",
+      "*/update", "*/node_next_version", "*/platform_parity", "*/production", "windows/validation_runner"
+    ],
+    "post-040-review": [
+      "post-040-review", "*/fight_start", "*/fight_start_defect_*", "*/node_dumps", "*/node_dump_counterproofs", "*/netplay_session",
+      "*/netplay_guest", "*/netplay_setting", "*/online_service", "*/online_service_defect_*", "*/log_scrubber", "*/log_scrubber_defect_*",
+      "*/player_match_lobby", "*/online_setting", "*/fight_match_*_direct", "*/fight_match_*_rough", "*/fight_match_*_stability",
+      "cross/fight_match_*_hosts", "*/pre_release_match_*_refused", "*/release_check", "*/production", "*/akuma_bug_fixes",
+      "windows/validation_runner", "*/gpu_draw_state_memo", "global_feature_parity", "release-050-parity", "*/launcher_host", "*/launcher_visual",
+      "*/localization_source", "*/dpi", "*/diagnostics", "*/update", "*/local_updater", "*/report_tracker", "*/node_reports",
+      "*/node_report_counterproofs", "*/platform_parity", "*/guest_parity_*", "*/game_license", "*/game_license_*_mutant", "*/game_files",
+      "*/game_files_*_mutant", "*/player_match", "*/player_match_*_mutant", "*/audio_output_*",
+      "*/online_websocket_tls", "*/select_screen_base013", "*/select_screen_tu023", "*/select_screen_*_aspect-in-state",
+      "*/audio_worker", "*/runtime_modules", "*/file_browser", "*/launcher_handover", "*/launcher_renderer", "*/launcher_quit", "*/fade_cut", "*/fade_cut_*", "*/match_record_*", "*/text_buffer_*",
+      "*/ssf2_amzhp5_base013", "*/ssf2_amzhp5_tu023", "*/ssf2_amzhp5_*_high_sky_ends",
+      "*/fight_match_*_record", "*/fight_match_*_predicted_result_kept", "cross/fight_match_*_record", "*/select_screen_*_arcade-rejected", "*/sound_voices_*_original", "*/online_access_*_license-from-settings-file"
     ],
     "pre-release-stability": [
       "pre-release-stability", "*/secret_select", "*/select_grid", "*/select_screen_base013", "*/select_screen_tu023",

@@ -90,15 +90,15 @@ void TestLogicalMapping() {
   std::printf("names follow logical players, not raw users\n");
   Session keyboard_owns_user_0;
   keyboard_owns_user_0.pad_user_offset = 1;
-  keyboard_owns_user_0.Configure({"Saulo", "Guest"});
+  keyboard_owns_user_0.Configure({"Robin", "Guest"});
   CHECK(keyboard_owns_user_0.DisplayName(0) == "User");
-  CHECK(keyboard_owns_user_0.DisplayName(1) == "Saulo");
+  CHECK(keyboard_owns_user_0.DisplayName(1) == "Robin");
   CHECK(keyboard_owns_user_0.DisplayName(2) == "Guest");
   CHECK(keyboard_owns_user_0.DisplayName(3) == "Player 3");
 
   Session pad_first;
-  pad_first.Configure({"Saulo", "Guest"});
-  CHECK(pad_first.DisplayName(0) == "Saulo");
+  pad_first.Configure({"Robin", "Guest"});
+  CHECK(pad_first.DisplayName(0) == "Robin");
   CHECK(pad_first.DisplayName(1) == "Guest");
   CHECK(pad_first.DisplayName(2) == "Player 3");
   CHECK(pad_first.DisplayName(3) == "Player 4");
@@ -111,8 +111,8 @@ void TestRenameKeepsIdentity() {
   const Identity before = session.identity;
   session.Configure({"Player 1", "Player 2"});
   CHECK(session.DisplayName(1) == "Player 1");
-  session.Configure({"Saulo", "Guest"});
-  CHECK(session.DisplayName(1) == "Saulo");
+  session.Configure({"Robin", "Guest"});
+  CHECK(session.DisplayName(1) == "Robin");
   CHECK(session.DisplayName(2) == "Guest");
   CHECK(session.identity == before);
   CHECK(session.identity.storage_key == "User");
@@ -123,7 +123,7 @@ void TestRenameKeepsIdentity() {
 
 void TestValidation() {
   std::printf("names are trimmed, bounded and checked as UTF-8\n");
-  CHECK(names::Check("  Saulo  ").name == "Saulo");
+  CHECK(names::Check("  Robin  ").name == "Robin");
   CHECK(names::Check("").result == names::Result::Empty);
   CHECK(names::Check("    ").result == names::Result::Empty);
   CHECK(names::Check(std::string(15, 'a')).result == names::Result::Ok);
@@ -149,7 +149,7 @@ void TestValidation() {
 
 void TestFallback() {
   std::printf("an invalid or default name selects the stock name\n");
-  CHECK(names::SdkValue("Saulo", "Player 1") == "Saulo");
+  CHECK(names::SdkValue("Robin", "Player 1") == "Robin");
   CHECK(names::SdkValue("Player 1", "Player 1").empty());
   CHECK(names::SdkValue("", "Player 1").empty());
   CHECK(names::SdkValue(std::string(40, 'x'), "Player 1").empty());

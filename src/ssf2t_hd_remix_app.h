@@ -157,12 +157,14 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     shipped_config_ = rex::platform::GetExecutableFolder() / "ssf2t_hd_remix.toml";
     (void)LoadSettingsFile(shipped_config_, kTitle);
     LoadPlayerSettings(PlayerSettingsPath(user_data_.root));
+    SelectSavedLanguage();
     if (!TakeLocalSessionProfile()) {
-      EndWithMessage(Tr("Another window already uses this player's profile. Close it and try again."),
-                     int(rex::ExitCode::kUsage));
+      constexpr char kProfileInUse[] = "Another window already uses this player's profile. Close it and try again.";
+      EndWithMessage(kProfileInUse, Tr(kProfileInUse), int(rex::ExitCode::kUsage));
       return rex::Ok();
     }
     ApplyCommandLineSettings(args_);
+    SelectSavedLanguage();
     ApplyDetailedLogging();
     InstallSessionLogCleanup();
     RemoveDiscardedSessionLogs();
@@ -173,7 +175,8 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     game_settings_.Capture(PlayerSettingsPath(user_data_.root), shipped_config_);
     const LauncherArguments arguments = ReadLauncherArguments(args_.GetOptions(), kWindowsBuild);
     if (!arguments.error.empty()) {
-      EndWithMessage(arguments.error, int(rex::ExitCode::kUsage));
+      EndWithMessage(arguments.error, WithValue(Tr(arguments.error_text), arguments.error_value),
+                     int(rex::ExitCode::kUsage));
       return rex::Ok();
     }
     show_launcher_ = ShouldShowLauncher(game_data_root_) || arguments.force;
@@ -367,9 +370,9 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     REXLOG_ERROR("The game's graphics could not start: {}", message);
 #if defined(_WIN32)
     rex::ShowMessageBox(rex::MessageType::kError,
-                        std::format("{}\n\nThe game's graphics could not start.\n{}\n\nThe launcher opens again, where "
-                                    "another graphics card can be selected.",
-                                    kWindowTitle, message));
+                        std::format("{}\n\n{}\n{}\n\n{}", kWindowTitle, Tr("The game's graphics could not start."),
+                                    Tr(std::string(message)),
+                                    Tr("The launcher opens again, where another graphics card can be selected.")));
 #else
     ReportGraphicsFailure();
 #endif
@@ -396,9 +399,9 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
         [this] { ReturnToLauncher(); });
   }
 
-  void EndWithMessage(std::string_view message, int exit_code) {
-    REXLOG_ERROR("{}", message);
-    rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, message));
+  void EndWithMessage(std::string_view logged, std::string_view shown, int exit_code) {
+    REXLOG_ERROR("{}", logged);
+    rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, shown));
     show_launcher_ = true;
     rex::app::RequestShutdown(exit_code);
   }
@@ -439,7 +442,10 @@ class SuperStreetFighterApp final : public rex::app::TitleApp, private rex::ui::
     if (const auto failure = RunLauncher(paths, game_settings_, std::move(callbacks), renderer)) {
       launcher_failed_ = true;
       REXLOG_ERROR("{}", *failure);
-      rex::ShowMessageBox(rex::MessageType::kError, std::format("{}\n\n{}", kWindowTitle, *failure));
+      // The first line is this port's text; the rest comes from the system.
+      const size_t end = std::min(failure->find('\n'), failure->size());
+      rex::ShowMessageBox(rex::MessageType::kError,
+                          std::format("{}\n\n{}{}", kWindowTitle, Tr(failure->substr(0, end)), failure->substr(end)));
     }
   }
 

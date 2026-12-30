@@ -714,8 +714,7 @@ int main(int argc, char** argv) {
   const bool have_xexp = fs::exists(xexp, ec);
   TestTrialPackageRefused();
 #ifdef SSF2T_EXPECT_FAILURE
-  std::printf("%d checks, %d failures\nmutant build: the failures above are expected\n", g_checks, g_failures);
-  return g_checks > 0 && g_failures != 0 ? 0 : 1;
+  return test::ProveMutant({"trial_package_accepted", {"refused.status == InstallStatus::kTrialPackage"}}, g_failed);
 #endif
   TestLicenseRecord();
   TestARecordOfATrialIsNeverMissed();

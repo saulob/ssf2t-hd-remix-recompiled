@@ -43,8 +43,8 @@ class FakeTransport final : public ssf2t::netplay::Transport {
 
 constexpr Endpoint kStunA{0x0A000001, 3478};
 constexpr Endpoint kStunB{0x0A000002, 19302};
-constexpr Endpoint kWilliam{0xB371953F, 54114};  // 179.113.149.63:54114, a mapping of local port 7001
-constexpr Endpoint kSaulo{0xB11241E5, 57219};    // 177.18.65.229:57219
+constexpr Endpoint kWalter{0x143C4650, 54114};  // 20.60.70.80:54114, a mapping of local port 7001
+constexpr Endpoint kRobin{0x141E2832, 57219};    // 20.30.40.50:57219
 
 std::vector<uint8_t> StunAnswer(const std::vector<uint8_t>& request, const Endpoint& mapped) {
   std::vector<uint8_t> reply(32);
@@ -85,20 +85,20 @@ void TestStunLearnsTheMappedEndpointWithItsOwnPort() {
   CHECK(f.out.sent.size() == 2 && f.out.sent[0].to == kStunA && f.out.sent[1].to == kStunB);
   CHECK(f.out.sent[0].data.size() == 20 && f.out.sent[0].data != f.out.sent[1].data);  // one transaction each
 
-  CHECK(f.Feed(kStunA, StunAnswer(f.out.sent[0].data, kWilliam)));
+  CHECK(f.Feed(kStunA, StunAnswer(f.out.sent[0].data, kWalter)));
   CHECK(f.rendezvous.stun_stage() == Rendezvous::Stage::kDone);
-  CHECK(f.rendezvous.mapped() == kWilliam);  // 54114, not the local 7001
-  CHECK(f.Count("stun mapped endpoint=179.113.149.63:54114 local_port=7001") == 1);
+  CHECK(f.rendezvous.mapped() == kWalter);  // 54114, not the local 7001
+  CHECK(f.Count("stun mapped endpoint=20.60.70.80:54114 local_port=7001") == 1);
 
-  CHECK(f.Feed(kStunB, StunAnswer(f.out.sent[1].data, kWilliam)));
-  CHECK(f.Count("stun second endpoint=179.113.149.63:54114 agrees=true") == 1);
-  CHECK(f.rendezvous.mapped() == kWilliam);
+  CHECK(f.Feed(kStunB, StunAnswer(f.out.sent[1].data, kWalter)));
+  CHECK(f.Count("stun second endpoint=20.60.70.80:54114 agrees=true") == 1);
+  CHECK(f.rendezvous.mapped() == kWalter);
 
   // A port the NAT keeps is reported as it is.
   Fixture kept;
   kept.rendezvous.StartStun({kStunA}, 7001, 0, kept.out);
-  CHECK(kept.Feed(kStunA, StunAnswer(kept.out.sent[0].data, {kSaulo.address, 7001})));
-  CHECK(kept.rendezvous.mapped() == (Endpoint{kSaulo.address, 7001}));
+  CHECK(kept.Feed(kStunA, StunAnswer(kept.out.sent[0].data, {kRobin.address, 7001})));
+  CHECK(kept.rendezvous.mapped() == (Endpoint{kRobin.address, 7001}));
 }
 
 void TestStunRetriesThenGivesUp() {
@@ -111,7 +111,7 @@ void TestStunRetriesThenGivesUp() {
   // Another transaction's answer, and an answer that is not STUN at all, change nothing.
   std::vector<uint8_t> foreign = f.out.sent[0].data;
   foreign[10] ^= 0xff;
-  CHECK(f.Feed(kStunA, StunAnswer(foreign, kWilliam)));
+  CHECK(f.Feed(kStunA, StunAnswer(foreign, kWalter)));
   CHECK(f.rendezvous.stun_stage() == Rendezvous::Stage::kRunning);
   f.rendezvous.Tick(2600, f.out);
   CHECK(f.rendezvous.stun_stage() == Rendezvous::Stage::kFailed && !f.rendezvous.active());
@@ -126,9 +126,9 @@ void TestStunRetriesThenGivesUp() {
 void TestSecondStunMappingThatDiffers() {
   Fixture f;
   f.rendezvous.StartStun({kStunA, kStunB}, 7001, 0, f.out);
-  f.Feed(kStunA, StunAnswer(f.out.sent[0].data, kWilliam));
-  f.Feed(kStunB, StunAnswer(f.out.sent[1].data, {kWilliam.address, 54200}));
-  CHECK(f.Count("agrees=false") == 1 && f.rendezvous.mapped() == kWilliam);
+  f.Feed(kStunA, StunAnswer(f.out.sent[0].data, kWalter));
+  f.Feed(kStunB, StunAnswer(f.out.sent[1].data, {kWalter.address, 54200}));
+  CHECK(f.Count("agrees=false") == 1 && f.rendezvous.mapped() == kWalter);
 }
 
 PeerInfo Peer(const std::string& ip, uint16_t port, const std::string& public_ip = {}, uint16_t public_port = 0) {
@@ -144,46 +144,46 @@ PeerInfo Peer(const std::string& ip, uint16_t port, const std::string& public_ip
 
 void TestCandidates() {
   // The STUN endpoint first; the observed address with the local port only after it, as a fallback.
-  auto c = PeerCandidates(Peer("2804:14d::1", 7001, "179.113.149.63", 54114), {}, kSaulo);
-  CHECK(c.size() == 1 && c[0].type == CandidateType::kStun && c[0].endpoint == kWilliam);
-  c = PeerCandidates(Peer("179.113.149.63", 7001, "179.113.149.63", 54114), {}, kSaulo);
-  CHECK(c.size() == 2 && c[0].type == CandidateType::kStun && c[0].endpoint == kWilliam &&
-        c[1].type == CandidateType::kObserved && c[1].endpoint == (Endpoint{kWilliam.address, 7001}));
+  auto c = PeerCandidates(Peer("2804:14d::1", 7001, "20.60.70.80", 54114), {}, kRobin);
+  CHECK(c.size() == 1 && c[0].type == CandidateType::kStun && c[0].endpoint == kWalter);
+  c = PeerCandidates(Peer("20.60.70.80", 7001, "20.60.70.80", 54114), {}, kRobin);
+  CHECK(c.size() == 2 && c[0].type == CandidateType::kStun && c[0].endpoint == kWalter &&
+        c[1].type == CandidateType::kObserved && c[1].endpoint == (Endpoint{kWalter.address, 7001}));
   // A NAT that keeps the port makes both the same endpoint: offered once, as the STUN one.
-  c = PeerCandidates(Peer("179.113.149.63", 54114, "179.113.149.63", 54114), {}, kSaulo);
+  c = PeerCandidates(Peer("20.60.70.80", 54114, "20.60.70.80", 54114), {}, kRobin);
   CHECK(c.size() == 1 && c[0].type == CandidateType::kStun);
 
   // IPv4-mapped IPv6 is the same IPv4 address.
-  c = PeerCandidates(Peer("::ffff:179.113.149.63", 7001, "::ffff:179.113.149.63", 54114), {}, kSaulo);
-  CHECK(c.size() == 2 && c[0].type == CandidateType::kStun && c[0].endpoint == kWilliam);
+  c = PeerCandidates(Peer("::ffff:20.60.70.80", 7001, "::ffff:20.60.70.80", 54114), {}, kRobin);
+  CHECK(c.size() == 2 && c[0].type == CandidateType::kStun && c[0].endpoint == kWalter);
 
   // No STUN endpoint: only then the observed guess, and only when it is IPv4.
-  c = PeerCandidates(Peer("179.113.149.63", 7001), {}, kSaulo);
-  CHECK(c.size() == 1 && c[0].type == CandidateType::kObserved && c[0].endpoint == (Endpoint{kWilliam.address, 7001}));
-  CHECK(PeerCandidates(Peer("2804:14d::1", 7001), {}, kSaulo).empty());
-  CHECK(PeerCandidates(Peer("not-an-ip", 7001), {}, kSaulo).empty());
-  CHECK(PeerCandidates(Peer("", 7001), {}, kSaulo).empty());
-  c = PeerCandidates(Peer("2804:14d::1", 7001, "garbage", 54114), {}, kSaulo);
+  c = PeerCandidates(Peer("20.60.70.80", 7001), {}, kRobin);
+  CHECK(c.size() == 1 && c[0].type == CandidateType::kObserved && c[0].endpoint == (Endpoint{kWalter.address, 7001}));
+  CHECK(PeerCandidates(Peer("2804:14d::1", 7001), {}, kRobin).empty());
+  CHECK(PeerCandidates(Peer("not-an-ip", 7001), {}, kRobin).empty());
+  CHECK(PeerCandidates(Peer("", 7001), {}, kRobin).empty());
+  c = PeerCandidates(Peer("2804:14d::1", 7001, "garbage", 54114), {}, kRobin);
   CHECK(c.empty());
-  c = PeerCandidates(Peer("179.113.149.63", 0, "179.113.149.63", 0), {}, kSaulo);  // no usable port anywhere
+  c = PeerCandidates(Peer("20.60.70.80", 0, "20.60.70.80", 0), {}, kRobin);  // no usable port anywhere
   CHECK(c.empty());
 
   // Same network: LAN endpoints first, then the STUN one.
-  PeerInfo lan = Peer("179.113.149.63", 7002, "179.113.149.63", 54114);
+  PeerInfo lan = Peer("20.60.70.80", 7002, "20.60.70.80", 54114);
   lan.same_network = true;
   lan.lan = {"127.0.0.1", "192.168.1.9"};
-  c = PeerCandidates(lan, {"127.0.0.1", "192.168.1.5"}, kWilliam);
+  c = PeerCandidates(lan, {"127.0.0.1", "192.168.1.5"}, kWalter);
   CHECK(c.size() == 3 && c[0].type == CandidateType::kLan && c[0].endpoint == (Endpoint{0xC0A80109, 7002}) &&
         c[1].type == CandidateType::kStun && c[2].type == CandidateType::kObserved);
   // The same public address counts as the same network even when the WebSocket addresses differ.
   lan.same_network = false;
-  c = PeerCandidates(lan, {"192.168.1.5"}, {kWilliam.address, 61000});
+  c = PeerCandidates(lan, {"192.168.1.5"}, {kWalter.address, 61000});
   CHECK(c.size() == 3 && c[0].type == CandidateType::kLan);
-  c = PeerCandidates(lan, {"192.168.1.5"}, kSaulo);
+  c = PeerCandidates(lan, {"192.168.1.5"}, kRobin);
   CHECK(c.size() == 2 && c[0].type == CandidateType::kStun);  // different networks: no LAN guesses
   // Same PC (its LAN address is ours): loopback, at the other instance's own port.
   lan.same_network = true;
-  c = PeerCandidates(lan, {"192.168.1.9"}, kWilliam);
+  c = PeerCandidates(lan, {"192.168.1.9"}, kWalter);
   CHECK(!c.empty() && c[0].endpoint == (Endpoint{0x7F000001, 7002}));
 }
 
@@ -205,56 +205,56 @@ void TestPunchPacketFormat() {
 void TestOnlyAnAcknowledgementSelects() {
   Fixture f;
   const uint64_t key = PunchKey("m1");
-  f.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWilliam}}, 0, f.out);
-  CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning && f.SentTo(kWilliam) == 1);
+  f.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWalter}}, 0, f.out);
+  CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning && f.SentTo(kWalter) == 1);
   for (uint64_t t = 100; t <= 500; t += 100) f.rendezvous.Tick(t, f.out);
-  CHECK(f.SentTo(kWilliam) == 6);
-  CHECK(f.Count("udp punch tx endpoint=179.113.149.63:54114 type=stun") == 1);
+  CHECK(f.SentTo(kWalter) == 6);
+  CHECK(f.Count("udp punch tx endpoint=20.60.70.80:54114 type=stun") == 1);
   CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning);
 
   // Its punch: answered, and no proof for this side.
   f.out.sent.clear();
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kPunch, 2, key})));
-  CHECK(f.out.sent.size() == 1 && f.out.sent[0].to == kWilliam);
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kPunch, 2, key})));
+  CHECK(f.out.sent.size() == 1 && f.out.sent[0].to == kWalter);
   const auto ack = DecodePunch(f.out.sent[0].data.data(), f.out.sent[0].data.size());
   CHECK(ack && ack->kind == PunchKind::kAck && ack->side == 1 && ack->key == key);
   CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning);
 
   // Stale (another match), its own side reflected back, or garbage: consumed, never selected or answered.
   f.out.sent.clear();
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kAck, 2, PunchKey("m0")})));
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kAck, 1, key})));
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kPunch, 2, PunchKey("m0")})));
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kAck, 2, PunchKey("m0")})));
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kAck, 1, key})));
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kPunch, 2, PunchKey("m0")})));
   CHECK(f.out.sent.empty() && f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning);
 
   // Game traffic is not the tap's.
   const std::vector<uint8_t> game = {'S', 'F', 'R', 'T', 1, 2, 3};
-  CHECK(!f.Feed(kWilliam, game));
-  CHECK(!f.Feed(kWilliam, {0}));
+  CHECK(!f.Feed(kWalter, game));
+  CHECK(!f.Feed(kWalter, {0}));
 
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kAck, 2, key})));
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kAck, 2, key})));
   CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kDone && !f.rendezvous.active());
-  CHECK(f.rendezvous.selected().endpoint == kWilliam && f.rendezvous.selected().type == CandidateType::kStun);
-  CHECK(f.Count("udp candidate selected endpoint=179.113.149.63:54114 type=stun") == 1);
+  CHECK(f.rendezvous.selected().endpoint == kWalter && f.rendezvous.selected().type == CandidateType::kStun);
+  CHECK(f.Count("udp candidate selected endpoint=20.60.70.80:54114 type=stun") == 1);
 
   // Once selected it stops punching but keeps answering, so the peer can finish too.
   f.out.sent.clear();
   f.rendezvous.Tick(600, f.out);
   CHECK(f.out.sent.empty());
-  CHECK(f.Feed(kWilliam, EncodePunch({PunchKind::kPunch, 2, key})) && f.out.sent.size() == 1);
+  CHECK(f.Feed(kWalter, EncodePunch({PunchKind::kPunch, 2, key})) && f.out.sent.size() == 1);
 }
 
 // The acknowledgement selects the address it came from, which a NAT may give another port than the advertised one.
 void TestPeerReflexiveCandidate() {
   Fixture f;
   const uint64_t key = PunchKey("m1");
-  f.rendezvous.StartPunch(key, 2, {{CandidateType::kStun, kSaulo}}, 0, f.out);
-  const Endpoint other_port{kSaulo.address, 61234};
+  f.rendezvous.StartPunch(key, 2, {{CandidateType::kStun, kRobin}}, 0, f.out);
+  const Endpoint other_port{kRobin.address, 61234};
   f.Feed(other_port, EncodePunch({PunchKind::kPunch, 1, key}));
-  CHECK(f.Count("peer candidate received type=peer endpoint=177.18.65.229:61234") == 1);
+  CHECK(f.Count("peer candidate received type=peer endpoint=20.30.40.50:61234") == 1);
   f.out.sent.clear();
   f.rendezvous.Tick(100, f.out);
-  CHECK(f.SentTo(other_port) == 1 && f.SentTo(kSaulo) == 1);
+  CHECK(f.SentTo(other_port) == 1 && f.SentTo(kRobin) == 1);
   f.Feed(other_port, EncodePunch({PunchKind::kAck, 1, key}));
   CHECK(f.rendezvous.selected().endpoint == other_port && f.rendezvous.selected().type == CandidateType::kPeer);
 }
@@ -262,7 +262,7 @@ void TestPeerReflexiveCandidate() {
 void TestPunchTimesOutAndStopForgetsTheMatch() {
   Fixture f;
   const uint64_t key = PunchKey("m1");
-  f.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWilliam}, {CandidateType::kStun, kWilliam}}, 0, f.out);
+  f.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWalter}, {CandidateType::kStun, kWalter}}, 0, f.out);
   f.rendezvous.Tick(9900, f.out);
   CHECK(f.rendezvous.punch_stage() == Rendezvous::Stage::kRunning);
   f.rendezvous.Tick(10000, f.out);
@@ -278,10 +278,10 @@ void TestPunchTimesOutAndStopForgetsTheMatch() {
   CHECK(none.Count("reason=no_candidates") == 1);
 
   Fixture stopped;
-  stopped.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWilliam}}, 0, stopped.out);
+  stopped.rendezvous.StartPunch(key, 1, {{CandidateType::kStun, kWalter}}, 0, stopped.out);
   stopped.rendezvous.Stop();
   stopped.out.sent.clear();
-  CHECK(stopped.Feed(kWilliam, EncodePunch({PunchKind::kPunch, 2, key})));  // still not the game's
+  CHECK(stopped.Feed(kWalter, EncodePunch({PunchKind::kPunch, 2, key})));  // still not the game's
   CHECK(stopped.out.sent.empty() && stopped.rendezvous.punch_stage() == Rendezvous::Stage::kIdle);
   stopped.rendezvous.Tick(200, stopped.out);
   CHECK(stopped.out.sent.empty());

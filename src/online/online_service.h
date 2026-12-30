@@ -278,6 +278,7 @@ class OnlineService {
     double sent_at = 0;
     bool abandoned = false;  // a join whose lobby the game has left
     int unopened_leaves = 0;  // unopened_leaves_ when it was sent
+    bool first_invite = false;  // the invite this asked for was the first to that friend
   };
 
   void OpenChannel(double now);

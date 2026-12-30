@@ -50,6 +50,7 @@ differ. They add `trg/layout.h` (every metric in logical pixels) and `trg/page_n
 | `0014-sponsor-before-footer-note` | in a narrow window the footer note gives way to the Sponsor button | this port |
 | `0015-device-pixel-ratio` | `Launcher::SetPixelRatio`: icons, panel borders and separators land on whole device pixels | this port |
 | `0016-file-dialog-outcomes-and-overlay` | native file dialogs report why they did not answer, without a shell; `LauncherConfig::overlay` draws the port's file picker over the pages | this port |
+| `0017-small-windows` | in a window as short as 768x388 (1920x1080 at 225%) every page stays in the sidebar, descriptions and labels wrap, and the footer's text never runs under its buttons | this port |
 
 Not ported: the sidebar count badge (`Page::badge`), which this launcher does not use.
 

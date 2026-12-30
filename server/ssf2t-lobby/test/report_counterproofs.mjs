@@ -17,6 +17,8 @@ const DEFECTS = [
     find: '(!feedback || r.player_feedback === feedback)', replace: '(!feedback || true)' },
   { id: 'a test request never reaches the player', file: INCIDENTS, in: FEEDBACK, test: 'WORKER-ADMIN: a test request reaches the player',
     find: 'if (row.status !== AWAITING_TEST) return {};', replace: 'return {};' },
+  { id: 'a 0.4.0 launcher gets a status it does not know', file: INCIDENTS, in: FEEDBACK, test: 'WORKER-ADMIN: a 0.4.0 launcher is told',
+    find: "{ status: 'investigating', current_status: row.status }", replace: '{ status: row.status }' },
   { id: 'a positive answer is not recorded', file: INCIDENTS, in: FEEDBACK, test: 'WORKER-ADMIN: a positive answer is stored',
     find: "if (given !== 'pending') return { code: 'already_answered' };", replace: "if (given !== 'pending') return { code: 'already_answered' };\n      if (result === 'fixed') return { state: { ticket: row.ticket, revision, test_feedback: result, test_feedback_at: now } };" },
   { id: 'a negative answer is not recorded', file: INCIDENTS, in: FEEDBACK, test: 'WORKER-ADMIN: a negative answer is stored',

@@ -13,6 +13,11 @@
 namespace ssf2t::online::net::upnp {
 namespace {
 
+#ifdef _WIN32
+constexpr int kSendFlags = 0;
+#else
+constexpr int kSendFlags = MSG_NOSIGNAL;  // a router that hung up must not end the program
+#endif
 constexpr char kDescription[] = "Super Street Fighter II Turbo HD Remix";
 
 struct Gateway {
@@ -64,7 +69,7 @@ int Http(const Endpoint& to, const std::string& request, std::string& body) {
     if (WaitSocket(socket_handle, true, 3000)) {
       size_t sent = 0;
       while (sent < request.size() && WaitSocket(socket_handle, true, 3000)) {
-        const int n = int(send(socket_handle, request.data() + sent, int(request.size() - sent), 0));
+        const int n = int(send(socket_handle, request.data() + sent, int(request.size() - sent), kSendFlags));
         if (n <= 0) break;
         sent += size_t(n);
       }
@@ -78,9 +83,11 @@ int Http(const Endpoint& to, const std::string& request, std::string& body) {
         response.append(chunk, size_t(n));
       }
       unsigned code = 0;
-      if (std::sscanf(response.c_str(), "HTTP/1.%*u %u", &code) == 1) status = int(code);
       const size_t end = response.find("\r\n\r\n");
-      if (end != std::string::npos) body = response.substr(end + 4);
+      if (end != std::string::npos && std::sscanf(response.c_str(), "HTTP/1.%*u %u", &code) == 1) {
+        status = int(code);
+        body = response.substr(end + 4);
+      }
     }
   }
   CloseSocket(socket_handle);
@@ -154,8 +161,10 @@ bool Describe(const HttpUrl& location, Gateway& out) {
   for (size_t at = 0;;) {
     const size_t service = xml.find("<service>", at);
     if (service == std::string::npos) return false;
+    const size_t service_end = xml.find("</service>", service);
+    if (service_end == std::string::npos) return false;
     size_t end = 0;
-    const std::string block = xml.substr(service, xml.find("</service>", service) - service);
+    const std::string block = xml.substr(service, service_end - service);
     at = service + 9;
     const std::string type = Tag(block, "serviceType", 0, &end);
     if (type.find(":WANIPConnection:") == std::string::npos && type.find(":WANPPPConnection:") == std::string::npos) continue;

@@ -9,6 +9,7 @@
 #include <functional>
 #include <latch>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -34,6 +35,7 @@ REX_EXTERN(tu023_sub_823D4E68);
   void Port_##name([[maybe_unused]] PPCContext& ctx, [[maybe_unused]] uint8_t* base)
 #include "match_end_fade_hook.cpp"
 
+#include "defect_verdict.h"
 #include "native_checks.h"
 
 namespace {
@@ -51,13 +53,13 @@ constexpr char kFades[] = "the music of every match fades and stops once";
 
 struct Case {
   const char* name;
-  const char* caught;
+  std::set<std::string> caught;  // exactly the checks that fail with it
 };
 const Case kDefects[] = {
-    {"cut_read_after_unlock", kOwnArgument},
-    {"lock_over_the_game", kNoLock},
-    {"cut_outlives_its_music", kNothingLeft},
-    {"cut_lost_without_music", kNoFade},
+    {"cut_read_after_unlock", {kOwnArgument}},
+    {"lock_over_the_game", {kNoLock}},
+    {"cut_outlives_its_music", {kNothingLeft}},
+    {"cut_lost_without_music", {kNoFade}},
 };
 
 struct FakeGame {
@@ -153,16 +155,22 @@ void CheckMeeting() {
   ShowResult(true);
   Expect(GameCuts(0x1111), kOnce, "the end of a match holds its cut");
   ShowResult(false);
-  g_between = [] {
-    std::thread([] {
+  const auto end_again = [] {
+    ShowResult(true);
+    Expect(GameCuts(0x2222), kOnce, "the match ends again");
+  };
+  bool ended_again = false;
+  g_between = [&] {
+    std::thread([&] {
       if (!match_end_fade::g_state.mutex.try_lock()) return void(g_locked = true);
       match_end_fade::g_state.mutex.unlock();
-      ShowResult(true);
-      Expect(GameCuts(0x2222), kOnce, "the match ends again");
+      end_again();
+      ended_again = true;
     }).join();
   };
   Consume();
   g_between = nullptr;
+  if (!ended_again) end_again();
   Expect(g_cuts.size() == 1, kOnce, "the first cut: " + Cuts());
   Expect(!g_cuts.empty() && g_cuts[0] == 0x1111, kOwnArgument, "another cut comes before the first one happened: " + Cuts());
   ShowResult(false);
@@ -292,13 +300,13 @@ int main(int argc, char** argv) {
   if (Settings().match_end_music_fade.Get()) return SetupFailed("the option of the fade does not change");
   RunChecks();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  if (!known) return g_failures == 0 ? 0 : 1;
-  if (g_failures != 0) return SetupFailed("the checks fail without the defect, so it proves nothing");
-
+  if (!known) return g_checks > 0 && g_failures == 0 ? 0 : 1;
+  const WalkEvidence healthy{{ChildResult::State::kExited, 0}, true, g_checks, g_failures, g_failed, g_defect_reached};
   std::printf("with the defect\n");
   g_defective = true;
   g_defect = known->name;
   RunChecks();
-  std::printf("%s\n", g_failed.contains(known->caught) ? "the defect is detected" : "the defect went unnoticed");
-  return g_failed.contains(known->caught) ? 0 : 1;
+  const WalkEvidence defective{{ChildResult::State::kExited, 0}, true, g_checks - healthy.checks, g_failures - healthy.failures,
+                               g_failed, g_defect_reached};
+  return DefectExitCode(RejectDefect(healthy, defective, known->caught));
 }

@@ -440,8 +440,8 @@ void TestHudLabelOnEachCpuSide() {
     opponent.Reset();
     opponent.Cycle(cpu);
     opponent.LeaveLobby();
-    CHECK(HudLabel(opponent, cpu, "saulo1") == "CPU");
-    CHECK(HudLabel(opponent, 1 - cpu, "saulo1") == "saulo1");
+    CHECK(HudLabel(opponent, cpu, "robin1") == "CPU");
+    CHECK(HudLabel(opponent, 1 - cpu, "robin1") == "robin1");
   }
 }
 
@@ -464,7 +464,7 @@ void TestHudLabelNeverShowsTheDifficulty() {
 void TestHudLabelLeavesHumansAlone() {
   VersusCpuOpponent opponent;
   opponent.Reset();
-  CHECK(HudLabel(opponent, 0, "saulo1") == "saulo1");
+  CHECK(HudLabel(opponent, 0, "robin1") == "robin1");
   CHECK(HudLabel(opponent, 1, "teste2") == "teste2");
   opponent.Cycle(1);
   opponent.Reset();

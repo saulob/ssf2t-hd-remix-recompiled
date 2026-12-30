@@ -406,7 +406,7 @@ inline constexpr Feature kFeatures[] = {
     {"Rollback: fight loop and pacing",
      "Netplay::kCallback,Netplay::kSimStep,Netplay::kEffectsGate,Netplay::kFightLoop,Netplay::kFrameCounter,"
      "Netplay::kPaceCounter,Netplay::kNetActive,Netplay::kNetActiveQuery,Netplay::kFrameTailNetCheck,"
-     "Netplay::kFramePump",
+     "Netplay::kFramePump,Netplay::kStepEffectsCheck,Netplay::kFadeStep,Netplay::kFadeState,Netplay::kTaskState",
      "Netplay::kSimStep,Netplay::kEffectsGate,Netplay::kNetActiveQuery,Netplay::kFramePump",
      "kNetplayDeterminismSetting,kNetplayRoleSetting,kNetplayPeerAddressSetting", "", "", "", "",
      "src/netplay_hook.cpp,src/netplay/session.cpp,src/netplay/packet.cpp,src/netplay/guest_netplay.h", "", "", "", "",
@@ -491,6 +491,7 @@ inline constexpr GateReview kGateReviews[] = {
 // Source files that serve every feature and belong to none of them.
 inline constexpr GateReview kSupportFiles[] = {
     {"src/main.cpp", "program entry"},
+    {"src/notice_window.cpp", "the message window drawn by the port where the system offers no message box"},
     {"src/port_settings.cpp", "the port's settings, one per launcher choice"},
     {"src/setting_access.cpp", "reads and writes settings by their stored names"},
     {"src/ui_texture.cpp", "uploads images for the overlays"},

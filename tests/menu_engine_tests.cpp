@@ -1,7 +1,8 @@
 // Bug reports SSF2-28576Y, SSF2-3HBC4R, SSF2-EU6TA6 and SSF2-7365LS on a recompiled image: the game's own menu flows,
 // natives and pad reading, with the port's hooks and the SDK's input system. The screens, the lobby's sessions and the
 // online service are stand-ins in this process. No window, sound or network. Exits 77 without the game files.
-// Run: ssf2t_menu_engine_tests base013|tu023 [--defect=<name in kCounterproofs> | --report=SSF2-EU6TA6|SSF2-7365LS]
+// Run: ssf2t_menu_engine_tests base013|tu023 [--defect=<name in kCounterproofs> | --report=SSF2-EU6TA6|SSF2-7365LS|results]
+// ssf2t_results_fight_tests is the same program with results_fight.cpp: it also takes --report=fought and the defects fought-*.
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -49,19 +51,25 @@
 #include <rex/ppc/recompiled_code.h>
 #include <rex/settings_registry.h>
 
+#include "character/evil_ryu_results.h"
+#include "character/fighter_identity.h"
+#include "character/ultra_fighters.h"
 #include "crash_scene.h"
 #include "game_files.h"
 #include "game_license.h"
 #include "guest_image.h"
+#include "live_match.h"
 #include "menu_documents.h"
 #include "menu_flow.h"
 #include "native_checks.h"
 #include "online/identity.h"
+#include "results_fight.h"
 #include "session_log.h"
 #include "title_runtime_support.h"
 #include "updater/third_party/miniz/miniz.h"
 
 namespace fs = std::filesystem;
+namespace character = ssf2t::character;
 namespace online = ssf2t::online;
 using namespace ssf2t::test;
 
@@ -111,9 +119,19 @@ enum class Defect {
   kLiveIgnored,
   kReturnsByItself,
   kReturnReasonLost,
+  kResultsIgnored,
+  kResultTwice,
+  kWrongWinner,
+  kSecretLost,
+  kLobbyNotRestored,
+  kSessionKept,
+  kRematchKeepsState,
+  kNextMatchBlocked,
+  kWinnerStays,
+  kFadeKept,
 };
-Defect g_defect = Defect::kNone;
-bool Has(Defect defect) { return g_defect == defect; }
+Defect g_menu_defect = Defect::kNone;
+bool Has(Defect defect) { return g_menu_defect == defect; }
 
 // Which install runs, and which menus. The port starts nothing without a license, so the last two show what the menus would
 // do if one ever got through, today and as the game ships.
@@ -130,6 +148,9 @@ bool g_license_goes = false;  // the license is gone once the next sign-in is al
 std::atomic<int> g_marketplace{0};
 std::atomic<int> g_commands{0};
 std::atomic<uint32_t> g_net_start_result{0};
+int g_match_starts = 0;  // times the host asked the network to start the match
+int g_start_presses = 0;  // times the lobby's own script took A
+void (*g_network_ends)(uint8_t* base) = nullptr;  // of a lobby with players in it
 constexpr int kLateFrames = 200;
 
 // ---- The files the menus read, from the game's archive ----------------------------------------------------------
@@ -220,7 +241,8 @@ const uint32_t kPopUp = GameArchive::Key("PopUp"), kMainMenu = GameArchive::Key(
                kTrainingModeSelect = GameArchive::Key("TrainingModeSelect"),
                kVersusModeSelect = GameArchive::Key("VersusModeSelect"),
                kLocalMatchLobby = GameArchive::Key("LocalMatchLobby"), kQuickMatch = GameArchive::Key("QuickMatch"),
-               kUpsell = GameArchive::Key("Upsell");
+               kUpsell = GameArchive::Key("Upsell"), kGameLobby = GameArchive::Key("GameLobby"),
+               kInGame = GameArchive::Key("InGame"), kResultsScreen = GameArchive::Key("Results");
 
 std::vector<uint32_t> g_screens;
 std::vector<std::pair<int, const char*>> g_animations;  // the frame each one ends at, and the signal it sends
@@ -244,7 +266,9 @@ const std::map<uint32_t, const char*>& AnimationEnds() {
              {"ArcadeModeSelect_intro", "screen_transition_done"}, {"DifficultySelect_intro", "screen_transition_done"},
              {"TrainingModeSelect_intro", "screen_transition_done"}, {"VersusModeSelect_intro", "screen_transition_done"},
              {"VersusModeSelect_outro", "screen_transition_done"},
-             {"LocalMatchGameLobby_intro", "screen_transition_done"}, {"LegalOut", "LegalOut"}}) {
+             {"LocalMatchGameLobby_intro", "screen_transition_done"}, {"LegalOut", "LegalOut"},
+             {"GameLobby_intro", "screen_transition_done"}, {"GameLobby_outro", "outro_screen_transition_done"},
+             {"resultspage1_downoutro", "outro_screen_transition_done"}}) {
       made[GameArchive::Key(event)] = signal;
     }
     return made;
@@ -289,6 +313,15 @@ void OpenLobby(PPCContext& ctx, uint8_t* base);
 void LeaveLobby(PPCContext& ctx, uint8_t* base);
 void JoinLobby(PPCContext& ctx, uint8_t* base);
 void NoSearch(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 0; }
+
+void (*g_before_the_count)(uint8_t* base) = nullptr;  // in a live match, for a defect
+
+void CountTheMatch(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+  if (Has(Defect::kResultsIgnored)) return;
+  if (g_before_the_count) g_before_the_count(base);
+  original(ctx, base);
+  if (Has(Defect::kResultTwice)) original(ctx, base);
+}
 
 constexpr uint32_t kBackButton = 5;  // the scripts' BUTTON2
 constexpr uint32_t kEmptyText = 0x8200354B;  // the name of an empty slot, in both images
@@ -373,6 +406,30 @@ LEFT_OUT(823D8DE0, 823D94A8)
 LEFT_OUT(82422E78, 82423668)
 ON_BOTH(82422B68, 82423358, ctx.r3.u64 = g_net_start_result.load())
 ON_BOTH(823C4348, 823C4950, LeaveLobby(ctx, base))
+REX_EXTERN(__imp__base013_sub_823C4348);
+REX_EXTERN(__imp__tu023_sub_823C4950);
+// What the lobby asks of the network's own thread.
+LEFT_OUT(8242B470, 8242BBD0)
+LEFT_OUT(8242B4D0, 8242BC30)
+LEFT_OUT(8242B6B0, 8242BE10)
+LEFT_OUT(82425B58, 824262B8)
+ON_BOTH(8242A6D8, 8242AE38, ++g_match_starts; ctx.r3.u64 = 0)
+REX_EXTERN(__imp__base013_sub_823CBC08);
+REX_EXTERN(__imp__tu023_sub_823CC1E8);
+REX_HOOK_RAW(base013_sub_823CBC08) { ++g_start_presses, __imp__base013_sub_823CBC08(ctx, base); }
+REX_HOOK_RAW(tu023_sub_823CC1E8) { ++g_start_presses, __imp__tu023_sub_823CC1E8(ctx, base); }
+// The fight's music, files, particles and what it draws over the picture.
+LEFT_OUT(82376908, 823769D8)
+LEFT_OUT(823B7A68, 823B7A98)
+LEFT_OUT(8242F980, 824300C0)
+LEFT_OUT(823CEA98, 823CF078)
+BLANK(823D1440, 823D1A20)
+BLANK(823D01A0, 823D0780)
+BLANK(823CEBB0, 823CF190)
+REX_EXTERN(__imp__base013_sub_823C4FA0);
+REX_EXTERN(__imp__tu023_sub_823C55B8);
+REX_HOOK_RAW(base013_sub_823C4FA0) { CountTheMatch(ctx, base, __imp__base013_sub_823C4FA0); }
+REX_HOOK_RAW(tu023_sub_823C55B8) { CountTheMatch(ctx, base, __imp__tu023_sub_823C55B8); }
 // The profile the menus sign in with is read from a device.
 ON_BOTH(823CBAC8, 823CC0A8, Answer(ctx, true))
 BLANK(823C74E0, 823C7AD8)  // and its default difficulty
@@ -630,6 +687,12 @@ void LeaveLobby(PPCContext& ctx, uint8_t* base) {
   ++g_commands;
   CallGuest(ctx, base, g_build->session_leave, {0, 1, LobbyMemory(base), 0});
   CallGuest(ctx, base, g_build->session_delete, {0, 0});
+  if (!g_network_ends) return;
+  if (!Has(Defect::kSessionKept)) {
+    CallGuest(ctx, base, g_build == &kTitleUpdate023 ? __imp__tu023_sub_823C4950 : __imp__base013_sub_823C4348);
+  }
+  g_network_ends(base);
+  g_animations.emplace_back(g_frame + kAnimationFrames, "lobby_left");
 }
 void JoinLobby(PPCContext& ctx, uint8_t* base) {
   constexpr uint32_t kSessionInfo = 12;  // after the flag, in the game's copy of the invite
@@ -741,7 +804,8 @@ class LocalService {
   std::shared_ptr<Line> line_;
 };
 LocalService g_local;
-std::unique_ptr<online::OnlineService> g_service;
+std::unique_ptr<online::OnlineService> g_own_service;
+online::OnlineService* g_service = nullptr;
 
 void StartService() {
   online::ServiceConfig config;
@@ -761,7 +825,8 @@ void StartService() {
   };
   config.open_channel = [](const std::string&) { return g_local.Open(); };
   config.test = [](const online::ConnectionTestRequest&) { return online::ConnectionReport{}; };
-  g_service = std::make_unique<online::OnlineService>(std::move(config));
+  g_own_service = std::make_unique<online::OnlineService>(std::move(config));
+  g_service = g_own_service.get();
 }
 
 // ---- What the port logs --------------------------------------------------------------------------------------------
@@ -942,6 +1007,23 @@ constexpr char kOfferAllowed[] = "without the license the shipped menus show the
 constexpr char kReportLog[] = "that offer leaves the log lines of the report, with no Online Match entered";
 constexpr char kOfferWaits[] = "the offer has no time limit";
 constexpr char kOfferLeaves[] = "A and B lead from the offer to Multiplayer without a purchase";
+constexpr char kLobbyOpens[] = "a match with two players opens the lobby";
+constexpr char kNextMatch[] = "the lobby starts the match, and the next one";
+constexpr char kFoughtToTheEnd[] = "the game fights the match up to its own end";
+constexpr char kStartsClean[] = "a match starts without the winner of the one before";
+constexpr char kSameEnd[] = "a rollback during the end of a match comes back to the same frame of it";
+constexpr char kResultsShown[] = "the end of a match opens the Results, which stay";
+constexpr char kCountedOnce[] = "a match counts once for each player";
+constexpr char kRightWinner[] = "the win and the loss go to the right players";
+constexpr char kRightFighter[] = "a match counts for the fighter who played it";
+constexpr char kNotOffline[] = "an online match leaves the offline record as it was";
+constexpr char kShownScore[] = "the Results show the score of the session";
+constexpr char kNoTraps[] = "nothing on the way to the Results fails a check of the game";
+constexpr char kLobbyBack[] = "the Results lead back to the lobby, which stays";
+constexpr char kWaitsForPlayers[] = "a lobby without the other player stays open and starts nothing";
+constexpr char kAsksToLeave[] = "B in the lobby asks before it leaves";
+constexpr char kNothingOld[] = "nothing of a session is left after it";
+constexpr char kMenusBack[] = "the menus are back after the session";
 constexpr char kWindowCloses[] = "closing the window with a popup open ends the game";
 
 constexpr int kQuietFrames = 600;
@@ -1007,7 +1089,7 @@ struct Menus {
   std::string Describe() const {
     static constexpr const char* kFlowNames[] = {"gameflow_fsm",      "multiplayer_game_fsm",   "upsell_fsm",
                                                  "error_message_fsm", "player_match_fsm",       "versus_mode_fsm",
-                                                 "single_player_game_fsm"};
+                                                 "single_player_game_fsm", "results_page_fsm"};
     const Place place = At();
     const auto flow = std::ranges::find(kFlowNames, place.flow, [](const char* name) { return GameArchive::Key(name); });
     char text[200];
@@ -1026,7 +1108,8 @@ struct Menus {
   void Frame() {
     ++g_frame;
     g_clock += kStep;
-    g_service->Update(g_clock);
+    if (g_live) g_live->turn();
+    else g_service->Update(g_clock);
     if (g_late_popup == g_frame) Call(build.raise_error, {ssf2t::kPopupErrorCode, ssf2t::kPopupErrorLevel});
     std::vector<const char*> ended;
     std::erase_if(g_animations, [&ended](const auto& animation) {
@@ -1058,7 +1141,7 @@ struct Menus {
     ssf2t::NoteMenuScreen(shown == kMultiplayerGame, build.name);
   }
 
-  // What the scripts of the top screen do with A and B.
+  // What the scripts of the top screen do with A and B. The online lobby's script runs with its flow, so it is not here.
   void AnswerButtons(uint32_t ui) const {
     const uint32_t top = Top();
     const bool list = std::ranges::contains(
@@ -1067,7 +1150,7 @@ struct Menus {
     if (Call(build.newly_pressed, {ui, kMaskA})) {
       const bool main_menu = top == kMainMenu || top == kMainMenuTrial;
       const bool menu = main_menu || list || top == kConfirmation;
-      const char* signal = top == kPopUp ? "continue" : menu ? choice : "";
+      const char* signal = top == kPopUp ? "continue" : top == kResultsScreen ? "exit_results" : menu ? choice : "";
       const auto give_menus = [this] { Call(build.set_controller_mask, {Call(build.controller_used)}); };
       if (*signal) {
         if (main_menu) give_menus();
@@ -1123,6 +1206,8 @@ struct Menus {
     return profile.signed_in && !profile.friend_code.empty();
   }
   bool SignIn() {
+    constexpr int kMostWaits = 5000;  // of 6 ms: a real service answers in its own time
+    for (int i = 0; g_live && i < kMostWaits && !SignedIn(); ++i) Frame(), g_live->wait();
     for (int i = 0; i < 20 && !SignedIn(); ++i) {
       g_clock += 61;  // past every retry delay
       Frame();
@@ -1143,11 +1228,18 @@ struct Menus {
   }
   bool Start() {
     SetCrashScene("the game's startup");
-    for (const auto& [function, argument] : build.startup) Call(function, {argument, 0});
+    for (const auto& startup : build.startup) {
+      Call(startup.first, {startup.second, 0});
+      // The game prepares its fights between its memory and its menus.
+      const bool memory = &startup == &build.startup.front();
+      if (memory && g_fight_engine && !Check(g_fight_engine->boot(ctx, base, g_build == &kTitleUpdate023), kSetup, "the start of the fights")) {
+        return false;
+      }
+    }
     const bool licensed = Call(build.is_full_version) != 0;
     if (!Check(licensed == (g_session < Session::kUnlicensed), kSetup, "the game runs with the license of its install")) return false;
     (void)ssf2t::Settings().online_enabled.Set(rex::SettingLayer::kRuntime, true);
-    g_service->Apply({true, "Player"});
+    g_service->Apply({true, g_live ? g_live->name() : "Player"});
     for (int i = 0; i < 900 && Top() != kTitleScreen; ++i) Frame();
     if (!Check(Top() == kTitleScreen, kSetup, "the game reaches its title screen") || !SignIn()) return false;
     Frames(20);
@@ -1907,6 +1999,18 @@ struct Menus {
     return BackTo(main, device, "exit after online") && Leaves(device, "exit after online");
   }
 
+  // ---- The end of an online match, in results_lobby.h ----
+
+  bool ResultsAsHost();
+  bool ResultsAsGuest();
+  bool ResultsTwice();
+  bool ResultsFought();
+  bool ResultsFoughtTwice();
+  bool ResultsOtherLeaves();
+  bool ResultsNoRematch();
+  bool ResultsConnectionLost();
+  bool PlaysWithAFriend();  // in results_live.h
+
   // The window closes from the host's thread while the menus keep running.
   void StayInAPopup(std::atomic<bool>& open) {
     if (OpenMultiplayer(Device::kKeyboard, "window close")) {
@@ -1920,6 +2024,14 @@ struct Menus {
     }
   }
 };
+
+}  // namespace
+
+#include "results_lobby.h"
+
+#include "results_live.h"
+
+namespace {
 
 struct Scenario {
   const char* name;
@@ -1969,12 +2081,27 @@ constexpr Scenario kLicenseGoes{"the license goes after the sign-in", &Menus::No
 constexpr Scenario kOfferAllowedIn{"the offer after an allowed sign-in", &Menus::OfferAfterAnAllowedSignIn, Session::kShipped};
 constexpr Scenario kOnlineReport[] = {kExplained, kTenExplained, kThrownOut, kLicenseGoes, kOfferAllowedIn};
 
+constexpr Scenario kResultsHost{"the results of the host's matches", &Menus::ResultsAsHost};
+constexpr Scenario kResultsGuest{"the results of the guest's matches", &Menus::ResultsAsGuest};
+constexpr Scenario kResultsTwo{"the results of two matches", &Menus::ResultsTwice};
+constexpr Scenario kResultsOther{"the other player leaves on the results", &Menus::ResultsOtherLeaves};
+constexpr Scenario kResultsRefused{"a refused rematch", &Menus::ResultsNoRematch};
+constexpr Scenario kResultsLost{"the connection is lost on the results", &Menus::ResultsConnectionLost};
+constexpr Scenario kResultsReport[] = {kResultsHost, kResultsGuest, kResultsOther, kResultsRefused, kResultsLost};
+
+constexpr Scenario kFought{"matches the game fights, their results and the lobby", &Menus::ResultsFought};
+constexpr Scenario kFoughtTwo{"two matches the game fights", &Menus::ResultsFoughtTwice};
+constexpr Scenario kFoughtReport[] = {kFought};
+
+constexpr Scenario kLiveReport[] = {{"matches with a friend", &Menus::PlaysWithAFriend}};
+
 struct Report {
   const char* option;
   const char* folder;
   std::span<const Scenario> scenarios;
 };
-constexpr Report kReports[] = {{"--report=SSF2-EU6TA6", "news", kNewsReport}, {"--report=SSF2-7365LS", "online", kOnlineReport}};
+constexpr Report kReports[] = {{"--report=SSF2-EU6TA6", "news", kNewsReport}, {"--report=SSF2-7365LS", "online", kOnlineReport},
+                                {"--report=results", "results", kResultsReport}, {"--report=fought", "fought", kFoughtReport}};
 std::span<const Scenario> g_scenarios = kScenarios;
 
 // A walk ends at its first failed check, which has to be the one named here.
@@ -2006,6 +2133,18 @@ const Counterproof kCounterproofs[] = {
     {{Defect::kLiveIgnored, "live-ignored", {kReached}, {}}, kExplained},
     {{Defect::kReturnsByItself, "returns-by-itself", {kStays}, {}}, kExplained},
     {{Defect::kReturnReasonLost, "return-reason-lost", {kReasonLogged}, {}}, kExplained},
+    {{Defect::kResultsIgnored, "results-ignored", {kCountedOnce}, {}}, kResultsTwo},
+    {{Defect::kResultTwice, "result-twice", {kCountedOnce}, {}}, kResultsTwo},
+    {{Defect::kWrongWinner, "wrong-winner", {kRightWinner}, {}}, kResultsTwo},
+    {{Defect::kSecretLost, "secret-lost", {kRightFighter}, {}}, kResultsTwo},
+    {{Defect::kLobbyNotRestored, "lobby-not-restored", {kLobbyBack}, {}}, kResultsTwo},
+    {{Defect::kSessionKept, "session-kept", {kNothingOld}, {}}, kResultsTwo},
+    {{Defect::kRematchKeepsState, "rematch-keeps-state", {kStartsClean}, {}}, kResultsTwo},
+    {{Defect::kNextMatchBlocked, "next-match-blocked", {kNextMatch}, {}}, kResultsTwo},
+    {{Defect::kResultsIgnored, "fought-results-ignored", {kCountedOnce}, {}}, kFoughtTwo},
+    {{Defect::kWrongWinner, "fought-wrong-winner", {kRightWinner}, {}}, kFoughtTwo},
+    {{Defect::kWinnerStays, "fought-winner-stays", {kResultsShown}, {}}, kFoughtTwo},
+    {{Defect::kFadeKept, "fought-fade-kept", {kSameEnd}, {}}, kFoughtTwo},
 };
 const Counterproof* g_case = nullptr;
 int g_baseline_failures = 0;
@@ -2037,7 +2176,7 @@ bool Walk(Menus& menus, const Scenario& scenario) {
 bool BringInTheDefect() {
   if (g_failures || !g_walked) return false;
   std::printf("with the defect %s\n", g_case->proof.name);
-  g_defect = g_case->proof.defect;
+  g_menu_defect = g_case->proof.defect;
   g_defective = true;
   return true;
 }
@@ -2156,7 +2295,10 @@ void CloseTheWindow(const std::string& mode, const fs::path& folder) {
 
 namespace ssf2t {
 
+#ifndef SSF2T_LIVE_MATCH
 online::OnlineService& Online() { return *g_service; }
+bool character::UltraFightersEnabled() { return true; }
+#endif
 
 // The lobby's packet log is not part of this test.
 void ResetLobbyTelemetry() {}
@@ -2173,14 +2315,18 @@ int main(int argc, char** argv) {
   for (const Counterproof& known : kCounterproofs) {
     if (option == std::string(kDefectOption) + known.proof.name) g_case = &known;
   }
+  if (g_live) {
+    if (const int code = g_live->open(argc, argv)) return code;
+    g_scenarios = kLiveReport;
+  }
   if (option.starts_with(kWindowOption)) g_facts = option.substr(std::strlen(kWindowOption));
   const bool window_closes = !g_facts.empty();
   const auto report = std::ranges::find_if(kReports, [&option](const Report& known) { return option == known.option; });
-  const bool one_report = report != std::end(kReports);
-  if (one_report) g_scenarios = report->scenarios;
-  if (!g_build || argc > 3 || (argc > 2 && !g_case && !window_closes && !one_report)) {
-    std::printf("usage: %s base013|tu023 [%s | %s | %s<name>], where <name> is one of:\n", argv[0], kReports[0].option,
-                kReports[1].option, kDefectOption);
+  const bool one_report = g_live || report != std::end(kReports);
+  if (one_report && !g_live) g_scenarios = report->scenarios;
+  if (!g_build || (!g_live && (argc > 3 || (argc > 2 && !g_case && !window_closes && !one_report)))) {
+    std::printf("usage: %s base013|tu023 [%s | %s | %s | %s<name>], where <name> is one of:\n", argv[0], kReports[0].option,
+                kReports[1].option, kReports[2].option, kDefectOption);
     for (const Counterproof& known : kCounterproofs) std::printf("  %s\n", known.proof.name);
     return 2;
   }
@@ -2189,18 +2335,22 @@ int main(int argc, char** argv) {
   const fs::path game = fs::path(SSF2T_SOURCE_DIR) / "game/extracted";
   if (!GameFilesAreHere(game, update) || !g_archive.Open(game / "flog_x360.fpg")) {
     std::printf("not run: the game files are not on this machine\n");
+    if (g_live) g_live->say("@no_game_files");
     return 77;
   }
 
-  InputApp app("ssf2t_menu_engine_tests");
+  const std::string player = g_live ? "-" + g_live->name() : "";
+  InputApp app(("ssf2t_menu_engine_tests" + player).c_str());
   if (!app.Start() || !rex::ppc::AddRecompiledCode(REX_RECOMPILED_CODE())) return SetupFailed("runtime modules");
   g_input = &app.input();
   const auto log_guard = REX_LOGGER().AddSink(g_log);
-  StartService();
+  if (g_live) g_service = &ssf2t::Online();
+  else StartService();
   const fs::path folder = rex::platform::GetExecutableFolder() / "menu-engine-tmp";
-  const fs::path install = folder / (mode + "-" + (g_case ? g_case->proof.name : window_closes ? "window" : one_report ? report->folder : "none"));
+  const char* run = g_case ? g_case->proof.name : window_closes ? "window" : g_live ? "live" : one_report ? report->folder : "none";
+  const fs::path install = folder / (mode + "-" + run + player + (g_live ? "-" + RunTag() : ""));
 
-  FailIfStuck(std::chrono::seconds(window_closes ? 150 : 540));
+  FailIfStuck(std::chrono::seconds(window_closes ? 150 : g_live ? 900 : 540));
   for (const Session session : {Session::kLicensed, Session::kOtherLayout, Session::kUnlicensed, Session::kShipped}) {
     const bool wanted = g_case          ? g_case->scenario.session == session
                         : window_closes ? session == Session::kLicensed
@@ -2213,13 +2363,19 @@ int main(int argc, char** argv) {
     } while (g_case && g_case->restarts && !g_defective && BringInTheDefect());
   }
   rex::GetSettingsRegistry().Unregister(ssf2t::Settings());
+  if (g_live) g_live->close();
   Expect(app.Shutdown() == 0, kSetup, "the app shuts down cleanly");
-  g_service.reset();
+  g_own_service.reset();
   if (!g_case && !window_closes) {
     Expect(g_walked == g_scenarios.size(), kSetup, mode + ", every scenario ran");
     if (!one_report) CloseTheWindow(mode, folder / (mode + "-closed"));
   }
 
   std::printf("%s: %d checks, %d failures\n", mode.c_str(), g_checks, g_failures);
+  if (g_live) {
+    std::error_code ignored;
+    fs::remove_all(install, ignored);
+    if (g_failures == 0) g_live->say("@bye");
+  }
   return Verdict(g_case ? &g_case->proof : nullptr, g_baseline_failures);
 }

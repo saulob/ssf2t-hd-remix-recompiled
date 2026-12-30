@@ -37,6 +37,7 @@
 #include <rex/settings_registry.h>
 
 #include "connection_test_gate.h"
+#include "defect_proof.h"
 #include "game_files.h"
 #include "game_license.h"
 #include "guest_image.h"
@@ -181,6 +182,7 @@ void Expect(bool ok, const char* what, int line) {
 constexpr char kLicensedRuns[] = "a licensed install runs as the full game";
 constexpr char kOnlineMatchReached[] = "Online Match reaches the Player Match";
 constexpr char kNotReadyRefused[] = "an install that is not ready does not start";
+constexpr char kRunsAgain[] = "the title runs again after a shutdown";
 constexpr char kNoPurchase[] = "no menu offers the purchase screen";
 constexpr char kNoMarketplace[] = "nothing opens the marketplace";
 constexpr char kBackLeaves[] = "A and B leave the purchase screen";
@@ -1699,7 +1701,7 @@ REX_FUNC(HarnessEntry) {
   if (g_reloaded) {
     g_harness->ctx = &ctx;
     g_harness->base = base;
-    EXPECT(g_harness->GuestFullVersion(), "the title runs again after a shutdown");
+    EXPECT(g_harness->GuestFullVersion(), kRunsAgain);
     EXPECT(g_marketplace == 0, kNoMarketplace);
   } else {
     g_harness->Run(ctx, base);
@@ -1852,13 +1854,10 @@ int main(int argc, char** argv) {
                                    : "the introduced defect was not detected exactly");
       result = detected ? 0 : 1;
     } else if (g_defect == Defect::kLicenseFromSettingsFile) {
-      const bool detected = g_failed.contains(kLicensedRuns) && g_failed.contains(kOnlineMatchReached);
-      std::printf("%s\n", detected ? "the 0.4.0 defect is detected" : "the 0.4.0 defect went unnoticed");
-      result = detected ? 0 : 1;
+      result = ssf2t::test::ProveMutant(
+          {"license-from-settings-file", {kLicensedRuns, kOnlineMatchReached, kNotReadyRefused, kRunsAgain}}, g_failed);
     } else if (g_defect == Defect::kTrialAlwaysFull) {
-      const bool detected = g_failed.contains(kNotReadyRefused);
-      std::printf("%s\n", detected ? "an unlocked trial is detected" : "an unlocked trial went unnoticed");
-      result = detected ? 0 : 1;
+      result = ssf2t::test::ProveMutant({"trial-always-full", {kNotReadyRefused}}, g_failed);
     } else {
       result = g_checks > 0 && g_failures == 0 ? 0 : 1;
     }

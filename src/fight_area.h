@@ -421,7 +421,7 @@ struct Stage {
 };
 
 inline constexpr Stage kStages[] = {
-    {"Ryu", {0.25f, 0.0f}},
+    {"Ryu", {0.25f, 0.0f}, {0, 2400, -18.0f, -18.0f}},
     {"E. Honda", {0.0f, 0.5f}},
     {"Blanka", {}},
     {"Guile", {1.25f, 0.0f}},

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { INCIDENT, IncidentDesk, readFeedback, sessionEndOf } from '../src/incidents.js';
+import { INCIDENT, INCIDENT_STATUSES, IncidentDesk, readFeedback, sessionEndOf } from '../src/incidents.js';
 import { PROTOCOL, GAME_ID } from '../src/protocol.js';
 import { PROTECTION } from '../src/abuse.js';
 import { describe, startLobbyServer } from '../local/server.js';
@@ -49,8 +49,8 @@ test('WORKER-ADMIN: a test request reaches the player as pending and only while 
   const mine = filed(env);
   assert.equal('test_feedback' in statusOf(env, mine), false);
   const revision = ask(env, mine.ticket);
-  assert.deepEqual(statusOf(env, mine), { ticket: mine.ticket, status: 'awaiting_player_test', status_updated_at: revision,
-    player_message: 'Please test 0.4.1', test_feedback: 'pending' });
+  assert.deepEqual(statusOf(env, mine), { ticket: mine.ticket, status: 'investigating',
+    current_status: 'awaiting_player_test', status_updated_at: revision, player_message: 'Please test 0.4.1', test_feedback: 'pending' });
   env.hub.setIncidentStatus(mine.ticket, { status: 'investigating', fixed_version: '', player_message: '' });
   assert.equal('test_feedback' in statusOf(env, mine), false);
 });
@@ -450,4 +450,17 @@ test('WORKER-ADMIN: the answer to a 0.4.0 launcher keeps its shape for the statu
   env.hub.setIncidentStatus(mine.ticket, { status: 'fixed', fixed_version: '0.4.1', player_message: 'Update' });
   assert.deepEqual(Object.keys(statusOf(env, mine)).sort(), ['fixed_version', 'player_message', 'status', 'status_updated_at', 'ticket']);
   assert.equal(INCIDENT.statusBatch, 30);
+});
+
+test('WORKER-ADMIN: a 0.4.0 launcher is told of a test request with a status it knows', () => {
+  const KNOWN = ['new', 'investigating', 'fixed', 'cannot_reproduce', 'duplicate', 'not_a_bug', 'closed'];
+  const env = makeHub();
+  const mine = filed(env);
+  for (const status of INCIDENT_STATUSES) {
+    const { status_updated_at: revision } = env.hub.setIncidentStatus(mine.ticket, { status, fixed_version: '', player_message: `Now ${status}` });
+    const told = statusOf(env, mine);
+    assert.ok(KNOWN.includes(told.status), `${status} is told as ${told.status}`);
+    assert.deepEqual([told.current_status ?? told.status, told.status_updated_at, told.player_message], [status, revision, `Now ${status}`]);
+    assert.equal(env.hub.incidentForAdmin(mine.ticket).status, status);
+  }
 });

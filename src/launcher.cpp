@@ -68,7 +68,9 @@
 #include "launcher_updater.h"
 #include "platform.h"
 #include "play_page.h"
+#include "port_version.h"
 #include "presentation_setting.h"
+#include "retired_runtime.h"
 #include "settings.h"
 #include "stfs.h"
 #include "system_info.h"
@@ -218,6 +220,9 @@ class LauncherDialog final : public LauncherView {
         BugReportPage::Places{paths_.logs_dir, ActiveLogFile(), paths_.user_dir, {paths_.game_dir, PortFolder()}});
     launcher_ = std::make_unique<trg::Launcher>(MakeConfig());
     updater_ = StartUpdater(local_session::FromEnvironment(), [] {
+      for (const std::string& name : RemoveRetiredRuntime(PortFolder())) {
+        REXLOG_INFO("Removed {}, which this version no longer uses", name);
+      }
       return std::make_unique<trg::update::UpdateController>(MakeUpdateConfig(PortFolder()));
     });
     if (fullscreen_pref_.wanted()) {
@@ -552,7 +557,7 @@ class LauncherDialog final : public LauncherView {
     c.branding.title = "SUPER STREET FIGHTER II TURBO HD REMIX";
     c.branding.subtitle_segments = {
         {"PC PORT   \xC2\xB7   ", ""},
-        {"v" SSF2T_PORT_VERSION "   \xC2\xB7   ", ""},
+        {"v" + PublicVersion(SSF2T_PORT_VERSION) + "   \xC2\xB7   ", ""},
         {"BY SAULOB", kAuthorUrl},
     };
     c.branding.background = LauncherHeader(header_art_);
@@ -1159,7 +1164,7 @@ class LauncherDialog final : public LauncherView {
     if (ui.ButtonRow("Logs folder", "Open the folder containing session and crash logs", "Open logs folder")) {
       OpenLogsFolder();
     }
-    ui.Info("Port version", SSF2T_PORT_VERSION);
+    ui.Info("Port version", PublicVersion(SSF2T_PORT_VERSION).c_str());
     ui.Info("Libraries", "ReXGlue SDK " REXGLUE_VERSION_STRING "   \xC2\xB7   TRG Launcher " SSF2T_TRG_VERSION);
     const std::string game_info = std::string(Tr("Xbox Live Arcade, title 584108A4, game version ")) +
                                   GuestExecutableVersion(game_check_.guest) +

@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <rex/settings_registry.h>
@@ -50,7 +51,8 @@ int LogicalProcessorCount() { return 1; }
 int UsableProcessorCount() { return 1; }
 const char* GraphicsBackendName() { return ""; }
 namespace localization {
-void SetActiveLanguage(std::string_view) {}
+std::string g_active_language;
+void SetActiveLanguage(std::string_view key) { g_active_language = key; }
 }  // namespace localization
 }  // namespace ssf2t
 
@@ -192,7 +194,19 @@ void DefaultsBeforeTheRenderer(Result& result) {
                "Reset all settings knows the renderer's defaults before the renderer is loaded");
 }
 
+void MessagesInSavedLanguage(Result& result) {
+  for (const auto& [saved, language] : {std::pair{"ssf2t_language = \"pt-BR\"\n", "pt-BR"}, std::pair{"", "en-US"},
+                                        std::pair{"ssf2t_language = \"xx\"\n", "en-US"}}) {
+    const Start start(saved);
+    localization::g_active_language = "none";
+    SelectSavedLanguage();
+    result.Check(localization::g_active_language == language,
+                 std::string("a start that ends before the launcher speaks ") + language);
+  }
+}
+
 constexpr launcher_scenarios::Scenario kScenarios[] = {
+    {"messages_in_saved_language", MessagesInSavedLanguage},
     {"nothing_changed", NothingChanged},
     {"graphics_card_kept", GraphicsCardKept},
     {"missing_card_kept", MissingCardKept},

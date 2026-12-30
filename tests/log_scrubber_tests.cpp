@@ -3,11 +3,14 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <string_view>
 
+#include "defect_proof.h"
 #include "log_scrubber.h"
 #include "online/identity.h"
+#include "scoped_environment.h"
 
 using namespace ssf2t;
 namespace fs = std::filesystem;
@@ -16,12 +19,14 @@ namespace {
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
@@ -33,9 +38,9 @@ const std::string kHash = "0123456789abcdef0123456789abcdef0123456789abcdef01234
 
 PrivateFacts Facts() {
   PrivateFacts facts;
-  facts.user_names = {"SauloB"};
+  facts.user_names = {"RobinB"};
   facts.machine_names = {"DESKTOP-ABC123"};
-  facts.profile_folders = {"C:\\Users\\SauloB"};
+  facts.profile_folders = {"C:\\Users\\RobinB"};
   facts.install_folders = {"S:\\Games\\SSF2T HD Remix"};
   facts.secrets = {kToken, kHash};
   facts.own_codes = {"YYV7-PP2Z"};
@@ -47,26 +52,31 @@ std::string Scrub(const std::string& text) { return ScrubText(text, Facts()); }
 std::string ScrubAnonymous(const std::string& text) { return ScrubText(text, PrivateFacts{}); }
 
 void TestUserAndComputerNames() {
-  const std::string out = Scrub("Hello SauloB on DESKTOP-ABC123, welcome");
+  const std::string out = Scrub("Hello RobinB on DESKTOP-ABC123, welcome");
   CHECK(Has(out, "<user>") && Has(out, "<computer>"));
-  CHECK(!Has(out, "SauloB") && !Has(out, "DESKTOP-ABC123"));
-  CHECK(Has(Scrub("hello saulob"), "<user>"));
+  CHECK(!Has(out, "RobinB") && !Has(out, "DESKTOP-ABC123"));
+  CHECK(Has(Scrub("hello robinb"), "<user>"));
   CHECK(Scrub("Admin menu opened") == "Admin menu opened");
-  CHECK(Scrub("SauloBX stays") == "SauloBX stays");
+  CHECK(Scrub("RobinBX stays") == "RobinBX stays");
   const std::string name = Scrub("online signed in name=Ryu_Fan");
   CHECK(Has(name, "name=<name>") && !Has(name, "Ryu_Fan"));
   CHECK(Scrub("online signed in name=Player") == "online signed in name=Player");
 }
 
+void TestAnEarlierOnlineNameDoesNotLeave() {
+  const std::string out = ScrubAnonymous("online signed in (reconnected) name=Old Nick code=ABCD");
+  CHECK(Has(out, "name=<name> code=") && !Has(out, "Old Nick"));
+}
+
 void TestWindowsProfilePaths() {
-  const std::string known = Scrub("Loading C:\\Users\\SauloB\\AppData\\Roaming\\ssf2t\\settings.toml");
-  CHECK(Has(known, "<home>\\AppData\\Roaming\\ssf2t\\settings.toml") && !Has(known, "SauloB"));
+  const std::string known = Scrub("Loading C:\\Users\\RobinB\\AppData\\Roaming\\ssf2t\\settings.toml");
+  CHECK(Has(known, "<home>\\AppData\\Roaming\\ssf2t\\settings.toml") && !Has(known, "RobinB"));
   const std::string other = ScrubAnonymous("Opening C:\\Users\\OtherPerson\\Documents\\save.dat");
   CHECK(Has(other, "<home>\\Documents\\save.dat") && !Has(other, "OtherPerson"));
   const std::string slashes = ScrubAnonymous("path d:/users/Maria Souza/Desktop/x.log");
   CHECK(Has(slashes, "<home>") && !Has(slashes, "Maria"));
-  const std::string doubled = Scrub("\"path\":\"C:\\\\Users\\\\SauloB\\\\ssf2t\\\\x.ini\"");
-  CHECK(!Has(doubled, "SauloB") && Has(doubled, "<home>"));
+  const std::string doubled = Scrub("\"path\":\"C:\\\\Users\\\\RobinB\\\\ssf2t\\\\x.ini\"");
+  CHECK(!Has(doubled, "RobinB") && Has(doubled, "<home>"));
 }
 
 void TestPosixHomePaths() {
@@ -195,6 +205,14 @@ void TestOrdinaryLinesStay() {
   CHECK(ScrubAnonymous(lines) == lines);
 }
 
+void TestASystemNameOutsideTheCodePageDoesNotLeave() {
+  const std::string name = "Jo\xC3\xA3o\xE5\xB1\xB1\xE7\x94\xB0";
+  const test::ScopedEnvironment user("USERNAME", name);
+  const fs::path dir = fs::temp_directory_path() / "ssf2t_log_scrubber_no_identity";
+  const std::string out = ScrubText("Hello " + name + ", welcome", GatherPrivateFacts({}, dir, "Ryu_Fan"));
+  CHECK(out == "Hello <user>, welcome");
+}
+
 void TestGatherUsesTheOnlineIdentity() {
   const fs::path dir = fs::temp_directory_path() / "ssf2t_log_scrubber_identity";
   fs::remove_all(dir);
@@ -222,8 +240,23 @@ void TestGatherUsesTheOnlineIdentity() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1) {
+#ifdef SSF2T_HAS_DEFECTS
+    if (std::string(argv[1]) == "--defect=earlier_name_kept") {
+      return test::ProveDefect({"earlier_name_kept", {"Has(out, \"name=<name> code=\") && !Has(out, \"Old Nick\")"}},
+                               TestAnEarlierOnlineNameDoesNotLeave, g_failed);
+    }
+    if (std::string(argv[1]) == "--defect=system_name_in_code_page") {
+      return test::ProveDefect({"system_name_in_code_page", {"out == \"Hello <user>, welcome\""}},
+                               TestASystemNameOutsideTheCodePageDoesNotLeave, g_failed);
+    }
+#endif
+    std::printf("unknown option %s\n", argv[1]);
+    return 2;
+  }
   TestUserAndComputerNames();
+  TestAnEarlierOnlineNameDoesNotLeave();
   TestWindowsProfilePaths();
   TestPosixHomePaths();
   TestInstallAndOtherFolders();
@@ -235,6 +268,7 @@ int main() {
   TestCharacterHandling();
   TestOrdinaryLinesStay();
   TestGatherUsesTheOnlineIdentity();
+  TestASystemNameOutsideTheCodePageDoesNotLeave();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

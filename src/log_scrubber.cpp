@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 
+#include "local_session.h"
 #include "online/identity.h"
 #include "updater/sha256.h"
 
@@ -628,6 +629,16 @@ std::vector<KnownName> KnownNames(const PrivateFacts& facts) {
   return names;
 }
 
+// An earlier online name is no longer a known one, so the sign-in line loses whatever name it carries.
+std::string MaskSignInName(std::string line) {
+  constexpr std::string_view kName = " name=";
+  if (line.find("online signed in") == std::string::npos) return line;
+  const size_t label = line.find(kName);
+  const size_t end = line.rfind(" code=");
+  if (label == std::string::npos || end == std::string::npos || end < label + kName.size()) return line;
+  return line.replace(label + kName.size(), end - label - kName.size(), kPlayerName);
+}
+
 std::string ScrubLine(std::string_view raw, const PrivateFacts& facts, const std::vector<KnownFolder>& folders,
                       const std::vector<KnownName>& names) {
   std::string line(raw);
@@ -641,6 +652,7 @@ std::string ScrubLine(std::string_view raw, const PrivateFacts& facts, const std
   for (const std::string_view label : kIdentifierLabels) line = MaskIdentifiers(line, label);
   line = MaskFriendCodes(line, facts);
   line = MaskAddresses(line);
+  line = MaskSignInName(std::move(line));
   for (const KnownName& known : names) line = ReplaceWord(line, known.name, known.token);
   return line;
 }
@@ -649,10 +661,7 @@ void AddOnce(std::vector<std::string>& list, std::string value) {
   if (!value.empty() && std::find(list.begin(), list.end(), value) == list.end()) list.push_back(std::move(value));
 }
 
-std::string EnvironmentValue(const char* name) {
-  const char* value = std::getenv(name);
-  return value ? value : "";
-}
+std::string EnvironmentValue(const char* name) { return local_session::EnvironmentUtf8(name); }
 
 std::string Narrow(const std::filesystem::path& path) {
   const std::u8string text = path.u8string();

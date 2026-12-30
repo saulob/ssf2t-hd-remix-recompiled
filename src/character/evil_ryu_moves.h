@@ -63,6 +63,7 @@ struct DashState {
   int32_t velocity = 0;
   int32_t deceleration = 0;
   uint16_t threshold = 0;
+  uint16_t reserved = 0;
 
   // Advances one frame; `position` is the 16.16 x coordinate. Returns true once the dash is over.
   bool Step(int32_t& position, uint8_t wall_flag);
@@ -114,6 +115,7 @@ struct GroundHeight {
   int32_t last = 0;
   uint8_t still = 0;
   bool known = false;
+  uint16_t reserved = 0;
 };
 
 inline constexpr uint8_t kGroundStillTicks = 8;
@@ -121,7 +123,7 @@ inline constexpr int32_t kAirborneMargin = 4 << 16;
 
 constexpr void ObserveGround(GroundHeight& ground, int32_t y, bool frozen) {
   if (!ground.known) {
-    ground = {y, y, 0, true};
+    ground = {y, y, 0, true, 0};
     return;
   }
   if (frozen) return;
@@ -169,7 +171,9 @@ constexpr bool BodySuppressed(EvilRenderState state, uint32_t ticks) {
   return state == EvilRenderState::kTeleportGhost && !TeleportBodyVisible(ticks);
 }
 
-static_assert(std::is_trivially_copyable_v<HostMove>, "host moves ride in the rollback blob as raw bytes");
+// Padding would carry each process's own garbage into the rollback blob.
+static_assert(std::is_trivially_copyable_v<HostMove> && std::has_unique_object_representations_v<HostMove>,
+              "host moves ride in the rollback blob as raw bytes");
 
 class HostMoves {
  public:

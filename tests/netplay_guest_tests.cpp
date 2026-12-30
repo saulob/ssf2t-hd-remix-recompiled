@@ -60,6 +60,8 @@ void CheckFingerprintsAgainstImage(const fs::path& image) {
   CHECK(ReadWords(image, G::kNetActiveQuery, G::kNetActiveQueryWords, r));
   CHECK(ReadWords(image, G::kFrameTailNetCheck, G::kFrameTailNetCheckWords, r));
   CHECK(ReadWords(image, G::kFramePump, G::kFramePumpWords, r));
+  CHECK(ReadWords(image, G::kStepEffectsCheck, G::kStepEffectsCheckWords, r));
+  CHECK(ReadWords(image, G::kFadeStep, G::kFadeStepWords, r));
 }
 
 bool ReadImageWords(const fs::path& image, uint32_t address, uint32_t* out, size_t count) {
@@ -431,6 +433,10 @@ void TestGeneratedTreesDefineTheHookedFunctions() {
                                       "(ctx, base);"));
   CHECK(GeneratedContains("tu", "ctx.lr = 0x823EE674;\n\t" + Name("tu023_", TitleUpdate023Netplay::kNetActiveQuery) +
                                     "(ctx, base);"));
+  // The effects gate tells the step command's own question apart in the same way, to move the fade on in a replay.
+  CHECK(GeneratedContains("base", "ctx.lr = 0x823E9198;\n\t" + Name("base013_", Base013Netplay::kEffectsGate) + "(ctx, base);"));
+  CHECK(GeneratedContains("tu", "ctx.lr = 0x823E98D0;\n\t" + Name("tu023_", TitleUpdate023Netplay::kEffectsGate) + "(ctx, base);"));
+  CHECK(Base013Netplay::kStepEffectsCheck + 4 == 0x823E9198 && TitleUpdate023Netplay::kStepEffectsCheck + 4 == 0x823E98D0);
   CHECK(FrameTailNetCheckReturn<Base013Netplay>() == 0x823EDF08);
   CHECK(FrameTailNetCheckReturn<TitleUpdate023Netplay>() == 0x823EE674);
   CHECK(GeneratedDefines("base", Name("base013_", Base013Netplay::kFramePump)));

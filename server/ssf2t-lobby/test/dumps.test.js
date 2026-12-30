@@ -392,10 +392,11 @@ test('MINIDUMP: a report deleted during its upload takes no more bytes', () => {
 
 const TICKETS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ticketOf = (n) => `SSF2-ZZZ${TICKETS[n >> 10]}${TICKETS[(n >> 5) & 31]}${TICKETS[n & 31]}`;
-function store(env, n, bytes, { chunk = true } = {}) {
+function store(env, n, bytes, { chunk = true, complete = false } = {}) {
   const ticket = ticketOf(n);
   env.hub.incidents.file(report(), ticket, 'a', 'b', env.clock.now + n, bytes ? { file: 'ssf2t_hd_remix_012.dmp', bytes } : null);
   if (bytes && chunk) env.hub.incidents.appendDump(ticket, 0, minidump(100));
+  if (complete) env.host.sql.run('UPDATE incident_dumps SET complete = 1 WHERE ticket = ?', ticket);
   return ticket;
 }
 const orphans = (env) => env.host.sql.get(`SELECT COUNT(*) AS n FROM incident_dump_chunks WHERE ticket NOT IN
@@ -412,15 +413,57 @@ test('MINIDUMP: a report rotated out takes its dump and chunks with it', () => {
 
 test('MINIDUMP: the newest dumps are kept, by number and by total size, and older reports keep their logs', () => {
   const env = makeHub();
-  const tickets = Array.from({ length: INCIDENT.dumpsKept + 1 }, (_, n) => store(env, n, 4096));
+  const trim = () => env.hub.incidents.trimDumps(env.clock.now);
+  const tickets = Array.from({ length: INCIDENT.dumpsKept + 1 }, (_, n) => store(env, n, 4096, { complete: true }));
+  trim();
   assert.equal(env.host.sql.get('SELECT COUNT(*) AS n FROM incident_dumps').n, INCIDENT.dumpsKept);
   assert.equal(dumpRow(env, tickets[0]), undefined);
   assert.ok(env.hub.incidents.get(tickets[0]));
   const big = Math.floor(INCIDENT.dumpTotalBytes / INCIDENT.dumpBytes);
-  for (let n = 0; n <= big; n++) store(env, 200 + n, INCIDENT.dumpBytes);
+  for (let n = 0; n <= big; n++) store(env, 200 + n, INCIDENT.dumpBytes, { complete: true });
+  trim();
   assert.ok(env.host.sql.get('SELECT SUM(bytes) AS n FROM incident_dumps').n <= INCIDENT.dumpTotalBytes);
   assert.ok(dumpRow(env, ticketOf(200 + big)));
   assert.equal(orphans(env), 0);
+});
+
+test('MINIDUMP: uploads that are only announced push out no stored dump and share a budget of their own', () => {
+  const env = makeHub();
+  const stored = store(env, 0, INCIDENT.dumpBytes, { complete: true });
+  const slots = Math.floor(INCIDENT.dumpPendingBytes / INCIDENT.dumpBytes);
+  const many = INCIDENT.dumpsKept + Math.floor(INCIDENT.dumpTotalBytes / INCIDENT.dumpBytes);
+  for (let n = 1; n <= many; n++) store(env, n, INCIDENT.dumpBytes, { chunk: false });
+  assert.ok(dumpRow(env, stored));
+  assert.equal(chunkCount(env, stored), 1);
+  assert.equal(env.host.sql.get('SELECT COUNT(*) AS n FROM incident_dumps WHERE complete = 0').n, slots);
+  assert.ok(dumpRow(env, ticketOf(many)));
+  assert.equal(orphans(env), 0);
+});
+
+test('MINIDUMP: finishing an upload keeps the finished dumps within their total size at once', () => {
+  const env = makeHub();
+  const big = Math.floor(INCIDENT.dumpTotalBytes / INCIDENT.dumpBytes);
+  const oldest = store(env, 0, INCIDENT.dumpBytes, { complete: true });
+  for (let n = 1; n < big; n++) store(env, n, INCIDENT.dumpBytes, { complete: true });
+  env.advance(HOUR);
+  const dump = minidump();
+  const { client, claim } = filed(env, 1, announced(dump));
+  assert.ok(dumpRow(env, oldest));
+  assert.equal(upload(client, claim, dump).code, 'ok');
+  assert.equal(dumpRow(env, oldest), undefined);
+  assert.equal(digest(env.hub.incidentDump(claim.ticket)), digest(dump));
+});
+
+test('MINIDUMP: a part shorter than a chunk that does not end the dump closes the connection and stores nothing', () => {
+  const env = makeHub();
+  const dump = minidump(CHUNK * 2);
+  for (const [n, size] of [[1, 4], [2, 40], [3, CHUNK - 1]]) {
+    const { client, claim } = filed(env, n, announced(dump));
+    client.call('incident.dump', claim);
+    client.binaryFrame(frame(dump.subarray(0, size)));
+    assert.equal(client.closedWith?.code, 1008, `${size} bytes`);
+    assert.equal(chunkCount(env, claim.ticket), 0);
+  }
 });
 
 test('MINIDUMP: an abandoned upload is dropped after a day without another report, a finished one stays', () => {

@@ -107,6 +107,7 @@ void OnlineService::Apply(const UserSettings& settings) {
 }
 
 void OnlineService::Disable() {
+  unsent_cancel_ = unsent_cancel_ || !lost_session_.empty() || (hosting_ && !Connected());
   if (Connected() && channel_) {
     if (capabilities_.match_recovery) SendLocked(EncodeSessionEnd(next_seq_++));
     else if (match_) SendLocked(EncodeMatchLeave(next_seq_++, match_->match));
@@ -125,7 +126,6 @@ void OnlineService::Disable() {
   incoming_.clear();
   outgoing_.clear();
   hosting_.reset();
-  unsent_cancel_ = unsent_cancel_ || !lost_session_.empty();
   hosting_session_.clear();
   lost_session_.clear();
   cancelled_session_.clear();
@@ -277,6 +277,7 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
         channel_.reset();
         step_ = Step::kIdle;
         retry_at_ = now + (Fatal(message.code) ? kFatalRetrySeconds : retry_delay_);
+        retry_delay_ = std::min(retry_delay_ * 2.0, kMaxRetrySeconds);
         return;
       }
       OnGreeted(message, now);
@@ -389,6 +390,8 @@ void OnlineService::OnResponse(const ServerMessage& message, double now) {
       break;
     case Purpose::kInviteSend:
       if (!ok) {
+        // An earlier invite to the same friend survives a refused repeat.
+        if (pending.first_invite) invited_.erase(pending.player);
         Notice(message.code == "not_found" ? std::string(Tr("Create an Online Match first.")) : DescribeServiceError(message.code));
         Log("player_match invite failed friend=" + pending.player + " code=" + message.code);
       } else {
@@ -699,7 +702,7 @@ void OnlineService::CancelPlayerMatch() {
   if (!hosting_) return;
   const std::string room = hosting_session_.empty() ? lost_session_ : hosting_session_;
   if (!room.empty()) cancelled_session_ = room;
-  unsent_cancel_ = unsent_cancel_ || (!Connected() && !lost_session_.empty());
+  unsent_cancel_ = unsent_cancel_ || !Connected();  // the service may have opened a room whose answer was lost
   lost_session_.clear();
   invited_.clear();
   kept_invited_.clear();
@@ -855,8 +858,8 @@ void OnlineService::LeaveUnsentMatch() {
   if (unsent_leave_.empty()) return;
   const std::string id = std::exchange(unsent_leave_, {});
   Log("online match left after reconnecting match=" + id);
-  Send(Purpose::kReclaim, [&id](int seq) { return EncodeMatchResume(seq, id); });
-  Send(Purpose::kReclaim, [&id](int seq) { return EncodeMatchLeave(seq, id); });
+  Send(Purpose::kReclaim, [&id](int seq) { return EncodeMatchResume(seq, id); }, id);
+  Send(Purpose::kReclaim, [&id](int seq) { return EncodeMatchLeave(seq, id); }, id);
 }
 
 bool OnlineService::SendInvite(const std::string& player) {
@@ -867,8 +870,10 @@ bool OnlineService::SendInvite(const std::string& player) {
     return false;
   }
   Log("player_match invite friend=" + player + " session=" + hosting_session_);
-  invited_.insert(player);
-  Send(Purpose::kInviteSend, [&player](int seq) { return EncodeInviteSend(seq, player); }, player);
+  const bool first = invited_.insert(player).second;
+  const int seq = next_seq_;
+  Send(Purpose::kInviteSend, [&player](int number) { return EncodeInviteSend(number, player); }, player);
+  if (const auto sent = pending_.find(seq); sent != pending_.end()) sent->second.first_invite = first;
   return true;
 }
 
@@ -933,7 +938,7 @@ bool OnlineService::TakeReservedMatch(const std::string& session) {
 void OnlineService::ReleaseReservedMatch(const std::string& reason) {
   const std::string id = match_->match;
   Log("online match left unopened match=" + id + " reason=" + reason);
-  if (Connected()) Send(Purpose::kLeave, [&id](int seq) { return EncodeMatchLeave(seq, id); });
+  if (Connected()) Send(Purpose::kLeave, [&id](int seq) { return EncodeMatchLeave(seq, id); }, id);
   else unsent_leave_ = id;
   ClearMatch();
 }
@@ -1085,7 +1090,7 @@ void OnlineService::OnMatchCreated(const MatchInfo& info) {
 void OnlineService::LeaveUnopenedMatch(const std::string& match, const std::string& reason) {
   Log("online match left unopened match=" + match + " reason=" + reason);
   ++unopened_leaves_;
-  Send(Purpose::kLeave, [&match](int seq) { return EncodeMatchLeave(seq, match); });
+  Send(Purpose::kLeave, [&match](int seq) { return EncodeMatchLeave(seq, match); }, match);
 }
 
 void OnlineService::OnMatchStarted(const MatchInfo& info) {
@@ -1093,7 +1098,7 @@ void OnlineService::OnMatchStarted(const MatchInfo& info) {
     Log("online match refused: game versions differ");
     reservation_ = Reservation::kNone;
     DropAcceptedInvite("game_versions_differ");
-    Send(Purpose::kLeave, [&info](int seq) { return EncodeMatchLeave(seq, info.match); });
+    Send(Purpose::kLeave, [&info](int seq) { return EncodeMatchLeave(seq, info.match); }, info.match);
     Notice(Tr("Game versions do not match."));
     return;
   }
@@ -1262,9 +1267,11 @@ void OnlineService::OnLinkLost(const std::string& why, double now) {
   Log("online worker disconnected reason=" + why);
   if (channel_) channel_->Close();
   channel_.reset();
-  // The game still waits for a join the service may not have read.
+  // Unanswered requests may never have been read: a join the game still waits for, and whatever was given up.
   for (const auto& [seq, request] : pending_) {
     if (request.purpose == Purpose::kPlayerMatchJoin && !request.abandoned) queued_join_ = request.player;
+    if (request.purpose == Purpose::kLeave || request.purpose == Purpose::kReclaim) unsent_leave_ = request.player;
+    if (request.purpose == Purpose::kPlayerMatchCancel) unsent_cancel_ = true;
   }
   pending_.clear();
   KeepInvitesForCheck();
@@ -1372,7 +1379,7 @@ void OnlineService::LeaveMatch() {
   if (!match_ || Reserved()) return;
   FlushFightReports();
   const std::string id = match_->match;
-  if (Connected()) Send(Purpose::kLeave, [&id](int seq) { return EncodeMatchLeave(seq, id); });
+  if (Connected()) Send(Purpose::kLeave, [&id](int seq) { return EncodeMatchLeave(seq, id); }, id);
   else unsent_leave_ = id;
   ClearMatch();
 }
@@ -1896,7 +1903,7 @@ void OnlineService::FailUdpSetup(const std::string& reason, const std::string& n
   const std::string id = match_->match;
   const std::string name = match_->peer_name;
   const std::string why = established ? std::string() : "connect_failed";
-  if (Connected()) Send(Purpose::kLeave, [&](int seq) { return EncodeMatchLeave(seq, id, why); });
+  if (Connected()) Send(Purpose::kLeave, [&](int seq) { return EncodeMatchLeave(seq, id, why); }, id);
   else unsent_leave_ = id;
   ClearMatch();
   Notice(notice.empty() ? Tr("Could not connect to ") + name + Tr(": no direct connection between your networks.")

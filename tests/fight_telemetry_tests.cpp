@@ -732,7 +732,7 @@ struct Rig {
   }
 
   void SignIn(bool announce = true) {
-    service->Apply({true, "Saulo"});
+    service->Apply({true, "Robin"});
     Tick();
     Last().in.push_back({ChannelEvent::Kind::kOpen, {}});
     Tick(0.01);
@@ -741,16 +741,16 @@ struct Rig {
       caps = ",\"capabilities\":{\"protocol_version\":3,\"worker_build\":\"test\",\"public_endpoints\":true,"
              "\"relay_supported\":true,\"relay_max_payload\":1472,\"fight_telemetry\":true}";
     }
-    Reply("hello", "\"player\":\"" + me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + me + "\"" + caps);
+    Reply("hello", "\"player\":\"" + me + "\",\"name\":\"Robin\",\"friend_code\":\"" + me + "\"" + caps);
   }
 
   // A match with the peer already signalled, so the fight session has its assignment.
   void StartMatch(const char* role, bool announce = true) {
     SignIn(announce);
     Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\",\"match\":\"m1\",\"role\":\"" + role +
-         "\",\"guest\":\"" + guest_name + "\",\"build\":1,\"peer\":{\"player\":\"" + kFriend + "\",\"name\":\"SauloB\"}}");
+         "\",\"guest\":\"" + guest_name + "\",\"build\":1,\"peer\":{\"player\":\"" + kFriend + "\",\"name\":\"RobinB\"}}");
     Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriend +
-         "\",\"name\":\"SauloB\",\"role\":\"" + (std::string(role) == "host" ? "join" : "host") +
+         "\",\"name\":\"RobinB\",\"role\":\"" + (std::string(role) == "host" ? "join" : "host") +
          "\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[\"127.0.0.1\"],\"same_network\":false}");
   }
 };
@@ -842,7 +842,7 @@ void TestAReportOfAnotherMatchOrNoMatchIsDropped() {
   CHECK(rig.Count("telemetry.fight") == 0 && rig.CountLogs("fight telemetry dropped") == 2);
 
   Rig offline;
-  offline.service->Apply({false, "Saulo"});
+  offline.service->Apply({false, "Robin"});
   CHECK(offline.service->ReportFight(Start()));  // queued, never sent
   offline.Tick();
   CHECK(offline.channels.empty());

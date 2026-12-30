@@ -243,13 +243,13 @@ patches whose code this one builds on; patches that share a file also depend on 
 | 0077 | KEEP | `kernel/xma/context` | The XMA code is the same in 0.15 and 0.16. | - | xma_context, xma_context_without_0077 |
 | 0078 | KEEP | `kernel/apu` | The audio worker is the same in 0.15 and 0.16. | - | audio_worker, audio_worker_without_0078 |
 | 0079 | KEEP | `apu/sdl3/sdl3_audio_driver` | No equivalent. 0.16 changed only the log line in this file. | - | audio_driver, audio_driver_without_0079 |
-| 0080 | KEEP | `kernel/memory` | No equivalent. | - | build |
+| 0080 | KEEP | `kernel/memory` | No equivalent. | - | runtime_modules, crash_address, crash_address_without_0080 |
 | 0081 | KEEP | `thirdparty/CMakeLists.txt` | 0.16 still turns the renderer off. | - | launcher_session |
 | 0082 | ADAPT | `apu/sdl3/sdl3_audio_driver` | 0.16 logs the device by name; this line replaces it. | 0079 | audio_driver, audio_driver_without_0082 |
 | 0083 | KEEP | `gpu/xenos/d3d12/d3d12_xenos_graphics_driver`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/present_policy`, `gpu/xenos/host/presenter`, `gpu/xenos/vulkan/vulkan_xenos_graphics_driver`, `gpu/xenos/xenos_graphics_driver_base` | No equivalent. The present policy of 0.16 still ties the interval to `gpu.vsync`. | 0011 | present_latency, present_latency_without_0083 |
 | 0084 | NEW | `gpu/xenos/host/gpu_diagnostics`, `gpu/xenos/host/graphics_provider`, `gpu/xenos/host/presenter`, `gpu/xenos/host/vulkan/vulkan_device_fault`, `gpu/xenos/host/vulkan/vulkan_presenter`, `gpu/xenos/host/vulkan/vulkan_provider`, `gpu/xenos/vulkan/command_processor`, `gpu/xenos/xenos_graphics_driver_base` | 0.16 logs the Vulkan fault report; this keeps the first error and adds the device, swap chain and frame. | 0083 | gpu_diagnostics, report_graphics |
 | 0085 | NEW | `gpu/xenos/d3d12/command_processor`, `gpu/xenos/host/d3d12/d3d12_presenter`, `gpu/xenos/host/d3d12/d3d12_provider` | 0.16 logs the reason of a removed device; as 0084, this keeps the first error and adds the device, swap chain and frame. | 0083, 0084 | gpu_diagnostics, report_graphics |
-| 0086 | NEW | `kernel/apu` | 0.15 and 0.16 free the client while the audio worker may be in its callback. | - | audio_worker, audio_worker_without_0086, ssf2_cjutr7 |
+| 0086 | NEW | `kernel/apu` | 0.15 and 0.16 free the client while the audio worker may be in its callback. | - | audio_worker, audio_worker_without_0086, audio_worker_one_signal_for_all_mutant, ssf2_cjutr7 |
 
 ### Review for 0.16.1
 
@@ -445,7 +445,8 @@ both threads run at once, as on the console: a thread that the system pauses at 
 waits for it, and the sound stops while the game goes on. `src/audio_pass_hook.cpp` replaces that meeting on both images.
 
 Patch 0086 covers the end of the engine. The game frees it right after it unregisters its render driver client, so
-`APU::UnregisterClient` first lets a callback of that client finish.
+`APU::UnregisterClient` first lets a callback of that client finish. Each client has its own signal for that, so two
+clients can leave at the same time.
 
 The log and the crash report say what the engine does:
 

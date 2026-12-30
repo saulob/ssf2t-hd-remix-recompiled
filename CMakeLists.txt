@@ -1,7 +1,7 @@
 # The recompiled game images and the SDK lookup live in cmake/ssf2t_guest_images.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(ssf2t_hd_remix VERSION 0.4.0 LANGUAGES C CXX)
+project(ssf2t_hd_remix VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -325,6 +325,7 @@ if(WIN32)
     list(APPEND SSF2T_SOURCES src/crash_dump_writer.cpp)
 else()
     list(APPEND SSF2T_SOURCES src/clipboard_sdl.cpp)
+    list(APPEND SSF2T_SOURCES src/notice_window.cpp)
 endif()
 foreach(_online_source IN LISTS SSF2T_ONLINE_SOURCES)
     if(NOT _online_source IN_LIST SSF2T_SOURCES)
@@ -510,6 +511,12 @@ add_dependencies(ssf2t_runtime_tests ssf2t_fighter_identity_tests)
 add_executable(ssf2t_rollback_verdict_tests EXCLUDE_FROM_ALL tests/rollback_verdict_tests.cpp)
 target_include_directories(ssf2t_rollback_verdict_tests PRIVATE tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_rollback_verdict_tests)
+
+add_executable(ssf2t_defect_verdict_tests EXCLUDE_FROM_ALL tests/defect_verdict_tests.cpp)
+target_include_directories(ssf2t_defect_verdict_tests PRIVATE tests)
+target_compile_options(ssf2t_defect_verdict_tests PRIVATE -Wall -Wextra)
+target_link_libraries(ssf2t_defect_verdict_tests PRIVATE Threads::Threads)
+add_dependencies(ssf2t_runtime_tests ssf2t_defect_verdict_tests)
 
 add_executable(ssf2t_ultra_navigation_tests EXCLUDE_FROM_ALL tests/ultra_navigation_tests.cpp
     src/character/ultra_navigation.cpp src/character/fighter_identity.cpp)
@@ -798,6 +805,16 @@ if(NOT WIN32)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_websocket_tls_tests)
 endif()
 
+# One WebSocket stream used by several threads, and the UPnP client against a scripted router. Loopback only, headless.
+add_executable(ssf2t_websocket_threads_tests EXCLUDE_FROM_ALL tests/websocket_threads_tests.cpp ${SSF2T_ONLINE_SOURCES})
+add_executable(ssf2t_upnp_socket_tests EXCLUDE_FROM_ALL tests/upnp_socket_tests.cpp src/online/net_addr.cpp)
+foreach(_name ssf2t_websocket_threads_tests ssf2t_upnp_socket_tests)
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_options(${_name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${_name} PRIVATE ${SSF2T_ONLINE_LIBS})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
+
 add_executable(ssf2t_online_setting_tests EXCLUDE_FROM_ALL tests/online_setting_tests.cpp)
 target_include_directories(ssf2t_online_setting_tests PRIVATE src)
 target_link_libraries(ssf2t_online_setting_tests PRIVATE trg::launcher)
@@ -867,6 +884,154 @@ function(ssf2t_enable_defects target)
     target_compile_options(${target} PRIVATE
         "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
 endfunction()
+
+# Every page of the real launcher in every size its window opens in. Headless; the sources are the program's own.
+if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
+    set(_pages_mutant "${CMAKE_CURRENT_BINARY_DIR}/mutants/launcher_pages/trg_launcher.cpp")
+    file(READ "${_trg_patched_dir}/src/launcher.cpp" _text)
+    foreach(_change "layout::SidebarRowFor(int(config_.pages.size()), size.y / s_)|(DEFECT(last_pages_cut) ? 32.0f : layout::SidebarRowFor(int(config_.pages.size()), size.y / s_))"
+            "ImGui::PushTextWrapPos(size.x - pad)|ImGui::PushTextWrapPos(DEFECT(description_cut) ? -1.0f : size.x - pad)"
+            "if (show_status && status_w > room) {|if (!DEFECT(message_under_buttons) && show_status && status_w > room) {"
+            # No text of the launcher is long enough to show either defect at the size of the counterproof.
+            "const char* blurb = T(page.blurb.c_str())|const char* blurb = DEFECT(description_cut) ? \"A text far longer than any the launcher holds, so that it cannot fit beside anything however wide the window of this walk turns out to be on the screen.\" : T(page.blurb.c_str())"
+            "status_ = T(text.c_str())|status_ = DEFECT(message_under_buttons) ? \"A text far longer than any the launcher holds, so that it cannot fit beside anything however wide the window of this walk turns out to be on the screen.\" : T(text.c_str())")
+        string(REPLACE "|" ";" _change "${_change}")
+        list(GET _change 0 _old)
+        list(GET _change 1 _new)
+        string(FIND "${_text}" "${_old}" _first)
+        string(FIND "${_text}" "${_old}" _again REVERSE)
+        if(_first EQUAL -1 OR NOT _first EQUAL _again)
+            message(FATAL_ERROR "defects of launcher_pages: the staged launcher.cpp must hold this once: ${_old}")
+        endif()
+        string(REPLACE "${_old}" "${_new}" _text "${_text}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${_pages_mutant}" CONTENT "${_text}" @ONLY)
+    set(_pages_sources ${SSF2T_SOURCES})
+    list(REMOVE_DUPLICATES _pages_sources)
+    list(REMOVE_ITEM _pages_sources src/main.cpp src/launcher.cpp)
+    list(FILTER _pages_sources EXCLUDE REGEX "\\.(rc|manifest)$")
+    add_executable(ssf2t_launcher_pages_tests EXCLUDE_FROM_ALL tests/launcher_pages_tests.cpp ${_pages_sources} "${_pages_mutant}")
+    target_include_directories(ssf2t_launcher_pages_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" src tests)
+    target_include_directories(ssf2t_launcher_pages_tests SYSTEM PRIVATE "${SSF2T_TOML_INCLUDE_DIR}")
+    target_compile_definitions(ssf2t_launcher_pages_tests PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}"
+        SSF2T_TRG_VERSION="${SSF2T_TRG_VERSION}" SSF2T_BUILD_CONFIG="$<CONFIG>")
+    ssf2t_link_test_runtime(ssf2t_launcher_pages_tests)
+    target_link_libraries(ssf2t_launcher_pages_tests PRIVATE ${SSF2T_REXGLUE_LIBS} ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
+    if(WIN32)
+        target_link_libraries(ssf2t_launcher_pages_tests PRIVATE shcore synchronization dxgi ws2_32)
+    endif()
+    ssf2t_enable_thinlto(ssf2t_launcher_pages_tests)
+    ssf2t_enable_defects(ssf2t_launcher_pages_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_launcher_pages_tests)
+endif()
+
+# An earlier online name in a shared log. Headless.
+ssf2t_defective_source(log_scrubber log_scrubber.cpp
+    "line = MaskSignInName(std::move(line));" "if (!DEFECT(earlier_name_kept)) line = MaskSignInName(std::move(line));"
+    "return local_session::EnvironmentUtf8(name);"
+    "if (DEFECT(system_name_in_code_page)) { const char* value = std::getenv(name); return value ? value : \"\"; } return local_session::EnvironmentUtf8(name);")
+set(_sources ${SSF2T_ONLINE_SOURCES})
+list(REMOVE_ITEM _sources src/log_scrubber.cpp)
+add_executable(ssf2t_log_scrubber_defect_tests EXCLUDE_FROM_ALL tests/log_scrubber_tests.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/log_scrubber/log_scrubber.cpp" ${_sources})
+target_include_directories(ssf2t_log_scrubber_defect_tests PRIVATE src tests)
+target_compile_definitions(ssf2t_log_scrubber_defect_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ssf2t_log_scrubber_defect_tests PRIVATE -Wall -Wextra)
+target_link_libraries(ssf2t_log_scrubber_defect_tests PRIVATE ${SSF2T_ONLINE_LIBS})
+ssf2t_enable_defects(ssf2t_log_scrubber_defect_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_log_scrubber_defect_tests)
+
+# A request the link lost, and an invite that was never sent. Headless.
+ssf2t_defective_source(online_service online/online_service.cpp
+    "unsent_leave_ = request.player;" "if (!DEFECT(leave_not_resent)) unsent_leave_ = request.player;"
+    "if (request.purpose == Purpose::kPlayerMatchCancel)" "if (!DEFECT(cancel_not_resent) && request.purpose == Purpose::kPlayerMatchCancel)"
+    "if (pending.first_invite)" "if (!DEFECT(failed_invite_kept) && pending.first_invite)"
+    "retry_delay_ = std::min(retry_delay_ * 2.0, kMaxRetrySeconds);"
+    "if (!DEFECT(refused_sign_in_hammers)) retry_delay_ = std::min(retry_delay_ * 2.0, kMaxRetrySeconds);"
+    "unsent_cancel_ = unsent_cancel_ || !Connected();"
+    "unsent_cancel_ = unsent_cancel_ || (!Connected() && (!DEFECT(unanswered_room_kept) || !room.empty()));"
+    "(hosting_ && !Connected())"
+    "(!DEFECT(unanswered_room_kept_when_off) && hosting_ && !Connected())")
+set(_sources ${SSF2T_ONLINE_SOURCES})
+list(REMOVE_ITEM _sources src/online/online_service.cpp)
+add_executable(ssf2t_online_service_defect_tests EXCLUDE_FROM_ALL tests/online_service_tests.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_service/online/online_service.cpp" ${_sources})
+target_include_directories(ssf2t_online_service_defect_tests PRIVATE src tests)
+target_compile_options(ssf2t_online_service_defect_tests PRIVATE -Wall -Wextra)
+target_link_libraries(ssf2t_online_service_defect_tests PRIVATE ${SSF2T_ONLINE_LIBS})
+ssf2t_enable_defects(ssf2t_online_service_defect_tests)
+add_dependencies(ssf2t_runtime_tests ssf2t_online_service_defect_tests)
+
+# A TLS stream used by two threads at once, and a peer that is gone. Headless.
+if(NOT WIN32)
+    ssf2t_defective_source(websocket_tls online/websocket_posix.cpp
+        "const std::lock_guard<std::mutex> one(tls_mutex_);"
+        "std::unique_lock<std::mutex> one(tls_mutex_, std::defer_lock); if (!DEFECT(tls_calls_overlap)) one.lock();"
+        "sigaddset(&pipe_, SIGPIPE);" "if (!DEFECT(pipe_signal)) sigaddset(&pipe_, SIGPIPE);"
+        "if (!whole)" "if (!whole && !DEFECT(half_message_kept))")
+    set(_sources ${SSF2T_ONLINE_SOURCES})
+    list(REMOVE_ITEM _sources src/online/websocket_posix.cpp)
+    add_executable(ssf2t_online_websocket_tls_defect_tests EXCLUDE_FROM_ALL tests/online_websocket_tls_tests.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/mutants/websocket_tls/online/websocket_posix.cpp" ${_sources})
+    target_include_directories(ssf2t_online_websocket_tls_defect_tests PRIVATE src tests)
+    target_compile_definitions(ssf2t_online_websocket_tls_defect_tests PRIVATE SSF2T_SRC_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_options(ssf2t_online_websocket_tls_defect_tests PRIVATE -Wall -Wextra)
+    target_link_libraries(ssf2t_online_websocket_tls_defect_tests PRIVATE ${SSF2T_ONLINE_LIBS})
+    ssf2t_enable_defects(ssf2t_online_websocket_tls_defect_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_online_websocket_tls_defect_tests)
+endif()
+
+if(WIN32)
+    ssf2t_defective_source(websocket_win online/websocket_win.cpp
+        "lock.unlock();" "if (!DEFECT(stuck_send_holds_stream)) lock.unlock();"
+        # EndBrokenStream takes the lock that stuck_send_holds_stream kept through the send.
+        "    EndBrokenStream();"
+        "    if (lock.owns_lock()) lock.unlock();\n    if (!DEFECT(failed_send_goes_on)) EndBrokenStream();"
+        "SetThreadpoolTimer(timer, &due, 0, 0);" "if (!DEFECT(stuck_goodbye_holds_close)) SetThreadpoolTimer(timer, &due, 0, 0);"
+        "if (sending.owns_lock())" "if (sending.owns_lock() || DEFECT(goodbye_during_send))"
+        "const std::lock_guard<std::mutex> sending(send_mutex_);"
+        "std::unique_lock<std::mutex> sending(send_mutex_, std::defer_lock); if (!DEFECT(sends_overlap)) sending.lock();"
+        "WinHttpCloseHandle(session_);" "if (!DEFECT(session_left_open)) WinHttpCloseHandle(session_);")
+    set(_socket_source online/websocket_win.cpp)
+    set(_socket_mutant "${CMAKE_CURRENT_BINARY_DIR}/mutants/websocket_win/online/websocket_win.cpp")
+else()
+    set(_socket_source online/websocket_posix.cpp)
+    set(_socket_mutant "${CMAKE_CURRENT_BINARY_DIR}/mutants/websocket_tls/online/websocket_posix.cpp")
+endif()
+set(_sources ${SSF2T_ONLINE_SOURCES})
+list(REMOVE_ITEM _sources src/${_socket_source})
+add_executable(ssf2t_websocket_threads_defect_tests EXCLUDE_FROM_ALL tests/websocket_threads_tests.cpp "${_socket_mutant}" ${_sources})
+
+# The Windows stream on a stand-in for WinHTTP. The suite includes online/websocket_win.cpp itself. Headless.
+if(WIN32)
+    foreach(_name ssf2t_websocket_winhttp_tests ssf2t_websocket_winhttp_defect_tests)
+        add_executable(${_name} EXCLUDE_FROM_ALL tests/websocket_winhttp_tests.cpp ${_sources})
+        if(_name MATCHES "_defect_")
+            target_include_directories(${_name} BEFORE PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/websocket_win")
+            ssf2t_enable_defects(${_name})
+        endif()
+        target_include_directories(${_name} PRIVATE src tests)
+        target_compile_options(${_name} PRIVATE -Wall -Wextra)
+        target_link_libraries(${_name} PRIVATE ${SSF2T_ONLINE_LIBS})
+        add_dependencies(ssf2t_runtime_tests ${_name})
+    endforeach()
+endif()
+
+# The suite includes online/upnp.cpp, so the copy with the defects comes first in its include path.
+ssf2t_defective_source(upnp online/upnp.cpp
+    "int(request.size() - sent), kSendFlags)" "int(request.size() - sent), DEFECT(router_hangup_signal) ? 0 : kSendFlags)"
+    "if (end != std::string::npos && std::sscanf" "if ((end != std::string::npos || DEFECT(truncated_head)) && std::sscanf"
+    "if (service_end == std::string::npos) return false;"
+    "if (service_end == std::string::npos && !DEFECT(truncated_description)) return false;")
+add_executable(ssf2t_upnp_socket_defect_tests EXCLUDE_FROM_ALL tests/upnp_socket_tests.cpp src/online/net_addr.cpp)
+target_include_directories(ssf2t_upnp_socket_defect_tests BEFORE PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mutants/upnp")
+foreach(_name ssf2t_websocket_threads_defect_tests ssf2t_upnp_socket_defect_tests)
+    target_include_directories(${_name} PRIVATE src tests)
+    target_compile_options(${_name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${_name} PRIVATE ${SSF2T_ONLINE_LIBS})
+    ssf2t_enable_defects(${_name})
+    add_dependencies(ssf2t_runtime_tests ${_name})
+endforeach()
 
 # Issues #19 and #26 mutation checks: each reintroduces one defect and its suite must then fail.
 ssf2t_mutant_source(fix_removed game_license.h "" "")
@@ -1043,6 +1208,7 @@ function(ssf2t_add_select_safety_test name dir)
         src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
     target_include_directories(${name} PRIVATE "${dir}" src tests)
     target_compile_options(${name} PRIVATE -Wall -Wextra)
+    target_link_libraries(${name} PRIVATE Threads::Threads)
     add_dependencies(ssf2t_runtime_tests ${name})
 endfunction()
 ssf2t_add_select_safety_test(ssf2t_select_safety_tests "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -1071,7 +1237,8 @@ ssf2t_defective_source(fight_start netplay/fight_start_limit.h
     "case FightStart::kAgreeing: return kAgreeingMs;"
     "case FightStart::kAgreeing: return DEFECT(no_answer_never_ends) ? ~uint64_t{0} : kAgreeingMs;"
     "      since_ms_ = now_ms;" "      if (!DEFECT(stage_time_carried)) since_ms_ = now_ms;"
-    "&& reason != RejectReason::kBusy;" "&& (DEFECT(busy_host_given_up) || reason != RejectReason::kBusy);")
+    "&& reason != RejectReason::kBusy;" "&& (DEFECT(busy_host_given_up) || reason != RejectReason::kBusy);"
+    "if (!held || peer_seen || !unanswered) {" "if (DEFECT(held_start_dropped) || !held || peer_seen || !unanswered) {")
 ssf2t_defective_source(fight_start netplay/frame_zero.cpp
     "if (!SetupMatches()) return FrameZeroVerdict::kMismatch;"
     "if (!DEFECT(different_state_accepted) && !SetupMatches()) return FrameZeroVerdict::kMismatch;")
@@ -1201,20 +1368,27 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
     add_dependencies(ssf2t_runtime_tests ssf2t_online_access_tests)
 
     # Bug reports SSF2-28576Y, SSF2-3HBC4R, SSF2-EU6TA6 and SSF2-7365LS: the game's own menu engine on both recompiled images. The
-    # test includes player_match_hook.cpp and purchase_guard_hook.cpp.
-    add_executable(ssf2t_menu_engine_tests EXCLUDE_FROM_ALL tests/menu_engine_tests.cpp
-        src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
-        src/menu_documents.cpp src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp
-        src/player_match_net.cpp src/port_settings.cpp src/purchase_menus.cpp
-        src/relaunch.cpp src/session_log.cpp src/setting_access.cpp src/stfs.cpp src/updater/third_party/miniz/miniz.c
-        ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
-    target_include_directories(ssf2t_menu_engine_tests PRIVATE src tests)
-    target_compile_definitions(ssf2t_menu_engine_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-        SSF2T_TITLE_UPDATE_IMAGE=1)
-    ssf2t_link_test_runtime(ssf2t_menu_engine_tests)
-    target_link_libraries(ssf2t_menu_engine_tests PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
-    ssf2t_enable_thinlto(ssf2t_menu_engine_tests)
-    add_dependencies(ssf2t_runtime_tests ssf2t_menu_engine_tests)
+    # test includes player_match_hook.cpp and purchase_guard_hook.cpp. The second program also fights the matches.
+    foreach(_suite ssf2t_menu_engine_tests ssf2t_results_fight_tests)
+        set(_fight "")
+        if(_suite STREQUAL "ssf2t_results_fight_tests")
+            set(_fight tests/results_fight.cpp)
+        endif()
+        add_executable(${_suite} EXCLUDE_FROM_ALL ${_fight} tests/menu_engine_tests.cpp
+            src/character/evil_ryu_results.cpp src/character/fighter_identity.cpp src/character/ultra_results_hook.cpp
+            src/active_log.cpp src/game_files.cpp src/game_license.cpp src/guest_image.cpp src/log_filter.cpp
+            src/menu_documents.cpp src/path_text.cpp src/player_match.cpp src/player_match_lobby.cpp
+            src/player_match_net.cpp src/port_settings.cpp src/purchase_menus.cpp
+            src/relaunch.cpp src/session_log.cpp src/setting_access.cpp src/stfs.cpp src/updater/third_party/miniz/miniz.c
+            ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
+        target_include_directories(${_suite} PRIVATE src tests)
+        target_compile_definitions(${_suite} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+            SSF2T_TITLE_UPDATE_IMAGE=1)
+        ssf2t_link_test_runtime(${_suite})
+        target_link_libraries(${_suite} PRIVATE ${SSF2T_GUEST_IMAGES} trg::launcher ${SSF2T_ONLINE_LIBS})
+        ssf2t_enable_thinlto(${_suite})
+        add_dependencies(ssf2t_runtime_tests ${_suite})
+    endforeach()
 
     # Issue #22: the game's own sound code on both recompiled images, heard on a device in memory.
     add_executable(ssf2t_sound_voices_tests EXCLUDE_FROM_ALL tests/sound_voices_tests.cpp src/guest_image.cpp
@@ -1542,6 +1716,32 @@ ssf2t_add_sdk_mutant_test(audio_worker waits_for_itself src/kernel/apu.cpp " && 
 ssf2t_add_sdk_mutant_test(audio_worker gone_client_submits src/kernel/apu.cpp
     "if (index >= kMaxClients || !clients_[index].in_use) {\n    return;\n  }\n  Client& client"
     "if (index >= kMaxClients) {\n    return;\n  }\n  Client& client")
+ssf2t_add_sdk_mutant_test(audio_worker one_signal_for_all src/kernel/apu.h
+    "return callback_done_events_[index].get();" "return callback_done_events_[index * 0].get();")
+# What a crash report says about the guest (patch 0080, which only the Linux library needs).
+set(_crash_address_patches 0080)
+set(_crash_address_dirs patched without_0080)
+set(_crash_address_old "cursor += std::min<std::ptrdiff_t>(text.size, end - cursor);")
+set(_crash_address_new "static_cast<void>(text), cursor = end;")
+if(WIN32)
+    set(_crash_address_patches "")
+    set(_crash_address_dirs patched)
+    set(_crash_address_old "std::forward<Args>(args)...).out;")
+    set(_crash_address_new "std::forward<Args>(args)...).out, cursor = end;")
+endif()
+ssf2t_add_sdk_component_test(crash_address "${_crash_address_patches}" FILES src/kernel/memory.cpp)
+if(SSF2T_SDK_COMPONENTS)
+    foreach(_dir ${_crash_address_dirs})
+        set(_root "${CMAKE_CURRENT_BINARY_DIR}/sdk_component/crash_address/${_dir}/src")
+        set(_code "")
+        ssf2t_sdk_excerpt(_code "${_root}/kernel/memory.cpp" "enum class GuestFaultType"
+            "thread_local std::optional<GuestFault> t_guest_fault;" "thread_local std::optional<GuestFault> t_guest_fault;\n")
+        ssf2t_sdk_excerpt(_code "${_root}/kernel/memory.cpp" "u32 DescribeCrashAddress(" "\n}\n" "\n}\n")
+        file(CONFIGURE OUTPUT "${_root}/crash_address.inc" CONTENT "${_code}" @ONLY)
+    endforeach()
+endif()
+ssf2t_add_sdk_mutant_test(crash_address whole_buffer src/crash_address.inc
+    "${_crash_address_old}" "${_crash_address_new}")
 # Bug report SSF2-CJUTR7: the placement of the game's threads, copied into the test as the patches leave it.
 ssf2t_add_sdk_component_test(thread_processor "" FILES src/kernel/kernel_thread.cpp)
 if(SSF2T_SDK_COMPONENTS)
@@ -1960,6 +2160,11 @@ ssf2t_picker_mutant(writes_in_mount file_browser file_browser.cpp "  reading.pat
 ssf2t_picker_mutant(silent_partial file_browser file_browser.cpp "reading.partial = bool(ec);" "reading.partial = false;"
     "partial listing" "a listing cut short says so" "a device lost during the reading is reported"
     "a folder removed while it is read is not shown as complete")
+if(WIN32)
+    ssf2t_picker_mutant(home_in_code_page file_browser file_browser.cpp "sources.home = EnvironmentPath(\"USERPROFILE\");"
+        "if (const char* home = std::getenv(\"USERPROFILE\")) sources.home = fs::path(home);" "user folder"
+        "a user name outside the code page keeps its folder" "its Downloads folder is a place")
+endif()
 ssf2t_picker_mutant(no_fallback file_picker file_picker.cpp "else UseBuiltIn();" "else Cancel();"
     "issue 2" "issue 2: with no system dialog the launcher opens its own picker"
     "closing the picker returns to the button that opened it")
@@ -2332,6 +2537,49 @@ foreach(_name ssf2t_local_updater_tests ssf2t_local_updater_defect_tests)
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
 
+# From v0.4.0 to this version: the updater of this tree and the one v0.4.0 shipped (tests/public_updater). Headless.
+set(SSF2T_UPDATE_WAY_SOURCES update_config.cpp updater/github_release.cpp updater/install_transaction.cpp updater/json.cpp
+    updater/sha256.cpp updater/update_controller.cpp updater/update_job.cpp updater/update_paths.cpp
+    updater/update_platform.cpp updater/update_zip.cpp updater/version.cpp)
+ssf2t_defective_source(version_update updater/version.cpp
+    "return left.minor < right.minor ? -1 : 1;"
+    "return (DEFECT(numbers_compared_as_text) ? std::to_string(left.minor) < std::to_string(right.minor) : left.minor < right.minor) ? -1 : 1;")
+ssf2t_defective_source(version_update updater/update_controller.cpp
+    "if (actual != expected) {" "if (!DEFECT(damaged_package_accepted) && actual != expected) {")
+ssf2t_defective_source(version_update updater/install_transaction.cpp
+    "if (IsProtectedRelativePath(normalized)) {" "if (!DEFECT(player_files_replaced) && IsProtectedRelativePath(normalized)) {"
+    "outcome.error = failure;" "outcome.error = failure; if (DEFECT(failed_update_left_half)) installed.clear();")
+ssf2t_defective_source(version_update retired_runtime.h
+    "if (trg::update::Sha256FileHex(file, unreadable) != hash) continue;"
+    "if (!DEFECT(player_file_removed) && trg::update::Sha256FileHex(file, unreadable) != hash) continue;")
+ssf2t_defective_source(version_update port_version.h
+    "numbers[1] >= 50" "numbers[1] >= 50 || DEFECT(old_versions_shortened)")
+function(ssf2t_add_update_way_test name version)
+    set(_sources)
+    foreach(_source IN LISTS SSF2T_UPDATE_WAY_SOURCES)
+        foreach(_root IN LISTS ARGN ITEMS "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            if(EXISTS "${_root}/${_source}")
+                list(APPEND _sources "${_root}/${_source}")
+                break()
+            endif()
+        endforeach()
+    endforeach()
+    add_executable(${name} EXCLUDE_FROM_ALL tests/version_update_tests.cpp ${_sources} src/updater/third_party/miniz/miniz.c)
+    target_include_directories(${name} PRIVATE ${ARGN} src tests)
+    target_compile_definitions(${name} PRIVATE SSF2T_PORT_VERSION="${version}" SSF2T_NEXT_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(${name} PRIVATE trg::launcher $<$<BOOL:${WIN32}>:shell32>)
+    add_dependencies(ssf2t_runtime_tests ${name})
+endfunction()
+ssf2t_add_update_way_test(ssf2t_version_update_tests "${PROJECT_VERSION}")
+# The released updater names a header of the 0.4.0 SDK. A copy of retired_runtime.h keeps it from taking src/updater's sha256.h.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/public_updater/rex/logging.h"
+    CONTENT "#pragma once\n#include <rex/logging/log_category.h>\n")
+configure_file(src/retired_runtime.h "${CMAKE_CURRENT_BINARY_DIR}/public_updater/retired_runtime.h" COPYONLY)
+ssf2t_add_update_way_test(ssf2t_public_updater_tests 0.4.0 "${CMAKE_CURRENT_BINARY_DIR}/public_updater"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/public_updater")
+ssf2t_add_update_way_test(ssf2t_version_update_defect_tests "${PROJECT_VERSION}" "${CMAKE_CURRENT_BINARY_DIR}/mutants/version_update")
+ssf2t_enable_defects(ssf2t_version_update_defect_tests)
+
 # Bug report SSF2-9VLGXF: the invite prompt, the friend picker and the service's notices over the game. Headless.
 ssf2t_defective_source(invite_ui invite_ui.cpp
     "if (!StillOpen()) {" "if (!DEFECT(prompt_outlives_invite) && !StillOpen()) {"
@@ -2368,6 +2616,11 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         "if (!DEFECT(identity_lost)) last_snapshot_.character[side] = ssf2t::online::kEvilRyuCharacter;"
         "if (!start_limit_.Expired(stage, now_ms)) return false;"
         "if (DEFECT(refusal_holds) || !start_limit_.Expired(stage, now_ms)) return false;")
+    ssf2t_defective_source(fight_player character/ultra_moves_hook.cpp
+        "if (!GlobalHostMoves().Active(side)) DetectMoves<H>(ctx, base, fighter, side);"
+        "if (!DEFECT(original_moves) && !GlobalHostMoves().Active(side)) DetectMoves<H>(ctx, base, fighter, side);"
+        "if (!GlobalHostMoves().Active(violent)) DetectViolentMoves<H>(ctx, base, fighter, violent);"
+        "if (!DEFECT(original_moves) && !GlobalHostMoves().Active(violent)) DetectViolentMoves<H>(ctx, base, fighter, violent);")
     ssf2t_defective_source(fight_player character/ultra_move_memory.h
         "#include \"character/violent_ken_actions.h\""
         "#include \"character/violent_ken_actions.h\"\nnamespace ssf2t::test { int LocalPlayer(); }"
@@ -2398,17 +2651,29 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         "if (!s.valid || s.frame != to || !sim_.Load(s.state)) return false;"
         "std::vector<uint8_t> restored = s.state; if (DEFECT(wrong_state_restored) || (DEFECT(platform_rolls_back_differently) && ssf2t::test::kOnLinux)) std::copy_n(SnapshotFor(to + 1).state.begin(), 0x10000, restored.begin()); if (!s.valid || s.frame != to || !sim_.Load(restored)) return false;")
     function(ssf2t_add_fight_player name dir)
-        set(_changed netplay_hook.cpp online/online_service.cpp netplay/session.cpp netplay/frame_zero.cpp netplay/rollback_core.cpp)
+        set(_changed netplay_hook.cpp online/online_service.cpp netplay/session.cpp netplay/frame_zero.cpp netplay/rollback_core.cpp
+            character/ultra_moves_hook.cpp)
+        set(_programs tests/fight_player.cpp)
+        # With the game's own menus around the fight.
+        if(name MATCHES "results_match")
+            list(REMOVE_ITEM _changed netplay_hook.cpp)
+            set(_programs tests/fight_player.cpp tests/menu_engine_tests.cpp tests/live_netplay_hook.cpp src/active_log.cpp
+                src/game_files.cpp src/game_license.cpp src/log_filter.cpp src/menu_documents.cpp src/path_text.cpp
+                src/player_match_lobby.cpp src/purchase_menus.cpp src/relaunch.cpp src/session_log.cpp src/setting_access.cpp
+                src/stfs.cpp)
+        endif()
         set(_sources ${SSF2T_ONLINE_SOURCES} ${SSF2T_NETPLAY_SOURCES})
         list(TRANSFORM _changed PREPEND "src/" OUTPUT_VARIABLE _originals)
         list(REMOVE_ITEM _sources ${_originals})
         list(REMOVE_DUPLICATES _sources)
         list(TRANSFORM _changed PREPEND "${dir}/")
-        add_executable(${name} EXCLUDE_FROM_ALL tests/fight_player.cpp ${_changed} ${_sources}
+        list(REMOVE_ITEM _sources ${_programs})
+        add_executable(${name} EXCLUDE_FROM_ALL ${_programs} ${_changed} ${_sources}
             src/character/akuma_navigation.cpp src/character/akuma_select.cpp src/character/evil_ryu_actions.cpp
-            src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp src/character/evil_ryu_sprites.cpp
+            src/character/evil_ryu_moves.cpp src/character/evil_ryu_palette.cpp src/character/evil_ryu_results.cpp
+            src/character/evil_ryu_sprites.cpp src/character/ultra_results_hook.cpp
             src/character/fighter_identity.cpp src/character/host_rollback.cpp src/character/select_activity.cpp
-            src/character/ultra_confirm_hook.cpp src/character/ultra_moves_hook.cpp src/character/ultra_navigation.cpp
+            src/character/ultra_confirm_hook.cpp src/character/ultra_navigation.cpp
             src/character/violent_ken_actions.cpp src/character/violent_ken_data.cpp src/character/violent_ken_moves.cpp
             src/guest_image.cpp
             src/player_match.cpp src/player_match_net.cpp src/port_settings.cpp src/updater/third_party/miniz/miniz.c)
@@ -2416,12 +2681,18 @@ if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
         target_compile_definitions(${name} PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}" SSF2T_TITLE_UPDATE_IMAGE=1)
         ssf2t_link_test_runtime(${name})
         target_link_libraries(${name} PRIVATE ${SSF2T_GUEST_IMAGES} ${SSF2T_ONLINE_LIBS})
+        if(name MATCHES "results_match")
+            target_compile_definitions(${name} PRIVATE SSF2T_LIVE_MATCH)
+            target_link_libraries(${name} PRIVATE trg::launcher)
+        endif()
         ssf2t_enable_thinlto(${name})
         add_dependencies(ssf2t_runtime_tests ${name})
     endfunction()
-    ssf2t_add_fight_player(ssf2t_fight_player "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    ssf2t_add_fight_player(ssf2t_fight_player_defect "${CMAKE_CURRENT_BINARY_DIR}/mutants/fight_player")
-    ssf2t_enable_defects(ssf2t_fight_player_defect)
+    foreach(_player ssf2t_fight_player ssf2t_results_match_player)
+        ssf2t_add_fight_player(${_player} "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        ssf2t_add_fight_player(${_player}_defect "${CMAKE_CURRENT_BINARY_DIR}/mutants/fight_player")
+        ssf2t_enable_defects(${_player}_defect)
+    endforeach()
 endif()
 
 function(ssf2t_report_graphics_mutant mutant old new)
@@ -2461,6 +2732,9 @@ ssf2t_report_mutant(old_launcher_loses report_tracker report_history.cpp
     "return status == kAwaitingPlayerTest ? \"investigating\" : status;"
     "return status;"
     "0.4.0 launcher" "the 0.4.0 launcher keeps a report that waits for a test")
+ssf2t_report_mutant(current_status_ignored report_tracker online/protocol.cpp
+    "current.empty() ? StringOf(row.Find(\"status\")) : current" "StringOf(row.Find(\"status\"))"
+    "request for every launcher" "the newer status is read behind the older one")
 ssf2t_report_mutant(answer_forgotten report_tracker report_history.cpp
     "AppendField(out, \"test_feedback\", report.test_feedback);"
     "AppendField(out, \"test_feedback\", std::string());"
@@ -2888,6 +3162,14 @@ ssf2t_launcher_defect(host textures_every_frame textures_kept "fonts and images 
     launcher_host.cpp "times = {built - begin, Now() - built};" "times = {built - begin, Now() - built}; ReleaseTextures();")
 ssf2t_launcher_defect(host fonts_every_frame fonts_kept "the fonts are not rebuilt while the scale stays" launcher_host.cpp
     "scale != scale_) {" "scale > 0.0f) {")
+ssf2t_launcher_defect(host redraw_while_replaced resize_while_replaced
+    "no frame is drawn into a renderer that is being replaced" launcher_host.cpp
+    "renderer_gone_ = !ReplaceRenderer();" "drawing_ = false; renderer_gone_ = !ReplaceRenderer();")
+ssf2t_launcher_defect(host drawn_without_renderer no_renderer_left
+    "a turn that was under way draws nothing more" launcher_host.cpp
+    "if (drawing_ || renderer_gone_) {" "if (drawing_) {")
+ssf2t_launcher_defect(host events_without_renderer no_renderer_left
+    "and hands no event to ImGui" launcher_host.cpp "if (renderer_gone_) {" "if (false) {")
 ssf2t_launcher_defect(loop stays_after_play play_ends "accepting Play ends the launcher's loop" launcher_loop.h
     "if (!view_.open()) {" "if (false) {" "return view_.open();" "return true;")
 ssf2t_launcher_defect(session second_game repeated_play "repeated Play starts one game" launcher_session.h
@@ -2896,6 +3178,10 @@ ssf2t_launcher_defect(host open_during_game closed "nothing of the launcher is l
     "void LauncherHost::Close() {" "void LauncherHost::Close() { return;")
 ssf2t_launcher_defect(handover changes_lost changes_arrive "every change made in the launcher reaches the game" settings.cpp
     "SetSettingText(key, value);" "(void)value;")
+ssf2t_launcher_defect(handover messages_always_english messages_in_saved_language
+    "a start that ends before the launcher speaks pt-BR" settings.cpp
+    "void SelectSavedLanguage() { localization::SetActiveLanguage(LanguageFor(Settings().language.Get()).key); }"
+    "void SelectSavedLanguage() { localization::SetActiveLanguage(kGameLanguages[0].key); }")
 ssf2t_launcher_defect(session folder_held folder_released "the next one finds it free" online/instance.cpp
     "if (handle_ == -1) return;" "return;")
 ssf2t_launcher_defect(session closed_without_game refused_start "the launcher stays open when the game did not start"
@@ -2949,6 +3235,13 @@ target_compile_definitions(ssf2t_global_feature_parity_tests PRIVATE SSF2T_SOURC
 target_compile_options(ssf2t_global_feature_parity_tests PRIVATE -Wall -Wextra)
 add_dependencies(ssf2t_runtime_tests ssf2t_global_feature_parity_tests)
 
+# Each guest address the port uses names the same code or data in both recompiled images. Static, headless.
+add_executable(ssf2t_hook_equivalence_tests EXCLUDE_FROM_ALL tests/hook_equivalence_tests.cpp)
+target_include_directories(ssf2t_hook_equivalence_tests PRIVATE src tests)
+target_compile_definitions(ssf2t_hook_equivalence_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_options(ssf2t_hook_equivalence_tests PRIVATE -Wall -Wextra)
+add_dependencies(ssf2t_runtime_tests ssf2t_hook_equivalence_tests)
+
 # A development build without the Title Update image: the base game alone is ready, a Title Update never is.
 add_executable(ssf2t_game_files_base_only_tests EXCLUDE_FROM_ALL tests/game_files_base_only_tests.cpp src/game_files.cpp src/stfs.cpp
     src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)
@@ -2979,13 +3272,35 @@ if(UNIX AND NOT APPLE)
     target_include_directories(ssf2t_clipboard_sdl_tests SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
     ssf2t_link_test_runtime(ssf2t_clipboard_sdl_tests)
     add_dependencies(ssf2t_runtime_tests ssf2t_clipboard_sdl_tests)
+
+    ssf2t_defective_source(notice_window notice_window.cpp
+        "if (pads.PressedNow(event.gbutton)) return;"
+        "if (!DEFECT(no_controller) && pads.PressedNow(event.gbutton)) return;"
+        "pads.Open(event.gdevice.which);" "if (!DEFECT(late_controller_ignored)) pads.Open(event.gdevice.which);"
+        "press.timestamp >= pad->second.opened + kHeldButtonNs"
+        "(DEFECT(held_button_closes) || press.timestamp >= pad->second.opened + kHeldButtonNs)"
+        "if (event.window.windowID == id) return;"
+        "if (DEFECT(any_window_closes) || event.window.windowID == id) return;")
+    foreach(_notice_test ssf2t_notice_window_tests ssf2t_notice_window_defect_tests)
+        set(_notice_source src/notice_window.cpp)
+        if(_notice_test MATCHES "defect")
+            set(_notice_source "${CMAKE_CURRENT_BINARY_DIR}/mutants/notice_window/notice_window.cpp")
+        endif()
+        add_executable(${_notice_test} EXCLUDE_FROM_ALL tests/notice_window_tests.cpp "${_notice_source}")
+        target_include_directories(${_notice_test} PRIVATE src tests)
+        target_include_directories(${_notice_test} SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include")
+        ssf2t_link_test_runtime(${_notice_test})
+        add_dependencies(ssf2t_runtime_tests ${_notice_test})
+    endforeach()
+    ssf2t_enable_defects(ssf2t_notice_window_defect_tests)
 endif()
 
 # Suites that link program sources which show text through Tr().
 foreach(_localized_test ssf2t_clipboard_tests ssf2t_friend_field_tests ssf2t_online_menu_tests
         ssf2t_player_match_net_tests ssf2t_player_match_tests ssf2t_player_match_online_off_mutant_tests
         ssf2t_keyboard_tests ssf2t_online_connection_tests
-        ssf2t_online_identity_tests ssf2t_online_protocol_tests ssf2t_online_rendezvous_tests ssf2t_online_service_tests)
+        ssf2t_online_identity_tests ssf2t_online_protocol_tests ssf2t_online_rendezvous_tests ssf2t_online_service_tests
+        ssf2t_online_service_defect_tests)
     if(TARGET ${_localized_test})
         target_sources(${_localized_test} PRIVATE
             src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)

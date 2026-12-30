@@ -32,9 +32,12 @@ using ssf2t::test::ProcessResources;
 
 constexpr int kProcesses = 4;
 constexpr int kMinCycles = 20;
+constexpr int kDefectCycles = 40;  // enough for every leak and divergence below to show
+constexpr int kFloodCycles = 150;  // at one line each, past kMostReport
 constexpr int kWarmUpCycles = 10;
 constexpr auto kSlowUnload = std::chrono::seconds(10);
 constexpr auto kDefectSeconds = 2;
+constexpr auto kMostSeconds = 150;  // for the wanted cycles on a loaded machine
 
 // A leak in every cycle passes these within a second; what the process allocates once does not.
 constexpr ProcessResources kMostGrowth{8, 64, 64 << 20};
@@ -68,10 +71,11 @@ const char* Reason(int code) {
 struct Defect {
   const char* name;
   ChildExit caught;
+  int cycles = kDefectCycles;
 };
 constexpr Defect kDefects[] = {
     {"unexpected-warning", kUnexpectedLine}, {"unexpected-error", kUnexpectedLine}, {"initialized-twice", kLineCountWrong},
-    {"unload-skipped", kNotUnloaded},        {"handles-left", kResourcesLeft},      {"every-line-reported", kReportTooLong},
+    {"unload-skipped", kNotUnloaded},        {"handles-left", kResourcesLeft},      {"every-line-reported", kReportTooLong, kFloodCycles},
 };
 
 void LeaveHostHandles(int cycle) {
@@ -86,7 +90,8 @@ void LeaveHostHandles(int cycle) {
   }
 }
 
-int RunChild(int seconds, const std::string& defect) {
+// Goes on until both the time and the wanted cycles are over: what a run proves cannot depend on the machine's speed.
+int RunChild(int seconds, int wanted, const std::string& defect) {
   std::string flood;
   ssf2t::test::LogDigest digest = defect == "every-line-reported"
                                       ? ssf2t::test::LogDigest({.printed = SIZE_MAX}, [&](const std::string& line) { flood += line; })
@@ -104,7 +109,8 @@ int RunChild(int seconds, const std::string& defect) {
   ProcessResources before;
   const auto start = Clock::now();
   const auto end = start + std::chrono::seconds(seconds);
-  while (Clock::now() < end) {
+  const auto last = start + std::chrono::seconds(kMostSeconds);
+  while (Clock::now() < end || (cycles < wanted && Clock::now() < last)) {
     if (cycles == kWarmUpCycles) before = ssf2t::test::MeasureProcess();
     rex::kernel::TitleRuntime runtime;
     if (!runtime.Load()) {
@@ -148,7 +154,7 @@ int RunChild(int seconds, const std::string& defect) {
   ChildExit verdict = kOk;
   if (slowest > kSlowUnload) {
     verdict = kUnloadTooSlow;
-  } else if (cycles < kMinCycles) {
+  } else if (cycles < wanted) {
     verdict = kTooFewCycles;
   } else if (report.size() > kMostReport) {
     verdict = kReportTooLong;
@@ -170,14 +176,14 @@ int RunChild(int seconds, const std::string& defect) {
 
 // Runs the same child without and with the defect.
 int CheckDefect(const char* self, const Defect& defect) {
-  const std::string seconds = std::to_string(kDefectSeconds);
-  const auto limit = std::chrono::seconds(kDefectSeconds + 30);
-  const auto healthy = ssf2t::test::RunChildProcess(self, ("child:" + seconds).c_str(), limit);
+  const std::string mode = std::format("child:{}:{}:", int(kDefectSeconds), defect.cycles);
+  const auto limit = std::chrono::seconds(kMostSeconds + 30);
+  const auto healthy = ssf2t::test::RunChildProcess(self, mode.c_str(), limit);
   if (!healthy.Exited(kOk)) {
     std::printf("setup failed: without the defect, %s\n", healthy.Describe().c_str());
     return 1;
   }
-  const auto result = ssf2t::test::RunChildProcess(self, ("child:" + seconds + ":" + defect.name).c_str(), limit);
+  const auto result = ssf2t::test::RunChildProcess(self, (mode + defect.name).c_str(), limit);
   const bool caught = result.Exited(defect.caught);
   std::printf("%s: %s, expected: %s\n", caught ? "the defect is detected" : "FAIL: the defect went unnoticed",
               result.Describe().c_str(), Reason(defect.caught));
@@ -188,9 +194,9 @@ int CheckDefect(const char* self, const Defect& defect) {
 
 int main(int argc, char** argv) {
   if (argc == 2 && std::strncmp(argv[1], "child:", 6) == 0) {
-    const std::string mode = argv[1] + 6;
-    const size_t split = mode.find(':');
-    return RunChild(std::atoi(mode.c_str()), split == std::string::npos ? "" : mode.substr(split + 1));
+    int seconds = 0, cycles = 0, read = 0;
+    if (std::sscanf(argv[1] + 6, "%d:%d:%n", &seconds, &cycles, &read) != 2 || read == 0) return kSetupFailed;
+    return RunChild(seconds, cycles, argv[1] + 6 + read);
   }
   if (argc == 2 && std::strncmp(argv[1], "--defect=", 9) == 0) {
     for (const Defect& defect : kDefects) {
@@ -200,12 +206,12 @@ int main(int argc, char** argv) {
     return 1;
   }
   const int seconds = argc > 1 ? std::max(1, std::atoi(argv[1])) : 10;
-  const std::string mode = "child:" + std::to_string(seconds);
+  const std::string mode = std::format("child:{}:{}:", seconds, kMinCycles);
   std::array<ssf2t::test::ChildResult, kProcesses> results;
   std::array<std::thread, kProcesses> threads;
   for (int i = 0; i < kProcesses; ++i) {
     threads[i] = std::thread([&, i] {
-      results[i] = ssf2t::test::RunChildProcess(argv[0], mode.c_str(), std::chrono::seconds(seconds + 30));
+      results[i] = ssf2t::test::RunChildProcess(argv[0], mode.c_str(), std::chrono::seconds(std::max<int>(seconds, kMostSeconds) + 30));
     });
   }
   int failures = 0;

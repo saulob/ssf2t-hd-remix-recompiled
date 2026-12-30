@@ -33,6 +33,7 @@
 #include <rex/ppc/image.h>
 #include <rex/ppc/recompiled_code.h>
 
+#include "defect_proof.h"
 #include "guest_image.h"
 #include "title_runtime_support.h"
 
@@ -67,10 +68,13 @@ namespace {
 enum class Defect {
   kNone, kQuadsStay, kP2Stays, kPanelsLast, kAkumaAboveGrid, kExtrasBeside, kBothGrids, kCursorStays, kGuestMoves,
   kOldSideRoute, kLabelsStay, kSpritesStay, kTitleStays, kWrongFighter, kTimeUpRyu, kArcadeLeftOut, kArcadeRejected,
+  kAspectInState,
 };
 Defect g_defect = Defect::kNone;
 
 uint8_t g_mode = 0;
+uint32_t g_checked_byte = 0, g_widescreen_flag = 0;  // for kAspectInState
+uint8_t g_aspects_written = 0;  // a bit per picture whose kind the defect wrote
 bool g_time_up = false;
 bool g_scene = false;  // the game runs its own frames and scene, instead of the select's functions alone
 
@@ -173,6 +177,11 @@ void NavigateHook(PPCContext& ctx, uint8_t* base, PPCFunc* port, PPCFunc* origin
     return;
   }
   port(ctx, base);
+  if (g_defect == Defect::kAspectInState && g_checked_byte) {
+    const uint8_t wide = *ssf2t::GuestHost(base, g_widescreen_flag);
+    *ssf2t::GuestHost(base, g_checked_byte) = wide;
+    g_aspects_written |= uint8_t(1 << (wide & 1));
+  }
   if (g_defect == Defect::kWrongFighter && ultra.OnViolentKen(side)) ultra.Select(side, FighterIdentity::kEvilRyu);
 }
 
@@ -398,6 +407,7 @@ constexpr char kArcadeTexts[] = "each Arcade player's name, label, flag and coun
 constexpr char kPressStart[] = "Press Start is shown on the free side, clear of the title and the portraits";
 constexpr char kSpritesApart[] = "no text or flag touches the map, a cell or a large portrait";
 constexpr char kReplay[] = "the same inputs select the same fighters on both peers, also after a rollback";
+constexpr char kSameState[] = "a wide and a narrow picture leave the same state in what two peers compare";
 constexpr char kSetup[] = "the scenario is set up";
 
 enum Fighter : uint8_t {
@@ -1519,6 +1529,66 @@ void TestOnline(Screen& screen) {
   Expect(host.back()[0] == expected[0] && host.back()[1] == expected[1], kReplay, screen.Where("the locked fighters"));
 }
 
+struct PictureWalk {
+  int frames = 0, differ = 0;
+  int differ_in_the_byte = 0;  // the one kAspectInState writes
+};
+
+// Each frame is played twice from the same memory, once for each picture, and the bytes the rollback compares are read.
+PictureWalk WalkOnlinePictures(Screen& screen) {
+  constexpr uint32_t kCompared[][2] = {{0, 1638}, {1792, 3328}};
+  constexpr size_t kLastCompared = kCompared[0][1] - kCompared[0][0] + kCompared[1][1] - kCompared[1][0] - 1;
+  screen.Start(kOnline, kRemix, kEveryone);
+  g_checked_byte = screen.block + kCompared[1][1] - 1;
+  g_widescreen_flag = screen.build.widescreen;
+  PictureWalk walk;
+  const auto play = [&](uint16_t p1, uint16_t p2) {
+    const std::vector<uint8_t> data(screen.base + kDataStart, screen.base + screen.build.data_end);
+    const std::vector<uint8_t> heap(screen.At(screen.arena), screen.At(screen.arena) + kArenaBytes);
+    std::array<uint8_t, character::kHostRollbackBytes> host;
+    character::SaveHostRollback(character::GlobalUltraNavigation(), character::GlobalHostMoves(), host.data());
+    std::array<std::vector<uint8_t>, 2> seen;
+    for (const uint8_t wide : {0, 1}) {
+      std::memcpy(screen.base + kDataStart, data.data(), data.size());
+      std::memcpy(screen.At(screen.arena), heap.data(), heap.size());
+      character::LoadHostRollback(character::GlobalUltraNavigation(), character::GlobalHostMoves(), host.data());
+      screen.Byte(screen.build.widescreen, wide);
+      screen.Tick(p1, p2);
+      for (const auto& [from, to] : kCompared) seen[wide].insert(seen[wide].end(), screen.At(screen.block + from), screen.At(screen.block + to));
+      const std::array<uint8_t, 6> selection = Selection(screen);
+      seen[wide].insert(seen[wide].end(), selection.begin(), selection.end());
+      std::array<uint8_t, character::kHostRollbackBytes> after;
+      character::SaveHostRollback(character::GlobalUltraNavigation(), character::GlobalHostMoves(), after.data());
+      seen[wide].insert(seen[wide].end(), after.begin(), after.end());
+    }
+    walk.differ += seen[0] != seen[1];
+    walk.differ_in_the_byte += seen[0][kLastCompared] != seen[1][kLastCompared];
+    Expect(seen[0] == seen[1], kSameState, screen.Where("frame " + std::to_string(walk.frames++)));
+  };
+  for (const Step& step : kMatch) play(step.p1, step.p2);
+  for (int i = 0; i < kLockTicks; ++i) play(0, 0);
+  Expect(Locked(screen, 0) && Locked(screen, 1), kSetup, screen.Where("both fighters are locked"));
+  g_checked_byte = 0;
+  return walk;
+}
+
+// The defect is walked only after the same walk without it, and what goes wrong around it is a failure of the setup, which
+// its verdict does not accept.
+void TestOnlinePictures(Screen& screen) {
+  std::printf("the online select: a peer with a wide picture and one with a narrow picture\n");
+  const Defect defect = std::exchange(g_defect, g_defect == Defect::kAspectInState ? Defect::kNone : g_defect);
+  const int failures = g_failures;
+  const PictureWalk healthy = WalkOnlinePictures(screen);
+  g_defect = defect;
+  if (defect != Defect::kAspectInState) return;
+  Expect(g_failures == failures && healthy.differ == 0 && g_aspects_written == 0, kSetup, "the pictures agree without the defect");
+  if (g_failures != failures) return;
+  const PictureWalk defective = WalkOnlinePictures(screen);
+  Expect(g_aspects_written == 3, kSetup, "the defect wrote both kinds of picture");
+  Expect(defective.frames == healthy.frames, kSetup, "both walks have the same frames");
+  Expect(defective.differ_in_the_byte > 0, kSetup, "the peers differ in the byte the defect wrote");
+}
+
 // Up from E. Honda wraps to Fei Long, on the open grid and on the game's own.
 void TestClosedAkumaOnline(Screen& screen) {
   std::printf("the online select without Akuma\n");
@@ -1540,28 +1610,32 @@ void TestClosedAkumaOnline(Screen& screen) {
 struct DefectCase {
   Defect defect;
   const char* name;
-  std::vector<const char*> caught;
-  std::vector<const char*> spared;
+  std::set<std::string> caught;  // exactly the checks that fail with it
 };
 const DefectCase kDefects[] = {
-    {Defect::kQuadsStay, "quads-stay", {kCellsP1, kCellsP2, kPortraitP1, kPortraitP2, kNoOverlap}, {kMoves, kConfirmed}},
-    {Defect::kP2Stays, "p2-stays", {kCellsP2, kPortraitP2}, {kCellsP1, kPortraitP1, kMoves}},
-    {Defect::kPanelsLast, "panels-last", {kPanelsBehind}, {kCellsP1, kCellsP2, kPortraitP1, kPortraitP2}},
-    {Defect::kAkumaAboveGrid, "akuma-above-grid", {kSecretCells, kMapFree}, {kCellsP1, kCellsP2}},
-    {Defect::kExtrasBeside, "extras-beside", {kSecretCells}, {kCellsP1, kCellsP2, kMoves}},
-    {Defect::kBothGrids, "both-grids", {kCellsP1, kCellsP2, kNoOverlap}, {kMoves, kConfirmed}},
-    {Defect::kSpritesStay, "sprites-stay", {kTitle, kArcadeTexts, kPressStart}, {kCellsP1, kCellsP2, kMoves}},
-    {Defect::kTitleStays, "title-stays", {kTitle, kSpritesApart}, {kArcadeTexts, kPressStart, kCellsP1}},
-    {Defect::kTimeUpRyu, "time-up-ryu", {kConfirmed}, {kMoves, kCellsP1, kCellsP2}},
-    {Defect::kArcadeLeftOut, "arcade-left-out", {kCellsP1, kCellsP2, kSecretCells, kCursorPlaced, kMoves, kTitle},
-     {kPortraitP1, kLabels}},
-    {Defect::kArcadeRejected, "arcade-rejected", {kCellsP1, kCellsP2, kSecretCells, kMapFree, kTitle},
-     {kPortraitP1, kLabels}},
-    {Defect::kCursorStays, "cursor-stays", {kCursorPlaced}, {kMoves, kCellsP1, kCellsP2}},
-    {Defect::kGuestMoves, "guest-moves", {kMoves, kRoute}, {kCellsP1, kCellsP2}},
-    {Defect::kOldSideRoute, "old-side-route", {kMoves}, {kCellsP1, kCellsP2, kPortraitP1}},
-    {Defect::kLabelsStay, "labels-stay", {kLabels}, {kMoves, kCellsP1, kCellsP2}},
-    {Defect::kWrongFighter, "wrong-fighter", {kConfirmed}, {kCellsP1, kCellsP2, kPortraitP1}},
+    {Defect::kQuadsStay, "quads-stay", {kCellsP1, kCellsP2, kSecretCells, kPortraitP1, kPortraitP2, kNoOverlap, kMapFree}},
+    {Defect::kP2Stays, "p2-stays", {kCellsP2, kPortraitP2, kNoOverlap}},
+    {Defect::kPanelsLast, "panels-last", {kPanelsBehind}},
+    {Defect::kAkumaAboveGrid, "akuma-above-grid", {kSecretCells, kNoOverlap, kMapFree}},
+    {Defect::kExtrasBeside, "extras-beside", {kSecretCells, kNoOverlap, kSpritesApart}},
+    {Defect::kBothGrids, "both-grids",
+     {kCellsP1, kCellsP2, kSecretCells, kPortraitP1, kPortraitP2, kNoOverlap, kMapFree, kGuestScreen}},
+    {Defect::kSpritesStay, "sprites-stay", {kTitle, kArcadeTexts, kPressStart, kSpritesApart}},
+    {Defect::kTitleStays, "title-stays", {kTitle, kSpritesApart}},
+    {Defect::kTimeUpRyu, "time-up-ryu", {kConfirmed}},
+    {Defect::kArcadeLeftOut, "arcade-left-out",
+     {kCellsP1, kCellsP2, kSecretCells, kPortraitMatches, kNoOverlap, kMapFree, kPanelsBehind, kCursorPlaced, kMoves,
+      kSidesApart, kRoute, kConfirmed, kTitle, kArcadeTexts, kPressStart}},
+    {Defect::kArcadeRejected, "arcade-rejected",
+     {kCellsP1, kCellsP2, kSecretCells, kPortraitMatches, kNoOverlap, kMapFree, kPanelsBehind, kCursorPlaced, kMoves,
+      kSidesApart, kRoute, kConfirmed, kTitle, kArcadeTexts, kPressStart,
+      kSpritesApart}},
+    {Defect::kCursorStays, "cursor-stays", {kCursorPlaced}},
+    {Defect::kGuestMoves, "guest-moves", {kPortraitMatches, kMoves, kSidesApart, kRoute, kConfirmed, kReplay}},
+    {Defect::kOldSideRoute, "old-side-route", {kMoves, kRoute}},
+    {Defect::kLabelsStay, "labels-stay", {kLabels}},
+    {Defect::kWrongFighter, "wrong-fighter", {kPortraitMatches, kMoves, kSidesApart, kRoute, kConfirmed, kReplay}},
+    {Defect::kAspectInState, "aspect-in-state", {kSameState}},
 };
 
 const Build* g_build = nullptr;
@@ -1582,6 +1656,7 @@ REX_FUNC(HarnessEntry) {
   TestTheGuestsOwnScreens(screen);
   for (const uint8_t mode_id : {kArcade, kLocalMatch}) TestNarrowPicture(screen, mode_id);
   TestOnline(screen);
+  TestOnlinePictures(screen);
   TestClosedAkumaOnline(screen);
   if (g_defect == Defect::kNone) TestLateJoin(screen);
   std::fflush(stdout);
@@ -1689,8 +1764,5 @@ int main(int argc, char** argv) {
   std::printf("%s: %d checks, %d failures\n", mode.c_str(), g_checks, g_failures);
   if (!clean) return SetupFailed("the app did not shut down cleanly");
   if (!defect) return g_checks > 0 && g_failures == 0 ? 0 : 1;
-  const bool caught = std::ranges::all_of(defect->caught, [](const char* what) { return g_failed.contains(what); });
-  const bool spared = std::ranges::none_of(defect->spared, [](const char* what) { return g_failed.contains(what); });
-  std::printf("%s\n", !caught ? "the defect went unnoticed" : !spared ? "the defect broke more than it should" : "the defect is detected");
-  return caught && spared ? 0 : 1;
+  return ssf2t::test::ProveMutant({defect->name, defect->caught}, g_failed);
 }

@@ -18,6 +18,8 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
+
+#include "notice_window.h"
 #endif
 
 #include <rex/logging/log_category.h>
@@ -26,6 +28,7 @@
 #include "active_log.h"
 #include "crash_report.h"
 #include "dpi.h"
+#include "localization/ui_text.h"
 #include "window_host.h"
 
 namespace ssf2t {
@@ -320,7 +323,7 @@ constexpr const char* kGraphicsFailureLines[] = {
     "such as Mesa (AMD and Intel) or the NVIDIA driver.",
     "Install or update it, or select another graphics card.",
     "The log folder next to the AppImage has the details.",
-    "Press a key or click to return to the launcher.",
+    "Press any button or key to return to the launcher.",
 };
 constexpr int kGraphicsFailureWidth = 520;
 constexpr int kGraphicsFailureHeight = 152;
@@ -341,8 +344,8 @@ class SoftwareText {
 
   void Draw(SDL_Surface* surface, std::string_view text, int x, int y, Color color) const {
     float pen_x = float(x);
-    for (const char c : text) {
-      const ImFontGlyph* glyph = baked_->FindGlyph(Printable(c));
+    for (size_t at = 0; at < text.size();) {
+      const ImFontGlyph* glyph = baked_->FindGlyph(NextCharacter(text, at));
       DrawGlyph(surface, *glyph, int(pen_x), y, color);
       pen_x += glyph->AdvanceX;
     }
@@ -350,10 +353,19 @@ class SoftwareText {
 
  private:
   static constexpr ImWchar kFirstGlyph = 0x20;
-  static constexpr ImWchar kLastGlyph = 0x7e;
+  static constexpr ImWchar kLastGlyph = 0xff;
 
-  static ImWchar Printable(char c) {
-    const auto code = static_cast<unsigned char>(c);
+  // The UTF-8 character at `at`, which moves past it; '?' for one outside the loaded glyphs.
+  static ImWchar NextCharacter(std::string_view text, size_t& at) {
+    unsigned code = static_cast<unsigned char>(text[at++]);
+    if ((code & 0xe0) == 0xc0 && at < text.size()) {
+      code = (code & 0x1f) << 6 | (static_cast<unsigned char>(text[at++]) & 0x3f);
+    } else if (code >= 0x80) {
+      code = 0;
+      while (at < text.size() && (static_cast<unsigned char>(text[at]) & 0xc0) == 0x80) {
+        ++at;
+      }
+    }
     return code >= kFirstGlyph && code <= kLastGlyph ? ImWchar(code) : ImWchar('?');
   }
 
@@ -406,7 +418,7 @@ void DrawGraphicsFailure(SDL_Window* window, const SoftwareText& text) {
   FillRect(surface, {0, 0, surface->w, surface->h}, kPanel);
   int line_y = kGraphicsFailureMargin;
   for (const char* line : kGraphicsFailureLines) {
-    text.Draw(surface, line, kGraphicsFailureMargin, line_y, kText);
+    text.Draw(surface, ssf2t::Tr(line), kGraphicsFailureMargin, line_y, kText);
     line_y += kGraphicsFailureLineStep;
   }
   SDL_UpdateWindowSurface(window);
@@ -425,26 +437,7 @@ void ShowGraphicsFailure() {
     return;
   }
   DrawGraphicsFailure(window, text);
-  bool open = true;
-  while (open) {
-    SDL_Event event;
-    if (!SDL_WaitEvent(&event)) {
-      break;
-    }
-    switch (event.type) {
-      case SDL_EVENT_QUIT:
-      case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-      case SDL_EVENT_KEY_DOWN:
-      case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        open = false;
-        break;
-      case SDL_EVENT_WINDOW_EXPOSED:
-        DrawGraphicsFailure(window, text);
-        break;
-      default:
-        break;
-    }
-  }
+  WaitForNoticeToClose(window, [window, &text] { DrawGraphicsFailure(window, text); });
   SDL_DestroyWindow(window);
 }
 

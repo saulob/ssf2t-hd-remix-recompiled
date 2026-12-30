@@ -146,9 +146,11 @@ class OpenArt {
     return wrap(y, texture->height) * size_t(texture->width) + wrap(x, texture->width);
   }
 
+  // A layer that covers nothing may be at any place of its own, once one behind it lets the clear colour through as Original shows it.
   static bool Matches(const OpenPixel& pixel, const std::pair<const Textures, Marks>& seen, std::span<const StageDraw> picture, PictureSize size) {
     size_t next = 0;
     int shared = 0;
+    bool lets_through = false;
     for (size_t i = 0; i < seen.first.size(); ++i) {
       size_t at = next;
       while (at < pixel.art.size() && pixel.art[at].texture != seen.first[i]) ++at;
@@ -157,7 +159,10 @@ class OpenArt {
         continue;
       }
       const OpenPixel::Texels& art = pixel.art[at];
-      if (!seen.second[i][At(art.texture, int(std::floor(art.u)), int(std::floor(art.v)))]) return false;
+      const size_t texel = At(art.texture, int(std::floor(art.u)), int(std::floor(art.v)));
+      const float alpha = float(art.texture->texels[texel].a) / 255;
+      if (!seen.second[i][texel] && !(lets_through && alpha <= kOpenEnough)) return false;
+      lets_through |= alpha > kOpenEnough && alpha < 1 - kOpenEnough;
       next = at + 1, ++shared;
     }
     return shared > 0;

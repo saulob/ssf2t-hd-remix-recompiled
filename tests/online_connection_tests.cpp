@@ -143,7 +143,7 @@ void TestDirectConnectionOutcomes() {
   CHECK(!behind.ready && Find(behind, "Router configuration")->text.find("Another router is in front of yours") == 0);
 }
 
-// The user's network: both STUN servers saw 177.18.65.229:64973 and the router accepted the mapping but reported
+// The user's network: both STUN servers saw 20.30.40.50:64973 and the router accepted the mapping but reported
 // 0.0.0.0. As in Dragon's Crown Pro, the STUN result decides; the double NAT only goes to the log.
 void TestDoubleNatWithDirectStunIsReady() {
   ConnectionFacts f = Good();
@@ -164,24 +164,24 @@ void TestDoubleNatWithDirectStunIsReady() {
   }
 }
 
-// Real test 84b7d2f1: Saulo (UPnP mapped but the router's own address is not public: double NAT/CGNAT) and William
+// Real test 84b7d2f1: Robin (UPnP mapped but the router's own address is not public: double NAT/CGNAT) and Walter
 // (no UPnP) both saw "Ready for online play" from one answered STUN query alone, a signal the test now reports as
 // untested rather than confirmed. Neither is reported unsupported: direct play (NAT punch) may still work.
 void TestSingleStunAnswerIsNotConfirmedReady() {
-  ConnectionFacts saulo = Good();
-  saulo.second_answer = false;
-  saulo.same_mapping = false;
-  saulo.router = ClassifyRouter(net::ParseIp("0.0.0.0"));
-  const ConnectionReport s = SummarizeConnection(saulo);
+  ConnectionFacts robin = Good();
+  robin.second_answer = false;
+  robin.same_mapping = false;
+  robin.router = ClassifyRouter(net::ParseIp("0.0.0.0"));
+  const ConnectionReport s = SummarizeConnection(robin);
   CHECK(!s.ready && s.verdict == "Probably ready: your network's NAT type could not be fully tested");
   CHECK(Find(s, "Direct connections")->mark == Mark::kNote);
   CHECK(!Find(s, "Router configuration"));  // not reported as a router problem: the router isn't what is untested
 
-  ConnectionFacts william = Good();
-  william.second_answer = false;
-  william.same_mapping = false;
-  william.router = Router::kNone;
-  const ConnectionReport w = SummarizeConnection(william);
+  ConnectionFacts walter = Good();
+  walter.second_answer = false;
+  walter.same_mapping = false;
+  walter.router = Router::kNone;
+  const ConnectionReport w = SummarizeConnection(walter);
   CHECK(!w.ready && w.verdict == "Probably ready: your network's NAT type could not be fully tested");
   CHECK(Find(w, "Direct connections")->mark == Mark::kNote);
   CHECK(!Find(w, "Router configuration"));
@@ -198,12 +198,12 @@ void TestRouterClassification() {
     CHECK(!SummarizeConnection(f).ready);
   }
   CHECK(ClassifyRouter(net::ParseIp("203.0.113.7")) == Router::kMapped);
-  CHECK(ClassifyRouter(net::ParseIp("177.18.65.229")) == Router::kMapped);
+  CHECK(ClassifyRouter(net::ParseIp("20.30.40.50")) == Router::kMapped);
 }
 
 void TestPublicRouterMappingIsReady() {
   ConnectionFacts f = Good();
-  f.router = ClassifyRouter(net::ParseIp("177.18.65.229"));
+  f.router = ClassifyRouter(net::ParseIp("20.30.40.50"));
   const ConnectionReport r = SummarizeConnection(f);
   CHECK(r.ready && r.verdict == "Ready for online play");
   CHECK(Find(r, "Direct connections")->text == kAvailable && !Find(r, "Router configuration"));

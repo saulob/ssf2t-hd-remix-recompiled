@@ -1107,7 +1107,7 @@ export class Hub {
     if (up?.refused) return;
     const data = bytes.subarray(DUMP_FRAME.headerBytes);
     if (!up || bytes[2] !== DUMP_FRAME.version || bytes[3] !== DUMP_FRAME.chunk || data.length === 0 ||
-        data.length > INCIDENT.dumpChunkBytes || up.at + data.length > up.total) {
+        data.length !== Math.min(INCIDENT.dumpChunkBytes, up.total - up.at)) {
       conn.close(1008, 'unexpected crash dump bytes');
       return;
     }
@@ -1466,7 +1466,7 @@ const HANDLERS = {
     const { ticket, dump } = this.claimedDump(msg);
     const refused = att.up?.ticket === ticket ? att.up.refused : null;
     att.up = null;
-    const outcome = refused === 'invalid' ? refused : this.incidents.finishDump(ticket);
+    const outcome = refused === 'invalid' ? refused : this.incidents.finishDump(ticket, this.host.now());
     if (outcome === 'invalid') fail('bad_request', 'not a minidump', { detail: 'not a minidump' });
     if (outcome === 'incomplete') fail('dump_incomplete', 'bytes are missing', { stored: this.incidents.dumpStored(ticket) });
     if (!dump.complete) this.diagnose('incident_dump_stored');

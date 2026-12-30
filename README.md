@@ -66,7 +66,7 @@ The launcher tells the two packages apart by their content type, checks the Titl
 
 ## Installing
 
-1. Download **SSF2THDRemix-v0.4.0-windows-x64.zip** from the [latest release](https://github.com/saulob/ssf2t-hd-remix-recompiled/releases/latest) and extract it anywhere you can write to.
+1. Download **SSF2THDRemix-v0.5.0-windows-x64.zip** from the [latest release](https://github.com/saulob/ssf2t-hd-remix-recompiled/releases/latest) and extract it anywhere you can write to.
 2. Run **ssf2t_hd_remix.exe**. The launcher opens.
 3. On the **Play** page click **Install Game** and pick your game package. It is one file with a long hexadecimal name and no extension. On an Xbox 360 drive it is in `Content\0000000000000000\584108A4\000D0000\`.
 4. Optional: click **Install Title Update** and pick the Title Update #1 package (`Content\0000000000000000\584108A4\000B0000\` on an Xbox 360 drive). The two packages are installed separately and either can go first. Installing one does not install the other, and each button refuses the other kind of package.
@@ -77,7 +77,7 @@ The launcher tells the two packages apart by their content type, checks the Titl
 
 ### Linux AppImage (experimental)
 
-Download **SSF2THDRemix-v0.4.0-x86_64.AppImage**, make it executable (`chmod +x`) and run it from a folder you can write to. The launcher works as on Windows, and picking the game package needs no extra program: when the desktop has no file dialog, the launcher opens its own file picker. `game`, `logs` and `user_data` are created next to the AppImage file. It has not yet been validated on real Linux or Steam Deck hardware. Details, requirements and the FUSE fallback are in [docs/linux.md](docs/linux.md).
+Download **SSF2THDRemix-v0.5.0-x86_64.AppImage**, make it executable (`chmod +x`) and run it from a folder you can write to. The launcher works as on Windows, and picking the game package needs no extra program: when the desktop has no file dialog, the launcher opens its own file picker. `game`, `logs` and `user_data` are created next to the AppImage file. It has not yet been validated on real Linux or Steam Deck hardware. Details, requirements and the FUSE fallback are in [docs/linux.md](docs/linux.md).
 
 ### Windows SmartScreen
 
@@ -192,10 +192,14 @@ The recompiled C++ is generated from your own game files, so the repository does
    .\tools\test.ps1 -List                        # step ids and names
    .\tools\test.ps1 -Filter netplay              # steps matching an id or name, with what they need
    .\tools\test.ps1 -Platform Windows -Verbose   # one platform, with the output on screen
-   .\tools\test.ps1 -Jobs 8 -Timeout 1200        # steps at once (default 4), seconds per step
+   .\tools\test.ps1 -Jobs 8 -Timeout 1200        # steps at once (default: what the processors and memory allow), seconds per step
+   .\tools\test.ps1 -Resume                      # only what has no valid result yet: failed, changed, stopped or never run
+   .\tools\test.ps1 -MaxMinutes 30               # time limit of the whole run (default 60, 0 for none)
    .\tools\test.ps1 -FailFast                    # stop at the first failure
    .\tools\test.ps1 -ShowFailures                # list every failed step after the summary
    ```
+
+   A run that reaches its time limit ends as INCOMPLETE, never as passed, and prints the command that continues it. `-Resume` uses an earlier result only while the program, libraries, game files, sources, scripts and arguments it rests on have the same contents; the summary counts those results apart from what ran.
 
    `-SkipLinux`, `-SkipRuntime`, `-Config` and `-BuildDir` work as before.
 

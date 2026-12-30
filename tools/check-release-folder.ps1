@@ -50,6 +50,44 @@ $LocalPathRegexes = @(
     '[A-Za-z]:[\\/]msys64'
 ) | ForEach-Object { [regex]::new($_, 'IgnoreCase') }
 
+# The DLL names in the import and delay import tables of a PE file; nothing for anything else.
+function Get-PeImports([byte[]]$Bytes) {
+    if ($Bytes.Length -lt 0x40 -or $Bytes[0] -ne 0x4D -or $Bytes[1] -ne 0x5A) { return }
+    $pe = [BitConverter]::ToInt32($Bytes, 0x3C)
+    if ($pe -lt 0 -or $pe + 24 -gt $Bytes.Length -or [BitConverter]::ToUInt32($Bytes, $pe) -ne 0x4550) { return }
+    $sections = [BitConverter]::ToUInt16($Bytes, $pe + 6)
+    $optional = $pe + 24
+    $directories = $optional + $(if ([BitConverter]::ToUInt16($Bytes, $optional) -eq 0x20B) { 112 } else { 96 })
+    $table = $optional + [BitConverter]::ToUInt16($Bytes, $pe + 20)
+    $offsetOf = {
+        param([uint32]$Rva)
+        for ($i = 0; $i -lt $sections; $i++) {
+            $header = $table + 40 * $i
+            $start = [BitConverter]::ToUInt32($Bytes, $header + 12)
+            $size = [Math]::Max([BitConverter]::ToUInt32($Bytes, $header + 8), [BitConverter]::ToUInt32($Bytes, $header + 16))
+            if ($Rva -ge $start -and $Rva -lt $start + $size) { return [int]($Rva - $start + [BitConverter]::ToUInt32($Bytes, $header + 20)) }
+        }
+        throw 'a PE import table points outside every section'
+    }
+    # Directory index, size of one descriptor, offset of the name in it.
+    foreach ($kind in @(@(1, 20, 12), @(13, 32, 4))) {
+        $index, $stride, $nameAt = $kind
+        if ($index -ge [BitConverter]::ToUInt32($Bytes, $directories - 4)) { continue }
+        $rva = [BitConverter]::ToUInt32($Bytes, $directories + 8 * $index)
+        if (-not $rva) { continue }
+        for ($at = & $offsetOf $rva; ; $at += $stride) {
+            $name = [BitConverter]::ToUInt32($Bytes, $at + $nameAt)
+            if (-not $name) { break }
+            $start = & $offsetOf $name
+            [Text.Encoding]::ASCII.GetString($Bytes, $start, [Array]::IndexOf($Bytes, [byte]0, $start) - $start)
+        }
+    }
+}
+
+function Test-SystemLibrary([string]$Name) {
+    $Name -like 'api-ms-win-*' -or $Name -like 'ext-ms-*' -or (Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $Name))
+}
+
 function Test-ReleaseFolder([string]$Dir) {
     $problems = New-Object System.Collections.Generic.List[string]
     if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { throw "Not a folder: $Dir" }
@@ -65,6 +103,15 @@ function Test-ReleaseFolder([string]$Dir) {
             $bytes = [IO.File]::ReadAllBytes($item.FullName)
             if ($bytes.Length -ge 4 -and [Text.Encoding]::ASCII.GetString($bytes, 0, 4) -in $PackageMagic) {
                 $problems.Add("Xbox 360 package or executable: $relative")
+            }
+            if ($item.Extension -in '.exe', '.dll') {
+                try {
+                    foreach ($import in @(Get-PeImports $bytes)) {
+                        if (-not (Test-Path -LiteralPath (Join-Path $base $import) -PathType Leaf) -and -not (Test-SystemLibrary $import)) {
+                            $problems.Add("library not in the package: $import, needed by $relative")
+                        }
+                    }
+                } catch { $problems.Add("unreadable program file: $relative") }
             }
             $text = $Latin1.GetString($bytes)
             foreach ($path in $LocalPaths) {

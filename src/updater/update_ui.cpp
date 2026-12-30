@@ -7,6 +7,7 @@
 #include <imgui.h>
 
 #include "localization/ui_text.h"
+#include "port_version.h"
 #include "trg/platform.h"
 
 namespace trg::update {
@@ -190,9 +191,9 @@ UpdateUiAction DrawUpdateBanner(const UpdateSnapshot& snapshot, const trg::Theme
   if (snapshot.state == UpdateState::kChecking) {
     WrappedText(Tr("Contacting GitHub..."), body_size, regular, theme.dim, wrap_width);
   } else if (snapshot.state == UpdateState::kAvailable) {
-    detail = Tr("Version ") + snapshot.latest_version + Tr(" is available");
+    detail = Tr("Version ") + ssf2t::PublicVersion(snapshot.latest_version) + Tr(" is available");
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
-    detail = Tr("You are using ") + snapshot.current_version;
+    detail = Tr("You are using ") + ssf2t::PublicVersion(snapshot.current_version);
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
     if (snapshot.install_supported) {
@@ -217,7 +218,7 @@ UpdateUiAction DrawUpdateBanner(const UpdateSnapshot& snapshot, const trg::Theme
   } else if (snapshot.state == UpdateState::kVerifying) {
     WrappedText(Tr("Checking the download and preparing the files."), body_size, regular, theme.dim, wrap_width);
   } else if (snapshot.state == UpdateState::kReadyToRestart) {
-    detail = Tr("Version ") + snapshot.latest_version + Tr(" is ready. The launcher will restart.");
+    detail = Tr("Version ") + ssf2t::PublicVersion(snapshot.latest_version) + Tr(" is ready. The launcher will restart.");
     WrappedText(detail, body_size, regular, theme.dim, wrap_width);
     ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
     if (AccentButton(Tr("RESTART TO UPDATE"), theme, ImVec2(-FLT_MIN, button_height))) {

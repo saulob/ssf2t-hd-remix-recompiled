@@ -56,6 +56,8 @@ REX_EXTERN(__imp__base013_sub_8241CC08);
 REX_EXTERN(__imp__tu023_sub_8241D2E0);
 REX_EXTERN(__imp__base013_sub_82252B90);
 REX_EXTERN(__imp__tu023_sub_82252BD8);
+REX_EXTERN(base013_sub_821D1BF8);
+REX_EXTERN(tu023_sub_821D1D18);
 
 namespace {
 
@@ -463,6 +465,9 @@ class FightRuntime {
         EndMatch(now_ms, "versions_differ", ssf2t::Tr("Game versions do not match."));
         return false;
       }
+      if (online_driven_ && wanted && held_retry_.Run(*session_, phase_ != FightPhase::kIdle, peer_seen_, now_ms)) {
+        return true;
+      }
       if (online_driven_ && wanted && state == np::SessionState::kRejected) {
         Shutdown(now_ms, "host_busy");
         return false;
@@ -618,8 +623,10 @@ class FightRuntime {
     if (online_driven_ && phase_ == FightPhase::kIdle) return false;
     const np::SessionState state = session_->state();
     if (!session_->ReadyToBeginFight()) {
+      // Online, a state without an answer reaches this point only while HeldStartRetry asks again.
       return state == np::SessionState::kWaiting || state == np::SessionState::kConnecting ||
-             state == np::SessionState::kConnected;
+             state == np::SessionState::kConnected ||
+             (online_driven_ && (state == np::SessionState::kTimedOut || state == np::SessionState::kRejected));
     }
     if (phase_ == FightPhase::kIdle || phase_ == FightPhase::kBarrier) OfferFrameZero(ctx, base, calls);
     LogFrameZeroReport();
@@ -1039,6 +1046,7 @@ class FightRuntime {
   uint32_t frames_outside_fight_ = 0;
   FightPhase phase_ = FightPhase::kIdle;
   np::FightStartLimit start_limit_;
+  np::HeldStartRetry held_retry_;
   uint32_t logged_game_state_ = 0;
   bool logged_tail_override_ = false;
   bool logged_pump_tail_ = false;
@@ -1118,13 +1126,10 @@ void FramePump(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
   --np::g_frame_pump_depth;
 }
 
-void EffectsGate(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
+template <typename G>
+void EffectsGate(PPCContext& ctx, uint8_t* base, PPCFunc* original, PPCFunc* fade_step) {
   if (g_trace != nullptr) ++g_trace->gate_queries;
-  if (np::SuppressEffects()) {
-    ctx.r3.u64 = 0;
-    return;
-  }
-  original(ctx, base);
+  if (!np::AnswerReplayedEffects<G>(ctx, base, fade_step)) original(ctx, base);
 }
 
 void TraceRand(PPCContext& ctx, uint8_t* base, PPCFunc* original) {
@@ -1172,7 +1177,9 @@ REX_HOOK_RAW(base013_sub_82318618) { TraceSideSetup(ctx, base, __imp__base013_su
 REX_HOOK_RAW(base013_sub_8223DDB8) {
   FightStep<np::Base013Netplay>(ctx, base, {__imp__base013_sub_823E90C0, __imp__base013_sub_8223DDB8});
 }
-REX_HOOK_RAW(base013_sub_8241CC48) { EffectsGate(ctx, base, __imp__base013_sub_8241CC48); }
+REX_HOOK_RAW(base013_sub_8241CC48) {
+  EffectsGate<np::Base013Netplay>(ctx, base, __imp__base013_sub_8241CC48, base013_sub_821D1BF8);
+}
 REX_HOOK_RAW(base013_sub_8241DEC8) { NetSyncStart<np::Base013Netplay>(ctx, base, __imp__base013_sub_8241DEC8); }
 REX_HOOK_RAW(base013_sub_8241CC08) {
   NetActiveQuery<np::Base013Netplay>(ctx, base, __imp__base013_sub_8241CC08);
@@ -1183,7 +1190,9 @@ REX_HOOK_RAW(base013_sub_82252B90) { FramePump(ctx, base, __imp__base013_sub_822
 REX_HOOK_RAW(tu023_sub_8223DEE0) {
   FightStep<np::TitleUpdate023Netplay>(ctx, base, {__imp__tu023_sub_823E97F8, __imp__tu023_sub_8223DEE0});
 }
-REX_HOOK_RAW(tu023_sub_8241D320) { EffectsGate(ctx, base, __imp__tu023_sub_8241D320); }
+REX_HOOK_RAW(tu023_sub_8241D320) {
+  EffectsGate<np::TitleUpdate023Netplay>(ctx, base, __imp__tu023_sub_8241D320, tu023_sub_821D1D18);
+}
 REX_HOOK_RAW(tu023_sub_8241E618) { NetSyncStart<np::TitleUpdate023Netplay>(ctx, base, __imp__tu023_sub_8241E618); }
 REX_HOOK_RAW(tu023_sub_8241D2E0) {
   NetActiveQuery<np::TitleUpdate023Netplay>(ctx, base, __imp__tu023_sub_8241D2E0);

@@ -75,9 +75,10 @@ void TestCaptureAndDialogEscape() {
 
 void TestGraphicsNotice() {
   std::printf("the notice about the game's graphics does not treat Escape as Quit\n");
-  const std::string platform = ReadSource("platform.cpp");
-  CHECK(!Has(platform, "SDLK_ESCAPE"));
-  CHECK(Has(platform, "SDL_EVENT_WINDOW_CLOSE_REQUESTED"));
+  CHECK(Has(ReadSource("platform.cpp"), "WaitForNoticeToClose(window"));
+  const std::string notice = ReadSource("notice_window.cpp");
+  CHECK(!Has(notice, "SDLK_ESCAPE"));
+  CHECK(Has(notice, "SDL_EVENT_WINDOW_CLOSE_REQUESTED"));
 }
 
 void TestWindowClose() {

@@ -1,7 +1,9 @@
 // WebSocket client on WinHTTP: system proxy settings and certificate store, TLS by Windows.
 #include "online/websocket.h"
 
+#include <atomic>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -31,6 +33,38 @@ std::string Describe(const char* step, DWORD error) {
   }
 }
 
+// The Close frame and the end of the handle. A service that no longer reads could keep the frame, and the thread that closes,
+// until the send limit; closing the handle ends that wait too.
+class Goodbye {
+public:
+  explicit Goodbye(HINTERNET socket) : socket_(socket) {}
+
+  void Say() {
+    if (const PTP_TIMER timer = CreateThreadpoolTimer(&Goodbye::Expire, this, nullptr)) {
+      ULARGE_INTEGER wait;
+      wait.QuadPart = ULONGLONG(-kLimitMs * 10000);
+      FILETIME due{wait.LowPart, wait.HighPart};
+      SetThreadpoolTimer(timer, &due, 0, 0);
+      // Unlike Shutdown, this keeps the handle open until the service answers, so the frame is on the wire before it closes.
+      WinHttpWebSocketClose(socket_, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+      SetThreadpoolTimer(timer, nullptr, 0, 0);
+      WaitForThreadpoolTimerCallbacks(timer, TRUE);
+      CloseThreadpoolTimer(timer);
+    }
+    End();
+  }
+  void End() {
+    if (!ended_.exchange(true)) WinHttpCloseHandle(socket_);
+  }
+
+private:
+  static constexpr LONGLONG kLimitMs = 1000;
+  static void CALLBACK Expire(PTP_CALLBACK_INSTANCE, void* goodbye, PTP_TIMER) { static_cast<Goodbye*>(goodbye)->End(); }
+
+  HINTERNET socket_;
+  std::atomic<bool> ended_{false};
+};
+
 class WinHttpSocket final : public WebSocket {
 public:
   WinHttpSocket(HINTERNET session, HINTERNET connection, HINTERNET socket)
@@ -38,8 +72,6 @@ public:
 
   ~WinHttpSocket() override {
     close();
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (socket_) WinHttpCloseHandle(socket_);
     WinHttpCloseHandle(connection_);
     WinHttpCloseHandle(session_);
   }
@@ -77,29 +109,44 @@ public:
   }
 
   void close() override {
-    HINTERNET socket = nullptr;
+    const HINTERNET socket = TakeHandle();
+    if (!socket) return;
+    Goodbye goodbye(socket);
     {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (closed_) return;
-      closed_ = true;
-      socket = socket_;
-      socket_ = nullptr;
+      // WinHTTP takes no Close frame while a send is in progress.
+      const std::unique_lock<std::mutex> sending(send_mutex_, std::try_to_lock);
+      if (sending.owns_lock()) goodbye.Say();
     }
-    if (socket) {
-      WinHttpWebSocketShutdown(socket, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
-      // Closing the handle also ends a receive blocked on another thread.
-      WinHttpCloseHandle(socket);
-    }
+    // Closing the handle also ends a send or a receive blocked on another thread.
+    goodbye.End();
   }
 
 private:
   bool Send(WINHTTP_WEB_SOCKET_BUFFER_TYPE type, const void* data, size_t size) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    const std::lock_guard<std::mutex> sending(send_mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     if (!socket_ || closed_) return false;
-    return WinHttpWebSocketSend(socket_, type, const_cast<void*>(data), DWORD(size)) == NO_ERROR;
+    const HINTERNET socket = socket_;
+    lock.unlock();
+    if (WinHttpWebSocketSend(socket, type, const_cast<void*>(data), DWORD(size)) == NO_ERROR) return true;
+    EndBrokenStream();
+    return false;
   }
 
-  std::mutex mutex_;
+  // The service may hold half a message, which no other can follow; the reader ends too, and the link reconnects.
+  void EndBrokenStream() {
+    if (const HINTERNET socket = TakeHandle()) WinHttpCloseHandle(socket);
+  }
+
+  // Whoever takes the handle closes it; nothing starts on it any more.
+  HINTERNET TakeHandle() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    closed_ = true;
+    return std::exchange(socket_, nullptr);
+  }
+
+  std::mutex mutex_;       // the handle; never held during a transfer
+  std::mutex send_mutex_;  // one message at a time
   HINTERNET session_;
   HINTERNET connection_;
   HINTERNET socket_;
@@ -122,12 +169,19 @@ std::unique_ptr<WebSocket> WebSocket::connect(const std::string& url, int timeou
     return nullptr;
   }
   // Receives wait for the online service's keepalive answers (every 20 s); the link's own watchdog ends a silent socket.
-  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, 75000);
+  constexpr DWORD kReceiveLimitMs = 75000;
+  WinHttpSetTimeouts(session, timeout_ms, timeout_ms, timeout_ms, int(kReceiveLimitMs));
   HINTERNET connection = WinHttpConnect(session, Wide(parts.host).c_str(), parts.port, 0);
   HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", Wide(parts.path).c_str(), nullptr,
                             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                             parts.tls ? WINHTTP_FLAG_SECURE : 0)
                                    : nullptr;
+  if (request) {
+    DWORD answer_limit = DWORD(timeout_ms);
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &answer_limit, sizeof(answer_limit));
+    // A service that stays silent is bounded by the receive limit, not by the response one.
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_TIMEOUT, &answer_limit, sizeof(answer_limit));
+  }
   DWORD status = 0, size = sizeof(status);
   const bool upgraded = request && WinHttpSetOption(request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) &&
                           WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
@@ -135,6 +189,10 @@ std::unique_ptr<WebSocket> WebSocket::connect(const std::string& url, int timeou
                           WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                               WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
   const DWORD failure = upgraded ? 0 : GetLastError();
+  if (upgraded) {
+    DWORD receive_limit = kReceiveLimitMs;
+    WinHttpSetOption(request, WINHTTP_OPTION_RECEIVE_TIMEOUT, &receive_limit, sizeof(receive_limit));
+  }
   HINTERNET socket = upgraded && status == 101 ? WinHttpWebSocketCompleteUpgrade(request, 0) : nullptr;
   if (request) WinHttpCloseHandle(request);
   if (!socket) {

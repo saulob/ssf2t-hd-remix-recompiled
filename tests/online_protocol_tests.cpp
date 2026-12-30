@@ -49,10 +49,10 @@ void TestRequestsAreWellFormed() {
         Contains(endpoint, "\"port\":7001") && Contains(endpoint, "\"lan\":[\"127.0.0.1\",\"192.168.1.5\"]") &&
         !Contains(endpoint, "public_ip") && !Contains(endpoint, "public_port"));
   // The STUN-mapped endpoint goes whole: its own port, never the local one.
-  const std::string mapped = EncodeMatchEndpoint(6, "m1", 7001, {}, "179.113.149.63", 54114);
-  CHECK(Contains(mapped, "\"port\":7001") && Contains(mapped, "\"public_ip\":\"179.113.149.63\"") &&
+  const std::string mapped = EncodeMatchEndpoint(6, "m1", 7001, {}, "20.60.70.80", 54114);
+  CHECK(Contains(mapped, "\"port\":7001") && Contains(mapped, "\"public_ip\":\"20.60.70.80\"") &&
         Contains(mapped, "\"public_port\":54114"));
-  CHECK(!Contains(EncodeMatchEndpoint(6, "m1", 7001, {}, "179.113.149.63", 0), "public_ip"));
+  CHECK(!Contains(EncodeMatchEndpoint(6, "m1", 7001, {}, "20.60.70.80", 0), "public_ip"));
   CHECK(!Contains(EncodeMatchEndpoint(6, "m1", 7001, {}, "", 54114), "public_port"));
   CHECK(Contains(EncodeMatchReady(1, "m1", false), "\"ready\":false") && Contains(EncodeMatchLeave(1, "m1"), "match.leave") &&
         Contains(EncodeMatchResume(1, "m1"), "match.resume"));
@@ -100,12 +100,12 @@ void TestEventsDecode() {
   CHECK(peer->peer.public_ip.empty() && peer->peer.public_port == 0);
   const auto mapped_peer = DecodeServerMessage(
       "{\"ev\":\"match.peer\",\"match\":\"m1\",\"role\":\"host\",\"ip\":\"2804:14d::1\",\"port\":7001,"
-      "\"public_ip\":\"177.18.65.229\",\"public_port\":57219}");
-  CHECK(mapped_peer && mapped_peer->peer.ip == "2804:14d::1" && mapped_peer->peer.public_ip == "177.18.65.229" &&
+      "\"public_ip\":\"20.30.40.50\",\"public_port\":57219}");
+  CHECK(mapped_peer && mapped_peer->peer.ip == "2804:14d::1" && mapped_peer->peer.public_ip == "20.30.40.50" &&
         mapped_peer->peer.public_port == 57219);
-  for (const char* bad : {"\"public_ip\":\"177.18.65.229\",\"public_port\":0",
-                          "\"public_ip\":\"177.18.65.229\",\"public_port\":70000",
-                          "\"public_ip\":\"177.18.65.229\"", "\"public_port\":57219",
+  for (const char* bad : {"\"public_ip\":\"20.30.40.50\",\"public_port\":0",
+                          "\"public_ip\":\"20.30.40.50\",\"public_port\":70000",
+                          "\"public_ip\":\"20.30.40.50\"", "\"public_port\":57219",
                           "\"public_ip\":\"\",\"public_port\":57219"}) {
     const auto partial = DecodeServerMessage(
         std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"role\":\"host\",\"ip\":\"1.2.3.4\",\"port\":7001,") + bad + "}");
@@ -222,12 +222,12 @@ void TestRecoveryOnTheWire() {
   CHECK(EncodeMatchLeave(2, "m1", "connect_failed") ==
         "{\"op\":\"match.leave\",\"seq\":2,\"match\":\"m1\",\"why\":\"connect_failed\"}");
 
-  const std::string invite = "{\"id\":\"i1\",\"session\":\"00112233445566aa\",\"player\":\"ABCD-2345\",\"name\":\"SauloB\","
+  const std::string invite = "{\"id\":\"i1\",\"session\":\"00112233445566aa\",\"player\":\"ABCD-2345\",\"name\":\"RobinB\","
                              "\"guest\":\"tu023\",\"build\":1,\"slots\":2,\"rules\":{\"rounds\":2},\"left\":1500}";
   const auto kept = DecodeServerMessage(
       "{\"re\":1,\"code\":\"ok\",\"capabilities\":{\"protocol_version\":3,\"match_recovery\":true},\"recovery\":{\"window_ms\":30000,"
       "\"match\":{\"session\":\"00112233445566aa\",\"match\":\"m1\",\"role\":\"host\",\"guest\":\"tu023\",\"build\":1,"
-      "\"peer\":{\"player\":\"ABCD-2345\",\"name\":\"SauloB\"}},\"invites\":[" + invite + ",{\"id\":\"\"},7]}}");
+      "\"peer\":{\"player\":\"ABCD-2345\",\"name\":\"RobinB\"}},\"invites\":[" + invite + ",{\"id\":\"\"},7]}}");
   CHECK(kept && kept->capabilities && kept->capabilities->match_recovery && kept->recovery);
   CHECK(kept && kept->recovery && kept->recovery->match && kept->recovery->match->match == "m1");
   CHECK(kept && kept->recovery && kept->recovery->invites.size() == 1 && kept->recovery->invites[0].left == 1.5);
@@ -246,7 +246,7 @@ void TestRecoveryOnTheWire() {
 // The relay's signalling: the client says it can relay, the service says what it can do, a relayed match carries its
 // token, the host's transport choice reaches the joiner, and a relay that ends says why.
 void TestRelaySignalling() {
-  HelloFields hello{"base013", 1, "ABCD-2345", "tok", "Saulo", "0.2.2", "Windows", true, true};
+  HelloFields hello{"base013", 1, "ABCD-2345", "tok", "Robin", "0.2.2", "Windows", true, true};
   CHECK(Contains(EncodeHello(1, hello), ",\"relay\":true"));
   hello.relay = false;
   CHECK(!Contains(EncodeHello(1, hello), "relay"));
@@ -265,11 +265,11 @@ void TestRelaySignalling() {
 
   const auto created = DecodeServerMessage(
       "{\"ev\":\"match.created\",\"session\":\"s1\",\"match\":\"m1\",\"role\":\"host\",\"guest\":\"base013\","
-      "\"build\":1,\"peer\":{\"player\":\"EFGH-6789\",\"name\":\"Munari\"},\"relay_token\":4000000000}");
+      "\"build\":1,\"peer\":{\"player\":\"EFGH-6789\",\"name\":\"Murray\"},\"relay_token\":4000000000}");
   CHECK(created && created->match && created->match->relay_token == 4000000000u);
   const auto joined = DecodeServerMessage(
       "{\"re\":5,\"code\":\"ok\",\"session\":\"s1\",\"match\":\"m1\",\"role\":\"join\",\"guest\":\"base013\","
-      "\"build\":1,\"peer\":{\"player\":\"ABCD-2345\",\"name\":\"Saulo\"},\"relay_token\":77}");
+      "\"build\":1,\"peer\":{\"player\":\"ABCD-2345\",\"name\":\"Robin\"},\"relay_token\":77}");
   CHECK(joined && joined->match && joined->match->relay_token == 77);
   for (const char* token : {"-1", "4294967296", "\"77\"", "0"}) {
     const auto odd = DecodeServerMessage(std::string("{\"ev\":\"match.created\",\"match\":\"m1\",\"role\":\"host\","

@@ -373,8 +373,8 @@ BugReportPackage ReportOf(const fs::path& file) {
   log.path = file;
   log.name = file.filename().string();
   PrivateFacts facts;
-  facts.user_names = {"SauloB"};
-  facts.profile_folders = {"C:\\Users\\SauloB"};
+  facts.user_names = {"RobinB"};
+  facts.profile_folders = {"C:\\Users\\RobinB"};
   const BuildResult built = BuildBugReport("There is black at the edges of the fight area", log, {}, facts);
   Expect(built.package.has_value(), kReport, "the report is built");
   return built.package.value_or(BugReportPackage{});
@@ -387,7 +387,7 @@ void ShortenedReports() {
     Session session(kPlayer, true);
     REXLOG_INFO("Swap chain: 1920x1080 | buffers=3 | present=flip discard | vsync=on");
     REXLOG_INFO("Audio output: driver=wasapi | 48000 Hz | 2 channels");
-    REXLOG_INFO("Player settings: loaded from C:\\Users\\SauloB\\settings.toml");
+    REXLOG_INFO("Player settings: loaded from C:\\Users\\RobinB\\settings.toml");
     session.Play();
     session.Frames(Drawn(0), 3);
     session.GoesOn(filler * kLines);
@@ -409,7 +409,7 @@ void ShortenedReports() {
                              "Runtime fight area:", "Runtime arena:"}) {
       Expect(Count(text, mark) == 1, kOthers, where + ", " + mark);
     }
-    Expect(!Has(text, "SauloB"), kPrivate, where);
+    Expect(!Has(text, "RobinB"), kPrivate, where);
     Expect(Has(text, "Runtime arena:") && Has(BugReportPreviewText(package), text), kPreview, where);
   }
 }
@@ -438,10 +438,10 @@ void OlderLogs() {
 void PrivateNames() {
   Session session(kPlayer, true);
   session.Play();
-  REXLOG_INFO("Runtime arena: stage=the stage of SauloB in C:\\Users\\SauloB\\x");
+  REXLOG_INFO("Runtime arena: stage=the stage of RobinB in C:\\Users\\RobinB\\x");
   session.GoesOn(2000);
   const std::string text = ReportOf(session.file()).Value("log_text");
-  Expect(Has(text, "Runtime arena:") && !Has(text, "SauloB"), kPrivate, LastWith(text, "Runtime arena:"));
+  Expect(Has(text, "Runtime arena:") && !Has(text, "RobinB"), kPrivate, LastWith(text, "Runtime arena:"));
 }
 
 std::string CrashField(const FightAreaState& state) {

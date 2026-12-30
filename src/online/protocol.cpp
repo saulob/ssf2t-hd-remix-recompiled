@@ -4,6 +4,7 @@
 #include <cctype>
 
 #include "localization/ui_text.h"
+#include "port_version.h"
 #include "updater/json.h"
 
 namespace ssf2t::online {
@@ -260,7 +261,9 @@ std::optional<std::vector<IncidentStatus>> ReadIncidentStatuses(const json::Valu
     const auto updated = row.Find("status_updated_at") && row.Find("status_updated_at")->IsNumber()
                              ? row.Find("status_updated_at")->AsInt64()
                              : std::nullopt;
-    out.push_back({StringOf(row.Find("ticket")), StringOf(row.Find("status")), updated.value_or(0),
+    // `status` is one a 0.4.0 launcher knows; `current_status` comes along when the real one is newer.
+    const std::string current = StringOf(row.Find("current_status"));
+    out.push_back({StringOf(row.Find("ticket")), current.empty() ? StringOf(row.Find("status")) : current, updated.value_or(0),
                    StringOf(row.Find("fixed_version")), StringOf(row.Find("player_message")),
                    StringOf(row.Find("test_feedback"))});
     if (out.back().ticket.empty()) return std::nullopt;
@@ -641,7 +644,7 @@ std::string FriendStatusLine(const Friend& entry) {
     default: line = Tr("Online"); break;
   }
   if (!entry.platform.empty()) line += Tr(" \xC2\xB7 ") + entry.platform;
-  if (!entry.version.empty()) line += Tr(" \xC2\xB7 v") + entry.version;
+  if (!entry.version.empty()) line += Tr(" \xC2\xB7 v") + PublicVersion(entry.version);
   return line;
 }
 

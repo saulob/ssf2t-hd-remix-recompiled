@@ -42,6 +42,8 @@ void ApplyAspectRatio(rex::SettingLayer layer);
 
 // Sets kernel.user_language, which the title reads once at startup, from ssf2t.language.
 void ApplyLanguage(rex::SettingLayer layer = rex::SettingLayer::kRuntime);
+// The language of the port's own messages, before the launcher and the game apply theirs.
+void SelectSavedLanguage();
 
 // Sets kernel.local_player_N_name from ssf2t.player_N_name.
 void ApplyPlayerNames(rex::SettingLayer layer = rex::SettingLayer::kRuntime);

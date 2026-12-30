@@ -228,15 +228,15 @@ void TestCleanExit() {
 void TestPrivacy() {
   std::printf("absolute paths are reduced to file names\n");
   ssf2t::StartupDiagnostics diagnostics = Sample();
-  diagnostics.game.executable = "C:\\Users\\Saulo\\Documents\\Games\\default.xex";
+  diagnostics.game.executable = "C:\\Users\\Robin\\Documents\\Games\\default.xex";
   const std::string text = Join(ssf2t::FormatStartupDiagnostics(diagnostics));
   CHECK(Has(text, "default.xex"));
   CHECK(!Has(text, "C:\\Users"));
-  CHECK(!Has(text, "Saulo"));
+  CHECK(!Has(text, "Robin"));
   CHECK(!Has(text, "Documents"));
 
-  CHECK(ssf2t::FileNameOnly("C:\\Users\\Saulo\\Documents\\Games\\default.xex") == "default.xex");
-  CHECK(ssf2t::FileNameOnly("/home/saulo/games/default.xex") == "default.xex");
+  CHECK(ssf2t::FileNameOnly("C:\\Users\\Robin\\Documents\\Games\\default.xex") == "default.xex");
+  CHECK(ssf2t::FileNameOnly("/home/robin/games/default.xex") == "default.xex");
   CHECK(ssf2t::FileNameOnly("default.xex") == "default.xex");
 }
 

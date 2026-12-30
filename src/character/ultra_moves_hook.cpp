@@ -694,7 +694,7 @@ void StepTeleport(PPCContext& ctx, uint8_t* base, uint32_t fighter, int side) {
       const DashParameters dash = DashFor(move.variant, U8(base, fighter + kFacing) != 0);
       GuestStoreBE16(base, fighter + kSlide, 0);
       SetU8(base, fighter + kUntargetable, 1);
-      move.dash = {dash.velocity, dash.deceleration, dash.threshold};
+      move.dash = {dash.velocity, dash.deceleration, dash.threshold, 0};
       move.phase = HostMovePhase::kDash;
       return;
     }

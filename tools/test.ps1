@@ -19,7 +19,7 @@
 
   Every check runs even after one fails. Step results are PASS, FAIL, CRASH, TIMEOUT, BLOCKED, NOT RUN or SKIPPED.
   Exit 0: everything passed. Exit 1: something required failed, crashed, timed out, was blocked or could not run, or
-  the run was interrupted (Ctrl+C included; Windows PowerShell 5.1 cannot run this script and
+  the run was interrupted or out of time (Ctrl+C included; Windows PowerShell 5.1 cannot run this script and
   "powershell.exe -File" also exits 1). Exit 2: nothing failed, but steps were left out on purpose (-Filter, -Platform, -SkipRuntime,
   -SkipLinux), so the run is partial and is not the parity gate.
 
@@ -43,9 +43,19 @@
 .PARAMETER List
   Show the step ids and names, then exit. Nothing is run and no log folder is made.
 
+.PARAMETER Resume
+  Run only what has no valid result yet: steps that failed, never ran or were stopped, and steps whose program, libraries,
+  sources, scripts, game files, arguments or machine changed since they passed. A result that still holds is shown as
+  REUSED with the run it comes from. Without it every selected step runs.
+
+.PARAMETER MaxMinutes
+  Time limit of the whole run, Windows and Linux together (default 60; 0 for none). A step that would not end in time does
+  not start, and what still runs at the limit is stopped. Such a run is INCOMPLETE (exit 1); -Resume continues it.
+
 .PARAMETER Jobs
-  How many steps run at once (default: up to 4). Steps that share files, timing or the machine always run alone. When
-  given, it also limits the compile jobs of the Windows build (ub-run already limits the Linux one to 4).
+  How many steps run at once (default: a quarter of the processors, up to 8, as far as the free memory allows). Steps that
+  share files, timing or the machine always run alone. When given, it also limits the compile jobs of the Windows build
+  (ub-run already limits the Linux ones to 4).
 
 .PARAMETER Timeout
   Seconds any one test step may take, instead of the defaults (600 for a suite, 900 for Node and script checks).
@@ -68,6 +78,7 @@
   .\tools\test.ps1 -Filter netplay
   .\tools\test.ps1 -Platform Windows -Filter 'localization*' -Verbose
   .\tools\test.ps1 -Filter issue-23 -FailFast -ShowFailures
+  .\tools\test.ps1 -Resume          # continue: only what has no valid result yet
   .\tools\test.ps1 -SkipLinux       # Windows checks only (partial)
   .\tools\test.ps1 -SkipRuntime     # no Windows C++ build or suites (partial)
   $env:SSF2T_WSL_DISTRO = 'OtherBuild'; .\tools\test.ps1    # another WSL distro; the default is UbuntuBuild
@@ -88,6 +99,9 @@ param(
     [switch]$List,
     [ValidateRange(1, 16)]
     [int]$Jobs,
+    [switch]$Resume,
+    [ValidateRange(0, 1440)]
+    [int]$MaxMinutes = 60,
     [ValidateRange(1, 86400)]
     [int]$Timeout,
     [switch]$ShowFailures,
@@ -105,6 +119,7 @@ trap { Stop-ValidationInterrupt; break }
 Start-ValidationInterrupt
 $CommandLine = (@('.\tools\test.ps1') + @($PSBoundParameters.GetEnumerator() | ForEach-Object {
             if ($_.Value -is [Management.Automation.SwitchParameter]) { "-$($_.Key)" } else { "-$($_.Key) $($_.Value -join ',')" } })) -join ' '
+$ResumeCommand = if ($Resume) { $CommandLine } else { "$CommandLine -Resume" }
 $BuildDir = if (-not $BuildDir) { Join-Path $Root 'build' } elseif ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $Root $BuildDir }
 $Filter = @($Filter | ForEach-Object { "$_" -split ',' } | Where-Object { $_ })
 $Registry = Read-IssueRegistry (Join-Path $PSScriptRoot 'issues.json')
@@ -127,7 +142,7 @@ $AkumaMatrix = $Filter -contains 'issue-13-matrix'
 $LogBenchmark = $Filter -contains 'runner-log-benchmark'
 $Filter = @($Filter | ForEach-Object { if ($FilterAliases.ContainsKey($_)) { $FilterAliases[$_] } else { $_ } })
 $JobsGiven = $PSBoundParameters.ContainsKey('Jobs')
-$JobCount = if ($JobsGiven) { $Jobs } else { [Math]::Min(4, [Environment]::ProcessorCount) }
+$JobCount = if ($JobsGiven) { $Jobs } else { Get-ValidationJobs ([Environment]::ProcessorCount) ([Ssf2tMemory]::FreeGigabytes()) }
 $IncludeWindows = $Platform -ne 'Linux'
 $IncludeLinux = $Platform -ne 'Windows' -and -not $SkipLinux
 $Lobby = Join-Path $Root 'server\ssf2t-lobby'
@@ -161,6 +176,18 @@ $Suites = @(
     @('guest parity: address pairs on the real images', 'guest_parity pairs', 'Base013/TU023 pairs', 'Hooks and patches'),
     @('guest parity: Base013 fingerprints on the real image', 'guest_parity base013', 'Base013', 'Hooks and patches'),
     @('guest parity: TU023 fingerprints on the real image', 'guest_parity tu023', 'TU023', 'Hooks and patches'),
+    @('release-050-parity: every hook and guest address is the same code or data in both images', 'hook_equivalence --case=all', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a hook without its Base013 side is caught', 'hook_equivalence --defect=missing_base', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a hook without its TU023 side is caught', 'hook_equivalence --defect=missing_tu', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: an address that is wrong in one image is caught', 'hook_equivalence --defect=shifted_address', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a hook on another function is caught', 'hook_equivalence --defect=other_function', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a hook on a function with the same code but another purpose is caught', 'hook_equivalence --defect=twin_function', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a wrong return site is caught', 'hook_equivalence --defect=shifted_site', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a wrong data address is caught', 'hook_equivalence --defect=shifted_data', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: the HUD name hook on its twin function is caught', 'hook_equivalence --defect=name_twin', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: the connection status hook on another network function is caught', 'hook_equivalence --defect=status_twin', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a shifted connection status hook is caught', 'hook_equivalence --defect=status_shifted', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
+    @('release-050-parity counterproof: a hook moved to the same wrong function in both images is caught', 'hook_equivalence --defect=role_moved_in_both', 'Base013', 'TU023', 'Base013/TU023 pairs', 'Hooks and patches'),
     @('global feature parity: source (every build and platform)', 'global_feature_parity static', 'Global feature parity', 'Base013', 'TU023', 'Hooks and patches', 'Windows platform paths', 'Linux platform paths'),
     @('global feature parity: real images', 'global_feature_parity images', 'Global feature parity', 'Base013', 'TU023', 'Hooks and patches'),
     @('guest build (both images in one program)', 'guest_build', 'Base013', 'TU023'),
@@ -189,6 +216,25 @@ $Suites = @(
     @('online protocol', 'online_protocol', 'Online protocol'),
     @('online identity', 'online_identity', 'Online protocol', 'Saves / user data'),
     @('online service', 'online_service', 'Online protocol', 'Direct / Relay', 'Player Match', 'Multiple fights / matches', 'Online parity'),
+    @('post-040-review counterproof: a match left as the link fell and never left again is caught', 'online_service_defect --defect=leave_not_resent', 'Online protocol', 'Player Match'),
+    @('post-040-review counterproof: a room closed as the link fell and left open is caught', 'online_service_defect --defect=cancel_not_resent', 'Online protocol', 'Player Match'),
+    @('post-040-review counterproof: a refused invite that still reserves the seat is caught', 'online_service_defect --defect=failed_invite_kept', 'Online protocol', 'Player Match'),
+    @('release-050-parity counterproof: a refused sign-in that is tried again every second is caught', 'online_service_defect --defect=refused_sign_in_hammers', 'Online protocol', 'Player Match'),
+    @('release-050-parity counterproof: a room whose answer was lost and that stays open is caught', 'online_service_defect --defect=unanswered_room_kept', 'Online protocol', 'Player Match'),
+    @('release-050-parity counterproof: a room that stays open when Online is turned off is caught', 'online_service_defect --defect=unanswered_room_kept_when_off', 'Online protocol', 'Player Match'),
+    @('release-050-parity: one WebSocket stream used by several threads (waiting reader, close, stuck send, lost and silent service)', 'websocket_threads', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a stuck send that holds the reader and the close is caught', 'websocket_threads_defect --defect=stuck_send_holds_stream', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity: the WebSocket on Windows: read, send, close and a lost service in every order (WinHTTP''s own rules)', 'websocket_winhttp', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a stream that goes on after half a message is caught', 'websocket_winhttp_defect --defect=failed_send_goes_on', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a close that waits for a silent service is caught', 'websocket_winhttp_defect --defect=stuck_goodbye_holds_close', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a goodbye sent in the middle of a message is caught', 'websocket_winhttp_defect --defect=goodbye_during_send', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: two messages sent at once is caught', 'websocket_winhttp_defect --defect=sends_overlap', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a connection left open after its stream is caught', 'websocket_winhttp_defect --defect=session_left_open', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity: UPnP against a router that hangs up, refuses, stays silent or cuts its answer', 'upnp_socket', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a UPnP answer cut off in its head is caught', 'upnp_socket_defect --defect=truncated_head', 'Online protocol', 'Direct / Relay'),
+    @('release-050-parity counterproof: a UPnP description that is cut off is caught', 'upnp_socket_defect --defect=truncated_description', 'Online protocol', 'Direct / Relay'),
+    @('post-040-review counterproof: an earlier online name left in a shared log is caught', 'log_scrubber_defect --defect=earlier_name_kept', 'Online protocol', 'Saves / user data'),
+    @('release-050-parity counterproof: a user name read in the code page that stays in the report is caught', 'log_scrubber_defect --defect=system_name_in_code_page', 'Online protocol', 'Saves / user data'),
     @('fight telemetry (reporter, guest reads on both images, queue, wire)', 'fight_telemetry', 'Fight telemetry', 'Base013', 'TU023', 'Online protocol', 'Direct / Relay', 'Multiple fights / matches', 'Hooks and patches', 'Online parity'),
     @('secret characters (negotiation rule, select gating, rollback host state, validation)', 'secret_select', 'Online protocol', 'Rollback', 'Base013', 'TU023', 'Multiple fights / matches'),
     @('violent ken (identity, navigation, negotiation, moves, gameplay package)', 'violent_ken', 'Online protocol', 'Rollback', 'Base013', 'TU023', 'Multiple fights / matches'),
@@ -224,12 +270,14 @@ $Suites = @(
     @('pre-release-stability counterproof: the guest''s own way to a closed Akuma is caught', 'select_safety_defect --defect=guest_grid_left_open', 'Base013', 'TU023', 'Hooks and patches'),
     @('pre-release-stability counterproof: an Akuma who loses his palette beside Evil Ryu is caught', 'select_safety_defect --defect=akuma_palette_lent', 'Base013', 'TU023', 'Hooks and patches'),
     @('pre-release-stability counterproof: a file name of another language that stops the port is caught', 'select_safety_defect --defect=names_need_code_page', 'Base013', 'TU023', 'Hooks and patches'),
+    @('release-050-final-recovery counterproof: copies of the suite in one folder are caught', 'select_safety_defect --defect=folder_shared', 'Base013', 'TU023', 'Validation runner'),
     @('pre-release-stability: an online fight starts from one state on both sides, or ends for both in a limited time', 'fight_start', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability counterproof: a refused fight that holds both players is caught', 'fight_start_defect --defect=refusal_never_ends', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability counterproof: a player left waiting for an answer is caught', 'fight_start_defect --defect=no_answer_never_ends', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability counterproof: a slow start cut short is caught', 'fight_start_defect --defect=stage_time_carried', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability counterproof: a fight from two different states is caught', 'fight_start_defect --defect=different_state_accepted', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability counterproof: a match given up because its host was busy is caught', 'fight_start_defect --defect=busy_host_given_up', 'Rollback', 'Frame Zero', 'Player Match'),
+    @('post-040-review counterproof: a joiner left to run alone after a late or busy host is caught', 'fight_start_defect --defect=held_start_dropped', 'Rollback', 'Frame Zero', 'Player Match'),
     @('pre-release-stability: the sound cut held at the end of a match, with threads that meet at chosen points', 'fade_cut', 'Base013', 'TU023', 'Hooks and patches'),
     @('pre-release-stability counterproof: a held cut read after its lock is caught', 'fade_cut --defect=cut_read_after_unlock', 'Base013', 'TU023', 'Hooks and patches'),
     @('pre-release-stability counterproof: a lock held while the game runs its sounds is caught', 'fade_cut --defect=lock_over_the_game', 'Base013', 'TU023', 'Hooks and patches'),
@@ -264,6 +312,7 @@ $Suites = @(
     @('akuma setting', 'akuma_setting', 'Settings', 'Base013', 'TU023'),
     @('fighter identity', 'fighter_identity', 'Base013', 'TU023'),
     @('rollback counterproof: a crash, a hang, a cut trace or another failure proves nothing', 'rollback_verdict', 'Base013', 'TU023', 'Rollback'),
+    @('release-050-parity: only the exact failures of two whole walks count as a detection', 'defect_verdict', 'Base013', 'TU023', 'Rollback'),
     @('ultra navigation', 'ultra_navigation', 'Base013', 'TU023'),
     @('ultra portraits', 'ultra_portraits', 'Base013', 'TU023'),
     @('ultra select presentation', 'ultra_select_presentation', 'Base013', 'TU023'),
@@ -287,6 +336,7 @@ $Suites = @(
     @('bug report feedback counterproof: a status change taken for a message is caught', 'report_tracker_status_as_reply_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('bug report feedback counterproof: reports of 0.4.0 lost on loading is caught', 'report_tracker_old_file_dropped_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('bug report feedback counterproof: a file on which 0.4.0 loses a report is caught', 'report_tracker_old_launcher_loses_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
+    @('release-050-parity counterproof: a newer report status read behind the older one is caught', 'report_tracker_current_status_ignored_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('bug report feedback counterproof: an answer lost after a restart is caught', 'report_tracker_answer_forgotten_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('bug report feedback counterproof: a network failure taken for a removed report is caught', 'report_tracker_failure_as_removed_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
     @('bug report feedback counterproof: a crash named on another session''s log is caught', 'report_tracker_crash_of_another_log_mutant', 'Launcher controls', 'Saves / user data', 'Online protocol'),
@@ -409,6 +459,16 @@ $Suites = @(
     @('achievements', 'achievement', 'Achievements'),
     @('achievement metadata (real game files)', 'achievement_metadata', 'Achievements'),
     @('updater', 'update', 'Updates', 'Saves / user data'),
+    @('release-050-parity: from v0.4.0 to this version with the updater of this tree (tags, packages, damaged downloads, player files, failed installs)', 'version_update', 'Updates', 'Saves / user data'),
+    @('release-050-parity: the updater v0.4.0 shipped is offered this version, downloads it and installs it', 'public_updater', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: a tag of two numbers, which v0.4.0 never sees, is caught', 'public_updater --defect=tag_of_two_numbers', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: a package name v0.4.0 does not look for is caught', 'public_updater --defect=package_renamed', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: versions compared as text are caught', 'version_update_defect --defect=numbers_compared_as_text', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: a damaged package that is accepted is caught', 'version_update_defect --defect=damaged_package_accepted', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: an update that writes over a player''s file is caught', 'version_update_defect --defect=player_files_replaced', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: a failed update that leaves mixed files is caught', 'version_update_defect --defect=failed_update_left_half', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: a player''s file removed with the old runtime is caught', 'version_update_defect --defect=player_file_removed', 'Updates', 'Saves / user data'),
+    @('release-050-parity counterproof: an older version shown shortened is caught', 'version_update_defect --defect=old_versions_shortened', 'Updates', 'Saves / user data'),
     @('log path', 'log_path', 'Saves / user data'),
     @('guest clock', 'guest_clock', 'Core runtime'),
     @('issue 2: system file dialogs (portal, zenity, kdialog, Windows; order, cancel, failures)', 'file_dialog', 'Core runtime', 'Launcher controls', 'Windows platform paths', 'Linux platform paths'),
@@ -422,6 +482,7 @@ $Suites = @(
     @('issue 2 counterproof: an incompatible file that is accepted is caught', 'file_browser_incompatible_accepted_mutant', 'Launcher controls'),
     @('issue 2 counterproof: a write while browsing (the AppImage mount) is caught', 'file_browser_writes_in_mount_mutant', 'Launcher controls'),
     @('issue 2 counterproof: an incomplete listing shown as complete is caught', 'file_browser_silent_partial_mutant', 'Launcher controls'),
+    @('release-050-parity counterproof: a user folder read in the code page that is lost is caught', 'file_browser_home_in_code_page_mutant', 'Launcher controls', 'Windows platform paths'),
     @('issue 2 counterproof: a launcher without its own picker is caught', 'file_picker_no_fallback_mutant', 'Launcher controls'),
     @('issue 2 counterproof: a selection that never reaches the installer is caught', 'file_picker_never_delivered_mutant', 'Launcher controls'),
     @('issue 2 counterproof: a focus that is lost on closing is caught', 'file_picker_focus_lost_mutant', 'Launcher controls'),
@@ -532,6 +593,9 @@ $Suites = @(
     @('launcher performance counterproof: operations that stop while minimized are caught', 'launcher_loop_work_suspended_mutant', 'Launcher controls', 'Core runtime'),
     @('launcher performance counterproof: textures created again every frame are caught', 'launcher_host_textures_every_frame_mutant', 'Launcher controls', 'Display / Graphics'),
     @('launcher performance counterproof: fonts rebuilt without a change of scale are caught', 'launcher_host_fonts_every_frame_mutant', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: a frame drawn while the renderer is replaced is caught', 'launcher_host_redraw_while_replaced_mutant', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: a frame drawn after the last renderer is gone is caught', 'launcher_host_drawn_without_renderer_mutant', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: an event handed over after the last renderer is gone is caught', 'launcher_host_events_without_renderer_mutant', 'Launcher controls', 'Display / Graphics'),
     @('launcher performance counterproof: a launcher that stays after Play is caught', 'launcher_loop_stays_after_play_mutant', 'Launcher controls', 'Core runtime'),
     @('launcher performance counterproof: two games for a repeated Play are caught', 'launcher_session_second_game_mutant', 'Launcher controls', 'Core runtime'),
     @('launcher performance counterproof: a launcher window open during the game is caught', 'launcher_host_open_during_game_mutant', 'Launcher controls', 'Core runtime'),
@@ -540,6 +604,11 @@ $Suites = @(
     @('launcher performance counterproof: a launcher that closes when the game did not start is caught', 'launcher_session_closed_without_game_mutant', 'Launcher controls', 'Core runtime'),
     @('launcher performance counterproof: a graphics card changed by the launcher is caught', 'launcher_handover_graphics_card_changed_mutant', 'Launcher controls', 'Settings'),
     @('launcher performance counterproof: a game''s frame limit changed by the launcher is caught', 'launcher_handover_frame_limit_changed_mutant', 'Launcher controls', 'Settings'),
+    @('release-050-parity: the launcher''s real pages in every window from 1280x720 to 2560x1440 at 225%, by mouse, keyboard and controller, in English and Portuguese', 'launcher_pages', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: pages that do not fit the sidebar at 1920x1080 and 225% is caught', 'launcher_pages --defect=last_pages_cut', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: a page description cut at the side is caught', 'launcher_pages --defect=description_cut', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: a message that runs under the launcher''s buttons is caught', 'launcher_pages --defect=message_under_buttons', 'Launcher controls', 'Display / Graphics'),
+    @('release-050-parity counterproof: a wrong start option explained in English to a Portuguese player is caught', 'launcher_handover_messages_always_english_mutant', 'Launcher controls', 'Settings'),
     @('physical heap stress', 'physical_heap_stress!', 'Core runtime'),
     @('title thread shutdown', 'title_thread_shutdown', 'Core runtime'),
     @('dispatch thread shutdown (repeated in child processes)', 'dispatch_shutdown', 'Core runtime'),
@@ -588,6 +657,9 @@ $Suites = @(
     @('SSF2-CJUTR7: counterproof: a client called while it leaves is caught', 'audio_worker_called_while_leaving_mutant', 'Core runtime', 'Hooks and patches'),
     @('SSF2-CJUTR7: counterproof: a client that waits for its own callback is caught', 'audio_worker_waits_for_itself_mutant', 'Core runtime', 'Hooks and patches'),
     @('SSF2-CJUTR7: counterproof: a frame from a client that is gone, the crash of the report, is caught', 'audio_worker_gone_client_submits_mutant', 'Core runtime', 'Hooks and patches'),
+    @('release-050-parity counterproof: one end signal for all audio clients, which leaves a thread waiting, is caught', 'audio_worker_one_signal_for_all_mutant', 'Core runtime', 'Hooks and patches'),
+    @('release-050-parity: a crash report names the guest address and thread and nothing else', 'crash_address', 'Core runtime', 'Hooks and patches'),
+    @('release-050-parity counterproof: a crash text that runs to the end of its buffer is caught', 'crash_address_whole_buffer_mutant', 'Core runtime', 'Hooks and patches'),
     @('SSF2-CJUTR7: where the runtime puts the threads of the game on 1 to 64 processors, and one warning', 'thread_processor', 'Core runtime', 'Hooks and patches'),
     @('SSF2-CJUTR7: counterproof: a warning with every GPU interrupt, as in 0.4.0, is caught', 'thread_processor_warning_every_call_mutant', 'Core runtime', 'Hooks and patches'),
     @('SSF2-CJUTR7: counterproof: threads bound to processors that do not exist are caught', 'thread_processor_binds_on_few_processors_mutant', 'Core runtime', 'Hooks and patches'),
@@ -605,7 +677,8 @@ $AloneSuites = @(
     'gpu_register_wake', 'gpu_fence_wait', 'input_source_latency', 'd3d12_transfer_short_circuit', 'd3d12_sampler_memo', 'd3d12_async_submission',
     'graphics_adapter', 'window_host', 'window_placement', 'dpi', 'netplay_online_game_socket', 'online_connection', 'relaunch',
     'log_path', 'log_filter', 'active_log', 'diagnostics', 'guest_clock', 'dispatch_shutdown', 'runtime_modules', 'log_digest', 'audio_output',
-    'audio_driver', 'audio_worker', 'file_dialog', 'file_picker', 'launcher_host', 'launcher_process'
+    'audio_driver', 'audio_worker', 'file_dialog', 'file_picker', 'launcher_host', 'launcher_process',
+    'websocket_threads', 'websocket_threads_defect', 'websocket_winhttp', 'websocket_winhttp_defect', 'upnp_socket', 'upnp_socket_defect'
 )
 
 $Plan = [Collections.Generic.List[object]]::new()
@@ -720,7 +793,29 @@ Add-NodeStep 'windows/node_reports' 'bug reports (protocol, answers, admin Bugs 
 Add-NodeStep 'windows/node_report_counterproofs' 'bug report counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/report_counterproofs.mjs')
 Add-NodeStep 'windows/node_recovery' 'SSF2-9VLGXF: matches and invites over lost connections, their ends, both client versions and both services (Worker, Node)' @('Player Match', 'Online protocol', 'Online parity', 'Worker') @('--test', 'test/recovery.test.js', 'test/lobby.test.js', 'test/secret.test.js')
 Add-NodeStep 'windows/node_recovery_counterproofs' 'SSF2-9VLGXF: counterproofs of the matches and invites of the Worker (Node)' @('Player Match', 'Worker') @('test/recovery_counterproofs.mjs')
+Add-NodeStep 'windows/node_next_version' 'release-050-parity: this version beside 0.4.0 on both services (lobby, friends, counts, reports, Node)' @('Worker', 'Online protocol', 'Dashboard') @('--test', 'test/next_version.test.js')
 Add-NodeStep 'windows/node_dumps' 'crash dumps (upload, limits, storage, migrations, admin download, Node)' @('Dashboard', 'Worker', 'Online protocol') @('--test', 'test/dumps.test.js')
+foreach ($case in @(
+        @('', 'a goodbye, the end of a process and the end of its output are told apart'),
+        @('goodbye_taken_for_the_end', 'counterproof: a goodbye taken for the end of the game is caught'),
+        @('held_output_unseen', 'counterproof: output that something still holds and nobody notices is caught'),
+        @('held_output_taken_for_a_hang', 'counterproof: held output taken for a game that hangs is caught'))) {
+    $defect, $title = $case
+    Add-NodeStep "windows/player_ending$(if ($defect) { "_--defect=$defect" })" "release-050-final-recovery: $title" @('Validation runner', 'Player Match') `
+        @(@((Join-Path $Root 'tests\player_ending_tests.mjs')) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }))
+}
+foreach ($case in @(
+        @('', 'a result is used again only while all it rests on is the same'),
+        @('libraries_ignored', 'counterproof: a new runtime that keeps old results is caught'),
+        @('source_reads_missed', 'counterproof: a source file a suite reads, and nobody counts, is caught'),
+        @('names_alone_compared', 'counterproof: other contents under the same name are caught'),
+        @('arguments_ignored', 'counterproof: another case of a suite taken for the same one is caught'),
+        @('build_folder_taken_for_source', 'counterproof: a build that takes back results it has nothing to do with is caught'),
+        @('change_during_run_unseen', 'counterproof: a file that changes while the steps run is caught'))) {
+    $defect, $title = $case
+    Add-NodeStep "windows/step_keys$(if ($defect) { "_--defect=$defect" })" "release-050-final-recovery: $title" @('Validation runner') `
+        @(@((Join-Path $Root 'tests\step_keys_tests.mjs')) + @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }))
+}
 Add-NodeStep 'windows/node_dump_counterproofs' 'crash dump counterproofs (Worker and admin page, Node)' @('Dashboard', 'Worker') @('test/dump_counterproofs.mjs')
 
 # mutations.mjs edits sources in place and restores them itself; a killed run cannot, so the runner does.
@@ -757,7 +852,7 @@ foreach ($mutation in @(
 # ---- Windows build and C++ suites ------------------------------------------------------------------------------
 
 $RuntimeLayout = Get-RuntimeLayout $Config $Root
-$BuildData = @{ Requires = @(); Compiled = $false; BadRuntime = $false; Ninja = ''; Targets = @('ssf2t_runtime_tests') }
+$BuildData = @{ Requires = @(); Compiled = $false; BadRuntime = $false; Ninja = ''; Ready = @{}; Targets = @('ssf2t_runtime_tests') }
 
 $PrepareBuild = {
     param($step)
@@ -812,14 +907,30 @@ $CheckRuntime = {
     }
 }
 
-# After a failed build a suite still runs only when ninja says its program is up to date: never a stale one.
+# After a failed build ninja says which programs are up to date. Two edges always run and are set apart: the one that
+# renews ninja's own file, and the check of the generated code, which then has to pass.
+function Test-ProgramReady($Build, [string]$Program) {
+    if (-not $Build.Data.Ready.ContainsKey($Program)) {
+        $ninja, $manifest, $renewal = $Build.Data.Ninja, (Join-Path $script:Run.Directory 'ready.ninja'), $false
+        [IO.File]::WriteAllLines($manifest, [string[]]@(foreach ($line in [IO.File]::ReadLines((Join-Path $BuildDir 'build.ninja'))) {
+                    $renewal = $line.StartsWith('build build.ninja') -or ($renewal -and $line.StartsWith(' '))
+                    if (-not $renewal) { $line }
+                }))
+        $pending = @(& $ninja -C $BuildDir -f $manifest -n $Program 2>&1 | ForEach-Object { "$_" })
+        $ready = -not $LASTEXITCODE -and -not @($pending | Where-Object { $_ -match '^\[' -and $_ -notmatch '\] Generated game code check$' }).Count
+        if ($ready) {
+            $null = & $ninja -C $BuildDir -f $manifest $Program 2>&1
+            $ready = -not $LASTEXITCODE
+        }
+        $Build.Data.Ready[$Program] = $ready
+    }
+    return $Build.Data.Ready[$Program]
+}
+
 function Get-BuildBlock([string]$Target) {
     $build = $script:Run.Steps['windows/build']
     if ($build.Status -eq 'PASS') { return }
-    if ($build.Data.Compiled -and -not $build.Data.BadRuntime) {
-        $dryRun = @(& $build.Data.Ninja -C $BuildDir -n "$Target.exe" 2>&1) -join "`n"
-        if (-not $LASTEXITCODE -and $dryRun -match 'no work to do') { return }
-    }
+    if ($build.Data.Compiled -and -not $build.Data.BadRuntime -and (Test-ProgramReady $build "$Target.exe")) { return }
     return @{ Status = 'BLOCKED'; Detail = "windows/build is $($build.Status): $($build.Detail)" }
 }
 
@@ -831,9 +942,9 @@ $SuiteReady = {
 }
 
 function New-SuiteStep([string]$Id, [string]$Name, [string[]]$In, [string]$Target, [string[]]$SuiteArgs = @(), [string]$Stage = 'Windows suites',
-    [switch]$Alone, [scriptblock]$Precheck = $SuiteReady, [scriptblock]$OnStart, [scriptblock]$OnStop, [scriptblock]$OnLine) {
+    [switch]$Alone, [scriptblock]$Precheck = $SuiteReady, [scriptblock]$OnStart, [scriptblock]$OnStop, [scriptblock]$OnLine, [string]$Lane) {
     New-ValidationStep -Id $Id -Name $Name -Stage $Stage -Areas $In -File (Join-Path $BuildDir "$Target.exe") -Arguments $SuiteArgs `
-        -Directory $Root -Alone:$Alone -Precheck $Precheck -OnStart $OnStart -OnStop $OnStop -OnLine $OnLine `
+        -Directory $Root -Alone:$Alone -Lane $Lane -Precheck $Precheck -OnStart $OnStart -OnStop $OnStop -OnLine $OnLine `
         -Data @{ Target = $Target; Requires = @('windows/build'); Targets = @{} }
 }
 
@@ -933,7 +1044,7 @@ foreach ($case in @(
             -In 'Player Match', 'Direct / Relay', 'Online protocol', 'Multiple fights / matches' `
             -Target $(if ($defect) { 'ssf2t_friend_match_defect_tests' } else { 'ssf2t_friend_match_tests' }) `
             -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) `
-            -Stage $UpdaterStage -Alone -OnStart $StartLobby -OnStop $StopLobby -Precheck {
+            -Stage $UpdaterStage -Lane 'friends' -OnStart $StartLobby -OnStop $StopLobby -Precheck {
             param($step)
             if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
             & $SuiteReady $step
@@ -1012,7 +1123,7 @@ foreach ($case in @(
             -In 'Player Match', 'Direct / Relay', 'Online protocol', 'Multiple fights / matches' `
             -Target $(if ($defect) { 'ssf2t_friend_invite_defect_tests' } else { 'ssf2t_friend_invite_tests' }) `
             -SuiteArgs @($defect | Where-Object { $_ } | ForEach-Object { "--defect=$_" }) `
-            -Stage $UpdaterStage -Alone -OnStart $StartMatchLobby -OnStop $StopLobby -Precheck {
+            -Stage $UpdaterStage -Lane 'friends' -OnStart $StartMatchLobby -OnStop $StopLobby -Precheck {
             param($step)
             if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
             & $SuiteReady $step
@@ -1032,8 +1143,8 @@ $PlayersReady = {
 function New-FightMatchStep([string]$Id, [string]$Name, [string[]]$In, [string]$Image, [string[]]$What, [string]$Stage = $UpdaterStage,
     [string]$Target = 'ssf2t_fight_player', [scriptblock]$OnStart) {
     $player = Join-Path $BuildDir "$Target.exe"
-    # Each run has its own lobby, ports and folders; only the games in WSL share a temporary folder.
-    New-ValidationStep -Id $Id -Name "SSF2-9VLGXF: $Name" -Stage $Stage -Areas $In -File $Node -Directory $Root -Alone:($What -contains '--host') -Timeout 900 `
+    # Each run has its own lobby, ports and folders, in WSL too. A game keeps a processor busy.
+    New-ValidationStep -Id $Id -Name "SSF2-9VLGXF: $Name" -Stage $Stage -Areas $In -File $Node -Directory $Root -Weight 2 -Timeout 900 `
         -Arguments (@((Join-Path $Root 'tests\fight_match.mjs'), '--image', $Image, '--player', $player) + $What) `
         -Precheck $PlayersReady -OnStart $OnStart -Data @{ Target = $Target; Player = $player; Requires = @('windows/build'); Targets = @{} }
 }
@@ -1048,6 +1159,7 @@ foreach ($image in 'base013', 'tu023') {
             @('stability', 'matches one after another, the service stops, a game is killed, games closed at any moment'),
             @('natural', 'a fight nobody interferes with, from full health to a knockout'),
             @('evening', $EveningTitle),
+            @('record', 'results guessed eight frames ahead and taken back, and one record of every match'),
             @('resources', 'memory, threads, handles and the rows of the service after many matches'))) {
         $scenario, $title = $case
         Add-Step (New-FightMatchStep -Id "windows/fight_match_${image}_$scenario" -Name "two recompiled games: $title ($image)" `
@@ -1066,12 +1178,33 @@ foreach ($case in @(
         @('report_differs', 'a winner the service hears wrong'),
         @('session_outlives_match', 'a session that goes on after its match'),
         @('natural_fight_helped', 'a fighter who gets health back'),
+        @('predicted_result_kept', 'a guessed result kept in the record after the rollback'),
         @('rollback_buffers_pile_up', 'saved frames kept after their fight'))) {
     $defect, $title = $case
     foreach ($image in 'tu023', 'base013') {
         $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
         Add-Step (New-FightMatchStep -Id "windows/fight_match_${image}_$defect" -Name "counterproof: $title is caught ($image)" `
                 -In $buildArea, 'Player Match', 'Direct / Relay', 'Rollback' -Image $image -What '--defect', $defect -Target 'ssf2t_fight_player_defect')
+    }
+}
+
+# Two games that play from the lobby to the Results in the game's own menus, with real rollback, and back.
+$ResultsTitle = 'from the lobby through the fight and its rollbacks to the Results, the rematch and the next match'
+$ResultsDefects = 'results_guess_counted', 'results_for_the_loser', 'results_lobby_blocked', 'results_rematch_keeps_winner', 'results_session_outlives_match'
+foreach ($image in 'base013', 'tu023') {
+    $buildArea = if ($image -eq 'tu023') { 'TU023' } else { 'Base013' }
+    foreach ($case in @(
+            @('', 'ssf2t_results_match_player', '--scenario', 'results', "release-050-parity: two recompiled games: $ResultsTitle"),
+            @('_defects', 'ssf2t_results_match_player_defect', '--defect', ($ResultsDefects -join ','),
+                'release-050-parity counterproof: a guessed result, the wrong winner, a blocked lobby, an old winner and a session left behind are caught'),
+            @('_original_moves', 'ssf2t_fight_player_defect', '--defect', 'original_moves,original_moves_violent',
+                'release-050-parity counterproof: an extra fighter who plays the moves of the original is caught'))) {
+        $suffix, $target, $kind, $what, $title = $case
+        $match = New-FightMatchStep -Id "windows/results_match_$image$suffix" -Name '' `
+            -In $buildArea, 'Player Match', 'Rollback', 'Multiple fights / matches' -Image $image -What $kind, $what -Target $target
+        $match.Name = "$title ($image)"
+        if ($suffix) { $match.Needs = @("windows/results_match_$image") }
+        Add-Step $match
     }
 }
 
@@ -1236,6 +1369,34 @@ foreach ($image in 'base013', 'tu023') {
                 -SuiteArgs @($image, $(if ($defect -eq 'menus') { '--report=SSF2-7365LS' } else { "--defect=$defect" })))
     }
     foreach ($case in @(
+            @('menus', 'two players through the lobby, the match, the Results, the lobby and the next match'),
+            @('results-ignored', 'a result the game does not count is caught'),
+            @('result-twice', 'a result counted twice is caught'),
+            @('wrong-winner', 'a result with the wrong winner is caught'),
+            @('secret-lost', 'an extra fighter counted as his carrier is caught'),
+            @('lobby-not-restored', 'Results that never lead back to the lobby are caught'),
+            @('session-kept', 'a session left behind after leaving is caught'),
+            @('rematch-keeps-state', 'a rematch that starts with the old winner is caught'),
+            @('next-match-blocked', 'a next match that cannot start is caught'))) {
+        $defect, $title = $case
+        Add-Step (New-SuiteStep -Id "windows/results_lobby_${image}_$defect" -Name "release-050-parity: $title ($image)" `
+                -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_menu_engine_tests' `
+                -SuiteArgs @($image, $(if ($defect -eq 'menus') { '--report=results' } else { "--defect=$defect" })))
+    }
+    foreach ($case in @(
+            @('matches', 'matches the game fights in its own menus, up to the Results, the lobby and the next match'),
+            @('results-ignored', 'a fought match the game does not count is caught'),
+            @('wrong-winner', 'a fought match with the wrong winner is caught'),
+            @('winner-stays', 'a winner screen that never ends is caught'),
+            @('fade-kept', 'a rollback at the end of a match that leaves the fade behind is caught'))) {
+        $defect, $title = $case
+        $fight = New-SuiteStep -Id "windows/results_fight_${image}_$defect" -Name "release-050-parity: $title ($image)" `
+            -In $buildArea, 'Player Match', 'Hooks and patches' -Target 'ssf2t_results_fight_tests' `
+            -SuiteArgs @($image, $(if ($defect -eq 'matches') { '--report=fought' } else { "--defect=fought-$defect" }))
+        if ($defect -ne 'matches') { $fight.Needs = @("windows/results_fight_${image}_matches") }
+        Add-Step $fight
+    }
+    foreach ($case in @(
             @('no-memory-sells', 'a menu file left as shipped when the guest has no memory is caught'),
             @('unsafe-menu-runs', 'a game that runs on after an unsafe menu file is caught'))) {
         $defect, $title = $case
@@ -1381,6 +1542,7 @@ foreach ($image in 'base013', 'tu023') {
             @('ground_bends', 'a ground that bends at its old end is caught'),
             @('stage_ends_uncovered', 'a stage that ends before the last column is caught'),
             @('far_layer_ends', 'a sky that ends inside the picture is caught'),
+            @('high_sky_ends', 'a sky that ends inside the picture while both fighters are in the air is caught'),
             @('far_layer_drifts', 'a sky too far from its place is caught'),
             @('layers_dropped', 'a layer dropped while it is still visible is caught'),
             @('layer_misplaced', 'a layer in the wrong place is caught'),
@@ -1458,7 +1620,8 @@ foreach ($image in 'base013', 'tu023') {
             @('guest-moves', 'issue 23: a pad that moves on the old grid is caught'),
             @('old-side-route', 'issue 23: the old way to Evil Ryu, past Sagat is caught'),
             @('labels-stay', 'issue 23: names and labels left behind their portraits is caught'),
-            @('wrong-fighter', 'issue 23: Violent Ken locking as another fighter is caught'))) {
+            @('wrong-fighter', 'issue 23: Violent Ken locking as another fighter is caught'),
+            @('aspect-in-state', 'issue 23: a picture shape that reaches the state two peers compare is caught'))) {
         $defect, $title = $case
         Add-Step (New-SuiteStep -Id "windows/select_screen_$image$(if ($defect) { "_$defect" })" -Name "$title ($image)" `
                 -In $buildArea, 'Hooks and patches', 'Display / Graphics', 'Local multiplayer', 'Rollback' -Target 'ssf2t_select_screen_tests' `
@@ -1639,7 +1802,7 @@ foreach ($image in 'base013', 'tu023') {
 $LinuxInfo = [ordered]@{}
 $LinuxAreas = [Collections.Generic.List[string]]::new()
 $LinuxResults = [Collections.Generic.List[object]]::new()
-$LinuxWork = @{ Build = ''; Work = ''; Distro = ''; Root = ''; Error = '' }
+$LinuxWork = @{ Ready = @{}; Build = ''; Work = ''; Distro = ''; Root = ''; Error = '' }
 
 function Get-WslDistros {
     $env:WSL_UTF8 = '1'
@@ -1701,8 +1864,10 @@ $ReadLinuxLine = {
         if (-not $LinuxAreas.Contains($Matches[1])) { $LinuxAreas.Add($Matches[1]) }
     } elseif ($line -match '^@@RESULT (PASS|FAIL)\|(.*)\|([^|]*)$') {
         $LinuxResults.Add([pscustomobject]@{ What = $Matches[2]; Areas = @($Matches[3] -split ';' | Where-Object { $_ }); Status = $Matches[1]; Platform = 'Linux' })
-    } elseif ($line -match '^@@(BEGIN|END) ') {
+    } elseif ($line -match '^@@(BEGIN|END|KEY|REUSED|UNKEY) ') {
         Read-ValidationRemoteLine $script:Run $line 'linux/' (Join-Path $script:Run.Directory 'linux') 'Linux suites'
+    } elseif ($line -match '^@@READY (\S+)$') {
+        $LinuxWork.Ready[$Matches[1]] = $true
     } elseif ($line -match '^@@BUILD (.+)$') {
         $LinuxWork.Build = $Matches[1].Trim()
     } elseif ($line -match '^@@WORK (.+)$') {
@@ -1710,6 +1875,18 @@ $ReadLinuxLine = {
     } elseif ($line -match '^@@ENV ([^=]+)=(.*)$') {
         $LinuxInfo[$Matches[1]] = $Matches[2]
     }
+}
+
+# A step of Windows that starts a program of the Linux build.
+function Get-LinuxBlock([string[]]$Programs) {
+    $unknown = @($Programs | Where-Object { -not $LinuxWork.Ready[$_] })
+    if ($unknown.Count) { return @{ Status = 'BLOCKED'; Detail = "the Linux build did not confirm that $($unknown -join ', ') is up to date" } }
+}
+$MatchReady = {
+    param($step)
+    $block = & $PlayersReady $step
+    if ($block) { return $block }
+    Get-LinuxBlock $step.Data.Target
 }
 
 $CheckPrepared = {
@@ -1737,6 +1914,15 @@ function Invoke-LinuxGate($Step) {
     $arguments = @('-d', $distro, '--exec', 'bash', "$($LinuxWork.Work)/tools/test.sh", '--build-dir', $LinuxWork.Build,
         '--only', (Get-LinuxIdArgument $distro $pending 'linux-gate-ids.txt'), '--jobs', "$JobCount", '--log-dir', (ConvertTo-WslPath $distro $captures),
         '--emit-vectors', (ConvertTo-WslPath $distro (Join-Path $script:Run.Directory 'linux-vectors.txt')))
+    $lines = { param($Of) @(Get-LinuxSteps | Where-Object { -not $_.Status } | ForEach-Object { $value = & $Of $_; if ($null -ne $value) { "$($_.Data.LinuxId)`t$value" } }) }
+    foreach ($file in @(
+            @('--reuse', 'linux-evidence.txt', @(& $lines { param($remote) if ($script:Run.Resume) { $script:Run.Evidence["$($script:Run.Scope)|$($remote.Id)"].key } })),
+            @('--times', 'linux-times.txt', @(& $lines { param($remote) Get-ValidationEstimate $script:Run $remote })))) {
+        $path = Join-Path $script:Run.Directory $file[1]
+        Write-LfFile $path $file[2]
+        $arguments += @($file[0], (ConvertTo-WslPath $distro $path))
+    }
+    if ($script:Run.Limit) { $arguments += @('--limit', "$([Math]::Max(1, [int]((Get-ValidationTimeLeft $script:Run) - 20)))") }
     if ($script:Timeout) { $arguments += @('--timeout', "$($script:Timeout)") }
     if ($peers) {
         $vectors = Join-Path $script:Run.Directory 'windows-vectors.txt'
@@ -1794,7 +1980,7 @@ if ($IncludeLinux) {
         Add-Step (New-ValidationStep -Id 'linux/gate' -Name 'Linux gate process (tools/test.sh --build-dir)' -Stage 'Linux gate process' -Platform 'Linux' `
                 -Areas 'Linux test.sh gate' -File 'wsl.exe' -Distro $found.Name -Needs 'linux/prepare', 'linux/inventory' -Alone -Timeout 10800 `
                 -OnStart { param($step) Invoke-LinuxGate $step } -OnLine $ReadLinuxLine -OnStop $CloseLinuxGate `
-                -Data @{ Requires = @('linux/prepare', 'linux/inventory') })
+                -Data @{ Requires = @('linux/prepare', 'linux/inventory'); After = @('windows/build') })
         foreach ($entry in $linuxPlan) {
             $requires = @('linux/gate') + @($entry.Needs | ForEach-Object { "linux/$_" })
             if ($entry.Id -in $LinuxPeerSteps) { $requires += 'windows/build' }
@@ -1851,7 +2037,11 @@ if ($IncludeLinux -and $IncludeWindows) {
             -Stage 'Windows against Linux' -Areas $CrossArea -File $Node -Directory $Root -Timeout 900 -Precheck {
             param($step)
             if (-not $Node) { return @{ Status = 'NOT RUN'; Detail = 'node not found' } }
-            Get-BuildBlock $step.Data.Target
+            foreach ($program in $step.Data.Target, 'ssf2t_secret_determinism_defect_tests') {
+                $block = Get-BuildBlock $program
+                if (-not $block) { $block = Get-LinuxBlock $program }
+                if ($block) { return $block }
+            }
         } -OnStart {
             param($step)
             $step.Arguments += @('--distro', $LinuxWork.Distro, '--linux', $LinuxWork.Build)
@@ -1863,6 +2053,7 @@ if ($IncludeLinux -and $IncludeWindows) {
             $first, $other = if ($side -eq 'windows') { 'Windows', 'Linux' } else { 'Linux', 'Windows' }
             foreach ($case in @(
                     @('hosts', 'cross', "a real match, $first hosts and $other joins, then the other way"),
+                    @('record', 'record', "$first against ${other}: guessed results taken back, one record of every match"),
                     @('evening', 'evening', "$first against ${other}: $EveningTitle"))) {
                 $suffix, $scenario, $title = $case
                 $match = New-FightMatchStep -Id "cross/fight_match_${image}_${side}_$suffix" -Name "$title ($image)" `
@@ -1876,6 +2067,12 @@ if ($IncludeLinux -and $IncludeWindows) {
             $match.Name = "pre-release-stability: Evil Ryu and Violent Ken in a match, $first hosts and $other joins ($image)"
             $match.Needs = @('linux/gate')
             $match.Data.Requires = @('windows/build', "linux/pre_release_match_${image}_secrets")
+            Add-Step $match
+            $match = New-FightMatchStep -Id "cross/results_match_${image}_$side" -Name '' -Target 'ssf2t_results_match_player' `
+                -In $CrossArea -Image $image -What '--scenario', 'results_cross', '--host', $side -Stage 'Windows against Linux' -OnStart $PlayWithLinux
+            $match.Name = "release-050-parity: $first hosts and $other joins, $ResultsTitle ($image)"
+            $match.Needs = @('linux/gate')
+            $match.Data.Requires = @('windows/build', "linux/results_match_$image")
             Add-Step $match
         }
         foreach ($case in @(
@@ -1891,6 +2088,7 @@ if ($IncludeLinux -and $IncludeWindows) {
             Add-Step $match
         }
     }
+    foreach ($step in $Plan) { if ($step.Id -match '^cross/(fight|pre_release|results)_match_') { $step.Precheck = $MatchReady } }
 }
 
 # ---- Selection -------------------------------------------------------------------------------------------------
@@ -1994,7 +2192,7 @@ function Get-ParityResults {
         elseif (-not $step.Reported -and $state -eq 'FAIL') { [pscustomobject]@{ What = $step.Name; Areas = $step.Areas; Status = $state; Platform = 'Linux' } }
         if ($step.Platform -eq 'Windows' -and $step.Id -like 'windows/global_feature_parity*') {
             foreach ($target in $TargetAreas.Keys) {
-                $targetState = if ($step.Status -eq 'SKIPPED') { 'NOT RUN' } elseif ($step.Data.Targets[$target] -eq 'PASS') { 'PASS' } else { 'FAIL' }
+                $targetState = if ($step.Status -eq 'SKIPPED') { 'NOT RUN' } elseif ($step.Reused -or $step.Data.Targets[$target] -eq 'PASS') { 'PASS' } else { 'FAIL' }
                 [pscustomobject]@{ What = "$($step.Name) ($target)"; Areas = @($TargetAreas[$target]); Status = $targetState; Platform = 'Windows' }
             }
         }
@@ -2087,6 +2285,64 @@ $ResolveSymbols = {
     return $names
 }
 
+# ---- What each result rests on (step-keys.mjs) ------------------------------------------------------------------
+
+# Never taken from an earlier run: builds, what makes files for other steps, and scripts whose tools and SDK are not hashed.
+$AlwaysRuns = 'windows/build', 'windows/runner_log_producer', 'windows/release_updater_build', 'windows/update_helper_release', 'windows/codegen_verify', 'windows/guest_code',
+    'windows/rexglue_*', 'windows/release_check', 'windows/character_packages_script', 'linux/*', 'cross/wire_*'
+
+function Get-StepKeyRequest($Step) {
+    foreach ($pattern in $AlwaysRuns) { if ($Step.Id -like $pattern) { return } }
+    if ($Step.Run -or -not $Step.File) { return }
+    $programs = @(if ($Step.Data.Player) { $Step.Data.Player } elseif ($Step.Data.Target) { Join-Path $BuildDir "$($Step.Data.Target).exe" })
+    if ($Step.Id -like 'cross/secret_determinism_*') { $programs += Join-Path $BuildDir 'ssf2t_secret_determinism_defect_tests.exe' }
+    $reads = if (-not $programs.Count) { 'source' } elseif ($Step.File -eq $Node -or $Step.OnStart) { 'source/tests', 'source/server' }
+    if ($Step.Id -eq 'windows/mutations_cpp') { $reads = @($reads) + 'built:CMakeCache.txt' }
+    $definition = @($Config, (Split-Path $Step.File -Leaf), $Step.Directory, "$($Step.Data.Service)") + $Step.Arguments
+    return @{ id = $Step.Id; definition = $definition -join "`n"; programs = $programs; suite = [bool]$programs.Count; reads = @($reads | Where-Object { $_ }) }
+}
+
+function Invoke-StepKeys([string[]]$ToolArgs) {
+    $output = @(& $Node (Join-Path $PSScriptRoot 'step-keys.mjs') @ToolArgs 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE) { throw "tools\step-keys.mjs: $($output -join ' ')" }
+    return $output
+}
+
+# Made twice: before the build for what needs none, and after it for the programs. Without a key a step simply runs.
+$StepKeys = @{}
+$StepKeyStates = [Collections.Generic.List[string]]::new()
+function Add-StepKeys([bool]$Built) {
+    $name = if ($Built) { 'keys-built' } else { 'keys-scripts' }
+    if ($StepKeyStates -contains $name) { return }
+    $StepKeyStates.Add($name)
+    $requests = @($script:Run.Steps.Values | Where-Object { -not $_.Status -and [bool]($_.Data.Requires -contains 'windows/build') -eq $Built } | ForEach-Object { Get-StepKeyRequest $_ })
+    if (-not $Node -or -not $requests.Count) { return }
+    $request = Join-Path $script:Run.Directory "$name-request.json"
+    $state = Join-Path $script:Run.Directory "$name.json"
+    Write-LfFile $request (ConvertTo-Json @{ root = $Root; build = $BuildDir; libraries = @($BuildDir); steps = $requests } -Depth 5)
+    try {
+        foreach ($line in Invoke-StepKeys $request, $state) { $id, $key = $line -split "`t", 2; $StepKeys[$id] = $key }
+    } catch { $script:Run.Log.WriteLine("No result of this run can be used by -Resume: $($_.Exception.Message)") }
+}
+
+# A match between the two systems also rests on what Linux ran.
+$KeyOfStep = {
+    param($step)
+    Add-StepKeys ($step.Data.Requires -contains 'windows/build')
+    $key = $StepKeys[$step.Id]
+    if (-not $key -or $step.Id -notlike 'cross/*') { return $key }
+    $linux = @($step.Data.Requires | Where-Object { $_ -like 'linux/*' } | ForEach-Object { "$($script:Run.Steps[$_].Key)" })
+    if (-not $linux.Count -or @($linux | Where-Object { -not $_ }).Count) { return }
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($linux -join "`n"))).ToLowerInvariant()
+    return "$key;linux=$($hash.Substring(0, 16))"
+}
+$ChangedStepKeys = {
+    foreach ($name in $StepKeyStates) {
+        $state = Join-Path $script:Run.Directory "$name.json"
+        if (Test-Path -LiteralPath $state) { Invoke-StepKeys '--changed', $state }
+    }
+}
+
 if ([Ssf2tValidationInterrupt2]::Requested) {
     Write-Host 'SSF2T VALIDATION INTERRUPTED (before the run started; nothing was executed)' -ForegroundColor Red
     Stop-ValidationInterrupt
@@ -2101,6 +2357,12 @@ $Run.Symbolizer = $ResolveSymbols
 $Run.Footer = if (-not $IssueScope) { $ParityFooter }
 $Run.Issues = $IssueList
 $Run.Scope = $Config
+$Run.Resume = [bool]$Resume
+$Run.ResumeCommand = $ResumeCommand
+$Run.Limit = 60.0 * $MaxMinutes
+$Run.LongFirst = $true
+$Run.KeyOf = $KeyOfStep
+$Run.ChangedKeys = $ChangedStepKeys
 $finished = $false
 try {
     $commit = "$(& git -C $Root rev-parse --short HEAD 2>$null)"

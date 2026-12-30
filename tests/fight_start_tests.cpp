@@ -9,11 +9,13 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "defect_switch.h"
+#include "defect_verdict.h"
 #include "native_checks.h"
 #include "netplay/fight_start_limit.h"
 #include "netplay/frame_zero.h"
@@ -32,14 +34,20 @@ constexpr char kRefusalEnds[] = "a refused fight ends for both within seconds";
 constexpr char kSilenceEnds[] = "a fight whose other side says nothing ends in a limited time";
 constexpr char kNextOne[] = "the match after a refused one plays";
 constexpr char kGivesUp[] = "only a host that can never accept ends the match";
+constexpr char kAsksAgain[] = "a joiner held at the start asks a late or busy host again";
 
 struct Case {
   const char* name;
-  const char* caught;
+  std::set<std::string> caught;  // exactly the checks that fail with it
 };
 const Case kDefects[] = {
-    {"refusal_never_ends", kRefusalEnds},   {"no_answer_never_ends", kSilenceEnds}, {"stage_time_carried", kStarts},
-    {"different_state_accepted", kRefuses}, {"busy_host_given_up", kGivesUp},
+    {"refusal_never_ends", {kRefusalEnds}},
+    {"no_answer_never_ends", {kSilenceEnds}},
+    // Whatever begins after the first seconds of the match is given up at once.
+    {"stage_time_carried", {kStarts, kNextOne, kAsksAgain}},
+    {"different_state_accepted", {kRefuses, kRefusalEnds}},
+    {"busy_host_given_up", {kGivesUp}},
+    {"held_start_dropped", {kAsksAgain}},
 };
 
 constexpr uint64_t kStepMs = 16;
@@ -105,6 +113,8 @@ struct Game {
   Wire wire;
   Session session;
   FightStartLimit limit;
+  HeldStartRetry retry;
+  bool peer_seen = false;
   netplay_test::ToySim sim;
   std::vector<uint8_t> blob = FirstState();
   std::vector<uint32_t> setup = {3, 0x00020000, 0, 7};
@@ -145,7 +155,13 @@ struct Game {
     if (net.now >= ready_at && !session.local_ready()) session.SetLocalReady(true, net.now);
     if (session.RunFrame(0, net.now) == TickStatus::kAdvanced) ++frames;
     const SessionState state = session.state();
+    if (state == SessionState::kConnected || state == SessionState::kRunning) peer_seen = true;
+    if (retry.Run(session, true, peer_seen, net.now)) {
+      if (limit.Expired(FightStart::kWaiting, net.now)) End(FightStartLimit::Reason(FightStart::kWaiting));
+      return;
+    }
     if (state == SessionState::kClosed) return End("peer_left");
+    if (state == SessionState::kRejected) return End("host_busy");
     if (state == SessionState::kTimedOut || state == SessionState::kFaulted) return End("connection_lost");
     const FightStart stage = TryToStart();
     if (limit.Expired(stage, net.now)) End(FightStartLimit::Reason(stage));
@@ -285,7 +301,42 @@ void CheckRejections() {
   Expect(!RejectedForGood(SessionState::kConnected, RejectReason::kNone), kGivesUp, "a connected session");
 }
 
+void CheckAsksAgain() {
+  const uint64_t kHandshake = SessionConfig{}.handshake_timeout_ms;
+
+  Match late;
+  late.net.copies = [&late](const Endpoint&, const Body&) { return int(late.net.now > kHandshake + 3000); };
+  late.net.waiting.clear();
+  late.Run(kHandshake + 10000);
+  Expect(late.Plays(), kAsksAgain, late.Tell("a host that answers only after the handshake time"));
+
+  Match busy;
+  busy.net.waiting.clear();
+  {
+    Wire wire(busy.net, kThirdAt);
+    Session third(ConfigOf(false, busy.number), wire);
+    third.Start(busy.net.now);
+    for (int i = 0; i < 10; ++i, busy.net.now += kStepMs) busy.host->session.Poll(busy.net.now), third.Poll(busy.net.now);
+    busy.join->session.Start(busy.net.now);
+    for (int i = 0; i < 30; ++i, busy.net.now += kStepMs) busy.join->Step(), busy.host->session.Poll(busy.net.now);
+  }
+  Expect(busy.join->ended.empty() && busy.join->session.state() == SessionState::kRejected, kAsksAgain,
+         busy.Tell("a joiner that meets a busy host"));
+  busy.host = std::make_unique<Game>(busy.net, true, busy.number);
+  busy.Run(8000);
+  Expect(busy.Plays(), kAsksAgain, busy.Tell("after the host is free again"));
+
+  Match never;
+  never.net.waiting.clear();
+  never.net.copies = [](const Endpoint&, const Body&) { return 0; };
+  never.Run(FightStartLimit::kWaitingMs * 2);
+  Expect(never.Over() && never.join->ended == "peer_not_ready" && never.join->frames == 0 &&
+             never.net.now < FightStartLimit::kWaitingMs + 1000,
+         kAsksAgain, never.Tell("a host that never answers"));
+}
+
 void RunChecks() {
+  CheckAsksAgain();
   CheckStarts();
   CheckRefusals();
   CheckSilence();
@@ -311,13 +362,15 @@ int main(int argc, char** argv) {
   FailIfStuck(std::chrono::seconds(100));
   RunChecks();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
-  if (!known) return g_failures == 0 ? 0 : 1;
-  if (g_failures != 0) return SetupFailed("the checks fail without the defect, so it proves nothing");
-
+  if (!known) return g_checks > 0 && g_failures == 0 ? 0 : 1;
+#ifdef SSF2T_HAS_DEFECTS
+  const WalkEvidence healthy{{ChildResult::State::kExited, 0}, true, g_checks, g_failures, g_failed, g_defect_reached};
   std::printf("with the defect\n");
   g_defective = true;
   g_defect = known->name;
   RunChecks();
-  std::printf("%s\n", g_failed.contains(known->caught) ? "the defect is detected" : "the defect went unnoticed");
-  return g_failed.contains(known->caught) ? 0 : 1;
+  const WalkEvidence defective{{ChildResult::State::kExited, 0}, true, g_checks - healthy.checks, g_failures - healthy.failures,
+                               g_failed, g_defect_reached};
+  return DefectExitCode(RejectDefect(healthy, defective, known->caught));
+#endif
 }

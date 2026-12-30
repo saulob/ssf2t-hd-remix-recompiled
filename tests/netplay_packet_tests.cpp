@@ -237,17 +237,17 @@ void TestParseIPv4() {
 // IPv4-only transport cannot use).
 void TestParsePeerAddress() {
   uint32_t a = 0;
-  CHECK(ParsePeerAddress("177.18.65.229", a) == PeerAddressKind::kIPv4 && a == 0xB11241E5);
-  CHECK(ParsePeerAddress("  179.113.149.63 ", a) == PeerAddressKind::kIPv4 && a == 0xB371953F);
+  CHECK(ParsePeerAddress("20.30.40.50", a) == PeerAddressKind::kIPv4 && a == 0x141E2832);
+  CHECK(ParsePeerAddress("  20.60.70.80 ", a) == PeerAddressKind::kIPv4 && a == 0x143C4650);
   CHECK(ParsePeerAddress("", a) == PeerAddressKind::kEmpty);
   CHECK(ParsePeerAddress("   ", a) == PeerAddressKind::kEmpty);
 
-  CHECK(ParsePeerAddress("::ffff:179.113.149.63", a) == PeerAddressKind::kIPv4MappedIPv6 && a == 0xB371953F);
+  CHECK(ParsePeerAddress("::ffff:20.60.70.80", a) == PeerAddressKind::kIPv4MappedIPv6 && a == 0x143C4650);
   CHECK(ParsePeerAddress("::FFFF:10.0.0.1", a) == PeerAddressKind::kIPv4MappedIPv6 && a == 0x0A000001);
-  CHECK(ParsePeerAddress("[::ffff:179.113.149.63]", a) == PeerAddressKind::kIPv4MappedIPv6 && a == 0xB371953F);
+  CHECK(ParsePeerAddress("[::ffff:20.60.70.80]", a) == PeerAddressKind::kIPv4MappedIPv6 && a == 0x143C4650);
 
-  CHECK(ParsePeerAddress("179.113.149.63:54114", a) == PeerAddressKind::kHostPort && a == 0xB371953F);
-  CHECK(ParsePeerAddress("[179.113.149.63]", a) == PeerAddressKind::kIPv4 && a == 0xB371953F);
+  CHECK(ParsePeerAddress("20.60.70.80:54114", a) == PeerAddressKind::kHostPort && a == 0x143C4650);
+  CHECK(ParsePeerAddress("[20.60.70.80]", a) == PeerAddressKind::kIPv4 && a == 0x143C4650);
 
   CHECK(ParsePeerAddress("2804:14d::1", a) == PeerAddressKind::kIPv6);
   CHECK(ParsePeerAddress("::1", a) == PeerAddressKind::kIPv6);

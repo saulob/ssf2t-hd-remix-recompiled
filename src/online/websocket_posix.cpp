@@ -5,8 +5,10 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <type_traits>
 #include <vector>
@@ -94,6 +96,32 @@ const OpenSsl* LoadOpenSsl() {
 // Only called once a TLS stream exists, so the library is loaded.
 const OpenSsl& Ssl() { return *LoadOpenSsl(); }
 
+// OpenSSL writes with write(), which raises SIGPIPE, the end of the program, once the peer is gone.
+class NoPipeSignal {
+public:
+  NoPipeSignal() {
+    sigemptyset(&pipe_);
+    sigaddset(&pipe_, SIGPIPE);
+    sigset_t pending;
+    sigpending(&pending);
+    was_pending_ = sigismember(&pending, SIGPIPE) == 1;
+    pthread_sigmask(SIG_BLOCK, &pipe_, &before_);
+  }
+  ~NoPipeSignal() {
+    sigset_t pending;
+    sigpending(&pending);
+    const timespec now{};
+    if (!was_pending_ && sigismember(&pending, SIGPIPE) == 1) sigtimedwait(&pipe_, nullptr, &now);
+    pthread_sigmask(SIG_SETMASK, &before_, nullptr);
+  }
+  NoPipeSignal(const NoPipeSignal&) = delete;
+  NoPipeSignal& operator=(const NoPipeSignal&) = delete;
+
+private:
+  sigset_t pipe_, before_;
+  bool was_pending_ = false;
+};
+
 int Connect(const WsUrl& url, int timeout_ms, std::string* error) {
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
@@ -140,6 +168,16 @@ public:
     ::close(fd_);
   }
 
+  // One thread reads while another writes, and OpenSSL allows a stream only one call at a time.
+  template <typename Call>
+  int Tls(Call call, int& error) {
+    const std::lock_guard<std::mutex> one(tls_mutex_);
+    const NoPipeSignal quiet;
+    const int n = call(ssl_);
+    error = n > 0 ? 0 : Ssl().SSL_get_error(ssl_, n);
+    return n;
+  }
+
   // Blocking I/O with a deadline; nonblocking sockets underneath so close() can end a wait.
   bool Write(const void* data, size_t size) {
     const auto* p = static_cast<const uint8_t*>(data);
@@ -147,9 +185,9 @@ public:
       if (closed_) return false;
       int n;
       if (ssl_) {
-        n = Ssl().SSL_write(ssl_, p, int(size));
+        int e = 0;
+        n = Tls([&](SSL* ssl) { return Ssl().SSL_write(ssl, p, int(size)); }, e);
         if (n <= 0) {
-          const int e = Ssl().SSL_get_error(ssl_, n);
           if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) return false;
           if (!Wait(e == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, 10000)) return false;
           continue;
@@ -172,9 +210,9 @@ public:
     for (;;) {
       if (closed_) return false;
       if (ssl_) {
-        const int n = Ssl().SSL_read(ssl_, out, int(size));
+        int e = 0;
+        const int n = Tls([&](SSL* ssl) { return Ssl().SSL_read(ssl, out, int(size)); }, e);
         if (n > 0) return got = size_t(n), true;
-        const int e = Ssl().SSL_get_error(ssl_, n);
         if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) return false;
         if (!Wait(e == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, timeout_ms)) return false;
       } else {
@@ -207,7 +245,9 @@ public:
     RandomBytes(mask, sizeof(mask));
     const std::vector<uint8_t> frame = ws::ClientFrame(opcode, static_cast<const uint8_t*>(payload), size, mask);
     std::lock_guard<std::mutex> lock(send_mutex_);
-    return Write(frame.data(), frame.size());
+    const bool whole = Write(frame.data(), frame.size());
+    if (!whole) ::shutdown(fd_, SHUT_RDWR);  // the service may hold half a frame, which no other frame can follow
+    return whole;
   }
 
   bool send_text(const std::string& text) override { return !closed_ && Frame(1, text.data(), text.size()); }
@@ -265,7 +305,8 @@ public:
     const uint8_t normal_closure[2] = {0x03, 0xE8};
     const std::vector<uint8_t> frame = ws::ClientFrame(8, normal_closure, sizeof(normal_closure), mask);
     if (ssl_) {
-      Ssl().SSL_write(ssl_, frame.data(), int(frame.size()));
+      int ignored = 0;
+      Tls([&](SSL* ssl) { return Ssl().SSL_write(ssl, frame.data(), int(frame.size())); }, ignored);
     } else {
       ::send(fd_, frame.data(), frame.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
     }
@@ -283,6 +324,7 @@ private:
   std::atomic<bool> closing_{false};
   std::atomic<bool> closed_{false};
   std::mutex send_mutex_;
+  std::mutex tls_mutex_;
   std::vector<uint8_t> pending_;
 
   friend std::unique_ptr<WebSocket> WebSocket::connect(const std::string&, int, std::string*);
@@ -320,9 +362,8 @@ std::unique_ptr<PosixSocket> OpenStream(const WsUrl& parts, int timeout_ms, std:
   auto socket = std::make_unique<PosixSocket>(fd, context, ssl);
   if (ssl) {
     for (;;) {
-      const int r = Ssl().SSL_connect(ssl);
-      if (r == 1) break;
-      const int e = Ssl().SSL_get_error(ssl, r);
+      int e = 0;
+      if (socket->Tls([](SSL* stream) { return Ssl().SSL_connect(stream); }, e) == 1) break;
       if ((e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) || !socket->Wait(e == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, timeout_ms)) {
         if (error) *error = "the online service's TLS certificate was not accepted or the handshake failed";
         return nullptr;

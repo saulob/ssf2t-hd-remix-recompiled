@@ -2,6 +2,10 @@
 
 The project version is the `project(ssf2t_hd_remix VERSION x.y.z)` line in `CMakeLists.txt`. The executable's version resource, the launcher's About page, `tools\package-release.ps1` and the artifact names all read it.
 
+The tag, the package names, the launcher, logs and reports all use the three numbers: version 0.5.0 is tagged `v0.5.0`. The updater of v0.4.0 and older ignores a release tagged `v0.5`. Versions compare as numbers, so 0.10.0 is newer than 0.5.0. `src/port_version.h` shortens what players read only from 0.50.0 on. `tests/public_updater` is the updater v0.4.0 shipped; `tools\test.ps1` runs it against the tag and package names of the current version.
+
+The launcher deletes the ReXGlue 0.10 modules an update from v0.4.0 leaves next to the program (`src/retired_runtime.h`), only when their contents are the released ones.
+
 ## Windows package
 
     pwsh -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1            # Release build, then package

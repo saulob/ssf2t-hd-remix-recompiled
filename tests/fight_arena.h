@@ -5,6 +5,7 @@
 // SSF2T_ARENA_HEARS_MUSIC keeps the game's requests for music, which are left out otherwise.
 // SSF2T_ARENA_GAME_HEAP keeps the game's own allocator, which its startup needs under Launch().
 // SSF2T_ARENA_LIVE_SESSION keeps the start of the LIVE session, for the port's own hook of it.
+// SSF2T_ARENA_WITH_MENUS leaves nothing out until g_arena_runs is set, for a program that also runs the game's menus.
 
 #include <algorithm>
 #include <array>
@@ -56,6 +57,8 @@ struct GuestHeap {
 };
 inline GuestHeap g_heap;
 inline bool g_fight = false;  // past the game's boot
+inline bool g_arena_runs = false;  // in the boot or in a fight, with SSF2T_ARENA_WITH_MENUS
+inline void (*g_whole_frame)() = nullptr;  // instead of the step alone, in the start of a round
 inline bool g_loading = false;  // in the game's loader, whose files are not read
 inline uint32_t g_loader_runs = 0;  // the byte that keeps the loader's thread alive
 inline uint32_t (*g_load_texture)(PPCContext& ctx, uint8_t* base) = nullptr;  // for the loader of a stage
@@ -70,8 +73,19 @@ inline void Allocate(PPCContext& ctx) {
 
 }  // namespace ssf2t::test
 
+#ifdef SSF2T_ARENA_WITH_MENUS
+#define LEFT_OUT(name) \
+  REX_EXTERN(__imp__##name); \
+  REX_HOOK_RAW(name) { if (!ssf2t::test::g_arena_runs) __imp__##name(ctx, base); }
+#define ANSWERS(name, answer) \
+  REX_EXTERN(__imp__##name); \
+  REX_HOOK_RAW(name) { if (ssf2t::test::g_arena_runs) ctx.r3.u64 = answer; else __imp__##name(ctx, base); }
+#else
 #define LEFT_OUT(name) \
   REX_HOOK_RAW(name) {}
+#define ANSWERS(name, answer) \
+  REX_HOOK_RAW(name) { ctx.r3.u64 = answer; }
+#endif
 #define NOT_IN_A_FIGHT(name) \
   REX_EXTERN(__imp__##name); \
   REX_HOOK_RAW(name) { if (!ssf2t::test::g_fight) __imp__##name(ctx, base); }
@@ -86,11 +100,15 @@ inline void Allocate(PPCContext& ctx) {
 #ifndef SSF2T_ARENA_GAME_HEAP
 REX_HOOK_RAW(base013_sub_8242DC08) { ssf2t::test::Allocate(ctx); }
 #endif
-REX_HOOK_RAW(base013_sub_823C9668) { ctx.r3.u64 = 1; }  // the full version
+ANSWERS(base013_sub_823C9668, 1)  // the full version
+#ifndef SSF2T_ARENA_WITH_MENUS  // there the game's tasks run (fight_tasks.h)
 LEFT_OUT(base013_sub_82379580)
+#endif
 LEFT_OUT(base013_sub_82380C98)
 NOT_IN_A_FIGHT(base013_sub_823CDBF8)
+#ifndef SSF2T_ARENA_WITH_MENUS
 LEFT_OUT(base013_sub_823CEBB0)
+#endif
 #ifndef SSF2T_ARENA_HEARS_MUSIC
 LEFT_OUT(base013_sub_82378C70)
 LEFT_OUT(base013_sub_82378598)
@@ -101,7 +119,7 @@ LEFT_OUT(base013_sub_823F7680)
 #ifndef SSF2T_ARENA_LIVE_SESSION
 LEFT_OUT(base013_sub_8241DEC8)  // the start of the LIVE session, which the port replaces with its own
 #endif
-REX_HOOK_RAW(base013_sub_824325A0) { ctx.r3.u64 = 0; }
+ANSWERS(base013_sub_824325A0, 0)
 ZERO_IN_A_FIGHT(base013_sub_823F3190)
 ZERO_IN_A_FIGHT(base013_sub_8242FBA0)
 SPRITE_IN_A_FIGHT(base013_sub_82175570)
@@ -109,11 +127,15 @@ SPRITE_IN_A_FIGHT(base013_sub_82175570)
 #ifndef SSF2T_ARENA_GAME_HEAP
 REX_HOOK_RAW(tu023_sub_8242E368) { ssf2t::test::Allocate(ctx); }
 #endif
-REX_HOOK_RAW(tu023_sub_823C9C60) { ctx.r3.u64 = 1; }
+ANSWERS(tu023_sub_823C9C60, 1)
+#ifndef SSF2T_ARENA_WITH_MENUS
 LEFT_OUT(tu023_sub_82379650)
+#endif
 LEFT_OUT(tu023_sub_82380D68)
 NOT_IN_A_FIGHT(tu023_sub_823CE1D8)
+#ifndef SSF2T_ARENA_WITH_MENUS
 LEFT_OUT(tu023_sub_823CF190)
+#endif
 #ifndef SSF2T_ARENA_HEARS_MUSIC
 LEFT_OUT(tu023_sub_82378D40)
 LEFT_OUT(tu023_sub_82378668)
@@ -124,7 +146,7 @@ LEFT_OUT(tu023_sub_823F7DF0)
 #ifndef SSF2T_ARENA_LIVE_SESSION
 LEFT_OUT(tu023_sub_8241E618)
 #endif
-REX_HOOK_RAW(tu023_sub_82432CD8) { ctx.r3.u64 = 0; }
+ANSWERS(tu023_sub_82432CD8, 0)
 ZERO_IN_A_FIGHT(tu023_sub_823F3900)
 ZERO_IN_A_FIGHT(tu023_sub_824302E0)
 SPRITE_IN_A_FIGHT(tu023_sub_82175590)
@@ -394,7 +416,8 @@ struct FightArena {
     for (int i = 0; i < 1000 && Half(block + kFightPhase) < kFighting; ++i) {
       // The entrance ends with pictures that are not drawn here.
       if (Half(block + kFightPhase) == kRoundIntro && Half(block + kFightStep) == kWaitsForTheEntrance) Byte(block + kEntrance, 0);
-      Call(fight.step);
+      if (g_whole_frame) g_whole_frame();
+      else Call(fight.step);
     }
     return Half(block + kFightPhase) == kFighting;
   }

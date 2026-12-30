@@ -81,11 +81,11 @@ try {
     Set-Content (Join-Path $userA 'settings.toml') $lines
     & $Script -Name a -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-Null
     Check ((Get-Content (Join-Path $userA 'settings.toml')) -contains 'ssf2t_online_name = "Test-a"') 'a missing online name is restored, not random'
-    Set-Content (Join-Path $userA 'settings.toml') ((Get-Content (Join-Path $userA 'settings.toml')) + 'ssf2t_online_name = "Saulo"')
+    Set-Content (Join-Path $userA 'settings.toml') ((Get-Content (Join-Path $userA 'settings.toml')) + 'ssf2t_online_name = "Robin"')
     $lines = Get-Content (Join-Path $userA 'settings.toml') | Where-Object { $_ -notmatch 'Test-a' }
     Set-Content (Join-Path $userA 'settings.toml') $lines
     & $Script -Name a -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-Null
-    Check ((Get-Content (Join-Path $userA 'settings.toml')) -contains 'ssf2t_online_name = "Saulo"') 'a chosen online name is kept'
+    Check ((Get-Content (Join-Path $userA 'settings.toml')) -contains 'ssf2t_online_name = "Robin"') 'a chosen online name is kept'
 
     foreach ($text in $a, $b) {
         Check ($text -match 'instance:') 'summary names the instance'
@@ -97,8 +97,8 @@ try {
     Check ($a -match [regex]::Escape($userA)) 'summary a shows its folder'
     Check ($b -match [regex]::Escape($userB)) 'summary b shows its folder'
 
-    $named = & $Script -Name c -OnlineName 'SauloC' -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-String -Width 4096
-    Check ((Get-Content (Join-Path $instances 'c\user_data\settings.toml')) -contains 'ssf2t_online_name = "SauloC"') '-OnlineName is used'
+    $named = & $Script -Name c -OnlineName 'RobinC' -CopyFrom $main -InstanceRoot $instances -PrepareOnly 6>&1 | Out-String -Width 4096
+    Check ((Get-Content (Join-Path $instances 'c\user_data\settings.toml')) -contains 'ssf2t_online_name = "RobinC"') '-OnlineName is used'
 
     # The secret-character matrix: each instance gets its own options, and none are copied from the main folder.
     Add-Content (Join-Path $main 'settings.toml') @('ssf2t_enable_akuma = true', 'ssf2t_enable_ultra_fighters = true')

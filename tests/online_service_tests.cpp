@@ -10,11 +10,13 @@
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "defect_proof.h"
 #include "netplay/relay_frame.h"
 #include "online/friend_view.h"
 #include "online/online_service.h"
@@ -26,12 +28,14 @@ namespace {
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
@@ -94,7 +98,7 @@ std::string MatchBody(const char* match, const char* role, const char* guest, co
 struct UdpRig {
   ssf2t::netplay::OnlineGameSocket socket;
   ssf2t::netplay::UdpTransport stun, peer;
-  ssf2t::netplay::Endpoint mapped{0xB371953F, 54114};  // 179.113.149.63:54114
+  ssf2t::netplay::Endpoint mapped{0x143C4650, 54114};  // 20.60.70.80:54114
   ssf2t::netplay::Endpoint stun_saw;                    // where the last STUN request came from
   bool answer = true;
   int lookups = 0;
@@ -232,9 +236,9 @@ struct Rig {
     Feed("{\"re\":" + std::to_string(SeqOf(request)) + ",\"code\":\"" + code + "\"" + (body.empty() ? "" : "," + body) + "}");
   }
 
-  void Enable(const char* name = "Saulo") { service->Apply({true, name}); }
+  void Enable(const char* name = "Robin") { service->Apply({true, name}); }
 
-  void SignIn(const char* name = "Saulo") {
+  void SignIn(const char* name = "Robin") {
     Enable(name);
     Tick();
     Event(ChannelEvent::Kind::kOpen);
@@ -243,7 +247,7 @@ struct Rig {
 
   void SignInWithFriends() {
     SignIn();
-    Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "SauloB", true) + "," + FriendJson(kFriendB, "Zed", false) + "]");
+    Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "RobinB", true) + "," + FriendJson(kFriendB, "Zed", false) + "]");
     Reply("friends.requests", "\"incoming\":[],\"outgoing\":[]");
   }
 
@@ -253,12 +257,12 @@ struct Rig {
     Tick();
     Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
     Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-         MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "}");
+         MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "}");
   }
 
   std::string SearchAnswer(const char* guest = "base013") {
     return std::string("\"sessions\":[{\"session\":\"") + kSession + "\",\"player\":\"" + kFriendA +
-           "\",\"name\":\"SauloB\",\"guest\":\"" + guest +
+           "\",\"name\":\"RobinB\",\"guest\":\"" + guest +
            "\",\"build\":1,\"slots\":2,\"rules\":{\"rounds\":2},\"platform\":\"Windows\",\"version\":\"0.2.2\"}]";
   }
 };
@@ -282,7 +286,7 @@ void TestOnlineOffHasNoNetworkBehaviour() {
   rig.Enable();
   rig.Tick();
   CHECK(rig.channels.size() == 1);
-  rig.service->Apply({false, "Saulo"});
+  rig.service->Apply({false, "Robin"});
   const size_t opened = rig.channels.size();
   for (int i = 0; i < 20; ++i) rig.Tick(5.0);
   CHECK(rig.channels.size() == opened);
@@ -317,7 +321,7 @@ void TestFriendsAndPresenceAreShown() {
   rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendB, "Zed", true, "in_game") + "}");
   const Snapshot after = rig.service->snapshot();
   CHECK(after.friends[1].online && FriendStatusLine(after.friends[1]) == "In game \xC2\xB7 Windows \xC2\xB7 v0.2.2");
-  rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendA, "SauloB", true, "player_match") + "}");
+  rig.Feed("{\"ev\":\"friend.status\",\"friend\":" + FriendJson(kFriendA, "RobinB", true, "player_match") + "}");
   const Snapshot hosting = rig.service->snapshot();
   CHECK(FriendStatusLine(hosting.friends[0]) == "Online Match \xC2\xB7 Windows \xC2\xB7 v0.2.2");
   rig.Feed(std::string("{\"ev\":\"friend.offline\",\"player\":\"") + kFriendB + "\"}");
@@ -463,7 +467,7 @@ void TestHostedPlayerMatchBecomesPlayerOne() {
   CHECK(rig.Count("pm.host") == 2);
 
   rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-           MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "}");
+           MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "}");
   const Snapshot s = rig.service->snapshot();
   CHECK(s.match && s.match->host && !s.player_match.hosting);
   CHECK(Contains(rig.LastRequest("match.endpoint"), "\"port\":7001"));
@@ -473,7 +477,7 @@ void TestHostedPlayerMatchBecomesPlayerOne() {
   CHECK(rig.Count("pm.host") == 2);
 
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[\"127.0.0.1\"],"
+           "\",\"name\":\"RobinB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[\"127.0.0.1\"],"
            "\"same_network\":false}");
   const auto assignment = rig.service->Assignment();
   CHECK(assignment && assignment->host && assignment->peer_port == 7002 && assignment->guest == kGuestBase013);
@@ -505,7 +509,7 @@ void TestJoinedPlayerMatchBecomesPlayerTwoOnTheSamePc() {
   CHECK(Contains(rig.LastRequest("pm.join"), std::string("\"session\":\"") + kSession + "\""));
   CHECK(!rig.service->JoinPlayerMatch(kSession));
   rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                           MatchBody("m2", "join", "tu023", kFriendA, "SauloB"));
+                           MatchBody("m2", "join", "tu023", kFriendA, "RobinB"));
   CHECK(rig.CountLogs("player_match join service complete") == 1);
   CHECK(rig.service->snapshot().match && !rig.service->snapshot().match->host);
   CHECK(!rig.service->snapshot().player_match.searching);
@@ -513,14 +517,14 @@ void TestJoinedPlayerMatchBecomesPlayerTwoOnTheSamePc() {
   CHECK(Contains(rig.LastRequest("match.endpoint"), "192.168.1.5"));
 
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m2\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"host\",\"ip\":\"203.0.113.9\",\"port\":7001,\"lan\":[\"127.0.0.1\"],"
+           "\",\"name\":\"RobinB\",\"role\":\"host\",\"ip\":\"203.0.113.9\",\"port\":7001,\"lan\":[\"127.0.0.1\"],"
            "\"same_network\":true}");
   const auto assignment = rig.service->Assignment();
   CHECK(assignment && !assignment->host && assignment->peer_ip == "127.0.0.1" && assignment->peer_port == 7001);
   CHECK(assignment && assignment->guest == kGuestTu023);
 }
 
-// Real Internet test 84b7d2f1: Saulo's log showed "netplay join failed reason=bad_peer_address" with no logged
+// Real Internet test 84b7d2f1: Robin's log showed "netplay join failed reason=bad_peer_address" with no logged
 // value. These diagnostics exist so the next such failure shows the exact raw address and what became of it.
 void TestSignalingPeerAddressIsLoggedForDiagnosis() {
   Rig rig(kGuestTu023);
@@ -530,15 +534,15 @@ void TestSignalingPeerAddressIsLoggedForDiagnosis() {
   rig.Reply("pm.search", rig.SearchAnswer("tu023"));
   CHECK(rig.service->JoinPlayerMatch(kSession));
   rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                           MatchBody("m2", "join", "tu023", kFriendA, "SauloB"));
+                           MatchBody("m2", "join", "tu023", kFriendA, "RobinB"));
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m2\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"host\",\"ip\":\"179.113.149.63\",\"port\":54114,\"lan\":[],"
+           "\",\"name\":\"RobinB\",\"role\":\"host\",\"ip\":\"20.60.70.80\",\"port\":54114,\"lan\":[],"
            "\"same_network\":false}");
-  CHECK(rig.CountLogs("signaling peer raw_address=179.113.149.63 raw_port=54114") == 1);
+  CHECK(rig.CountLogs("signaling peer raw_address=20.60.70.80 raw_port=54114") == 1);
   CHECK(rig.CountLogs("signaling peer parsed family=ipv4") == 1);
-  CHECK(rig.CountLogs("signaling peer endpoint=179.113.149.63:54114") == 1);
+  CHECK(rig.CountLogs("signaling peer endpoint=20.60.70.80:54114") == 1);
   const auto assignment = rig.service->Assignment();
-  CHECK(assignment && assignment->peer_ip == "179.113.149.63");
+  CHECK(assignment && assignment->peer_ip == "20.60.70.80");
 }
 
 // A WebSocket that reached the signaling service over IPv6 makes CF-Connecting-IP (and so match.peer's ip) an IPv6
@@ -550,9 +554,9 @@ void TestIpv6PeerAddressIsLoggedNotSilentlyAccepted() {
   rig.Tick();
   rig.Reply("pm.search", rig.SearchAnswer());
   CHECK(rig.service->JoinPlayerMatch(kSession));
-  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "SauloB"));
+  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "RobinB"));
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m2\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"host\",\"ip\":\"2804:14d::1\",\"port\":7001,\"lan\":[],\"same_network\":false}");
+           "\",\"name\":\"RobinB\",\"role\":\"host\",\"ip\":\"2804:14d::1\",\"port\":7001,\"lan\":[],\"same_network\":false}");
   CHECK(rig.CountLogs("signaling peer raw_address=2804:14d::1 raw_port=7001") == 1);
   CHECK(rig.CountLogs("signaling peer parsed family=ipv6") == 1);
   CHECK(rig.CountLogs("signaling peer endpoint=none") == 1);
@@ -575,11 +579,11 @@ void Discover(Rig& rig, UdpRig& udp) {
 
 std::string PeerJson(const char* match, const char* role, const std::string& rest) {
   return std::string("{\"ev\":\"match.peer\",\"match\":\"") + match + "\",\"player\":\"" + kFriendA +
-         "\",\"name\":\"SauloB\",\"role\":\"" + role + "\"," + rest + "}";
+         "\",\"name\":\"RobinB\",\"role\":\"" + role + "\"," + rest + "}";
 }
 
 // The endpoint the peer is told is the gameplay socket's own mapping, read from that very socket: public IP and the
-// NAT's port for it, which is not the local port (real test 84b7d2f1: 179.113.149.63:54114 for a socket on 7001).
+// NAT's port for it, which is not the local port (real test 84b7d2f1: 20.60.70.80:54114 for a socket on 7001).
 void TestMatchAdvertisesTheGameSocketsMappedEndpoint() {
   UdpRig udp;
   CHECK(udp.socket.is_open() && udp.socket.bound_port() == 58141);
@@ -591,9 +595,9 @@ void TestMatchAdvertisesTheGameSocketsMappedEndpoint() {
   CHECK(udp.stun_saw == udp.Game());  // the STUN request left from the gameplay socket itself
   const std::string endpoint = rig.LastRequest("match.endpoint");
   CHECK(Contains(endpoint, "\"port\":58141"));
-  CHECK(Contains(endpoint, "\"public_ip\":\"179.113.149.63\",\"public_port\":54114"));
-  CHECK(rig.CountLogs("stun mapped endpoint=179.113.149.63:54114 local_port=58141") == 1);
-  CHECK(rig.CountLogs("match endpoint advertised=179.113.149.63:54114 local=0.0.0.0:58141") == 1);
+  CHECK(Contains(endpoint, "\"public_ip\":\"20.60.70.80\",\"public_port\":54114"));
+  CHECK(rig.CountLogs("stun mapped endpoint=20.60.70.80:54114 local_port=58141") == 1);
+  CHECK(rig.CountLogs("match endpoint advertised=20.60.70.80:54114 local=0.0.0.0:58141") == 1);
   CHECK(udp.socket.bound_port() == 58141);
   CHECK(!rig.service->Assignment());
 }
@@ -653,7 +657,7 @@ void TestJoinRolePunchesWithItsOwnSide() {
   rig.Tick();
   rig.Reply("pm.search", rig.SearchAnswer());
   CHECK(rig.service->JoinPlayerMatch(kSession));
-  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "SauloB"));
+  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "RobinB"));
   Discover(rig, udp);
   CHECK(Contains(rig.LastRequest("match.endpoint"), "\"port\":58141"));  // the bound port, whatever the role
   rig.Feed(PeerJson("m2", "host", "\"ip\":\"203.0.113.9\",\"port\":7001,\"lan\":[],\"same_network\":false,"
@@ -711,7 +715,7 @@ void JoinAsPlayerTwo(Rig& rig, const char* match) {
   rig.Tick();
   rig.Reply("pm.search", rig.SearchAnswer());
   CHECK(rig.service->JoinPlayerMatch(kSession));
-  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "SauloB"));
+  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "RobinB"));
 }
 
 // Real two-PC test 6d9f1c2a: match.peer came with public=none and the observed guess was punched for 10 s. An Internet
@@ -865,7 +869,7 @@ void TestNextMatchReusesTheSocketAndIgnoresTheOldOne() {
                                   "\"public_ip\":\"127.0.0.1\",\"public_port\":58148"));
   rig.Feed("{\"ev\":\"match.ended\",\"match\":\"m1\",\"reason\":\"left\"}");
   rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-           MatchBody("m3", "host", "base013", kFriendA, "SauloB") + "}");
+           MatchBody("m3", "host", "base013", kFriendA, "RobinB") + "}");
   const int before = rig.Count("match.endpoint");
   for (int i = 0; i < 20 && rig.Count("match.endpoint") == before; ++i) {
     rig.Tick(0.05);
@@ -950,7 +954,7 @@ void TestNoChallengeOnTheWireOrInLogs() {
 void TestMatchWithAnotherGuestIsRefused() {
   Rig rig(kGuestBase013);
   rig.SignInWithFriends();
-  rig.Feed("{\"ev\":\"match.created\"," + MatchBody("mx", "host", "tu023", kFriendA, "SauloB") + "}");
+  rig.Feed("{\"ev\":\"match.created\"," + MatchBody("mx", "host", "tu023", kFriendA, "RobinB") + "}");
   CHECK(!rig.service->snapshot().match);
   CHECK(!rig.service->Assignment());
   CHECK(Contains(rig.LastRequest("match.leave"), "\"match\":\"mx\""));
@@ -961,7 +965,7 @@ void TestLinkLossKeepsFriendsAndMatchAndResumes() {
   Rig rig;
   rig.StartPlayerMatchAsHost();
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
+           "\",\"name\":\"RobinB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
   rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
   Snapshot s = rig.service->snapshot();
   CHECK(s.connection == Connection::kChecking && s.connection_text == "Reconnecting");
@@ -976,7 +980,7 @@ void TestLinkLossKeepsFriendsAndMatchAndResumes() {
   rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
   CHECK(rig.service->snapshot().connection == Connection::kOnline);
   CHECK(Contains(rig.LastRequest("match.resume"), "\"match\":\"m1\""));
-  rig.Reply("match.resume", MatchBody("m1", "host", "base013", kFriendA, "SauloB"));
+  rig.Reply("match.resume", MatchBody("m1", "host", "base013", kFriendA, "RobinB"));
   CHECK(rig.service->snapshot().match.has_value());
   CHECK(rig.service->Assignment().has_value());
   CHECK(rig.Count("friends.list") == 1);
@@ -1012,7 +1016,7 @@ void TestSignalingLossDoesNotKillALiveFight() {
   Rig rig;
   rig.StartPlayerMatchAsHost();
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
+           "\",\"name\":\"RobinB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
   rig.service->SetNetplayLink(NetplayLink::kConnected, std::nullopt);
   CHECK(Contains(rig.LastRequest("match.ready"), "\"ready\":true"));
   rig.service->SetNetplayLink(NetplayLink::kFighting, 32);
@@ -1032,7 +1036,7 @@ void TestLatencyIsShownOnlyWhenMeasured() {
   Rig rig;
   rig.StartPlayerMatchAsHost();
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
+           "\",\"name\":\"RobinB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],\"same_network\":false}");
   rig.service->SetNetplayLink(NetplayLink::kConnected, std::nullopt);
   Snapshot s = rig.service->snapshot();
   CHECK(DescribeFriend(s, s.friends[0]).status == "Connected \xC2\xB7 Base013");
@@ -1055,7 +1059,7 @@ void TestTurningOnlineOffLeavesTheMatchAndStopsEverything() {
   Rig rig;
   rig.StartPlayerMatchAsHost();
   ChannelState& channel = rig.Last();
-  rig.service->Apply({false, "Saulo"});
+  rig.service->Apply({false, "Robin"});
   CHECK(Contains(channel.sent.back(), "match.leave"));
   rig.Tick(5.0);
   const Snapshot s = rig.service->snapshot();
@@ -1087,7 +1091,7 @@ void TestAfterADisconnectThePlayerCanPlayAgain() {
   Rig rig;
   rig.StartPlayerMatchAsHost();
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m1\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],"
+           "\",\"name\":\"RobinB\",\"role\":\"join\",\"ip\":\"203.0.113.9\",\"port\":7002,\"lan\":[],"
            "\"same_network\":false}");
   CHECK(rig.service->Assignment().has_value());
   const uint32_t first = rig.service->Assignment() ? rig.service->Assignment()->generation : 0;
@@ -1113,9 +1117,9 @@ void TestAfterADisconnectThePlayerCanPlayAgain() {
 
   // The next match is a new generation, so no fight session of the first one carries over.
   rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-           MatchBody("m2", "join", "base013", kFriendA, "SauloB") + "}");
+           MatchBody("m2", "join", "base013", kFriendA, "RobinB") + "}");
   rig.Feed(std::string("{\"ev\":\"match.peer\",\"match\":\"m2\",\"player\":\"") + kFriendA +
-           "\",\"name\":\"SauloB\",\"role\":\"host\",\"ip\":\"203.0.113.9\",\"port\":7001,\"lan\":[],"
+           "\",\"name\":\"RobinB\",\"role\":\"host\",\"ip\":\"203.0.113.9\",\"port\":7001,\"lan\":[],"
            "\"same_network\":false}");
   const auto second = rig.service->Assignment();
   CHECK(second && !second->host && second->generation == first + 1);
@@ -1171,7 +1175,7 @@ void TestEveryConnectionReportCountsAsFinished() {
   // Online play off drops a test that is still running.
   Rig off;
   off.Enable();
-  off.service->Apply({false, "Saulo"});
+  off.service->Apply({false, "Robin"});
   off.service->TestConnection();
   off.Tick();
   CHECK(off.test_calls == 0 && off.service->snapshot().tests_finished == 0);
@@ -1191,7 +1195,7 @@ void TestConnectionTestRunsOnlyWhenEnabled() {
   CHECK(rig.test_calls == 1);
   const Snapshot s = rig.service->snapshot();
   CHECK(s.test && s.test->latency_ms == 42 && s.test->verdict == "Ready for online play" && !s.testing);
-  CHECK(rig.test_request.url == "wss://example.test/" && rig.test_request.name == "Saulo" &&
+  CHECK(rig.test_request.url == "wss://example.test/" && rig.test_request.name == "Robin" &&
         rig.test_request.guest == "base013" && rig.test_request.upnp &&
         rig.test_request.game_ports == (std::vector<uint16_t>{7001, 7002}));
   CHECK(rig.test_request.identity.player_id == rig.me && rig.test_request.stun == net::kDefaultStunServers);
@@ -1203,10 +1207,10 @@ void TestConnectionTestRunsOnlyWhenEnabled() {
 
 void TestTemporaryIdentityGetsASuffix() {
   Rig rig(kGuestBase013, true);
-  rig.Enable("Saulo");
+  rig.Enable("Robin");
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  CHECK(Contains(rig.LastRequest("hello"), "\"name\":\"Saulo-2\""));
+  CHECK(Contains(rig.LastRequest("hello"), "\"name\":\"Robin-2\""));
 }
 
 void TestFriendRowTexts() {
@@ -1227,7 +1231,7 @@ void TestFriendRowTexts() {
 
 std::string InviteEvent(const char* id, const char* session = kSession) {
   return std::string("{\"ev\":\"invite\",\"invite\":{\"id\":\"") + id + "\",\"session\":\"" + session + "\",\"player\":\"" +
-         kFriendA + "\",\"name\":\"SauloB\",\"guest\":\"base013\",\"build\":1,\"slots\":2,\"rules\":{\"rounds\":2},"
+         kFriendA + "\",\"name\":\"RobinB\",\"guest\":\"base013\",\"build\":1,\"slots\":2,\"rules\":{\"rounds\":2},"
          "\"qos\":\"abcd\",\"platform\":\"Windows\",\"version\":\"0.2.2\",\"expires\":1}}";
 }
 
@@ -1244,9 +1248,9 @@ void SignInRelay(Rig& rig, const std::string& caps = kRelayCaps) {
   rig.Enable();
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me + "\"" +
+  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me + "\"" +
                          (caps.empty() ? std::string() : "," + caps));
-  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "SauloB", true) + "]");
+  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "RobinB", true) + "]");
   rig.Reply("friends.requests", "\"incoming\":[],\"outgoing\":[]");
 }
 
@@ -1257,7 +1261,7 @@ void CreateRelayMatch(Rig& rig, const char* match, uint32_t token) {
   rig.Tick();
   rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
   rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-           MatchBody(match, "host", "base013", kFriendA, "SauloB") + RelayField(token) + "}");
+           MatchBody(match, "host", "base013", kFriendA, "RobinB") + RelayField(token) + "}");
 }
 
 void HostRelayMatch(Rig& rig, const char* match = "m1", uint32_t token = kRelayToken,
@@ -1273,7 +1277,7 @@ void JoinRelayMatch(Rig& rig, const char* match = "m2", uint32_t token = kRelayT
   rig.Reply("pm.search", rig.SearchAnswer());
   CHECK(rig.service->JoinPlayerMatch(kSession));
   rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                           MatchBody(match, "join", "base013", kFriendA, "SauloB") + RelayField(token));
+                           MatchBody(match, "join", "base013", kFriendA, "RobinB") + RelayField(token));
 }
 
 std::vector<uint8_t> RelayFrameOf(uint32_t token, const std::vector<uint8_t>& payload, uint32_t seq = 1) {
@@ -1416,7 +1420,7 @@ void TestNoDirectPathFallsBackToTheRelay() {
   CHECK(!udp.socket.relay_selected());
 }
 
-// The real Saulo/Munari failure: the peer's public endpoint never arrives. With a relay that is no longer fatal.
+// The real Robin/Murray failure: the peer's public endpoint never arrives. With a relay that is no longer fatal.
 void TestMissingPeerEndpointFallsBackToTheRelay() {
   UdpRig udp;
   Rig rig(kGuestBase013, false, kToken, &udp);
@@ -1606,7 +1610,7 @@ void TestInvitedJoinerFollowsTheRelayChoice() {
   CHECK(rig.service->JoinPlayerMatch(kSession));
   CHECK(rig.Count("pm.join") == 1);
   rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                           MatchBody("m4", "join", "base013", kFriendA, "SauloB") + RelayField(kRelayToken));
+                           MatchBody("m4", "join", "base013", kFriendA, "RobinB") + RelayField(kRelayToken));
   CHECK(rig.CountLogs("invite transition consumed generation=1") == 1);
   Discover(rig, udp);
   rig.Feed("{\"ev\":\"match.transport\",\"match\":\"m4\",\"transport\":\"relay\"}");
@@ -1688,7 +1692,7 @@ struct Joiner {
       CHECK(rig.service->JoinPlayerMatch(kSession));
       t0 = rig.now;
       rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                               MatchBody("m4", "join", "base013", kFriendA, "SauloB") + RelayField(token));
+                               MatchBody("m4", "join", "base013", kFriendA, "RobinB") + RelayField(token));
     } else {
       SignInRelay(rig);
       rig.service->SetPlayerMatchSearch(true);
@@ -1697,7 +1701,7 @@ struct Joiner {
       CHECK(rig.service->JoinPlayerMatch(kSession));
       t0 = rig.now;
       rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                               MatchBody("m2", "join", "base013", kFriendA, "SauloB") + RelayField(token));
+                               MatchBody("m2", "join", "base013", kFriendA, "RobinB") + RelayField(token));
     }
     Discover(rig, udp);
   }
@@ -1720,7 +1724,7 @@ void TestHostThenJoinWithoutRestartReversesRoles() {
     rig.Tick();
     rig.Reply("pm.host", std::string("\"session\":\"") + kSession + "\"");
     rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-             MatchBody("m1", "host", guest, kFriendA, "SauloB") + RelayField(kRelayToken) + "}");
+             MatchBody("m1", "host", guest, kFriendA, "RobinB") + RelayField(kRelayToken) + "}");
     Discover(rig, udp);
     FallBackToRelay(rig);
     const auto hosted = rig.service->Assignment();
@@ -1733,7 +1737,7 @@ void TestHostThenJoinWithoutRestartReversesRoles() {
     rig.Reply("pm.search", rig.SearchAnswer());
     CHECK(rig.service->JoinPlayerMatch(kSession));
     rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                             MatchBody("m2", "join", guest, kFriendA, "SauloB") + RelayField(kRelayToken + 1));
+                             MatchBody("m2", "join", guest, kFriendA, "RobinB") + RelayField(kRelayToken + 1));
     Discover(rig, udp);
     rig.Feed(PeerJson("m2", "host", kNoPublic));
     rig.Feed("{\"ev\":\"match.transport\",\"match\":\"m2\",\"transport\":\"relay\"}");
@@ -1989,7 +1993,7 @@ void TestEveryMatchGetsAFreshBudget() {
   CHECK(j.rig.service->JoinPlayerMatch(kSession));
   const double second_start = j.rig.now;
   j.rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                             MatchBody("m7", "join", "base013", kFriendA, "SauloB") + RelayField(kRelayToken + 7));
+                             MatchBody("m7", "join", "base013", kFriendA, "RobinB") + RelayField(kRelayToken + 7));
   CHECK(j.Wait() == GuestWait::kProgressing);  // the earlier failure is not this match
   Discover(j.rig, j.udp);
   AdvanceTo(j.rig, second_start + 14.0);
@@ -2003,7 +2007,7 @@ void TestEveryMatchGetsAFreshBudget() {
   CHECK(j.rig.service->JoinPlayerMatch(kSession));
   const double third_start = j.rig.now;
   j.rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," +
-                             MatchBody("m8", "join", "base013", kFriendA, "SauloB") + RelayField(kRelayToken + 8));
+                             MatchBody("m8", "join", "base013", kFriendA, "RobinB") + RelayField(kRelayToken + 8));
   Discover(j.rig, j.udp);
   AdvanceTo(j.rig, third_start + 14.0);
   CHECK(j.rig.service->snapshot().match && j.Wait() == GuestWait::kProgressing);
@@ -2108,7 +2112,7 @@ void TestAcceptedInviteJoinsThatSameSession() {
   CHECK(joinable.size() == 1 && joinable[0].session == kSession && joinable[0].qos == "abcd");
   CHECK(rig.service->JoinPlayerMatch(kSession));
   CHECK(Contains(rig.LastRequest("pm.join"), std::string("\"session\":\"") + kSession + "\""));
-  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m3", "join", "base013", kFriendA, "SauloB"));
+  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m3", "join", "base013", kFriendA, "RobinB"));
   CHECK(rig.service->snapshot().match && !rig.service->snapshot().match->host);
   CHECK(rig.service->PlayerMatchResults().empty());
 }
@@ -2311,7 +2315,7 @@ void TestFoundMatchJoinsExactlyOnce() {
   CHECK(rig.Count("pm.join") == 1);
   CHECK(!rig.service->PlayerMatchSearchPending(ask.epoch) && rig.service->PlayerMatchResults(ask.epoch).empty());
 
-  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "SauloB"));
+  rig.Reply("pm.join", std::string("\"session\":\"") + kSession + "\"," + MatchBody("m2", "join", "base013", kFriendA, "RobinB"));
   CHECK(rig.service->snapshot().match && rig.CountLogs("online match created role=join") == 1);
   CHECK(rig.service->PlayerMatchResults(ask.epoch).empty() && !rig.service->snapshot().player_match.searching);
 }
@@ -2386,7 +2390,7 @@ void TestCurrentServiceWithoutAnEndpointYetKeepsWaiting() {
 }
 
 std::string InviteJoinBody(const char* match) {
-  return std::string("\"session\":\"") + kSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "SauloB");
+  return std::string("\"session\":\"") + kSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "RobinB");
 }
 
 // Real test 31b7d4e8: accepting an invite makes the game leave its lobby and re-enter the Online Match zone before it
@@ -2458,7 +2462,7 @@ constexpr char kOtherSession[] = "aabbccddeeff0011";
 
 std::string MatchCreated(const char* match, const char* session = kSession) {
   return std::string("{\"ev\":\"match.created\",\"session\":\"") + session + "\"," +
-         MatchBody(match, "host", "base013", kFriendA, "SauloB") + "}";
+         MatchBody(match, "host", "base013", kFriendA, "RobinB") + "}";
 }
 
 std::string InviteEnded(const char* id, const char* reason) {
@@ -2600,7 +2604,7 @@ void Reconnect(Rig& rig) {
 }
 
 std::string OtherJoinBody(const char* match) {
-  return std::string("\"session\":\"") + kOtherSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "SauloB");
+  return std::string("\"session\":\"") + kOtherSession + "\"," + MatchBody(match, "join", "base013", kFriendA, "RobinB");
 }
 
 void TestCrossedInvitesReserveBeforeLeavingTheLobby() {
@@ -2747,6 +2751,7 @@ void TestAMatchLeftWithoutAConnectionIsLeftAfterIt() {
   CHECK(Contains(rig.LastRequest("match.resume"), "\"match\":\"m1\"") && Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
   rig.Reply("match.resume", "", "not_found");
   CHECK(rig.CountLogs("online match resume failed") == 0);
+  rig.Reply("match.leave");  // unanswered, it would be asked again
   Reconnect(rig);
   CHECK(rig.Count("match.resume") == 0);
 }
@@ -2800,12 +2805,12 @@ void TestTheMatchTheServiceKeptIsTakenAgain() {
   HostAndInvite(rig);
   const std::string first = rig.LastRequest("hello");
   ReturnToTheService(rig, "\"match\":{\"session\":\"" + std::string(kSession) + "\"," +
-                              MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "},\"invites\":[]");
+                              MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "},\"invites\":[]");
   const std::string second = rig.LastRequest("hello");
   const auto run_of = [](const std::string& hello) { return hello.substr(hello.find("\"run\":\"") + 7, 16); };
   CHECK(Contains(first, "\"attempt\":1") && Contains(second, "\"attempt\":2") && run_of(first) == run_of(second));
   CHECK(Contains(rig.LastRequest("match.resume"), "\"match\":\"m1\"") && rig.Count("pm.host") == 0);
-  rig.Reply("match.resume", MatchBody("m1", "host", "base013", kFriendA, "SauloB"));
+  rig.Reply("match.resume", MatchBody("m1", "host", "base013", kFriendA, "RobinB"));
   CHECK(rig.service->snapshot().match && rig.service->snapshot().match->host && rig.Count("match.leave") == 0);
 }
 
@@ -2817,7 +2822,7 @@ void TestARoomClosedWithoutAConnectionIsClosedAfterIt() {
   rig.Tick(5.0);
   rig.Event(ChannelEvent::Kind::kOpen);
   rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"," + kRecoveryCaps + ",\"recovery\":{\"window_ms\":30000,\"match\":{\"session\":\"" +
-                         kSession + "\"," + MatchBody("m1", "host", "base013", kFriendA, "SauloB") + "},\"invites\":[]}");
+                         kSession + "\"," + MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "},\"invites\":[]}");
   CHECK(rig.Count("pm.cancel") == 1 && rig.Count("pm.host") == 0 && !rig.service->snapshot().match);
   CHECK(Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
 }
@@ -2835,7 +2840,7 @@ void TestTheServiceSaysWhichInvitesAreStillOpen() {
   rig.Tick(1.5);
   CHECK(rig.service->Invites().size() == 1);
   rig.Tick(1.0);
-  CHECK(rig.service->Invites().empty() && rig.service->snapshot().notice == "SauloB's invite expired.");
+  CHECK(rig.service->Invites().empty() && rig.service->snapshot().notice == "RobinB's invite expired.");
 }
 
 void TestTheReasonAnInviteEndedIsSaidOnce() {
@@ -2843,12 +2848,12 @@ void TestTheReasonAnInviteEndedIsSaidOnce() {
     const char *reason, *received, *sent;
   };
   constexpr Case kCases[] = {
-      {"expired", "SauloB's invite expired.", "SauloB did not answer your invite in time."},
-      {"host_left", "SauloB is no longer online. The invite ended.", nullptr},
-      {"started", "SauloB started a match with another player.", nullptr},
-      {"cancelled", "SauloB closed the Online Match.", nullptr},
-      {"declined", nullptr, "SauloB declined your invite."},
-      {"target_left", nullptr, "SauloB is no longer online. The invite ended."},
+      {"expired", "RobinB's invite expired.", "RobinB did not answer your invite in time."},
+      {"host_left", "RobinB is no longer online. The invite ended.", nullptr},
+      {"started", "RobinB started a match with another player.", nullptr},
+      {"cancelled", "RobinB closed the Online Match.", nullptr},
+      {"declined", nullptr, "RobinB declined your invite."},
+      {"target_left", nullptr, "RobinB is no longer online. The invite ended."},
   };
   for (const Case& told : kCases) {
     for (const bool sent : {false, true}) {
@@ -2892,7 +2897,7 @@ void TestOutdatedServiceAfterAnInviteJoinFailsAtOnceAndLeavesAFreshStart() {
   rig.Reply("pm.join", InviteJoinBody("m3"));
   CHECK(rig.CountLogs("invite transition consumed generation=1") == 1);
 
-  rig.Feed(PeerJson("m3", "host", "\"ip\":\"177.18.65.229\",\"port\":7001,\"lan\":[],\"same_network\":false"));
+  rig.Feed(PeerJson("m3", "host", "\"ip\":\"20.30.40.50\",\"port\":7001,\"lan\":[],\"same_network\":false"));
   CHECK(rig.CountLogs("join network capability service_forwards_public=false action=fail_fast") == 1);
   CHECK(rig.CountLogs("udp rendezvous failed reason=service_capability_mismatch "
                       "worker_public_endpoints_unsupported=true") == 1);
@@ -2965,14 +2970,14 @@ void SignInToSecretService(Rig& rig, bool secret_service = true) {
   rig.Enable();
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me +
+  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me +
                          "\",\"capabilities\":{\"protocol_version\":3,\"worker_build\":\"test\",\"secret_characters\":" +
                          (secret_service ? "true" : "false") + "}");
 }
 
 void StartSecretMatch(Rig& rig, const char* id, const char* role, const std::string& secret) {
   rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
-           MatchBody(id, role, "base013", kFriendA, "SauloB") + (secret.empty() ? "" : "," + secret) + "}");
+           MatchBody(id, role, "base013", kFriendA, "RobinB") + (secret.empty() ? "" : "," + secret) + "}");
 }
 
 // What the Worker answers: both clients' AND, which the client then checks against its own.
@@ -3155,7 +3160,7 @@ void TestDisconnectReconnectAndLeaveClearTheNegotiatedState() {
   StartSecretMatch(rig, "m3", "host", SecretJson(Caps(false, true), {false, true}));
   CHECK(!rig.service->SecretEffective().akuma && rig.service->SecretEffective().evil_ryu);
 
-  rig.service->Apply({false, "Saulo"});
+  rig.service->Apply({false, "Robin"});
   CHECK(!rig.service->SecretEffective().Any());
 }
 
@@ -3185,10 +3190,10 @@ std::string LobbyAnswer(long long rev, const std::string& rows) {
 }
 
 void SignInToLobbyService(Rig& rig, bool visible = false, bool lobby = true) {
-  rig.service->Apply({true, "Saulo", visible});
+  rig.service->Apply({true, "Robin", visible});
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me + "\"" +
+  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me + "\"" +
                          (lobby ? std::string(",") + kLobbyCaps : std::string()));
 }
 
@@ -3222,7 +3227,7 @@ void TestLobbyVisibilityIsPublishedOnceAndOnChange() {
   for (int i = 0; i < 10; ++i) rig.Tick(5.0);
   CHECK(rig.Count("lobby.publish") == 1);
 
-  rig.service->Apply({true, "Saulo", false});
+  rig.service->Apply({true, "Robin", false});
   rig.Tick();
   CHECK(rig.Count("lobby.publish") == 2 && Contains(rig.LastRequest("lobby.publish"), "\"visible\":false"));
   rig.Reply("lobby.publish", "\"visible\":false");
@@ -3234,7 +3239,7 @@ void TestLobbyVisibilityIsPublishedOnceAndOnChange() {
 void TestLobbyVisibilityChangedWhileSendingFollowsTheLastChoice() {
   Rig rig;
   SignInToLobbyService(rig, true);
-  rig.service->Apply({true, "Saulo", false});
+  rig.service->Apply({true, "Robin", false});
   for (int i = 0; i < 5; ++i) rig.Tick(1.0);
   CHECK(rig.Count("lobby.publish") == 1);
   rig.Reply("lobby.publish", "\"visible\":true");
@@ -3319,7 +3324,7 @@ void TestLobbyAnswerReplacesThePlayers() {
 void TestLobbyFailureNeverTakesTheServiceOffline() {
   Rig rig;
   SignInToLobbyService(rig);
-  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "SauloB", true) + "]");
+  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "RobinB", true) + "]");
   rig.Reply("friends.requests", "\"incoming\":[],\"outgoing\":[]");
   ViewLobby(rig, 1);
   rig.Reply("lobby.list", "", "internal");
@@ -3361,10 +3366,10 @@ void TestAnOlderServiceGetsNoLobbyRequests() {
     if (announces_nothing) {
       SignInToLobbyService(rig, true, false);
     } else {
-      rig.service->Apply({true, "Saulo", true});
+      rig.service->Apply({true, "Robin", true});
       rig.Tick();
       rig.Event(ChannelEvent::Kind::kOpen);
-      rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me +
+      rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me +
                              "\",\"capabilities\":{\"protocol_version\":3,\"public_lobby\":false}");
     }
     ViewLobby(rig, 120);
@@ -3408,7 +3413,7 @@ void TestLobbyStartsOverOnEveryNewConnection() {
   rig.Tick(2.0);
   CHECK(rig.channels.size() == 2);
   rig.Event(ChannelEvent::Kind::kOpen);
-  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me + "\"," + kLobbyCaps);
+  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me + "\"," + kLobbyCaps);
   CHECK(rig.Count("lobby.publish") == 1 && Contains(rig.LastRequest("lobby.publish"), "\"visible\":true"));
   rig.service->NoteLobbyViewed();
   rig.Tick();
@@ -3432,7 +3437,7 @@ void TestOnlinePlayOffLeavesTheLobbyAndTurningItOnPublishesAgain() {
   Rig rig;
   SignInToLobbyService(rig, true);
   rig.Reply("lobby.publish", "\"visible\":true");
-  rig.service->Apply({false, "Saulo", true});
+  rig.service->Apply({false, "Robin", true});
   const Snapshot off = rig.service->snapshot();
   CHECK(!off.lobby.visible && !off.lobby.fetched && off.lobby.players.empty());
   rig.Tick(3.0);
@@ -3441,17 +3446,17 @@ void TestOnlinePlayOffLeavesTheLobbyAndTurningItOnPublishesAgain() {
   for (int i = 0; i < 10; ++i) rig.Tick(5.0);
   CHECK(rig.channels.size() == opened);
 
-  rig.service->Apply({true, "Saulo", true});
+  rig.service->Apply({true, "Robin", true});
   rig.Tick();
   rig.Event(ChannelEvent::Kind::kOpen);
-  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Saulo\",\"friend_code\":\"" + rig.me + "\"," + kLobbyCaps);
+  rig.Reply("hello", "\"player\":\"" + rig.me + "\",\"name\":\"Robin\",\"friend_code\":\"" + rig.me + "\"," + kLobbyCaps);
   CHECK(rig.channels.size() == opened + 1 && rig.Count("lobby.publish") == 1);
 }
 
 void TestLobbyRowsFollowTheFriendsTab() {
   Rig rig;
   rig.SignIn();
-  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "SauloB", true) + "]");
+  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "RobinB", true) + "]");
   rig.Reply("friends.requests", "\"incoming\":[{\"player\":\"NPQR-7892\",\"name\":\"Zoe\"}],"
                                 "\"outgoing\":[{\"player\":\"JKLM-3456\",\"name\":\"Kim\"}]");
   const Snapshot s = rig.service->snapshot();
@@ -3509,7 +3514,7 @@ void TestLobbyMessagesSayWhyThereIsNoList() {
 void TestAddFriendFromTheLobbyIsTheFriendRequest() {
   Rig rig;
   SignInToLobbyService(rig);
-  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "SauloB", true) + "]");
+  rig.Reply("friends.list", "\"friends\":[" + FriendJson(kFriendA, "RobinB", true) + "]");
   rig.Reply("friends.requests", "\"incoming\":[],\"outgoing\":[]");
   CHECK(rig.service->AddFriend("JKLM-3456") == FriendRequestResult::kSent);
   CHECK(Contains(rig.LastRequest("friends.add"), "\"code\":\"JKLM-3456\""));
@@ -3538,7 +3543,127 @@ void TestLobbyRequestsNeverCarryPrivateData() {
   for (const std::string& line : rig.logs) CHECK(!Contains(line, kToken));
 }
 
-int main() {
+void TestALeaveTheLinkLostIsSentAgain() {
+  Rig rig;
+  HostAndInvite(rig);
+  rig.Feed(std::string("{\"ev\":\"match.created\",\"session\":\"") + kSession + "\"," +
+           MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "}");
+  rig.service->LeaveMatch();
+  CHECK(rig.Count("match.leave") == 1);
+  rig.service->HostPlayerMatch({{"rounds", 2}});
+  ReturnToTheService(rig, "\"match\":{\"session\":\"" + std::string(kSession) + "\"," +
+                              MatchBody("m1", "host", "base013", kFriendA, "RobinB") + "},\"invites\":[]");
+  CHECK(rig.Count("match.leave") == 1 && Contains(rig.LastRequest("match.leave"), "\"match\":\"m1\""));
+  CHECK(rig.Count("pm.host") == 1 && !rig.service->snapshot().match);
+}
+
+void TestARoomCancelTheLinkLostIsSentAgain() {
+  Rig rig;
+  HostAndInvite(rig);
+  rig.service->CancelPlayerMatch();
+  CHECK(rig.Count("pm.cancel") == 1);
+  ReturnToTheService(rig, "\"invites\":[]");
+  CHECK(rig.Count("pm.cancel") == 1 && rig.Count("pm.host") == 0);
+}
+
+void TestOnlyAnInviteThatWasSentReservesTheSeat() {
+  Rig refused;
+  HostAndInvite(refused);
+  refused.Reply("invite.send", {}, "offline");
+  refused.Feed(InviteEvent("i1", kOtherSession));
+  CHECK(refused.service->AcceptInvite("i1").has_value());
+
+  Rig repeated;
+  HostAndInvite(repeated);
+  repeated.Reply("invite.send");
+  CHECK(repeated.service->SendInvite(kFriendA));
+  repeated.Reply("invite.send", {}, "limit");
+  repeated.Feed(InviteEvent("i1", kOtherSession));
+  CHECK(!repeated.service->AcceptInvite("i1").has_value());
+}
+
+void TestARefusedSignInWaitsLongerEachTime() {
+  Rig rig;
+  rig.Enable();
+  rig.Tick();
+  const auto refuse = [&rig] {
+    rig.Event(ChannelEvent::Kind::kOpen);
+    rig.Reply("hello", "", "limit");
+  };
+  for (int i = 0; i < 6; ++i) {
+    refuse();
+    rig.Tick(25.0);
+  }
+  CHECK(rig.channels.size() == 7);
+  refuse();
+  rig.Tick(15.0);
+  CHECK(rig.channels.size() == 7);
+  rig.Tick(10.0);
+  CHECK(rig.channels.size() == 8);
+
+  rig.Event(ChannelEvent::Kind::kOpen);
+  rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"");
+  rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+  rig.Tick(1.5);
+  CHECK(rig.channels.size() == 9);
+}
+
+void TestARoomWhoseAnswerWasLostIsCancelledAfterReconnecting() {
+  for (const bool turned_off : {false, true}) {
+    Rig rig;
+    rig.SignInWithFriends();
+    rig.service->HostPlayerMatch({{"rounds", 2}});
+    rig.Tick();
+    CHECK(rig.Count("pm.host") == 1);
+    rig.Event(ChannelEvent::Kind::kClosed, "link_lost");
+    if (turned_off) {
+      rig.service->Apply({false, "Robin"});
+      rig.Enable();
+    } else {
+      rig.service->CancelPlayerMatch();
+    }
+    rig.Tick(5.0);
+    rig.Event(ChannelEvent::Kind::kOpen);
+    rig.Reply("hello", "\"friend_code\":\"" + rig.me + "\"," + kRecoveryCaps + ",\"recovery\":{\"window_ms\":30000,\"invites\":[]}");
+    if (turned_off) CHECK(rig.Count("pm.cancel") == 1);
+    else CHECK(rig.Count("pm.cancel") == 1 && rig.LastRequest("pm.host").empty());
+  }
+}
+
+#ifdef SSF2T_HAS_DEFECTS
+struct Defect {
+  ssf2t::test::DefectProof proof;
+  void (*caught_by)();
+};
+const Defect kDefects[] = {
+    {{"leave_not_resent",
+      {"rig.Count(\"match.leave\") == 1 && Contains(rig.LastRequest(\"match.leave\"), \"\\\"match\\\":\\\"m1\\\"\")",
+       "rig.Count(\"pm.host\") == 1 && !rig.service->snapshot().match"}},
+     TestALeaveTheLinkLostIsSentAgain},
+    {{"cancel_not_resent", {"rig.Count(\"pm.cancel\") == 1 && rig.Count(\"pm.host\") == 0"}},
+     TestARoomCancelTheLinkLostIsSentAgain},
+    {{"failed_invite_kept", {"refused.service->AcceptInvite(\"i1\").has_value()"}},
+     TestOnlyAnInviteThatWasSentReservesTheSeat},
+    {{"refused_sign_in_hammers", {"rig.channels.size() == 7"}}, TestARefusedSignInWaitsLongerEachTime},
+    {{"unanswered_room_kept", {"rig.Count(\"pm.cancel\") == 1 && rig.LastRequest(\"pm.host\").empty()"}},
+     TestARoomWhoseAnswerWasLostIsCancelledAfterReconnecting},
+    {{"unanswered_room_kept_when_off", {"rig.Count(\"pm.cancel\") == 1"}},
+     TestARoomWhoseAnswerWasLostIsCancelledAfterReconnecting},
+};
+#endif
+
+int RunDefect(const std::string& option) {
+#ifdef SSF2T_HAS_DEFECTS
+  for (const Defect& each : kDefects) {
+    if (option == "--defect=" + std::string(each.proof.name)) return ssf2t::test::ProveDefect(each.proof, each.caught_by, g_failed);
+  }
+#endif
+  std::printf("unknown option %s\n", option.c_str());
+  return 2;
+}
+
+int main(int argc, char** argv) {
+  if (argc > 1) return RunDefect(argv[1]);
   std::printf("online service tests\n");
   TestHelloAdvertisesWhatThisBuildSupportsAndWhatIsOn();
   TestEveryOnOffCombinationIsDeterministic();
@@ -3687,6 +3812,11 @@ int main() {
   TestTheServiceSaysWhichInvitesAreStillOpen();
   TestTheReasonAnInviteEndedIsSaidOnce();
   TestALateEndSaysNothingAboutANewLobby();
+  TestALeaveTheLinkLostIsSentAgain();
+  TestARoomCancelTheLinkLostIsSentAgain();
+  TestOnlyAnInviteThatWasSentReservesTheSeat();
+  TestARefusedSignInWaitsLongerEachTime();
+  TestARoomWhoseAnswerWasLostIsCancelledAfterReconnecting();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

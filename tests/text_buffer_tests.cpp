@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,8 +22,8 @@
 #include "character/character_moves.h"
 #include "character/cpu_marker.h"
 #include "character/ultra_fighters.h"
-#include "child_process.h"
 #include "defect_switch.h"
+#include "defect_verdict.h"
 #include "fight_arena.h"
 #include "guest_memory.h"
 #include "localization/active_language.h"
@@ -44,9 +45,9 @@ constexpr char kLines[] = "the game reads the lines of the table";
 
 struct Case {
   const char* name;
-  const char* caught;
+  std::set<std::string> caught;  // exactly the checks that fail with it
 };
-const Case kDefects[] = {{"original_left", kOnce}, {"unchanged_given_back", kInUse}, {"copy_given_back", kOnce}};
+const Case kDefects[] = {{"original_left", {kOnce}}, {"unchanged_given_back", {kInUse, kLines}}, {"copy_given_back", {kOnce}}};
 
 struct Loader {
   ssf2t::GuestVersion guest;
@@ -136,12 +137,14 @@ REX_FUNC(HarnessEntry) {
       Expect(loaded.lines == (table.moves ? changed : plain), kLines,
              where + ": " + (loaded.lines.empty() ? "nothing" : loaded.lines.front()));
       int texts = 0, given_back = 0, others = 0;
+      bool in_use_given_back = false;
       for (const auto& [address, block] : g_blocks) {
         const bool text = block.bytes == file_buffer;
         texts += text;
         (text ? given_back : others) += block.given_back;
-        if (address == loaded.buffer) Expect(block.given_back == 0, kInUse, where);
+        in_use_given_back |= address == loaded.buffer && block.given_back != 0;
       }
+      Expect(!in_use_given_back, kInUse, where);
       Expect(texts == 1 && others == 0, kLines, where + ": the game allocated one buffer for the file and kept the rest");
       Expect(g_blocks.contains(loaded.buffer) == !table.replaced, table.replaced ? kOnce : kInUse, where + ": whose buffer is used");
       Expect(given_back == (table.replaced ? 1 : 0), table.replaced ? kOnce : kInUse,
@@ -240,14 +243,20 @@ int main(int argc, char** argv) {
     return 77;
   }
   FailIfStuck(std::chrono::seconds(170));
+  WalkEvidence healthy;
   if (known) {
-    const ChildResult healthy = RunChildProcess(argv[0], image.c_str(), std::chrono::seconds(80));
-    if (!healthy.Exited(0)) return SetupFailed("the checks fail without the defect, so it proves nothing");
+    healthy = HealthyWalk(argv[0], image, rex::platform::GetExecutableFolder() / ("text-buffer-healthy-" + image + "-" + RunTag()),
+                          std::chrono::seconds(80));
+    if (!healthy.result.Exited(0)) return SetupFailed("the checks fail without the defect, so it proves nothing");
     g_defect = known->name;
   }
   const int code = Play(image, known != nullptr);
   std::printf("%s: %d checks, %d failures\n", image.c_str(), g_checks, g_failures);
-  if (code != 0 || !known) return code != 0 || g_failures != 0;
-  std::printf("%s\n", g_failed.contains(known->caught) ? "the defect is detected" : "the defect went unnoticed");
-  return g_failed.contains(known->caught) ? 0 : 1;
+  if (code != 0) return 1;
+  if (!known) {
+    LeaveEvidence(g_checks, g_failures, g_defect_reached);
+    return g_checks > 0 && g_failures == 0 ? 0 : 1;
+  }
+  const WalkEvidence defective{{ChildResult::State::kExited, 0}, true, g_checks, g_failures, g_failed, g_defect_reached};
+  return DefectExitCode(RejectDefect(healthy, defective, known->caught));
 }

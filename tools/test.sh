@@ -21,6 +21,10 @@
 #                                         with what they need; --only ID,ID takes exact ids
 #   tools/test.sh --jobs N                steps run at once (default 1, at most UB_JOBS under ub-run)
 #   tools/test.sh --timeout SECONDS       limit of every test step
+#   tools/test.sh --times FILE            seconds the steps took before ("id<TAB>seconds"): the long ones start first
+#   tools/test.sh --limit SECONDS         start no step that would not end in time and stop at the limit; those steps are PENDING
+#                                         or CANCELLED, and the run does not pass
+#   tools/test.sh --reuse FILE            earlier results ("id<TAB>key"): a step whose key is still the same is not run again
 #   tools/test.sh --log-dir DIR           keep each step's stdout and stderr in DIR/<id>.out and .err, not on the terminal
 #
 # The real game images in game/analysis are read in place (never copied). The patched ReXGlue runtime is built on the
@@ -44,6 +48,9 @@ AKUMA_MATRIX=0
 JOBS=1
 TIMEOUT=""
 LOG_DIR=""
+TIMES=""
+LIMIT=""
+REUSE=""
 ORIGINAL=("$@")
 # A name of tools/issues.json stands for its patterns; anything else is a pattern itself.
 add_filter() {
@@ -75,6 +82,9 @@ while [ $# -gt 0 ]; do
       shift ;;
     --jobs) [[ ${2:-} =~ ^[1-9][0-9]?$ ]] || { echo "--jobs needs a number" >&2; exit 2; }; JOBS="$2"; shift ;;
     --timeout) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || { echo "--timeout needs seconds" >&2; exit 2; }; TIMEOUT="$2"; shift ;;
+    --times) [ -f "${2:-}" ] || { echo "--times needs a file" >&2; exit 2; }; TIMES="$(realpath "$2")"; shift ;;
+    --reuse) [ -f "${2:-}" ] || { echo "--reuse needs a file" >&2; exit 2; }; REUSE="$(realpath "$2")"; shift ;;
+    --limit) [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || { echo "--limit needs seconds" >&2; exit 2; }; LIMIT="$2"; shift ;;
     --log-dir) [ $# -ge 2 ] || { echo "--log-dir needs a folder" >&2; exit 2; }; LOG_DIR="$(realpath -m "$2")"; shift ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
@@ -202,13 +212,43 @@ appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
 runner_log() { bash "$ROOT/tools/test-runner-log.sh" "$@"; }
 
 gate_self_test() {
-  local BUILD="$TMP" REFUSED="" DETAIL="" state expected
-  local -A STATUS=() S_EXE=([probe]=ssf2t_never_built)
+  local BUILD="$TMP" REFUSED="" DETAIL="" file id state expected case now seconds starts
+  local -A READY=() STATUS=() S_EXE=([probe]=ssf2t_never_built) S_NEEDS=([short]='' [long]='' [alone]='' [after]='~first' [first]='')
+  local -A S_ALONE=([short]=0 [long]=0 [alone]=1 [after]=0 [first]=1) S_TIME=([short]=2 [long]=90 [alone]=300) WANTED=([short]=1 [long]=1 [alone]=1 [after]=1 [first]=1)
+  local SELECTED=(short alone after long first)
+  order_steps
+  [ "${SELECTED[*]}" = "first long short after alone" ] || { echo "the steps start as ${SELECTED[*]}"; return 1; }
+  for case in "|90|900|yes" "100|90|11|no" "100|90|9|yes" "100|100||no" "100|40||yes"; do
+    IFS='|' read -r LIMIT_AT now seconds expected <<<"$case"
+    S_TIME[probe]="$seconds" starts=no
+    ! fits probe "$now" || starts=yes
+    [ "$starts" = "$expected" ] || { echo "with limit|now|seconds of $case, the step starts: $starts"; return 1; }
+  done
   for state in FAIL:BLOCKED PASS:FAIL; do
     STATUS[build_suites]="${state%:*}" expected="${state#*:}"
     if exe_ready probe || [ "$REFUSED" != "$expected" ]; then
       echo "a missing suite after a build that is ${state%:*} is '$REFUSED', not $expected"; return 1
     fi
+  done
+
+  # A failed build, with the two edges of the real one that always run.
+  BUILD="$(mktemp -d)"
+  printf '%s\n' 'rule copy' '  command = cp $in $out' 'rule broken' '  command = false' 'rule check' '  command = test -f checked' \
+    '  description = Generated game code check' 'build check: check' 'build good: copy source || check' 'build bad: broken source' >"$BUILD/edges.ninja"
+  { cat "$BUILD/edges.ninja"; printf '%s\n' 'rule renew' '  command = true' '  generator = 1' 'build force: phony' 'build build.ninja: renew force'; } >"$BUILD/build.ninja"
+  touch "$BUILD/source" "$BUILD/checked"
+  ninja -C "$BUILD" -f edges.ninja good >/dev/null || { echo "the small build failed"; return 1; }
+  ! ninja -C "$BUILD" -n good | grep -q 'no work to do' || { echo "the small build has no edge that always runs"; return 1; }
+  STATUS[build_suites]=FAIL
+  for state in "good:yes:" "bad:no:" "good:no:checked" "good:no:source"; do
+    IFS=: read -r id expected file <<<"$state"
+    READY=() starts=no
+    case "$file" in
+      checked) rm "$BUILD/checked" ;;
+      source) touch "$BUILD/checked"; touch -d '1 hour' "$BUILD/source" ;;
+    esac
+    ! program_ready "$id" || starts=yes
+    [ "$starts" = "$expected" ] || { echo "after a failed build, with $state the program is ready: $starts"; return 1; }
   done
 }
 
@@ -263,6 +303,9 @@ with_match_lobby() {  # service, executable args...; a lobby whose clock and lif
   SSF2T_LOBBY_TEST_URL="ws://127.0.0.1:$port/" SSF2T_LOBBY_TEST_CONTROL="ws://127.0.0.1:$((port + 1))/" "$BUILD/$exe" "$@"
 }
 
+step_keys() { "$NODE" "$SRC/tests/step_keys_tests.mjs" "$@"; }
+player_ending() { "$NODE" "$SRC/tests/player_ending_tests.mjs" "$@"; }
+
 fight_match() {  # player args...
   local player="$BUILD/$1"
   shift
@@ -285,9 +328,9 @@ tls_front() {  # name; sets TLS_PORT and TLS_CERT
   wait_for_port "$TLS_PORT" || { echo "the TLS front did not start:"; cat "$TMP/$1.tls.log"; return 1; }
 }
 
-websocket_tls() {
+websocket_tls() {  # exe args...
   tls_front websocket || return 1
-  SSF2T_TLS_TEST_URL="wss://localhost:$TLS_PORT/" SSF2T_TLS_TEST_CA="$TLS_CERT" "$BUILD/ssf2t_online_websocket_tls_tests"
+  SSF2T_TLS_TEST_URL="wss://localhost:$TLS_PORT/" SSF2T_TLS_TEST_CA="$TLS_CERT" "$BUILD/$1" "${@:2}"
 }
 
 integration_tls() {
@@ -372,6 +415,18 @@ SUITES=(
   "guest parity: address pairs on the real images|ssf2t_guest_parity_tests pairs|$A_PAIR;$A_HOOK"
   "guest parity: Base013 fingerprints on the real image|ssf2t_guest_parity_tests base013|$A_B13;$A_HOOK"
   "guest parity: TU023 fingerprints on the real image|ssf2t_guest_parity_tests tu023|$A_TU;$A_HOOK"
+  "release-050-parity: every hook and guest address is the same code or data in both images|ssf2t_hook_equivalence_tests --case=all|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a hook without its Base013 side is caught|ssf2t_hook_equivalence_tests --defect=missing_base|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a hook without its TU023 side is caught|ssf2t_hook_equivalence_tests --defect=missing_tu|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: an address that is wrong in one image is caught|ssf2t_hook_equivalence_tests --defect=shifted_address|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a hook on another function is caught|ssf2t_hook_equivalence_tests --defect=other_function|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a hook on a function with the same code but another purpose is caught|ssf2t_hook_equivalence_tests --defect=twin_function|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a wrong return site is caught|ssf2t_hook_equivalence_tests --defect=shifted_site|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a wrong data address is caught|ssf2t_hook_equivalence_tests --defect=shifted_data|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: the HUD name hook on its twin function is caught|ssf2t_hook_equivalence_tests --defect=name_twin|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: the connection status hook on another network function is caught|ssf2t_hook_equivalence_tests --defect=status_twin|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a shifted connection status hook is caught|ssf2t_hook_equivalence_tests --defect=status_shifted|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
+  "release-050-parity counterproof: a hook moved to the same wrong function in both images is caught|ssf2t_hook_equivalence_tests --defect=role_moved_in_both|$A_B13;$A_TU;$A_PAIR;$A_HOOK"
   "global feature parity: source (every build and platform)|ssf2t_global_feature_parity_tests static|$A_GFP;$A_B13;$A_TU;$A_HOOK;$A_PLAT"
   "global feature parity: real images|ssf2t_global_feature_parity_tests images|$A_GFP;$A_B13;$A_TU;$A_HOOK"
   "guest build (both images in one program)|ssf2t_guest_build_tests|$A_B13;$A_TU"
@@ -389,18 +444,25 @@ SUITES=(
   "relaunch|ssf2t_relaunch_tests|$A_DATA;$A_PLAT"
   "AppImage paths and the Linux self-updater (real folders)|ssf2t_linux_appimage_tests|$A_DATA;$A_UPD"
   "clipboard (src/clipboard_sdl.cpp on SDL's offscreen video driver)|ssf2t_clipboard_sdl_tests|$A_CLIP;$A_NET"
+  "release-050-parity: the graphics error message closes by controller, keyboard, mouse and window, without a renderer (SDL dummy driver)|ssf2t_notice_window_tests|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a message only a mouse can close is caught|ssf2t_notice_window_defect_tests --defect=no_controller|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a controller connected later that is ignored is caught|ssf2t_notice_window_defect_tests --defect=late_controller_ignored|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a button held since before that closes the message is caught|ssf2t_notice_window_defect_tests --defect=held_button_closes|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: another window whose close ends the message is caught|ssf2t_notice_window_defect_tests --defect=any_window_closes|$A_CTRL;$A_DISP"
   "netplay packets|ssf2t_netplay_packet_tests|$A_NET;$A_RB"
   "pre-release-stability: a closed Akuma online, his portrait beside Evil Ryu, game folders with names of any language|ssf2t_select_safety_tests|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: an Akuma nobody agreed on in reach online is caught|ssf2t_select_safety_defect_tests --defect=closed_akuma_reachable|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: the guest's own way to a closed Akuma is caught|ssf2t_select_safety_defect_tests --defect=guest_grid_left_open|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: an Akuma who loses his palette beside Evil Ryu is caught|ssf2t_select_safety_defect_tests --defect=akuma_palette_lent|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: a file name of another language that stops the port is caught|ssf2t_select_safety_defect_tests --defect=names_need_code_page|$A_B13;$A_TU;$A_HOOK"
+  "release-050-final-recovery counterproof: copies of the suite in one folder are caught|ssf2t_select_safety_defect_tests --defect=folder_shared|$A_B13;$A_TU;$A_GATE"
   "pre-release-stability: an online fight starts from one state on both sides, or ends for both in a limited time|ssf2t_fight_start_tests|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability counterproof: a refused fight that holds both players is caught|ssf2t_fight_start_defect_tests --defect=refusal_never_ends|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability counterproof: a player left waiting for an answer is caught|ssf2t_fight_start_defect_tests --defect=no_answer_never_ends|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability counterproof: a slow start cut short is caught|ssf2t_fight_start_defect_tests --defect=stage_time_carried|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability counterproof: a fight from two different states is caught|ssf2t_fight_start_defect_tests --defect=different_state_accepted|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability counterproof: a match given up because its host was busy is caught|ssf2t_fight_start_defect_tests --defect=busy_host_given_up|$A_RB;$A_FZ;$A_PM"
+  "post-040-review counterproof: a joiner left to run alone after a late or busy host is caught|ssf2t_fight_start_defect_tests --defect=held_start_dropped|$A_RB;$A_FZ;$A_PM"
   "pre-release-stability: the sound cut held at the end of a match, with threads that meet at chosen points|ssf2t_fade_cut_tests|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: a held cut read after its lock is caught|ssf2t_fade_cut_tests --defect=cut_read_after_unlock|$A_B13;$A_TU;$A_HOOK"
   "pre-release-stability counterproof: a lock held while the game runs its sounds is caught|ssf2t_fade_cut_tests --defect=lock_over_the_game|$A_B13;$A_TU;$A_HOOK"
@@ -421,6 +483,20 @@ SUITES=(
   "online protocol|ssf2t_online_protocol_tests|$A_NET"
   "online identity|ssf2t_online_identity_tests|$A_NET;$A_DATA"
   "online service (Find Match, Create Match, Invite, friends)|ssf2t_online_service_tests|$A_NET;$A_RELAY;$A_PM;$A_MULTI"
+  "post-040-review counterproof: a match left as the link fell and never left again is caught|ssf2t_online_service_defect_tests --defect=leave_not_resent|$A_NET;$A_PM"
+  "post-040-review counterproof: a room closed as the link fell and left open is caught|ssf2t_online_service_defect_tests --defect=cancel_not_resent|$A_NET;$A_PM"
+  "post-040-review counterproof: a refused invite that still reserves the seat is caught|ssf2t_online_service_defect_tests --defect=failed_invite_kept|$A_NET;$A_PM"
+  "release-050-parity counterproof: a refused sign-in that is tried again every second is caught|ssf2t_online_service_defect_tests --defect=refused_sign_in_hammers|$A_NET;$A_PM"
+  "release-050-parity counterproof: a room whose answer was lost and that stays open is caught|ssf2t_online_service_defect_tests --defect=unanswered_room_kept|$A_NET;$A_PM"
+  "release-050-parity counterproof: a room that stays open when Online is turned off is caught|ssf2t_online_service_defect_tests --defect=unanswered_room_kept_when_off|$A_NET;$A_PM"
+  "release-050-parity: one WebSocket stream used by several threads (waiting reader, close, stuck send, lost and silent service)|ssf2t_websocket_threads_tests|$A_WS;$A_NET;$A_RELAY"
+  "release-050-parity counterproof: two TLS calls at once on one stream is caught|ssf2t_websocket_threads_defect_tests --defect=tls_calls_overlap|$A_WS;$A_NET;$A_RELAY"
+  "release-050-parity counterproof: a TLS write to a lost service that raises SIGPIPE is caught|ssf2t_websocket_threads_defect_tests --defect=pipe_signal|$A_WS;$A_NET;$A_RELAY"
+  "release-050-parity counterproof: a stream that goes on after half a message is caught|ssf2t_websocket_threads_defect_tests --defect=half_message_kept|$A_WS;$A_NET;$A_RELAY"
+  "release-050-parity: UPnP against a router that hangs up, refuses, stays silent or cuts its answer|ssf2t_upnp_socket_tests|$A_NET;$A_RELAY"
+  "release-050-parity counterproof: a router that hangs up and raises SIGPIPE is caught|ssf2t_upnp_socket_defect_tests --defect=router_hangup_signal|$A_NET;$A_RELAY"
+  "release-050-parity counterproof: a UPnP answer cut off in its head is caught|ssf2t_upnp_socket_defect_tests --defect=truncated_head|$A_NET;$A_RELAY"
+  "release-050-parity counterproof: a UPnP description that is cut off is caught|ssf2t_upnp_socket_defect_tests --defect=truncated_description|$A_NET;$A_RELAY"
   "secret characters (negotiation rule, select gating, rollback host state, validation)|ssf2t_secret_select_tests|$A_NET;$A_RB;$A_B13;$A_TU;$A_MULTI"
   "violent ken (identity, navigation, negotiation, moves, gameplay package)|ssf2t_violent_ken_tests|$A_NET;$A_RB;$A_B13;$A_TU;$A_MULTI"
   "local join select (defender keeps Ultra cell, guest join path on both images)|ssf2t_local_join_select_tests|$A_B13;$A_TU"
@@ -475,6 +551,7 @@ SUITES=(
   "akuma setting|ssf2t_akuma_setting_tests|$A_SET;$A_B13;$A_TU"
   "fighter identity|ssf2t_fighter_identity_tests|$A_B13;$A_TU"
   "rollback counterproof: a crash, a hang, a cut trace or another failure proves nothing|ssf2t_rollback_verdict_tests|$A_B13;$A_TU;$A_RB"
+  "release-050-parity: only the exact failures of two whole walks count as a detection|ssf2t_defect_verdict_tests|$A_B13;$A_TU;$A_RB"
   "ultra navigation|ssf2t_ultra_navigation_tests|$A_B13;$A_TU"
   "ultra portraits|ssf2t_ultra_portraits_tests|$A_B13;$A_TU"
   "ultra select presentation|ssf2t_ultra_select_presentation_tests|$A_B13;$A_TU"
@@ -489,6 +566,7 @@ SUITES=(
   "online connection test|ssf2t_online_connection_tests|$A_NET;$A_RELAY"
   "friend code field|ssf2t_friend_field_tests|$A_NET"
   "bug report: log privacy scrubber|ssf2t_log_scrubber_tests|$A_NET;$A_DATA"
+  "post-040-review counterproof: an earlier online name left in a shared log is caught|ssf2t_log_scrubber_defect_tests --defect=earlier_name_kept|$A_NET;$A_DATA"
   "bug report: logs, preview, tickets, My reports, service calls|ssf2t_bug_report_tests|$A_NET;$A_DATA;$A_SET"
   "bug report feedback: My reports, answers, 0.4.0 files, logs (scripted service)|ssf2t_report_tracker_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback: the page with keyboard and controller, both languages, every scale|ssf2t_report_page_tests|$A_CTRL;$A_DATA;$A_NET;$A_LOC"
@@ -498,6 +576,7 @@ SUITES=(
   "bug report feedback counterproof: a status change taken for a message is caught|ssf2t_report_tracker_status_as_reply_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback counterproof: reports of 0.4.0 lost on loading is caught|ssf2t_report_tracker_old_file_dropped_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback counterproof: a file on which 0.4.0 loses a report is caught|ssf2t_report_tracker_old_launcher_loses_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
+  "release-050-parity counterproof: a newer report status read behind the older one is caught|ssf2t_report_tracker_current_status_ignored_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback counterproof: an answer lost after a restart is caught|ssf2t_report_tracker_answer_forgotten_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback counterproof: a network failure taken for a removed report is caught|ssf2t_report_tracker_failure_as_removed_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
   "bug report feedback counterproof: a crash named on another session's log is caught|ssf2t_report_tracker_crash_of_another_log_mutant_tests|$A_CTRL;$A_DATA;$A_NET"
@@ -613,6 +692,16 @@ SUITES=(
   "achievements|ssf2t_achievement_tests|$A_ACH"
   "achievement metadata (real game files)|ssf2t_achievement_metadata_tests|$A_ACH"
   "updater (release JSON, ZIP, staging, rollback, AppImage target)|ssf2t_update_tests|$A_UPD;$A_DATA"
+  "release-050-parity: from v0.4.0 to this version with the updater of this tree (tags, packages, damaged downloads, player files, failed installs)|ssf2t_version_update_tests|$A_UPD;$A_DATA"
+  "release-050-parity: the updater v0.4.0 shipped is offered this version, downloads it and installs it|ssf2t_public_updater_tests|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: a tag of two numbers, which v0.4.0 never sees, is caught|ssf2t_public_updater_tests --defect=tag_of_two_numbers|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: a package name v0.4.0 does not look for is caught|ssf2t_public_updater_tests --defect=package_renamed|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: versions compared as text are caught|ssf2t_version_update_defect_tests --defect=numbers_compared_as_text|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: a damaged package that is accepted is caught|ssf2t_version_update_defect_tests --defect=damaged_package_accepted|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: an update that writes over a player's file is caught|ssf2t_version_update_defect_tests --defect=player_files_replaced|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: a failed update that leaves mixed files is caught|ssf2t_version_update_defect_tests --defect=failed_update_left_half|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: a player's file removed with the old runtime is caught|ssf2t_version_update_defect_tests --defect=player_file_removed|$A_UPD;$A_DATA"
+  "release-050-parity counterproof: an older version shown shortened is caught|ssf2t_version_update_defect_tests --defect=old_versions_shortened|$A_UPD;$A_DATA"
   "log path|ssf2t_log_path_tests|$A_DATA"
   "guest clock|ssf2t_guest_clock_tests|$A_CORE"
   "issue 2: system file dialogs (real portal bus, zenity and kdialog stand-ins; order, cancel, failures)|ssf2t_file_dialog_tests|$A_CORE;$A_CTRL;$A_PLAT"
@@ -736,6 +825,9 @@ SUITES=(
   "launcher performance counterproof: operations that stop while minimized are caught|ssf2t_launcher_loop_work_suspended_mutant_tests|$A_CTRL;$A_CORE"
   "launcher performance counterproof: textures created again every frame are caught|ssf2t_launcher_host_textures_every_frame_mutant_tests|$A_CTRL;$A_DISP"
   "launcher performance counterproof: fonts rebuilt without a change of scale are caught|ssf2t_launcher_host_fonts_every_frame_mutant_tests|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a frame drawn while the renderer is replaced is caught|ssf2t_launcher_host_redraw_while_replaced_mutant_tests|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a frame drawn after the last renderer is gone is caught|ssf2t_launcher_host_drawn_without_renderer_mutant_tests|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: an event handed over after the last renderer is gone is caught|ssf2t_launcher_host_events_without_renderer_mutant_tests|$A_CTRL;$A_DISP"
   "launcher performance counterproof: a launcher that stays after Play is caught|ssf2t_launcher_loop_stays_after_play_mutant_tests|$A_CTRL;$A_CORE"
   "launcher performance counterproof: two games for a repeated Play are caught|ssf2t_launcher_session_second_game_mutant_tests|$A_CTRL;$A_CORE"
   "launcher performance counterproof: a launcher window open during the game is caught|ssf2t_launcher_host_open_during_game_mutant_tests|$A_CTRL;$A_CORE"
@@ -744,6 +836,11 @@ SUITES=(
   "launcher performance counterproof: a launcher that closes when the game did not start is caught|ssf2t_launcher_session_closed_without_game_mutant_tests|$A_CTRL;$A_CORE"
   "launcher performance counterproof: a graphics card changed by the launcher is caught|ssf2t_launcher_handover_graphics_card_changed_mutant_tests|$A_CTRL;$A_SET"
   "launcher performance counterproof: a game's frame limit changed by the launcher is caught|ssf2t_launcher_handover_frame_limit_changed_mutant_tests|$A_CTRL;$A_SET"
+  "release-050-parity: the launcher's real pages in every window from 1280x720 to 2560x1440 at 225%, by mouse, keyboard and controller, in English and Portuguese|ssf2t_launcher_pages_tests|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: pages that do not fit the sidebar at 1920x1080 and 225% is caught|ssf2t_launcher_pages_tests --defect=last_pages_cut|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a page description cut at the side is caught|ssf2t_launcher_pages_tests --defect=description_cut|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a message that runs under the launcher's buttons is caught|ssf2t_launcher_pages_tests --defect=message_under_buttons|$A_CTRL;$A_DISP"
+  "release-050-parity counterproof: a wrong start option explained in English to a Portuguese player is caught|ssf2t_launcher_handover_messages_always_english_mutant_tests|$A_CTRL;$A_SET"
   "physical heap stress|ssf2t_physical_heap_stress|$A_CORE"
   "title thread shutdown|ssf2t_title_thread_shutdown_tests|$A_CORE"
   "dispatch thread shutdown (repeated in child processes)|ssf2t_dispatch_shutdown_tests|$A_CORE"
@@ -795,6 +892,10 @@ SUITES=(
   "SSF2-CJUTR7: counterproof: a client called while it leaves is caught|ssf2t_audio_worker_called_while_leaving_mutant_tests|$A_CORE;$A_HOOK"
   "SSF2-CJUTR7: counterproof: a client that waits for its own callback is caught|ssf2t_audio_worker_waits_for_itself_mutant_tests|$A_CORE;$A_HOOK"
   "SSF2-CJUTR7: counterproof: a frame from a client that is gone, the crash of the report, is caught|ssf2t_audio_worker_gone_client_submits_mutant_tests|$A_CORE;$A_HOOK"
+  "release-050-parity counterproof: one end signal for all audio clients, which leaves a thread waiting, is caught|ssf2t_audio_worker_one_signal_for_all_mutant_tests|$A_CORE;$A_HOOK"
+  "release-050-parity: a crash report names the guest address and thread and nothing else|ssf2t_crash_address_tests|$A_CORE;$A_HOOK"
+  "release-050-parity counterproof: the crash text without patch 0080 is caught|ssf2t_crash_address_without_0080_tests|$A_CORE;$A_HOOK"
+  "release-050-parity counterproof: a crash text that runs to the end of its buffer is caught|ssf2t_crash_address_whole_buffer_mutant_tests|$A_CORE;$A_HOOK"
   "SSF2-CJUTR7: where the runtime puts the threads of the game on 1 to 64 processors, and one warning|ssf2t_thread_processor_tests|$A_CORE;$A_HOOK"
   "SSF2-CJUTR7: counterproof: a warning with every GPU interrupt, as in 0.4.0, is caught|ssf2t_thread_processor_warning_every_call_mutant_tests|$A_CORE;$A_HOOK"
   "SSF2-CJUTR7: counterproof: threads bound to processors that do not exist are caught|ssf2t_thread_processor_binds_on_few_processors_mutant_tests|$A_CORE;$A_HOOK"
@@ -811,7 +912,7 @@ ALONE_SUITES=' unsafe_menus unsafe_menus_defect achievement achievement_metadata
  physical_heap_stress gpu_register_wake gpu_fence_wait input_source_latency d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules log_digest audio_output audio_driver audio_worker file_dialog file_picker
- launcher_host launcher_process '
+ launcher_host launcher_process notice_window notice_window_defect websocket_threads websocket_threads_defect upnp_socket upnp_socket_defect '
 ALONE_SUITES="${ALONE_SUITES//$'\n'/ }"
 
 inspect_binaries() {
@@ -1038,7 +1139,7 @@ while IFS='|' read -r name _ what _; do
   step "runner_log_defect_--defect=$name" "runner output: counterproof: $what is caught" "$A_GATE" 300 0 "runner_log_producer" "" runner_log "$TMP/log_producer" "--defect=$name"
 done < <(bash "$ROOT/tools/test-runner-log.sh" --list-defects)
 step scripts_parse "Linux scripts parse (tools/*.sh, AppRun)" "$A_PKG" 900 0 "" "" scripts_parse
-step gate_self_test "gate self-test: a suite a failed build left out is BLOCKED, not FAIL" "$A_GATE" 900 0 "" "" gate_self_test
+step gate_self_test "gate self-test: a suite a failed build left out is BLOCKED, the order of the steps, what still fits in the time" "$A_GATE" 900 0 "" "" gate_self_test
 step appimage_pins "AppImage release pins (runtime source, patch and SHA-256, appimagetool, --runtime-file, wrong inputs refused)" "$A_PKG" 900 0 "" "" appimage_pins
 step node_service "online service (Worker, Node)" "$NODE_AREAS" 900 0 "" "" in_lobby --test 'test/*.test.js'
 step node_fights "fight telemetry (Worker, Node)" "$A_FIGHT;$A_WORKER;$A_NET;$A_MULTI" 900 0 "" "" in_lobby --test test/fights.test.js test/wire.test.js
@@ -1048,7 +1149,25 @@ step node_analytics "character and matchup analytics (Worker, Node)" "$A_CHARS;$
 step node_dashboard "dashboard (page and admin API, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby --test test/dashboard.test.js test/admin.test.js
 step node_reports "bug reports (protocol, answers, admin Bugs page, migrations, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/incidents.test.js test/report_feedback.test.js test/admin_bugs.test.js test/report_scope.test.js
 step node_report_counterproofs "bug report counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/report_counterproofs.mjs
+step node_next_version "release-050-parity: this version beside 0.4.0 on both services (lobby, friends, counts, reports, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/next_version.test.js
 step node_dumps "crash dumps (upload, limits, storage, migrations, admin download, Node)" "$A_DASH;$A_WORKER;$A_NET" 900 0 "" "" in_lobby --test test/dumps.test.js
+for case in "|a goodbye, the end of a process and the end of its output are told apart" \
+  "goodbye_taken_for_the_end|counterproof: a goodbye taken for the end of the game is caught" \
+  "held_output_unseen|counterproof: output that something still holds and nobody notices is caught" \
+  "held_output_taken_for_a_hang|counterproof: held output taken for a game that hangs is caught"; do
+  defect="${case%%|*}"
+  step "player_ending${defect:+_--defect=$defect}" "release-050-final-recovery: ${case#*|}" "$A_GATE;$A_PM" 900 0 "" "" player_ending ${defect:+"--defect=$defect"}
+done
+for case in "|a result is used again only while all it rests on is the same" \
+  "libraries_ignored|counterproof: a new runtime that keeps old results is caught" \
+  "source_reads_missed|counterproof: a source file a suite reads, and nobody counts, is caught" \
+  "names_alone_compared|counterproof: other contents under the same name are caught" \
+  "arguments_ignored|counterproof: another case of a suite taken for the same one is caught" \
+  "build_folder_taken_for_source|counterproof: a build that takes back results it has nothing to do with is caught" \
+  "change_during_run_unseen|counterproof: a file that changes while the steps run is caught"; do
+  defect="${case%%|*}"
+  step "step_keys${defect:+_--defect=$defect}" "release-050-final-recovery: ${case#*|}" "$A_GATE" 900 0 "" "" step_keys ${defect:+"--defect=$defect"}
+done
 step node_dump_counterproofs "crash dump counterproofs (Worker and admin page, Node)" "$A_DASH;$A_WORKER" 900 0 "" "" in_lobby test/dump_counterproofs.mjs
 step online_instances "online-instances: two profiles, the official service, linked and held profiles" "$A_PM;$A_NET;$A_DATA" 600 1 "" "" online_instances
 for case in "localhost_service|a game sent to a service of this PC" \
@@ -1169,6 +1288,7 @@ for image in base013 tu023; do
     "stability|matches one after another, the service stops, a game is killed, games closed at any moment" \
     "natural|a fight nobody interferes with, from full health to a knockout" \
     "evening|rematches, an invite declined, one cancelled, a game that dies, and nothing left of any of them" \
+    "record|results guessed eight frames ahead and taken back, and one record of every match" \
     "resources|memory, threads, handles and the rows of the service after many matches"; do
     step "fight_match_${image}_${case%%|*}" "SSF2-9VLGXF: two recompiled games: ${case#*|} ($image)" \
       "$build_area;$A_PM;$A_RELAY;$A_RB;$A_MULTI" 900 0 "~build_suites" ssf2t_fight_player \
@@ -1186,6 +1306,7 @@ for case in "one_never_starts|a fight that starts for one player alone" \
   "report_differs|a winner the service hears wrong" \
   "session_outlives_match|a session that goes on after its match" \
   "natural_fight_helped|a fighter who gets health back" \
+  "predicted_result_kept|a guessed result kept in the record after the rollback" \
   "rollback_buffers_pile_up|saved frames kept after their fight"; do
   for image in base013 tu023; do
     build_area="$A_B13"
@@ -1235,6 +1356,16 @@ for image in base013 tu023; do
     [ -z "$defect" ] || target=ssf2t_text_buffer_defect_tests
     step "text_buffer_$image${defect:+_$defect}" "${case#*|} ($image)" "$build_area;$A_HOOK" 300 0 \
       "~build_suites" "$target" suite_run "$target" "$image" ${defect:+"--defect=$defect"}
+  done
+  RESULTS_TITLE='from the lobby through the fight and its rollbacks to the Results, the rematch and the next match'
+  RESULTS_DEFECTS=results_guess_counted,results_for_the_loser,results_lobby_blocked,results_rematch_keeps_winner,results_session_outlives_match
+  for case in "|ssf2t_results_match_player|--scenario|results|release-050-parity: two recompiled games: $RESULTS_TITLE" \
+    "_defects|ssf2t_results_match_player_defect|--defect|$RESULTS_DEFECTS|release-050-parity counterproof: a guessed result, the wrong winner, a blocked lobby, an old winner and a session left behind are caught" \
+    "_original_moves|ssf2t_fight_player_defect|--defect|original_moves,original_moves_violent|release-050-parity counterproof: an extra fighter who plays the moves of the original is caught"; do
+    IFS='|' read -r suffix target kind what title <<< "$case"
+    needs="~build_suites${suffix:+,results_match_$image}"
+    step "results_match_$image$suffix" "$title ($image)" "$build_area;$A_PM;$A_RB;$A_MULTI" 900 0 "$needs" "$target" \
+      fight_match "$target" --image "$image" "$kind" "$what"
   done
   step "pre_release_fault_$image" "pre-release-stability: two recompiled games: a fight that breaks ends the match, and the next one plays ($image)" \
     "$build_area;$A_PM;$A_RB" 900 0 "~build_suites" ssf2t_fight_player fight_match ssf2t_fight_player --image "$image" --scenario fault
@@ -1322,6 +1453,33 @@ for image in base013 tu023; do
     [ "$defect" != menus ] || option="--report=SSF2-7365LS"
     step "ssf2_7365ls_${image}_$defect" "SSF2-7365LS: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
       "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "$option"
+  done
+  for case in "menus|two players through the lobby, the match, the Results, the lobby and the next match" \
+    "results-ignored|a result the game does not count is caught" \
+    "result-twice|a result counted twice is caught" \
+    "wrong-winner|a result with the wrong winner is caught" \
+    "secret-lost|an extra fighter counted as his carrier is caught" \
+    "lobby-not-restored|Results that never lead back to the lobby are caught" \
+    "session-kept|a session left behind after leaving is caught" \
+    "rematch-keeps-state|a rematch that starts with the old winner is caught" \
+    "next-match-blocked|a next match that cannot start is caught"; do
+    defect="${case%%|*}"
+    option="--defect=$defect"
+    [ "$defect" != menus ] || option="--report=results"
+    step "results_lobby_${image}_$defect" "release-050-parity: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "~build_suites" ssf2t_menu_engine_tests suite_run ssf2t_menu_engine_tests "$image" "$option"
+  done
+  for case in "matches|matches the game fights in its own menus, up to the Results, the lobby and the next match" \
+    "results-ignored|a fought match the game does not count is caught" \
+    "wrong-winner|a fought match with the wrong winner is caught" \
+    "winner-stays|a winner screen that never ends is caught" \
+    "fade-kept|a rollback at the end of a match that leaves the fade behind is caught"; do
+    defect="${case%%|*}"
+    option="--defect=fought-$defect"
+    needs="~build_suites,results_fight_${image}_matches"
+    [ "$defect" != matches ] || { option="--report=fought"; needs="~build_suites"; }
+    step "results_fight_${image}_$defect" "release-050-parity: ${case#*|} ($image)" "$build_area;$A_PM;$A_HOOK" 600 0 \
+      "$needs" ssf2t_results_fight_tests suite_run ssf2t_results_fight_tests "$image" "$option"
   done
   for case in "no-memory-sells|a menu file left as shipped when the guest has no memory is caught" \
     "unsafe-menu-runs|a game that runs on after an unsafe menu file is caught"; do
@@ -1448,6 +1606,7 @@ for image in base013 tu023; do
     "ground_bends|a ground that bends at its old end is caught" \
     "stage_ends_uncovered|a stage that ends before the last column is caught" \
     "far_layer_ends|a sky that ends inside the picture is caught" \
+    "high_sky_ends|a sky that ends inside the picture while both fighters are in the air is caught" \
     "far_layer_drifts|a sky too far from its place is caught" \
     "layers_dropped|a layer dropped while it is still visible is caught" \
     "layer_misplaced|a layer in the wrong place is caught" \
@@ -1519,7 +1678,8 @@ for image in base013 tu023; do
     "guest-moves|a pad that moves on the old grid is caught" \
     "old-side-route|the old way to Evil Ryu, past Sagat is caught" \
     "labels-stay|names and labels left behind their portraits is caught" \
-    "wrong-fighter|Violent Ken locking as another fighter is caught"; do
+    "wrong-fighter|Violent Ken locking as another fighter is caught" \
+    "aspect-in-state|a picture shape that reaches the state two peers compare is caught"; do
     defect="${case%%|*}"
     step "select_screen_$image${defect:+_$defect}" "issue 23: ${case#*|} ($image)" "$build_area;$A_HOOK;$A_RB" 600 0 \
       "~build_suites" ssf2t_select_screen_tests suite_run ssf2t_select_screen_tests "$image" ${defect:+"--defect=$defect"}
@@ -1677,7 +1837,8 @@ for image in base013 tu023; do
     done
   fi
 done
-step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls
+step online_websocket_tls "WebSocket over TLS: libssl loaded at run time, system certificate configuration honoured, bad certificates refused" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_tests websocket_tls ssf2t_online_websocket_tls_tests
+step online_websocket_tls_pipe_signal "release-050-parity counterproof: a lost service that ends the program is caught" "$TLS_AREAS" 600 1 "~build_suites" ssf2t_online_websocket_tls_defect_tests websocket_tls ssf2t_online_websocket_tls_defect_tests --defect=pipe_signal
 step online_integration_tls "online integration over wss:// (C++ client, system OpenSSL, local lobby behind TLS)" "$TLS_AREAS;$A_RELAY;$A_PM" 600 1 "~build_suites" ssf2t_online_integration_tests integration_tls
 step wire_vectors "wire vectors this Linux build produces" "$A_WIRE" 600 0 "~build_suites" ssf2t_wire_parity_tests wire_vectors
 step wire_worker "Worker reads the vectors this Linux build produced" "$A_WIRE;$A_WORKER;$A_RELAY" 900 0 "wire_vectors" "" wire_worker
@@ -1775,6 +1936,88 @@ VECTORS="$TMP/linux-vectors.txt"
 PROD_OK=0
 [ -z "$LOG_DIR" ] || mkdir -p "$LOG_DIR"
 DONE=0
+UNFINISHED=0
+STARTED=0
+LIMIT_AT="${LIMIT:+$((SECONDS + LIMIT))}"
+declare -A READY=() REUSED=() EARLIER=() KEYS=() S_TIME=()
+[ -z "$TIMES" ] || while IFS=$'\t' read -r id seconds; do [ -z "$id" ] || S_TIME[$id]="${seconds%.*}"; done <"$TIMES"
+[ -z "$REUSE" ] || while IFS=$'\t' read -r id key; do [ -z "$id" ] || EARLIER[$id]="$key"; done <"$REUSE"
+
+# What others wait for, then the longest, then what needs the machine for itself.
+order_steps() {
+  local id need rank index=0
+  local -A needed=()
+  for id in "${SELECTED[@]}"; do for need in ${S_NEEDS[$id]//,/ }; do needed[${need#\~}]=1; done; done
+  mapfile -t SELECTED < <(for id in "${SELECTED[@]}"; do
+    rank=1
+    [ "${S_ALONE[$id]}" != 1 ] || rank=2
+    [ -z "${needed[$id]:-}" ] || rank=0
+    [ "$rank" = 1 ] && need="${S_TIME[$id]:-0}" || need=0
+    index=$((index + 1))
+    echo "$rank $need $index $id"
+  done | sort -k1,1n -k2,2nr -k3,3n | cut -d' ' -f4)
+}
+
+fits() {  # id now
+  [ -z "$LIMIT_AT" ] || { [ "$2" -lt "$LIMIT_AT" ] && [ $(($2 + ${S_TIME[$1]:-0})) -le "$LIMIT_AT" ]; }
+}
+
+# ---- Earlier results: what each step rests on (step-keys.mjs) ----------------------------------------------------------
+
+# A step that builds something or makes files for another one always runs, and so does one that uses the SDK or the system.
+keyed() {  # id
+  case "$1" in
+    wire_*|binaries|runner_log_producer) return 1 ;;
+    node_*|player_ending*|step_keys*|online_instances*|runner_log*|mutations_node|codegen_selftest|scripts_parse) return 0 ;;
+    *) [ -n "${S_EXE[$1]}" ] ;;
+  esac
+}
+
+make_keys() {
+  local id reads
+  [ "${KEYS_MADE:-0}" = 0 ] || return 0
+  KEYS_MADE=1
+  [ -n "$REUSE" ] || return 0
+  for id in "${SELECTED[@]}"; do
+    keyed "$id" || continue
+    reads=source
+    if [ -n "${S_EXE[$id]}" ]; then
+      reads=""
+      [[ ${S_CMD[$id]} == 'suite_run '* ]] || reads=source/tests,source/server,source/tools
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$id" "${S_EXE[$id]}" "$reads" "${S_CMD[$id]//$TMP/TMP}"
+  done >"$TMP/key-steps"
+  "$NODE" -e '
+    const [root, build, sdk, steps, to] = process.argv.slice(1);
+    const { readFileSync, writeFileSync } = require("node:fs");
+    const list = (text, by) => text.split(by).filter(Boolean);
+    writeFileSync(to, JSON.stringify({ root, build, libraries: [build, `${sdk}/lib`], steps: list(readFileSync(steps, "utf8"), "\n").map((line) => {
+      const [id, exes, reads, definition] = line.split("\t");
+      const programs = list(exes, " ").map((exe) => `${build}/${exe}`);
+      return { id, definition, programs, suite: programs.length > 0, reads: list(reads, ",") };
+    }) }));' "$SRC" "$BUILD" "$SDK" "$TMP/key-steps" "$TMP/key-request.json" &&
+    "$NODE" "$SRC/tools/step-keys.mjs" "$TMP/key-request.json" "$TMP/key-state.json" >"$TMP/keys" ||
+    { echo "No result of this run can be used again: tools/step-keys.mjs failed"; return 0; }
+  while IFS=$'\t' read -r id key; do
+    KEYS[$id]="$key"
+    echo "@@KEY $id $key"
+  done <"$TMP/keys"
+}
+
+reuse() {  # id
+  [ -n "${KEYS[$1]:-}" ] && [ "${EARLIER[$1]:-}" = "${KEYS[$1]}" ] || return 1
+  REUSED[$1]=1
+  echo "@@REUSED $1"
+  finish "$1" PASS "" 0 "an earlier result still holds"
+}
+
+# A file that changed while the steps ran: what they proved is not about the new one.
+forget_changed() {
+  local id
+  [ -f "$TMP/key-state.json" ] || return 0
+  "$NODE" "$SRC/tools/step-keys.mjs" --changed "$TMP/key-state.json" >"$TMP/changed" || printf '%s\n' "${!KEYS[@]}" >"$TMP/changed"
+  while read -r id; do echo "@@UNKEY $id"; done <"$TMP/changed"
+}
 
 step_output() { echo "$TMP/$1.$2"; }  # id stream
 
@@ -1827,7 +2070,9 @@ finish() {  # id status code seconds detail
       if [ "$kind" = @ENV ]; then echo "@@ENV $what"; else record "$kind" "$what" "$areas"; own=1; fi
     done <"$TMP/$id.rec"
   fi
-  if [ "$own" = 0 ] || [[ $status != PASS && $status != FAIL ]]; then
+  if [[ $detail == PENDING:* || $detail == CANCELLED:* ]]; then
+    UNFINISHED=$((UNFINISHED + 1))
+  elif [ "$own" = 0 ] || [[ $status != PASS && $status != FAIL ]]; then
     case "$status" in
       PASS) record PASS "${S_WHAT[$id]}" "${S_AREAS[$id]}" ;;
       'NOT RUN') record FAIL "${S_WHAT[$id]} (its fixture is missing)" "${S_AREAS[$id]}" ;;
@@ -1835,11 +2080,11 @@ finish() {  # id status code seconds detail
       *) record FAIL "${S_WHAT[$id]} ($status${detail:+: $detail})" "${S_AREAS[$id]}" ;;
     esac
   fi
-  if [[ $id == global_feature_parity_* ]]; then
+  if [[ $id == global_feature_parity_* && $detail != PENDING:* && $detail != CANCELLED:* ]]; then
     for entry in "${TARGETS[@]}"; do
       target="${entry%%|*}"
       area="${entry#*|}"
-      if grep -q "^TARGET $target PASS " "$out" 2>/dev/null; then record PASS "${S_WHAT[$id]} ($area)" "$area"
+      if [ -n "${REUSED[$id]:-}" ] || grep -q "^TARGET $target PASS " "$out" 2>/dev/null; then record PASS "${S_WHAT[$id]} ($area)" "$area"
       else record FAIL "${S_WHAT[$id]} ($area)" "$area"; fi
     done
   fi
@@ -1861,20 +2106,52 @@ start() {  # id
   err="$(step_output "$id" err)"
   echo "@@BEGIN $id"
   T0[$id]=$SECONDS
+  STARTED=$((STARTED + 1))
+  mkdir -p "$TMP/t$STARTED"  # suites name their files in the temporary folder as they like
   [ -z "$LOG_DIR" ] || rm -f -- "$LOG_DIR/$id.out" "$LOG_DIR/$id.err"
   [ -z "$LOG_DIR" ] || : >"$LOG_DIR/$id.err"
   command_line "$id" >"$out"
   set -m
-  ( set +m; REC="$TMP/$id.rec"; eval "${S_CMD[$id]}" ) >>"$out" 2>"$err" </dev/null &
+  ( set +m; export TMPDIR="$TMP/t$STARTED"; REC="$TMP/$id.rec"; eval "${S_CMD[$id]}" ) >>"$out" 2>"$err" </dev/null &
   PIDS[$id]=$!
   set +m
 }
 
-# A suite runs after a failed build only when ninja says its program is up to date: never a stale one.
+# After a failed build ninja says which programs are up to date. Two edges always run and are set apart: the one that
+# renews ninja's own file, and the check of the generated code, which then has to pass.
+program_ready() {  # exe
+  local pending manifest
+  [ "${STATUS[build_suites]:-PASS}" != PASS ] || return 0
+  if [ -z "${READY[$1]:-}" ]; then
+    READY[$1]=no
+    manifest="$(mktemp)"
+    awk '/^build build\.ninja/ { skip = 1; next } skip && /^ / { next } { skip = 0; print }' "$BUILD/build.ninja" >"$manifest" 2>/dev/null
+    if pending="$(ninja -C "$BUILD" -f "$manifest" -n "$1" 2>/dev/null)" &&
+      [ "$(grep '^\[' <<<"$pending" | grep -cv '\] Generated game code check$')" = 0 ] &&
+      ninja -C "$BUILD" -f "$manifest" "$1" >/dev/null 2>&1; then READY[$1]=yes; fi
+    rm -f "$manifest"
+  fi
+  [ "${READY[$1]}" = yes ]
+}
+
+# The programs a match against Windows may use.
+tell_ready() {
+  local id exe
+  local -A told=()
+  [ -n "${STATUS[build_suites]:-}" ] || return 0
+  for id in "${SELECTED[@]}"; do
+    for exe in ${S_EXE[$id]}; do
+      [ -z "${told[$exe]:-}" ] || continue
+      told[$exe]=1
+      if program_ready "$exe" && [ -x "$BUILD/$exe" ]; then echo "@@READY $exe"; fi
+    done
+  done
+}
+
 exe_ready() {  # id; sets REFUSED and DETAIL
   local exe
   for exe in ${S_EXE[$1]}; do
-    if [ "${STATUS[build_suites]:-PASS}" != PASS ] && ! ninja -C "$BUILD" -n "$exe" 2>/dev/null | grep -q 'no work to do'; then
+    if ! program_ready "$exe"; then
       REFUSED=BLOCKED; DETAIL="build_suites failed and $exe is not up to date"; return 1
     fi
     if [ ! -x "$BUILD/$exe" ]; then REFUSED=FAIL; DETAIL="$exe was not built"; return 1; fi
@@ -1882,6 +2159,7 @@ exe_ready() {  # id; sets REFUSED and DETAIL
 }
 
 run_steps() {
+  local -A LEFT_OUT=()
   local queue=("${SELECTED[@]}") index id need name waiting broken alone_running other limit elapsed code status published=0
   while [ "${#queue[@]}" -gt 0 ] || [ "${#PIDS[@]}" -gt 0 ]; do
     index=0
@@ -1896,10 +2174,28 @@ run_steps() {
       done
       if [ -n "$broken" ]; then
         queue=("${queue[@]:0:$index}" "${queue[@]:$((index + 1))}")
+        if [ -n "${LEFT_OUT[$broken]:-}" ]; then
+          LEFT_OUT[$id]=1
+          finish "$id" 'NOT RUN' "" 0 "PENDING: it needs $broken, which has not run"
+          continue
+        fi
         finish "$id" BLOCKED "" 0 "blocked by $broken (${STATUS[$broken]})"
         continue
       fi
       if [ "$waiting" = 1 ]; then index=$((index + 1)); continue; fi
+      if [ "$id" != production ] && [ "$id" != build_suites ]; then
+        [ -n "${WANTED[build_suites]:-}" ] && [ -z "${STATUS[build_suites]:-}" ] || make_keys
+        if [ -n "${KEYS[$id]:-}" ] && exe_ready "$id" && reuse "$id"; then
+          queue=("${queue[@]:0:$index}" "${queue[@]:$((index + 1))}")
+          continue
+        fi
+        if ! fits "$id" "$SECONDS"; then
+          queue=("${queue[@]:0:$index}" "${queue[@]:$((index + 1))}")
+          LEFT_OUT[$id]=1
+          finish "$id" 'NOT RUN' "" 0 "PENDING: it would not end within the time that was left"
+          continue
+        fi
+      fi
       if [ "${#PIDS[@]}" -gt 0 ]; then
         alone_running=0
         for other in "${!PIDS[@]}"; do [ "${S_ALONE[$other]}" != 1 ] || alone_running=1; done
@@ -1937,6 +2233,14 @@ run_steps() {
         wait "${PIDS[$id]}" 2>/dev/null
         unset "PIDS[$id]"
         finish "$id" TIMEOUT "" "$elapsed" "no result within $limit s"
+      elif [ -n "$LIMIT_AT" ] && [ "$SECONDS" -ge "$LIMIT_AT" ]; then
+        kill_step "${PIDS[$id]}" TERM
+        sleep 0.2
+        kill_step "${PIDS[$id]}" KILL
+        wait "${PIDS[$id]}" 2>/dev/null
+        unset "PIDS[$id]"
+        LEFT_OUT[$id]=1
+        finish "$id" 'NOT RUN' "" "$elapsed" "CANCELLED: the time limit of the run was reached"
       fi
     done
   done
@@ -1955,7 +2259,10 @@ print_log_paths() {
   echo "Failed suite errors: $LOG_DIR/${broken[0]}.err"
 }
 
+[ -z "$TIMES" ] || order_steps
 run_steps
+tell_ready
+forget_changed
 
 # ---- Summary -----------------------------------------------------------------------------------------------------------
 
@@ -1964,9 +2271,11 @@ for result in "${RESULTS[@]}"; do
   IFS='|' read -r status _ _ <<<"$result"
   [ "$status" = PASS ] || FAILED=$((FAILED + 1))
 done
+[ "$UNFINISHED" = 0 ] || PARTIAL=1
 if [ "$FAILED" != 0 ]; then record FAIL "$FAILED Linux check(s) failed" "$A_GATE"
 elif [ "$PARTIAL" = 1 ]; then record PASS "every selected Linux check passed" "$A_GATE"
 else record PASS "every Linux check passed" "$A_GATE"; fi
+[ "$UNFINISHED" = 0 ] || echo "$UNFINISHED step(s) have no result: the time limit was reached (--limit)"
 
 echo
 echo "Linux parity ($(. /etc/os-release && echo "$PRETTY_NAME"), glibc $(getconf GNU_LIBC_VERSION | cut -d' ' -f2)):"
@@ -1991,5 +2300,5 @@ for result in "${RESULTS[@]}"; do
   [ "$status" = PASS ] || echo "  PARITY FAIL: $what"
 done
 print_log_paths
-[ "$FAILED" = 0 ] || exit 1
+[ "$FAILED$UNFINISHED" = 00 ] || exit 1
 if [ "$PARTIAL" = 1 ]; then echo "The selected Linux checks passed (partial run)."; else echo "All Linux parity checks passed."; fi

@@ -26,6 +26,8 @@ export const INCIDENT = {
   dumpsKept: 100,
   // A free-plan Durable Object holds 1 GB and refuses every write once it is full, the lobby's included.
   dumpTotalBytes: 256 * 1024 * 1024,
+  // Announced by uploads still unfinished, on top of the finished ones.
+  dumpPendingBytes: 128 * 1024 * 1024,
   dumpsPerDay: 60,
   dumpPendingMs: 24 * 3600 * 1000,
 };
@@ -386,14 +388,21 @@ export class IncidentDesk {
     this.trimDumps(now);
   }
 
-  // A dump lives with its report, only the newest are kept, within a total size, and an abandoned upload does not stay.
+  // Only finished dumps push out finished ones: announcing an upload must cost no stored dump.
   trimDumps(now) {
     this.sql.run('DELETE FROM incident_dumps WHERE complete = 0 AND ms <= ?', now - INCIDENT.dumpPendingMs);
     this.sql.run('DELETE FROM incident_dumps WHERE ticket NOT IN (SELECT ticket FROM incidents)');
     let bytes = 0;
-    this.sql.all('SELECT ticket, bytes FROM incident_dumps ORDER BY ms DESC, rowid DESC').forEach((dump, newer) => {
-      bytes += dump.bytes;
-      if (newer < INCIDENT.dumpsKept && bytes <= INCIDENT.dumpTotalBytes) return;
+    let kept = 0;
+    let pending = 0;
+    this.sql.all('SELECT ticket, bytes, complete FROM incident_dumps ORDER BY ms DESC, rowid DESC').forEach((dump) => {
+      if (dump.complete) {
+        bytes += dump.bytes;
+        if (++kept <= INCIDENT.dumpsKept && bytes <= INCIDENT.dumpTotalBytes) return;
+      } else {
+        pending += dump.bytes;
+        if (pending <= INCIDENT.dumpPendingBytes) return;
+      }
       this.sql.run('DELETE FROM incident_dumps WHERE ticket = ?', dump.ticket);
     });
     this.sql.run('DELETE FROM incident_dump_chunks WHERE ticket NOT IN (SELECT ticket FROM incident_dumps)');
@@ -438,7 +447,7 @@ export class IncidentDesk {
   }
 
   // 'stored', 'incomplete' while bytes are missing, or 'invalid' for bytes that are no whole minidump, which are dropped.
-  finishDump(ticket) {
+  finishDump(ticket, now) {
     const dump = this.dump(ticket);
     if (dump.complete) return 'stored';
     if (this.dumpStored(ticket) !== dump.bytes) return 'incomplete';
@@ -447,6 +456,7 @@ export class IncidentDesk {
       return 'invalid';
     }
     this.sql.run('UPDATE incident_dumps SET complete = 1 WHERE ticket = ?', ticket);
+    this.trimDumps(now);
     return 'stored';
   }
 
@@ -488,11 +498,12 @@ export class IncidentDesk {
     return row && digestsMatch(row.receipt_hash, hash) ? row : null;
   }
 
-  // What the launcher may know of the claimed reports; a claim that fails is left out.
+  // What the launcher may know of the claimed reports; a claim that fails is left out. Launchers up to 0.4.0 drop a report,
+  // message included, whose status they do not know, so a test request is told to them as investigating.
   statuses(claims) {
     return claims.map((claim) => this.claimed(claim)).filter(Boolean).map((row) => ({
       ticket: row.ticket,
-      status: row.status,
+      ...(row.status === AWAITING_TEST ? { status: 'investigating', current_status: row.status } : { status: row.status }),
       status_updated_at: row.status_ms,
       ...(row.fixed_version ? { fixed_version: row.fixed_version } : {}),
       ...(row.player_message ? { player_message: row.player_message } : {}),

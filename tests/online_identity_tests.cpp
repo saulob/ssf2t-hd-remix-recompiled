@@ -128,8 +128,8 @@ void TestTwoInstanceFoldersHaveTheirOwnIdentityAndFriendCode() {
 }
 
 void TestOnlineNameCleaning() {
-  CHECK(CleanOnlineName("Saulo") == "Saulo");
-  CHECK(CleanOnlineName("Sa ulo!") == "Saulo");
+  CHECK(CleanOnlineName("Robin") == "Robin");
+  CHECK(CleanOnlineName("Ro bin!") == "Robin");
   CHECK(CleanOnlineName("A_b-9") == "A_b-9");
   CHECK(CleanOnlineName("").empty() == false);
   CHECK(CleanOnlineName("   ") == "Player");

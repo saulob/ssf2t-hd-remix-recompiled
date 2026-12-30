@@ -511,8 +511,8 @@ void TestPackagingNames() {
   CHECK(linux_package.find("SSF2THDRemix-v$VERSION-x86_64") != std::string::npos);
   CHECK(linux_package.find("project\\([[:space:]]*ssf2t_hd_remix[[:space:]]+VERSION") != std::string::npos);
 
-  CHECK(launcher.find("\"v\" SSF2T_PORT_VERSION") != std::string::npos);
-  CHECK(launcher.find("ui.Info(\"Port version\", SSF2T_PORT_VERSION)") != std::string::npos);
+  CHECK(launcher.find("\"v\" + PublicVersion(SSF2T_PORT_VERSION)") != std::string::npos);
+  CHECK(launcher.find("ui.Info(\"Port version\", PublicVersion(SSF2T_PORT_VERSION).c_str())") != std::string::npos);
   CHECK(launcher.find("\"0.1.0\"") == std::string::npos);
   CHECK(config.find("\"0.1.0\"") == std::string::npos);
 

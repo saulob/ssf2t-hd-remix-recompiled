@@ -53,4 +53,35 @@ constexpr bool RejectedForGood(SessionState state, RejectReason reason) {
   return state == SessionState::kRejected && reason != RejectReason::kBusy;
 }
 
+// A joiner asks again while its game is held at the start and the host has not answered or is still busy: starting the
+// match over would let the game run on without the other side. FightStartLimit still bounds the wait.
+class HeldStartRetry {
+ public:
+  static constexpr uint64_t kPauseMs = 2000;
+
+  // True while the session is this case; it is started again after each pause.
+  bool Run(Session& session, bool held, bool peer_seen, uint64_t now_ms) {
+    const SessionState state = session.state();
+    const bool unanswered = state == SessionState::kTimedOut ||
+                            (state == SessionState::kRejected && session.reject_reason() == RejectReason::kBusy);
+    if (!held || peer_seen || !unanswered) {
+      waiting_ = false;
+      return false;
+    }
+    if (!waiting_) {
+      waiting_ = true;
+      waiting_since_ms_ = now_ms;
+    }
+    if (now_ms - waiting_since_ms_ >= kPauseMs) {
+      waiting_ = false;
+      session.Start(now_ms);
+    }
+    return true;
+  }
+
+ private:
+  bool waiting_ = false;
+  uint64_t waiting_since_ms_ = 0;
+};
+
 }  // namespace ssf2t::netplay

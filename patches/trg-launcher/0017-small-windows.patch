@@ -1,0 +1,70 @@
+diff --git a/include/trg/layout.h b/include/trg/layout.h
+index 3c61359..99aaa1f 100644
+--- a/include/trg/layout.h
++++ b/include/trg/layout.h
+@@ -40,7 +40,7 @@ inline constexpr float kContentBottom = 6.0f;
+ 
+ inline constexpr float kSidebarPadding = 6.0f;
+ inline constexpr float kSidebarRow = 42.0f;
+-inline constexpr float kSidebarRowMin = 32.0f;
++inline constexpr float kSidebarRowMin = 22.0f;
+ inline constexpr float kSidebarIcon = 21.0f;
+ inline constexpr float kSidebarIconInset = 12.0f;  // from the row's left edge
+ inline constexpr float kSidebarIconGap = 11.0f;    // between the icon box and the label
+diff --git a/src/launcher.cpp b/src/launcher.cpp
+index d5a6542..7427cdf 100644
+--- a/src/launcher.cpp
++++ b/src/launcher.cpp
+@@ -352,7 +352,9 @@ void Ui::RowLabel(const char* label, const char* help, float label_size, const I
+     ImGui::PushFont(fonts().semibold, label_size);
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, layout::kLabelGap * scale_));
+     ImGui::PushStyleColor(ImGuiCol_Text, label_color ? *label_color : theme().text);
++    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+     ImGui::TextUnformatted(T(label));
++    ImGui::PopTextWrapPos();
+     ImGui::PopStyleColor();
+     ImGui::PopStyleVar();
+     ImGui::PopFont();
+@@ -1296,9 +1298,11 @@ void Launcher::DrawContent(ImVec2 size) {
+       ImGui::SetCursorPos(ImVec2(blurb_x, title_y + (layout::kTextPage - layout::kTextHelp) * 0.8f * s_));
+     } else {
+       ImGui::SetCursorPos(ImVec2(pad, body_y));
+-      body_y += (layout::kTextHelp + layout::kItemGap) * s_;
++      body_y += ImGui::CalcTextSize(blurb, nullptr, false, size.x - pad * 2).y + layout::kItemGap * s_;
+     }
++    ImGui::PushTextWrapPos(size.x - pad);
+     ImGui::TextUnformatted(blurb);
++    ImGui::PopTextWrapPos();
+     ImGui::PopFont();
+     ImGui::PopStyleColor();
+   }
+@@ -1371,11 +1375,14 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+     }
+   }
+ 
+-  // A long status takes the whole left side, so it never runs under the buttons.
++  show_note = show_note && help_x + note_w + gap <= left_end;
++  const float room = left_end - gap - origin.x;
++
++  // A long status takes the whole left side, in several lines if it must, so it never runs under the buttons.
+   const bool show_status = !status_.empty() && ImGui::GetTime() < status_until_;
+   const float status_w = show_status ? fonts.semibold->CalcTextSizeA(help_size, FLT_MAX, 0.0f, status_.c_str()).x : 0.0f;
+   const bool status_only = show_status && help_x + status_w + gap > left_end;
+-  if (!status_only) {
++  if (!status_only && hints_w <= room) {
+     DrawKeyHints(dl, hints, fonts, t, ImVec2(origin.x, cy), s_);
+     if (!hints.empty() && (show_note || show_status)) {
+       const float x = std::floor(origin.x + hints_w + separator_gap), half = layout::kFooterSeparator * s_ * 0.5f;
+@@ -1383,7 +1390,11 @@ void Launcher::DrawFooter(ImVec2 origin, float w, float h) {
+                   layout::PassiveLineThickness(s_ * pixel_ratio_) / pixel_ratio_);
+     }
+   }
+-  if (show_status) {
++  if (show_status && status_w > room) {
++    const ImVec2 lines = fonts.semibold->CalcTextSizeA(help_size, FLT_MAX, room, status_.c_str());
++    dl->AddText(fonts.semibold, help_size, ImVec2(origin.x, std::floor(cy - lines.y * 0.5f)), Col(t.accent), status_.c_str(),
++                nullptr, room);
++  } else if (show_status) {
+     dl->AddText(fonts.semibold, help_size,
+                 ImVec2(status_only ? origin.x : help_x, layout::CenteredTop(cy, CapCenter(fonts.semibold, help_size))),
+                 Col(t.accent), status_.c_str());

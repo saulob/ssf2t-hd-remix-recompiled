@@ -337,9 +337,11 @@ void TestFrameZeroIsTheSameOnBothPeers() {
   CHECK(Has(start, "return state == np::SessionState::kWaiting || state == np::SessionState::kConnecting ||"));
   CHECK(start.rfind("return true;") > start.find("session_->BeginFight(*live_sim_, now_ms)"));
   CHECK(Has(start, "np::DescribeStateHashes(view)"));
-  CHECK(Has(netplay, "if (session_->state() != np::SessionState::kRunning) return BeginWhenBothReady(ctx, base, calls, now_ms);"));
+  CHECK(Has(netplay, "if (session_->state() != np::SessionState::kRunning) {\n"
+                     "      const bool held = BeginWhenBothReady(ctx, base, calls, now_ms);\n"
+                     "      return LeaveStuckStart(now_ms) ? false : held;"));
   CHECK(Has(netplay, "FightRuntime<G>::Instance().FightInitReached();"));
-  CHECK(Has(netplay, "  void ResetFight() {\n    live_sim_.reset();\n    EnterPhase(FightPhase::kIdle);\n"));
+  CHECK(Has(netplay, "  void ResetFight() {\n    start_limit_ = {};\n    live_sim_.reset();\n    EnterPhase(FightPhase::kIdle);\n"));
   for (const char* reset : {"    if (!fight_active) {\n      ResetFight();\n      return false;",
                             "    ResetFight();\n    session_->SetLocalReady(false",
                             "    frames_outside_fight_ = 0;\n    ResetFight();"}) {

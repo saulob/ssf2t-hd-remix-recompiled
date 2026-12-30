@@ -36,7 +36,7 @@ struct DashResult {
 DashResult RunDash(int variant, bool facing_flag, uint8_t wall = 0) {
   using namespace ssf2t::character;
   const DashParameters p = DashFor(variant, facing_flag);
-  DashState dash{p.velocity, p.deceleration, p.threshold};
+  DashState dash{p.velocity, p.deceleration, p.threshold, 0};
   int32_t position = 0;
   DashResult result;
   while (result.frames < 200) {

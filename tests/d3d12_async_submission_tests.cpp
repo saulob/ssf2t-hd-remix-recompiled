@@ -12,9 +12,11 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -62,7 +64,6 @@ int Count(const std::string& text, const char* needle) {
   return count;
 }
 
-// Lines the patch deletes, ignoring the --- headers.
 // Every changed line of one kind, joined without white space, so a reindented or rewrapped line still matches.
 std::string ChangedText(const std::string& patch, char sign) {
   std::istringstream lines(patch);
@@ -75,18 +76,82 @@ std::string ChangedText(const std::string& patch, char sign) {
   return text;
 }
 
-int CountRemovedLines(const std::string& patch) {
-  int count = 0;
-  for (size_t at = 0; at < patch.size(); ++at) {
-    if (patch[at] != '\n' || at + 1 >= patch.size() || patch[at + 1] != '-') {
-      continue;
-    }
-    if (at + 2 < patch.size() && patch[at + 2] == '-') {
-      continue;
-    }
-    ++count;
+// The source before ('-') or after ('+') the patch, as far as its hunks show it, without white space.
+std::string PatchedText(const std::string& patch, char sign) {
+  std::istringstream lines(patch);
+  std::string text;
+  for (std::string line; std::getline(lines, line);) {
+    if (line.empty() || (line[0] != sign && line[0] != ' ') || (line.size() > 1 && line[0] == sign && line[1] == sign)) continue;
+    std::copy_if(line.begin() + 1, line.end(), std::back_inserter(text), [](unsigned char c) { return !std::isspace(c); });
   }
-  return count;
+  return text;
+}
+
+// From `first` to the end of `last`, both included; empty when they are not there in this order.
+std::string Section(const std::string& text, const std::string& first, const std::string& last) {
+  const size_t from = text.find(first);
+  const size_t to = from == std::string::npos ? from : text.find(last, from);
+  return to == std::string::npos ? "" : text.substr(from, to + last.size() - from);
+}
+
+bool InOrder(const std::string& text, std::initializer_list<const char*> parts) {
+  size_t at = 0;
+  for (const char* part : parts) {
+    at = text.find(part, at);
+    if (at == std::string::npos) return false;
+    at += std::strlen(part);
+  }
+  return true;
+}
+
+// What must hold of the submission before and after patch 0041. Returns what does not.
+std::set<std::string> BrokenSubmissionRules(const std::string& patch) {
+  std::set<std::string> broken;
+  const auto rule = [&broken](bool holds, const char* name) {
+    if (!holds) broken.insert(name);
+  };
+  const std::string before = PatchedText(patch, '-');
+  const std::string after = PatchedText(patch, '+');
+  const std::string first = "command_allocator->Reset();command_list_->Reset(command_allocator,nullptr);";
+  const std::string last = "direct_queue->ExecuteCommandLists(1,execute_command_lists);";
+  const std::string original = Section(before, first, last);
+  const std::string synchronous = Section(after, "}else{" + first, last + "}");
+  rule(!original.empty() && synchronous == "}else{" + original + "}", "without the thread, the submission is the original one");
+  rule(InOrder(synchronous,
+               {"gpu_timestamp_ring_.BeginSubmission(submission_current_)", "EndQuery(gpu_timestamp_heap_.Get(),",
+                "GetProfileZones().EndSubmission();", "gpu_profile_zones_->BeginSubmission(command_list_,",
+                "deferred_command_list_.Execute(command_list_,command_list_1_);", "gpu_profile_zones_->EndSubmission();",
+                "EndQuery(gpu_timestamp_heap_.Get(),", "ResolveQueryData(", "command_list_->Close();", "ExecuteCommandLists("}),
+       "timestamps and zones enclose what the GPU executes");
+
+  const std::string signal = "direct_queue->Signal(submission_fence_,submission_current_++);";
+  rule(Has(after, ("if(async_submission_enabled_){++submission_current_;}else{" + signal + "}").c_str()),
+       "one of the two threads signals each submission");
+
+  const std::string zones = "deferred_command_list_.GetProfileZones().BeginSubmission(gpu_profile_zones_->IsConnected());";
+  rule(Has(after, "GetProfileZones().BeginSubmission(!async_submission_enabled_&&gpu_profile_zones_->IsConnected());"),
+       "zones are recorded only without the thread");
+  const std::string worker = Section(after, "voidD3D12CommandProcessor::AsyncSubmissionThread(){", "async_submission_idle_cv_.notify_all();");
+  rule(InOrder(worker, {"job.command_allocator->Reset();", "command_list_->Reset(job.command_allocator,nullptr);",
+                        "job.commands->Execute(command_list_,command_list_1_);", "command_list_->Close();",
+                        "ExecuteCommandLists(1,execute_command_lists);", "Signal(submission_fence_,job.submission);",
+                        "job.commands->Reset();"}),
+       "the thread replays, closes, executes and then signals");
+  rule(!worker.empty() && !Has(worker, "profile_zones") && !Has(worker, "ProfileZones") && !Has(worker, "timestamp") && !Has(worker, "EndQuery"),
+       "the thread touches no timestamps or zones");
+
+  const std::set<std::string> elsewhere{"D3D12CommandProcessor::~D3D12CommandProcessor()=default;", zones, signal};
+  std::set<std::string> found;
+  std::istringstream removed(ChangedText(patch, '-'));
+  for (std::string line; std::getline(removed, line);) {
+    if (elsewhere.contains(line)) {
+      found.insert(line);
+    } else {
+      rule(Has(original, line.c_str()), "nothing else is removed");
+    }
+  }
+  rule(found == elsewhere, "nothing else is removed");
+  return broken;
 }
 
 using Clock = std::chrono::steady_clock;
@@ -1015,16 +1080,12 @@ void TestPatchWiring() {
   CHECK(Has(patch, "        !active_occlusion_query_.valid && CanEndSubmissionImmediately()) {"));
   CHECK(Has(patch, "+    draws_since_submission_ = 0;"));
 
-  // Windows only, and nothing removed besides the submission lines moved into the else branch
-  // and the defaulted destructor that now joins the worker.
+  // Windows only.
   CHECK(!Has(patch, "vulkan"));
   CHECK(!Has(patch, "VK_"));
-  CHECK(CountRemovedLines(patch) == 22);
-  std::string added = ChangedText(patch, '+');
-  std::erase(added, '\n');
-  std::istringstream removed(ChangedText(patch, '-'));
-  for (std::string line; std::getline(removed, line);) {
-    CHECK(line == "D3D12CommandProcessor::~D3D12CommandProcessor()=default;" || Has(added, line.c_str()));
+  for (const std::string& rule : BrokenSubmissionRules(patch)) {
+    std::printf("  broken: %s\n", rule.c_str());
+    CHECK(false);
   }
 
   // No CPU affinity, no telemetry and no progress logs of this optimization.
@@ -1032,6 +1093,48 @@ void TestPatchWiring() {
   CHECK(!Has(patch, "GetHostThreadAffinityMask"));
   CHECK(!Has(patch, "DEBUG_SAULO"));
   CHECK(Count(patch, "REXGPU_") == 1);
+}
+
+// The rules above find each way to get the submission wrong, and only that one.
+void TestSubmissionRulesFindDefects() {
+  std::printf("counterproofs of the submission rules\n");
+  struct Case {
+    const char* what;
+    const char* from;
+    const char* to;
+    std::set<std::string> broken;
+  };
+  const std::string same = "without the thread, the submission is the original one";
+  const std::string enclosed = "timestamps and zones enclose what the GPU executes";
+  const std::string signals = "one of the two threads signals each submission";
+  const std::string recorded = "zones are recorded only without the thread";
+  const std::string order = "the thread replays, closes, executes and then signals";
+  const std::string untouched = "the thread touches no timestamps or zones";
+  const std::string only = "nothing else is removed";
+  const Case cases[] = {
+      {"a timestamp lost", "+                                2 * timestamp_slot + 1);\n", "", {same}},
+      {"a zone that ends before the GPU work", "+      gpu_profile_zones_->EndSubmission();\n", "", {same, enclosed}},
+      {"a list left open", "+      command_list_->Close();\n", "", {same, enclosed}},
+      {"a fence nobody signals", "+      direct_queue->Signal(submission_fence_, submission_current_++);\n", "", {signals}},
+      {"zones of another thread", "BeginSubmission(!async_submission_enabled_ &&\n", "BeginSubmission(\n", {recorded}},
+      {"a fence signalled before the work", "+    direct_queue->ExecuteCommandLists(1, execute_command_lists);\n+    direct_queue->Signal(submission_fence_, job.submission);\n",
+       "+    direct_queue->Signal(submission_fence_, job.submission);\n+    direct_queue->ExecuteCommandLists(1, execute_command_lists);\n", {order}},
+      {"zones on the thread", "+    job.commands->Execute(command_list_, command_list_1_);\n",
+       "+    job.commands->Execute(command_list_, command_list_1_);\n+    gpu_profile_zones_->EndSubmission();\n", {untouched}},
+      {"a line taken away", " void D3D12CommandProcessor::ShutdownContext() {\n",
+       " void D3D12CommandProcessor::ShutdownContext() {\n-  AwaitAllQueueOperationsCompletion();\n", {only}},
+  };
+  const std::string patch = ReadFile(std::string(SSF2T_SOURCE_DIR) + "/patches/rexglue-sdk/0041-d3d12-async-submission.windows.patch");
+  for (const Case& each : cases) {
+    std::string changed = patch;
+    const size_t at = changed.find(each.from);
+    CHECK(at != std::string::npos);
+    if (at == std::string::npos) continue;
+    changed.replace(at, std::strlen(each.from), each.to);
+    const std::set<std::string> broken = BrokenSubmissionRules(changed);
+    if (broken != each.broken) std::printf("  not found exactly: %s\n", each.what);
+    CHECK(broken == each.broken);
+  }
 }
 
 }  // namespace
@@ -1058,6 +1161,7 @@ int main() {
   TestAllocatorLifetime();
   TestCommandListReuse();
   TestPatchWiring();
+  TestSubmissionRulesFindDefects();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -15,8 +16,8 @@
 #include "character/evil_ryu_results.h"
 #include "character/fighter_identity.h"
 #include "character/ultra_fighters.h"
-#include "child_process.h"
 #include "defect_switch.h"
+#include "defect_verdict.h"
 #include "fight_arena.h"
 #include "guest_memory.h"
 
@@ -49,13 +50,14 @@ constexpr char kForgets[] = "a new session starts from nothing";
 
 struct Case {
   const char* name;
-  const char* caught;
+  std::set<std::string> caught;  // exactly the checks that fail with it
 };
 const Case kDefects[] = {
-    {"counted_without_the_game", kUncounted},
-    {"session_row_left", kRow},
-    {"winner_swapped", kWinner},
-    {"counted_twice", kOnce},
+    {"counted_without_the_game", {kUncounted}},
+    // The match then stays on the carrier's row and never reaches the extra fighter's.
+    {"session_row_left", {kRow, kOnce, kWinner}},
+    {"winner_swapped", {kWinner, kOnce, kRow}},
+    {"counted_twice", {kOnce}},
 };
 
 struct Records {
@@ -273,14 +275,20 @@ int main(int argc, char** argv) {
     return 77;
   }
   FailIfStuck(std::chrono::seconds(170));
+  WalkEvidence healthy;
   if (known) {
-    const ChildResult healthy = RunChildProcess(argv[0], image.c_str(), std::chrono::seconds(80));
-    if (!healthy.Exited(0)) return SetupFailed("the checks fail without the defect, so it proves nothing");
+    healthy = HealthyWalk(argv[0], image, rex::platform::GetExecutableFolder() / ("match-record-healthy-" + image + "-" + RunTag()),
+                          std::chrono::seconds(80));
+    if (!healthy.result.Exited(0)) return SetupFailed("the checks fail without the defect, so it proves nothing");
     g_defect = known->name;
   }
   const int code = Play(image, known != nullptr);
   std::printf("%s: %d checks, %d failures\n", image.c_str(), g_checks, g_failures);
-  if (code != 0 || !known) return code != 0 || g_failures != 0;
-  std::printf("%s\n", g_failed.contains(known->caught) ? "the defect is detected" : "the defect went unnoticed");
-  return g_failed.contains(known->caught) ? 0 : 1;
+  if (code != 0) return 1;
+  if (!known) {
+    LeaveEvidence(g_checks, g_failures, g_defect_reached);
+    return g_checks > 0 && g_failures == 0 ? 0 : 1;
+  }
+  const WalkEvidence defective{{ChildResult::State::kExited, 0}, true, g_checks, g_failures, g_failed, g_defect_reached};
+  return DefectExitCode(RejectDefect(healthy, defective, known->caught));
 }

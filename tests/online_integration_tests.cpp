@@ -103,12 +103,12 @@ bool PlayerMatch(Client& host, Client& joiner, std::initializer_list<Client*> al
 }
 
 void TestFriendsPlayerMatchAndHandoff(const std::string& url) {
-  Client a(url, kGuestBase013, 'a', "SauloA");
-  Client b(url, kGuestBase013, 'b', "SauloB");
+  Client a(url, kGuestBase013, 'a', "RobinA");
+  Client b(url, kGuestBase013, 'b', "RobinB");
   CHECK(BecomeFriends(a, b));
   CHECK(!a.service.snapshot().friend_code.empty() && a.service.snapshot().friend_code != b.service.snapshot().friend_code);
   const Friend seen = a.service.snapshot().friends[0];
-  CHECK(seen.name == "SauloB" && seen.platform == "Windows" && seen.version == "0.2.2" && seen.compatible);
+  CHECK(seen.name == "RobinB" && seen.platform == "Windows" && seen.version == "0.2.2" && seen.compatible);
 
   CHECK(PlayerMatch(a, b, {&a, &b}));
   CHECK(WaitFor([&] { return a.service.Assignment() && b.service.Assignment(); }, {&a, &b}));

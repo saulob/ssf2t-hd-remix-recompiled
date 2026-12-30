@@ -17,7 +17,28 @@ $FixtureTable = Join-Path $StageRoot 'character_packages.h'
 $Packages = Get-CharacterPackages (Join-Path $Root 'src\character\character_packages.h')
 $FirstPackage = "assets\characters\$($Packages[0].File)"
 
-# Each case adds one item to a clean extraction: a relative path, or path -> content.
+# A minimal 64-bit PE whose one section holds an import or delay import table naming $Imports.
+function New-PeBytes([string[]]$Imports, [switch]$Delayed) {
+    $bytes = New-Object byte[] 0x600
+    $put = { param($At, $Value, $Size) [Array]::Copy([BitConverter]::GetBytes([uint64]$Value), 0, $bytes, $At, $Size) }
+    & $put 0 0x5A4D 2; & $put 0x3C 0x40 4; & $put 0x40 0x4550 4
+    & $put 0x44 0x8664 2; & $put 0x46 1 2; & $put 0x54 240 2
+    & $put 0x58 0x20B 2; & $put (0x58 + 108) 16 4
+    $index, $stride, $nameAt = if ($Delayed) { 13, 32, 4 } else { 1, 20, 12 }
+    & $put (0x58 + 112 + 8 * $index) 0x1000 4
+    $section = 0x58 + 240
+    & $put ($section + 8) 0x400 4; & $put ($section + 12) 0x1000 4; & $put ($section + 16) 0x400 4; & $put ($section + 20) 0x200 4
+    $text = $stride * ($Imports.Count + 1)
+    for ($i = 0; $i -lt $Imports.Count; $i++) {
+        & $put (0x200 + $stride * $i + $nameAt) (0x1000 + $text) 4
+        $name = [Text.Encoding]::ASCII.GetBytes($Imports[$i])
+        [Array]::Copy($name, 0, $bytes, 0x200 + $text, $name.Length)
+        $text += $name.Length + 1
+    }
+    return , $bytes
+}
+
+# Each case adds one item to a clean extraction: a relative path, or path -> content. Only a case marked Accept passes.
 $Cases = [ordered]@{
     'fresh extraction'   = $null
     'empty user_data'    = @{ Path = 'user_data\' }
@@ -77,6 +98,11 @@ $Cases = [ordered]@{
     'character debug marker'    = @{ Path = 'assets\characters\evil_ryu_audio.bin'; Bytes = [Text.Encoding]::ASCII.GetBytes('DEBUG_SAULO') }
     'analysis folder'           = @{ Path = 'analysis\default.image.bin' }
     'build output'              = @{ Path = 'out\codegen\a.bin' }
+    'imports in the package'    = @{ Path = 'rexkernel.dll'; Accept = $true; Bytes = New-PeBytes 'KERNEL32.dll', 'api-ms-win-crt-runtime-l1-1-0.dll', 'rexbase.dll' }
+    'delayed imports in the package' = @{ Path = 'rexkernel.dll'; Accept = $true; Bytes = New-PeBytes 'rexbase.dll' -Delayed }
+    'import left out'           = @{ Path = 'rexkernel.dll'; Bytes = New-PeBytes 'rexbase.dll', 'ssf2t-absent-library.dll' }
+    'delayed import left out'   = @{ Path = 'ssf2t_hd_remix.exe'; Bytes = New-PeBytes 'ssf2t-absent-library.dll' -Delayed }
+    'broken program file'       = @{ Path = 'rexkernel.dll'; Bytes = (New-PeBytes 'rexbase.dll')[0..0x20F] }
 }
 foreach ($dll in $RuntimeDlls) { $Cases["missing $dll"] = @{ Path = $dll; Delete = $true } }
 $failures = 0
@@ -116,7 +142,7 @@ try {
         $global:LASTEXITCODE = 0
         & $ReleaseCheck -Folder $stage -PackageTable $FixtureTable *> $null
         $accepted = $LASTEXITCODE -eq 0
-        if ($accepted -ne ($null -eq $extra)) {
+        if ($accepted -ne ($null -eq $extra -or [bool]$extra.Accept)) {
             Write-Host "  FAIL $case"
             $failures++
         }

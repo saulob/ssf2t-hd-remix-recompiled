@@ -172,7 +172,7 @@ bool LauncherHost::Open(LauncherHostOptions options) {
     SDL_SetHint(hint, value);
   }
   if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
-    failure_ = "The launcher could not open a window: " + SdlError();
+    failure_ = "The launcher could not open a window.\n" + SdlError();
     Log(failure_);
     Close();
     return false;
@@ -543,6 +543,9 @@ void LauncherHost::ScaleNewPointerEvents(int first) const {
 LoopEvents LauncherHost::TakeEvents() {
   LoopEvents events;
   SDL_PumpEvents();
+  if (renderer_gone_) {
+    return events;  // lost while a resize held the thread: ImGui has no backend left
+  }
   SDL_Event event;
   // The controllers' events belong to ImGuiGamepad.
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_JOYSTICK_AXIS_MOTION - 1) > 0 ||
@@ -624,7 +627,7 @@ void LauncherHost::Show() {
 
 FrameTimes LauncherHost::Draw(LauncherView& view) {
   FrameTimes times;
-  if (drawing_) {
+  if (drawing_ || renderer_gone_) {
     return times;
   }
   drawing_ = true;
@@ -642,11 +645,11 @@ FrameTimes LauncherHost::Draw(LauncherView& view) {
   } else if (presented && ++visible_frames_ == 2) {
     Confirm();
   }
-  drawing_ = false;
   if (present_failures_.Note(presented) || device_lost_) {
     Log("Launcher renderer: " + selection_.effective + " stopped working: " + SdlError());
     renderer_gone_ = !ReplaceRenderer();
   }
+  drawing_ = false;
   return times;
 }
 

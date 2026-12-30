@@ -364,6 +364,9 @@ void Arguments(Result& result) {
     const LauncherArguments wrong = read({{"launcher-renderer", value}});
     result.Check(wrong.error.find("--launcher-renderer") != std::string::npos && wrong.renderer == kRendererAuto,
                  "a wrong value is explained: \"" + std::string(value) + "\"");
+    result.Check(wrong.error_text && wrong.error == WithValue(wrong.error_text, value) &&
+                     wrong.error.find("\"" + std::string(value) + "\"") != std::string::npos,
+                 "the log names the wrong value: \"" + std::string(value) + "\"");
   }
   result.Check(!read({{"launcher-renderer", std::nullopt}}).error.empty(), "a missing value is explained");
   result.Check(read({{"launcher", std::nullopt}}).force, "--launcher shows the launcher");

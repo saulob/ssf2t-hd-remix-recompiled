@@ -360,14 +360,14 @@ test('public_ip and public_port are validated as one endpoint', () => {
 test('match.peer carries the sender\'s mapped endpoint apart from its observed address', () => {
   const env = makeHub();
   const { a, b, match } = pairedMatch(env, 1, 2, ['2804:14d::1', '203.0.113.9']);
-  assert.equal(a.call('match.endpoint', { match, port: 7001, public_ip: '179.113.149.63', public_port: 54114 }).code,
+  assert.equal(a.call('match.endpoint', { match, port: 7001, public_ip: '20.60.70.80', public_port: 54114 }).code,
     'ok');
   assert.equal(b.call('match.endpoint', { match, port: 7002 }).code, 'ok');
 
   const toB = b.events('match.peer').at(-1);
   assert.equal(toB.ip, '2804:14d::1');
   assert.equal(toB.port, 7001);
-  assert.equal(toB.public_ip, '179.113.149.63');
+  assert.equal(toB.public_ip, '20.60.70.80');
   assert.equal(toB.public_port, 54114);
 
   const toA = a.events('match.peer').at(-1);
@@ -377,10 +377,10 @@ test('match.peer carries the sender\'s mapped endpoint apart from its observed a
   assert.equal(toA.public_port, undefined);
 
   // A later endpoint (a resumed connection) reaches the peer again with the new mapping.
-  assert.equal(b.call('match.endpoint', { match, port: 7002, public_ip: '177.18.65.229', public_port: 57219 }).code,
+  assert.equal(b.call('match.endpoint', { match, port: 7002, public_ip: '20.30.40.50', public_port: 57219 }).code,
     'ok');
   const again = a.events('match.peer').at(-1);
-  assert.equal(again.public_ip, '177.18.65.229');
+  assert.equal(again.public_ip, '20.30.40.50');
   assert.equal(again.public_port, 57219);
 });
 
@@ -390,7 +390,7 @@ for (const first of ['host', 'join']) {
   test(`the ${first} reporting first still gets the other's public endpoint once it arrives`, () => {
     const env = makeHub();
     const { a, b, match } = pairedMatch(env, 1, 2, ['198.51.100.1', '108.202.118.218']);
-    const host = { conn: a, endpoint: { match, port: 7001, public_ip: '177.18.65.229', public_port: 7001 } };
+    const host = { conn: a, endpoint: { match, port: 7001, public_ip: '20.30.40.50', public_port: 7001 } };
     const join = { conn: b, endpoint: { match, port: 7001, public_ip: '108.202.118.218', public_port: 54321 } };
     const [early, late] = first === 'host' ? [host, join] : [join, host];
     assert.equal(early.conn.call('match.endpoint', early.endpoint).code, 'ok');
@@ -401,7 +401,7 @@ for (const first of ['host', 'join']) {
     const toJoin = b.events('match.peer').at(-1);
     assert.equal(toHost.public_ip, '108.202.118.218');
     assert.equal(toHost.public_port, 54321);
-    assert.equal(toJoin.public_ip, '177.18.65.229');
+    assert.equal(toJoin.public_ip, '20.30.40.50');
     assert.equal(toJoin.public_port, 7001);
     assert.equal(toHost.public_endpoints, true);
     assert.equal(toJoin.public_endpoints, true);
@@ -411,7 +411,7 @@ for (const first of ['host', 'join']) {
 test('an endpoint first sent without a mapping and then with one is passed on again', () => {
   const env = makeHub();
   const { a, b, match } = pairedMatch(env, 1, 2, ['198.51.100.1', '108.202.118.218']);
-  a.call('match.endpoint', { match, port: 7001, public_ip: '177.18.65.229', public_port: 7001 });
+  a.call('match.endpoint', { match, port: 7001, public_ip: '20.30.40.50', public_port: 7001 });
   b.call('match.endpoint', { match, port: 7001 });  // e.g. an older client, or its STUN found nothing
   const before = a.events('match.peer').at(-1);
   assert.equal(before.public_ip, undefined);

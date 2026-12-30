@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
@@ -80,6 +81,8 @@ struct Launcher {
   LauncherHost host;
   TestView view;
   std::vector<std::string> log;
+  std::function<void(const std::string&)> logged;
+  std::function<void()> rescaled;
   int font_loads = 0;
   int rescales = 0;
   float last_scale = 0.0f;
@@ -112,8 +115,12 @@ struct Launcher {
     options.scale_changed = [this](float scale) {
       ++rescales;
       last_scale = scale;
+      if (rescaled) rescaled();
     };
-    options.log = [this](const std::string& line) { log.push_back(line); };
+    options.log = [this](const std::string& line) {
+      log.push_back(line);
+      if (logged) logged(line);
+    };
     return host.Open(std::move(options));
   }
 
@@ -392,6 +399,56 @@ void RendererLost(Result& result) {
                "where the launcher goes on with its images");
 }
 
+// What SDL sends while the player drags a border.
+void AskForFrame() {
+  SDL_Event event{};
+  event.type = SDL_EVENT_WINDOW_EXPOSED;
+  event.window.windowID = SDL_GetWindowID(Launcher::Window());
+  event.window.data1 = 1;
+  SDL_PushEvent(&event);
+}
+
+void ResizeWhileReplaced(Result& result) {
+  Launcher launcher;
+  launcher.Open();
+  launcher.Draw(5);
+  int asked = 0;
+  int drawn = 0;
+  launcher_sdl::Get().refused_call = "RenderPresent";
+  launcher_sdl::Get().creating = [](const std::string&) { std::this_thread::sleep_for(std::chrono::milliseconds(100)); };
+  launcher.logged = [&](const std::string& line) {
+    if (line.find("VSync") == std::string::npos) return;
+    const int before = launcher.view.draws;
+    AskForFrame();
+    ++asked;
+    drawn += launcher.view.draws - before;
+  };
+  launcher.view.max_ticks = 20;
+  launcher.host.Run(launcher.view);
+  result.Check(asked == 1 && launcher.host.renderer() == "software", "a resize asks for a frame while software takes over");
+  result.Check(drawn == 0, "no frame is drawn into a renderer that is being replaced");
+  result.Check(launcher.view.ticks == 20 && launcher.host.failure().empty(), "and the launcher goes on");
+}
+
+void NoRendererLeft(Result& result) {
+  Launcher launcher;
+  launcher.Open();
+  launcher.Draw(5);
+  launcher_sdl::Get().refused_call = "RenderPresent";
+  launcher.rescaled = [] {
+    launcher_sdl::Get().refused_call = "RenderClear";
+    launcher_sdl::Get().refused_renderer = "*";
+  };
+  launcher.Draw(3);
+  result.Check(!launcher.host.failure().empty(), "a launcher whose last renderer did not open says so");
+  const int draws = launcher.view.draws;
+  AskForFrame();
+  const LoopEvents events = launcher.host.TakeEvents();
+  launcher.host.Draw(launcher.view);
+  result.Check(launcher.view.draws == draws, "a turn that was under way draws nothing more");
+  result.Check(!events.refresh && !events.interaction, "and hands no event to ImGui");
+}
+
 void NothingLeftToDraw(Result& result) {
   {
     Launcher launcher;
@@ -490,6 +547,8 @@ constexpr launcher_scenarios::Scenario kScenarios[] = {
     {"first_click", FirstClick},
     {"minimized_window", MinimizedWindow},
     {"renderer_lost", RendererLost},
+    {"resize_while_replaced", ResizeWhileReplaced},
+    {"no_renderer_left", NoRendererLeft},
     {"nothing_left_to_draw", NothingLeftToDraw},
     {"recovery_record", RecoveryRecord},
     {"overdue", Overdue},

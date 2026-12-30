@@ -80,14 +80,14 @@ void TestOnlineNamePersists() {
 
   trg::TextFileSettings writer(path);
   writer.Set(kOnlineEnabledSetting, "true");
-  writer.Set(kOnlineNameSetting, "Saulo");
+  writer.Set(kOnlineNameSetting, "Robin");
   writer.Set(kOnlinePingSetting, "true");
   CHECK(writer.Save());
   CHECK(trg::TextFileSettings(path).GetBool(kOnlineEnabledSetting, false));
   CHECK(trg::TextFileSettings(path).GetBool(kOnlinePingSetting, false));
-  CHECK(trg::TextFileSettings(path).Get(kOnlineNameSetting, "") == "Saulo");
+  CHECK(trg::TextFileSettings(path).Get(kOnlineNameSetting, "") == "Robin");
   const std::string saved = ReadFile(path);
-  CHECK(Has(saved, "ssf2t_online_name = \"Saulo\"") || Has(saved, "ssf2t_online_name = Saulo"));
+  CHECK(Has(saved, "ssf2t_online_name = \"Robin\"") || Has(saved, "ssf2t_online_name = Robin"));
   std::filesystem::remove_all(dir);
 }
 
@@ -512,16 +512,16 @@ void TestLocalAndOnlineNamesAreSeparate() {
   const std::string path = (dir / "settings.toml").string();
   std::ofstream(path) << "# player settings\n";
   trg::TextFileSettings file(path);
-  file.Set(kOnlineNameSetting, "Saulo");
+  file.Set(kOnlineNameSetting, "Robin");
   file.Set("ssf2t_player_2_name", "teste2");
-  file.Set("ssf2t_player_1_name", "saulo1");
-  CHECK(file.Get(kOnlineNameSetting, kDefaultOnlineNameValue) == "Saulo");
-  file.Set(kOnlineNameSetting, "Saulo-2");
-  CHECK(file.Get("ssf2t_player_1_name", "Player 1") == "saulo1");
+  file.Set("ssf2t_player_1_name", "robin1");
+  CHECK(file.Get(kOnlineNameSetting, kDefaultOnlineNameValue) == "Robin");
+  file.Set(kOnlineNameSetting, "Robin-2");
+  CHECK(file.Get("ssf2t_player_1_name", "Player 1") == "robin1");
   CHECK(file.Get("ssf2t_player_2_name", "Player 2") == "teste2");
   CHECK(file.Save());
   trg::TextFileSettings reread(path);
-  CHECK(reread.Get(kOnlineNameSetting, "") == "Saulo-2" && reread.Get("ssf2t_player_1_name", "") == "saulo1" &&
+  CHECK(reread.Get(kOnlineNameSetting, "") == "Robin-2" && reread.Get("ssf2t_player_1_name", "") == "robin1" &&
         reread.Get("ssf2t_player_2_name", "") == "teste2");
   std::filesystem::remove_all(dir);
 

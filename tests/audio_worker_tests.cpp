@@ -51,6 +51,7 @@ struct Clock {
   std::atomic<int> client_waits{0};  // for the end of a callback
   std::atomic<bool> stop_client_wait{false};
   std::atomic<int> hold_client_wait_until{0};  // so many waits of the worker
+  std::atomic<bool> hold_first_client_wait{false};
 
   // Ends the next waits without a credit; `after` runs as the last of them ends.
   void EndWaits(int count, End how, std::function<void()> after = {}) {
@@ -154,8 +155,14 @@ struct ThreadState {};
 class TitleRuntime;
 
 platform::WaitResult WaitHostObject(platform::WaitHandle* handle, std::chrono::milliseconds timeout) {
-  ++g_clock->client_waits;
+  const int number = ++g_clock->client_waits;
   if (t_is_worker || g_clock->stop_client_wait) throw Stopped{};
+  if (number == 1 && g_clock->hold_first_client_wait) {
+    SpinUntil([] { return !g_clock->hold_first_client_wait; });
+    // No callback is left by then, so a signal that is not there never comes.
+    if (platform::Wait(handle, false, 0ms) != platform::WaitResult::kSuccess) throw Stopped{};
+    return platform::WaitResult::kSuccess;
+  }
   const auto result = platform::Wait(handle, false, timeout);
   SpinUntil([] { return g_clock->waits >= g_clock->hold_client_wait_until; });
   return result;
@@ -375,6 +382,7 @@ constexpr char kLastFrame[] = "the last callback still plays its frame";
 constexpr char kNoneAfter[] = "no callback begins once its client leaves";
 constexpr char kLeavesItself[] = "a callback can end its own client";
 constexpr char kOthers[] = "a client does not wait for the callback of another";
+constexpr char kBothLeave[] = "two clients that leave together both learn that their callback ended";
 constexpr char kStoppedWait[] = "a stop ends the wait and the shutdown closes the stream";
 constexpr char kGone[] = "a frame for a client that is gone is dropped";
 constexpr char kAgain[] = "a client that comes back is called for every credit, and no more";
@@ -447,6 +455,46 @@ void LeavesDuringTheCallbackOfAnother() {
   gate.Open();
 }
 
+// The first thread is held between its look at the running callback and its wait, while the second one waits for the
+// callback of the other client.
+void TwoLeaveTogether() {
+  ssf2t::test::Gate gates[2];
+  std::atomic<bool> first_returned{false}, second_returned{false};
+  int callback = 0;
+  Player player;
+  auto first_played = std::move(player.audio.played);
+  Check(bool(player.apu->RegisterClient(0x82000000, 0)), "the worker and a client start");
+  SpinUntil([&] { return player.callbacks() == 2 * kQueue; });
+  player.title.dispatcher.during = [&] { gates[callback++].Arrive(); };
+  player.clock.hold_first_client_wait = true;
+  first_played();
+  gates[0].WaitArrived();
+  player.PlayFrames(1);
+  bool lost = false;
+  std::thread first([&] {
+    try {
+      player.apu->UnregisterClient(0);
+    } catch (const Stopped&) {
+      lost = true;
+    }
+    first_returned = true;
+  });
+  SpinUntil([&] { return first_returned || player.clock.client_waits >= 1; });
+  gates[0].Open();
+  gates[1].WaitArrived();
+  std::thread second([&] {
+    player.apu->UnregisterClient(1);
+    second_returned = true;
+  });
+  // The second wait of this thread is the one for the callback that still runs.
+  SpinUntil([&] { return second_returned || player.clock.client_waits >= 3; });
+  gates[1].Open();
+  second.join();
+  player.clock.hold_first_client_wait = false;
+  first.join();
+  Check(!lost, kBothLeave);
+}
+
 void StopsWhileItLeaves() {
   ssf2t::test::Gate gate;
   Player player;
@@ -512,6 +560,7 @@ int main() {
   LeavesDuringItsCallback();
   EndsItsOwnClient();
   LeavesDuringTheCallbackOfAnother();
+  TwoLeaveTogether();
   StopsWhileItLeaves();
   SubmitsAfterItLeft();
   ComesBack();
@@ -532,6 +581,7 @@ int main() {
       {"called_while_leaving", {kNoneAfter}},
       {"waits_for_itself", {kLeavesItself}},
       {"gone_client_submits", {kGone}},
+      {"one_signal_for_all", {kBothLeave}},
   });
 #endif
 }

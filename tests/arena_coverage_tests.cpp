@@ -78,25 +78,26 @@ struct ArenaBuild {
   uint32_t fight_active, widescreen, widescreen_mode, device;
   std::array<uint32_t, 2> draws;  // where the list of draws lies
   uint32_t paces;                 // the steps so far, which the game does not count online
+  uint32_t fighters_height;       // the smoothed height of the two fighters, which the window follows up
 };
 
 template <typename G, typename Netplay>
-constexpr ArenaBuild MakeBuild(const FightBuild& fight, std::array<PPCFunc*, 8> code, std::array<uint32_t, 6> data) {
+constexpr ArenaBuild MakeBuild(const FightBuild& fight, std::array<PPCFunc*, 8> code, std::array<uint32_t, 7> data) {
   return {fight,   code[0], code[1], code[2], code[3], code[4], code[5],
           code[6], code[7], data[0], data[1], data[2], data[3], data[4], data[5],
           G::kFightActiveFlag, G::kWidescreenDisplayFlag, G::kWidescreenMode, G::kDevicePointer,
-          {Netplay::kDrawListLow, Netplay::kDrawListHigh}, Netplay::kPaceCounter};
+          {Netplay::kDrawListLow, Netplay::kDrawListHigh}, Netplay::kPaceCounter, data[6]};
 }
 const ArenaBuild kBase = MakeBuild<ssf2t::Base013Fight, ssf2t::netplay::Base013Netplay>(
     kFightBase013,
     {__imp__base013_sub_823B5290, base013_sub_82181AA8, base013_sub_82250AD8, base013_sub_82250948, base013_sub_823B5E60,
      base013_sub_823EBB28, base013_sub_82177590, base013_sub_823E90C0},
-    {0x83E5D940, 0x83E3D8FC, 0x83BE84D8, 0x83E37F78, 0x83A38808, 0x83E384C0});
+    {0x83E5D940, 0x83E3D8FC, 0x83BE84D8, 0x83E37F78, 0x83A38808, 0x83E384C0, 0x83E38140});
 const ArenaBuild kUpdate = MakeBuild<ssf2t::TitleUpdate023Fight, ssf2t::netplay::TitleUpdate023Netplay>(
     kFightTitleUpdate023,
     {__imp__tu023_sub_823B52C0, tu023_sub_82181AB8, tu023_sub_82250B20, tu023_sub_82250990, tu023_sub_823B5E90,
      tu023_sub_823EC218, tu023_sub_821775B0, tu023_sub_823E97F8},
-    {0x83E5DE60, 0x83E3DE1C, 0x83BE8558, 0x83E38490, 0x83A38880, 0x83E389E0});
+    {0x83E5DE60, 0x83E3DE1C, 0x83BE8558, 0x83E38490, 0x83A38880, 0x83E389E0, 0x83E38658});
 
 constexpr uint32_t kStageCount = 16;
 constexpr int kLastCamera = 384;           // the game's camera goes from 0 to here
@@ -274,6 +275,7 @@ const DefectCase<Defect> kDefects[] = {
     {{"ground_bends", {1, 7}}, "ground_bends", {kGround}},
     {{"stage_ends_uncovered", {3, 8, 11}}, "stage_ends_uncovered", {kEdges}, {}, {kCovered}, "the edge is part of the picture"},
     {{"far_layer_ends", {12}}, "far_layer_ends", {kCovered, kEdges}},
+    {{"far_layer_ends", {0}}, "high_sky_ends", {kCovered}},
     {{"far_layer_drifts", {12}}, "far_layer_drifts", {kKept, kMotion}},
     {{"layers_dropped", {4, 5, 9}}, "layers_dropped", {kLayers}, {}, {kCovered, kEdges}, "a dropped layer can be all there is"},
     {{"layer_misplaced", {4, 5, 9}}, "layer_misplaced", {kKept}, {}, {kLayers, kCovered, kEdges}, "it stands where another one is missing"},
@@ -338,7 +340,7 @@ struct MovedLayer {
   double least, most;
   bool in_original;
 };
-constexpr MovedLayer kMovedLayers[] = {{11, "far_BG_R", -5.2, 0, false}, {12, "Far_BG", 0, 72, true}};
+constexpr MovedLayer kMovedLayers[] = {{0, "sky", -18, 0, true}, {11, "far_BG_R", -5.2, 0, false}, {12, "Far_BG", 0, 72, true}};
 
 // Two parts of a stage's art that leave a gap between them, which Original shows wherever no nearer layer hides it.
 struct OwnGap {
@@ -361,6 +363,7 @@ struct Scene {
   bool fill = true;
   int camera = 0, height = 0;
   uint32_t frame = 0;
+  bool in_the_air = false;  // both fighters, so high that the window is at its upper limit
 };
 
 class ArenaTests {
@@ -464,7 +467,10 @@ class ArenaTests {
     arena_.Half(g_build->camera, uint16_t(scene.camera));
     arena_.Half(arena_.block + kCameraHeight, uint16_t(scene.height));
     arena_.Word(g_build->frame, scene.frame);
+    const uint32_t height = arena_.Word(g_build->fighters_height);
+    if (scene.in_the_air) arena_.Word(g_build->fighters_height, std::bit_cast<uint32_t>(1000.0f));
     Picture picture = DrawAsIs();
+    if (scene.in_the_air) arena_.Word(g_build->fighters_height, height);
     if (scene.fill && !picture.empty()) Damage(picture, scene.camera);
     return picture;
   }
@@ -498,31 +504,38 @@ class ArenaTests {
     Expect(damaged == healthy && healthy > 0, kSetup, Where(stage, 0, std::to_string(damaged) + " open pixels, not " + std::to_string(healthy)));
   }
 
-  // One row of made up art with a pixel of every kind.
+  // One row of made up art with a pixel of every kind. Behind the grille Original shows the first veil's place open, but not the second
+  // one's; the third veil's place is open there as well, but not that of the grille behind it.
   static void Classes() {
     const auto texture = [](const char* name, Texel texel) {
       StageTexture made;
-      made.name = name, made.width = 96, made.height = 4;
+      made.name = name, made.width = 144, made.height = 4;
       made.texels.assign(size_t(made.width * made.height), texel);
       return made;
     };
     const StageTexture wall = texture("wall", {90, 80, 70, 255}), night = texture("night", {0, 0, 0, 255}),
-                       grille = texture("grille", {200, 200, 200, 0});
-    constexpr PictureSize kRow{12, 1};
+                       grille = texture("grille", {200, 200, 200, 0}), veil = texture("veil", {90, 80, 70, 128});
+    constexpr PictureSize kRow{18, 1};
     const auto across = [&](const StageTexture& art, int from, int to) {
       const double left = double(from) / kRow.width, right = double(to) / kRow.width;
       const PictureVertex a{left, 0, left, 0, 0xFFFFFFFF}, b{right, 0, right, 0, 0xFFFFFFFF},
           c{right, 1, right, 1, 0xFFFFFFFF}, d{left, 1, left, 1, 0xFFFFFFFF};
       return StageDraw{.texture = &art, .triangles = {{a, b, c}, {a, c, d}}, .spots = {}};
     };
-    const std::vector<StageDraw> picture{across(wall, 0, 4), across(night, 4, 6), across(wall, 7, 9), across(grille, 2, 4), across(grille, 6, 10)};
+    const std::vector<StageDraw> picture{across(wall, 0, 4),     across(night, 4, 6),    across(wall, 7, 9),      across(grille, 2, 4),
+                                         across(grille, 6, 10),  across(wall, 12, 13),   across(wall, 14, 15),    across(wall, 16, 17),
+                                         across(grille, 17, 18), across(veil, 13, 14),   across(veil, 15, 16),    across(veil, 17, 18),
+                                         across(grille, 13, 14), across(grille, 15, 16)};
     const Columns all{0, kRow.width};
     OpenArt original;
     original.Add({6, 0, {{&grille, 52, 2, 8, 4}}});
+    original.Add({0, 0, {{&veil, 108, 2, 8, 4}, {&grille, 20, 2, 8, 4}}});
+    original.Add({0, 0, {{&grille, 20, 2, 8, 4}, {&veil, 140, 2, 8, 4}}});
     const std::vector<OpenPixel> open = OpenPixels(picture, kRow, all), newly = NewlyOpen(open, original, picture, kRow);
     using enum Shown;
     const std::vector<Shown> wanted{kArt, kArt, kOverAnother, kOverAnother, kBlackArt, kBlackArt,
-                                    kAsOriginal, kOverAnother, kOverAnother, kNewlyOpen, kNoArt, kNoArt};
+                                    kAsOriginal, kOverAnother, kOverAnother, kNewlyOpen, kNoArt, kNoArt,
+                                    kArt, kAsOriginal, kArt, kNewlyOpen, kArt, kNewlyOpen};
     const std::vector<Shown> shown = Classify(picture, kRow, all, open, newly);
     const auto differs = std::ranges::mismatch(shown, wanted).in1 - shown.begin();
     Expect(shown == wanted, kClasses, "column " + std::to_string(differs));
@@ -785,10 +798,10 @@ class ArenaTests {
   struct View {
     uint32_t frame;
     int height, rows;
-    bool smooth;
+    bool smooth, in_the_air;
     auto operator<=>(const View&) const = default;
   };
-  static View ViewOf(const Shot& shot) { return {shot.scene.frame, shot.scene.height, shot.size.height, shot.smooth}; }
+  static View ViewOf(const Shot& shot) { return {shot.scene.frame, shot.scene.height, shot.size.height, shot.smooth, shot.scene.in_the_air}; }
 
   static OpenArt::Parts OwnGapOf(uint32_t stage) {
     OpenArt::Parts parts{};
@@ -812,7 +825,8 @@ class ArenaTests {
     std::vector<Look> looks;
     for (const auto& [view, wanted] : rows) {
       for (const int camera : cameras) {
-        looks.push_back({&view, &wanted, InPicture(Draw({.fill = false, .camera = camera, .height = view.height, .frame = view.frame})), {}});
+        const Scene scene{.fill = false, .camera = camera, .height = view.height, .frame = view.frame, .in_the_air = view.in_the_air};
+        looks.push_back({&view, &wanted, InPicture(Draw(scene)), {}});
       }
     }
     const int bar = int(kSideBar) * kGuest.width / int(kFightSpace);
@@ -895,6 +909,16 @@ class ArenaTests {
     for (int height = 1; height < kMostHeight; ++height) {
       for (int camera = 0; camera <= kLastCamera; camera += 48) shots.push_back({{.camera = camera, .height = height}, kGuest, 0});
     }
+    const auto top = [&](bool in_the_air) {
+      const Picture picture = Draw({.in_the_air = in_the_air});
+      return picture.empty() || picture.back().picture.triangles.empty() ? 0.0 : picture.back().picture.triangles[0][0].y;
+    };
+    Expect(top(true) - top(false) > 0.1, kSetup, Where(stage, 0, "the window follows two fighters in the air"));
+    for (const int height : {0, kMostHeight}) {
+      for (int camera = 0; camera <= kLastCamera; camera += 4) {
+        shots.push_back({{.camera = camera, .height = height, .in_the_air = true}, kGuest, 0});
+      }
+    }
     for (const uint32_t frame : AnimationFrames()) {
       for (int camera = 0; camera <= kLastCamera; camera += 32) shots.push_back({{.camera = camera, .frame = frame}, kGuest, 0});
     }
@@ -909,18 +933,25 @@ class ArenaTests {
     }
     if (DEFECT(hole_moved) || DEFECT(hole_compensated)) SameNumber(stage);
     const std::vector<Gaps> gaps = FindGaps(stage, shots);
+    std::map<std::string, std::string> open;  // the cameras of every kind of picture that fails
     for (size_t i = 0; i < shots.size(); ++i) {
       const auto& [scene, size, columns, smooth] = shots[i];
       const std::vector<OpenPixel>& newly = gaps[i].newly;
+      const std::string view = "height " + std::to_string(scene.height) + (scene.in_the_air ? " in the air" : "") + ", frame " +
+                               std::to_string(scene.frame) + ", " + std::to_string(size.width) + " wide" + (smooth ? ", smoothed" : "");
       std::string found;
       if (!newly.empty()) {
         const OpenPixel& first = newly.front();
-        found = ": " + std::to_string(newly.size()) + " pixels, the first at " + std::to_string(first.x) + ", " + std::to_string(first.y) +
-                (first.art.empty() ? " without any art" : " on " + first.art.front().texture->name);
+        const std::string art = first.art.empty() ? " without any art" : " on " + first.art.front().texture->name;
+        const std::string pixels = std::to_string(newly.size()) + " pixels, the first at " + std::to_string(first.x) + ", " + std::to_string(first.y);
+        found = ": " + pixels + art;
+        open[view + art] += "; camera " + std::to_string(scene.camera) + ": " + pixels;
       }
-      Expect(newly.empty(), columns == 0 ? kCovered : kEdges,
-             Where(stage, scene.camera, "height " + std::to_string(scene.height) + ", frame " + std::to_string(scene.frame) + ", " +
-                                            std::to_string(size.width) + " wide" + (smooth ? ", smoothed" : "") + found));
+      Expect(newly.empty(), columns == 0 ? kCovered : kEdges, Where(stage, scene.camera, view + found));
+    }
+    if (g_defective) return;
+    for (const auto& [view, cameras] : open) {
+      std::printf("    %s, %s%s\n", ssf2t::ArenaStageName(uint8_t(stage)), view.c_str(), cameras.c_str());
     }
   }
 

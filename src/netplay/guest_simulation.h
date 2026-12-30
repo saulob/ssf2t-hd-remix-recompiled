@@ -34,6 +34,16 @@ inline bool InRollbackFrame() { return g_in_rollback_frame; }
 inline thread_local int g_frame_pump_depth = 0;
 inline bool InFramePump() { return g_frame_pump_depth > 0; }
 
+// The effects gate during a replayed frame: nothing is shown again, but the fade moves on where the step command would
+// have moved it. False on any other frame, whose answer is the game's.
+template <typename G>
+bool AnswerReplayedEffects(PPCContext& ctx, uint8_t* base, PPCFunc* fade_step) {
+  if (!SuppressEffects()) return false;
+  if (uint32_t(ctx.lr) == G::kStepEffectsCheck + 4 && base[G::kFadeState + kFadeRunsOffset] != 0) fade_step(ctx, base);
+  ctx.r3.u64 = 0;
+  return true;
+}
+
 enum class FrameKind {
   kSimStep,        // the sim step alone, as the fight loop calls it
   kRollbackFrame,  // the game's step command: the sim step and the frame tail's simulation work
@@ -66,7 +76,7 @@ class GuestSimulation final : public Simulation {
     const uint32_t snapshot = LoadBE32(base_, G::kSnapshotPointer);
     if (!PointerUsable(snapshot)) return false;
     Callback(kCmdSave, 0);
-    out.resize(kSimBlobSize + HostStateBytes());
+    out.resize(BlobBytes());
     uint8_t* at = out.data();
     at = Put(at, HostAt(snapshot), kArenaSaveSize);
     at = Put(at, base_ + G::kGlobalsSnapshot, kGlobalsSaveSize);
@@ -75,13 +85,17 @@ class GuestSimulation final : public Simulation {
     at = Put(at, base_ + G::kRngState, kRngStateBytes);
     at = Put(at, base_ + G::kSideOrder, kSideOrderBytes);
     std::memcpy(at, history_.words(), sizeof(InputWord) * kPlayers);
-    SaveHostState(at + sizeof(InputWord) * kPlayers);
+    at += sizeof(InputWord) * kPlayers;
+    SaveHostState(at);
+    at = Put(at + HostStateBytes(), base_ + G::kFadeState, kFadeStateBytes);
+    at = Put(at, base_ + G::kTaskState, kTaskStateBytes);
+    Put(at, base_ + kCurrentTask, 4);
     return true;
   }
 
   bool Load(const std::vector<uint8_t>& in) override {
     const uint32_t snapshot = LoadBE32(base_, G::kSnapshotPointer);
-    if (!PointerUsable(snapshot) || in.size() != kSimBlobSize + HostStateBytes()) return false;
+    if (!PointerUsable(snapshot) || in.size() != BlobBytes()) return false;
     const uint8_t* at = in.data();
     at = Take(HostAt(snapshot), at, kArenaSaveSize);
     at = Take(base_ + G::kGlobalsSnapshot, at, kGlobalsSaveSize);
@@ -92,7 +106,11 @@ class GuestSimulation final : public Simulation {
     InputWord previous[kPlayers];
     std::memcpy(previous, at, sizeof(previous));
     history_.set_previous(previous);
-    LoadHostState(at + sizeof(previous));
+    at += sizeof(previous);
+    LoadHostState(at);
+    at = Take(base_ + G::kFadeState, at + HostStateBytes(), kFadeStateBytes);
+    at = Take(base_ + G::kTaskState, at, kTaskStateBytes);
+    Take(base_ + kCurrentTask, at, 4);
     Callback(kCmdLoad, 0);
     return true;
   }
@@ -142,6 +160,7 @@ class GuestSimulation final : public Simulation {
   }
 
  private:
+  static uint32_t BlobBytes() { return kSimBlobSize + HostStateBytes() + kScreenStateBytes; }
   static uint8_t* Put(uint8_t* out, const uint8_t* from, uint32_t size) {
     std::memcpy(out, from, size);
     return out + size;

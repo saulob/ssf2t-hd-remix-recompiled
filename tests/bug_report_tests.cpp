@@ -91,8 +91,8 @@ GameLog LogAt(const fs::path& path) {
 
 PrivateFacts PrivateOnes() {
   PrivateFacts facts;
-  facts.user_names = {"SauloB"};
-  facts.profile_folders = {"C:\\Users\\SauloB"};
+  facts.user_names = {"RobinB"};
+  facts.profile_folders = {"C:\\Users\\RobinB"};
   facts.secrets = {std::string(64, 'a')};
   return facts;
 }
@@ -176,11 +176,11 @@ void TestReportIsBuiltScrubbedAndMatchesItsPreview() {
   const fs::path dir = FreshDir("ssf2t_bug_report_build");
   const std::string token(64, 'a');
   WriteFile(dir / "ssf2t_hd_remix_010.log",
-            "[2026-11-06 23:27:23.619] [info] [core] [t1] Hello SauloB from C:\\Users\\SauloB\\AppData\\x\r\n"
+            "[2026-11-06 23:27:23.619] [info] [core] [t1] Hello RobinB from C:\\Users\\RobinB\\AppData\\x\r\n"
             "[2026-11-06 23:27:24.003] [info] [core] [t1] peer 203.0.113.9:7001 token=" + token + "\n"
             "\x01[2026-11-06 23:27:25.003] [info] [core] [t1] caf\xC3\xA9 ok\n");
   const GameLog log = LogAt(dir / "ssf2t_hd_remix_010.log");
-  const BuildResult built = BuildBugReport("  The game froze at the title screen, C:\\Users\\SauloB\\x  ", log, Facts(), PrivateOnes());
+  const BuildResult built = BuildBugReport("  The game froze at the title screen, C:\\Users\\RobinB\\x  ", log, Facts(), PrivateOnes());
   CHECK(built.package && built.failure == BuildFailure::kNone);
   if (!built.package) return;
   const BugReportPackage& package = *built.package;
@@ -190,7 +190,7 @@ void TestReportIsBuiltScrubbedAndMatchesItsPreview() {
   CHECK(package.Value("operating_system") == "Windows 11 x64 (build 26200)");
   CHECK(package.Value("log_file") == "ssf2t_hd_remix_010.log" && package.Value("log_clipped") == "no");
   const std::string& text = package.Value("log_text");
-  CHECK(!Has(text, "SauloB") && !Has(text, "203.0.113.9") && !Has(text, token) && !Has(text, "\r") && !Has(text, "\x01"));
+  CHECK(!Has(text, "RobinB") && !Has(text, "203.0.113.9") && !Has(text, token) && !Has(text, "\r") && !Has(text, "\x01"));
   CHECK(Has(text, "<home>") && Has(text, "<ipv4>:7001") && Has(text, "token=<secret>") && Has(text, "caf\xC3\xA9 ok"));
   CHECK(package.Value("description") == "The game froze at the title screen, <home>\\x");
   CHECK(!package.Value("description").starts_with(" ") && !package.Value("description").ends_with(" "));
@@ -200,7 +200,7 @@ void TestReportIsBuiltScrubbedAndMatchesItsPreview() {
     CHECK(field.key == "log_text" || field.key == "description" || Has(preview, field.value));
   }
   CHECK(Has(preview, package.Value("description")) && Has(preview, text));
-  CHECK(!Has(preview, "SauloB"));
+  CHECK(!Has(preview, "RobinB"));
 
   const online::IncidentFields request = BugReportRequestFields(package);
   CHECK(request.size() == package.fields.size());
