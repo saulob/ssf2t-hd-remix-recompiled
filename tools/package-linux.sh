@@ -4,7 +4,8 @@
 #
 #   tools/package-linux.sh            incremental Release build, then package
 #   tools/package-linux.sh --clean    clean Release build first
-#   tools/package-linux.sh --out-dir DIR    write the AppImage, its .sha256 and the symbols to DIR instead of dist (test builds)
+#   tools/package-linux.sh --out-dir DIR    write the AppImage, its .sha256 and the symbols to DIR instead of dist (test
+#                             builds; never a folder inside dist)
 #   tools/package-linux.sh --verify-only FILE    check an existing AppImage against its .sha256, the reviewed runtime, the
 #                             release policy and its .manifest; only reads it, nothing in it is started
 #   tools/package-linux.sh --write-manifest FILE COMMIT    verify an AppImage made before manifests existed against the build
@@ -59,8 +60,10 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 . "$ROOT/tools/linux-policy.sh"
 . "$ROOT/tools/linux-work.sh"
 . "$ROOT/tools/package-verify.sh"
+. "$ROOT/tools/package-publish.sh"
 . "$ROOT/patches/appimage-runtime/baseline.env"
 umask 022
+check_out_dir "$ROOT" "$OUT_DIR"
 
 VERSION="$(sed -nE 's/^[[:space:]]*project\([[:space:]]*ssf2t_hd_remix[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' "$ROOT/CMakeLists.txt")"
 [ -n "$VERSION" ] || fail "project VERSION not found in CMakeLists.txt"
@@ -156,18 +159,7 @@ check_character_packages "$ROOT/assets/characters" "$CHARACTER_TABLE" ||
 bash "$ROOT/tools/check-guest-code.sh" "$ROOT" --all || fail "generated/base and generated/tu are not current (run tools/codegen.ps1 on Windows first)"
 
 echo "== Source -> $WORK"
-mkdir -p "$WORK/third_party" "$WORK/tools"
-for f in "${SOURCE_FILES[@]}"; do
-  rsync -a "$ROOT/$f" "$WORK/$f"
-done
-for d in "${SOURCE_FOLDERS[@]}" tests generated; do
-  mkdir -p "$WORK/$d"
-  rsync -a --delete --exclude .git "$ROOT/$d/" "$WORK/$d/"
-done
-# A Windows checkout has CRLF sources; the TRG patches are applied with git apply and need matching endings.
-find "$WORK/third_party/trg-launcher" "$WORK/patches/trg-launcher" -type f \
-  \( -name '*.patch' -o -name '*.h' -o -name '*.cpp' -o -name '*.c' -o -name '*.txt' -o -name '*.cmake' \) \
-  -exec sed -i 's/\r$//' {} +
+(SOURCE_FOLDERS+=(tests generated); sync_release_sources "$ROOT" "$WORK")
 
 SOURCE="${COMMIT:-unknown}"
 if [ -z "$COMMIT" ] || ! build_source_is "$COMMIT"; then
@@ -224,10 +216,8 @@ write_manifest "$MADE/$NAME.manifest" "$IMAGE" "$VERIFY/AppDir" "$SOURCE" "$RUNT
 
 OUT="$OUT_DIR/$NAME.AppImage"
 SYMBOLS="$OUT_DIR/$NAME-symbols"
-mkdir -p "$OUT_DIR"
-rm -rf "$SYMBOLS"
-cp -r "$MADE/$NAME-symbols" "$SYMBOLS"
-for file in AppImage sha256 manifest; do cp "$MADE/$NAME.$file" "$OUT_DIR/$NAME.$file"; done
+publish_package "$MADE" "$OUT_DIR" "$ROOT/out/publish-linux" "$NAME".{AppImage,sha256,manifest} "$NAME-symbols" ||
+  fail "the finished package stays in $MADE"
 check_image_sum "$OUT" || fail "$OUT is not the file that was checked"
 
 echo

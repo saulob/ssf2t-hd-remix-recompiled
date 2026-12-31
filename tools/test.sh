@@ -208,6 +208,7 @@ rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
 rexglue_counterproofs() { bash "$SRC/tools/test-sdk-counterproofs.sh"; }
 rexglue_0161() { bash "$SRC/tools/test-rexglue-0161.sh"; }
 package_security() { bash "$SRC/tools/test-package-security.sh" "$APPDIR_FIXTURE" "$@"; }
+package_integrity() { bash "$SRC/tools/test-package-integrity.sh" "$@"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
 
 runner_log() { bash "$ROOT/tools/test-runner-log.sh" "$@"; }
@@ -444,6 +445,9 @@ SUITES=(
   "user data|ssf2t_user_data_tests|$A_DATA"
   "relaunch|ssf2t_relaunch_tests|$A_DATA;$A_PLAT"
   "AppImage paths and the Linux self-updater (real folders)|ssf2t_linux_appimage_tests|$A_DATA;$A_UPD"
+  "release-050-package-integrity counterproof: a part of an update left beside the AppImage is caught|ssf2t_linux_appimage_defect_tests --defect=partial_update_left|$A_UPD"
+  "release-050-package-integrity counterproof: a new program that takes libraries from the old mount is caught|ssf2t_linux_appimage_defect_tests --defect=old_mount_kept|$A_UPD"
+  "release-050-package-integrity counterproof: an update folder other users can open is caught|ssf2t_linux_appimage_defect_tests --defect=open_update_folder|$A_UPD"
   "clipboard (src/clipboard_sdl.cpp on SDL's offscreen video driver)|ssf2t_clipboard_sdl_tests|$A_CLIP;$A_NET"
   "release-050-parity: the graphics error message closes by controller, keyboard, mouse and window, without a renderer (SDL dummy driver)|ssf2t_notice_window_tests|$A_CTRL;$A_DISP"
   "release-050-parity counterproof: a message only a mouse can close is caught|ssf2t_notice_window_defect_tests --defect=no_controller|$A_CTRL;$A_DISP"
@@ -483,6 +487,7 @@ SUITES=(
   "netplay setting|ssf2t_netplay_setting_tests|$A_SET"
   "online protocol|ssf2t_online_protocol_tests|$A_NET"
   "online identity|ssf2t_online_identity_tests|$A_NET;$A_DATA"
+  "release-050-package-integrity counterproof: an identity other users can read is caught|ssf2t_online_identity_defect_tests --defect=open_identity_kept|$A_NET;$A_DATA"
   "online service (Find Match, Create Match, Invite, friends)|ssf2t_online_service_tests|$A_NET;$A_RELAY;$A_PM;$A_MULTI"
   "post-040-review counterproof: a match left as the link fell and never left again is caught|ssf2t_online_service_defect_tests --defect=leave_not_resent|$A_NET;$A_PM"
   "post-040-review counterproof: a room closed as the link fell and left open is caught|ssf2t_online_service_defect_tests --defect=cancel_not_resent|$A_NET;$A_PM"
@@ -909,7 +914,7 @@ SUITES=(
   "SSF2-CJUTR7: counterproof: processors the game may not use counted as usable are caught|ssf2t_audio_progress_processors_all_usable_mutant_tests|$A_CORE;$A_HOOK"
 )
 # Timing, real sockets, devices, global state or a shared file: these never run beside another step.
-ALONE_SUITES=' unsafe_menus unsafe_menus_defect achievement achievement_metadata update linux_appimage clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
+ALONE_SUITES=' unsafe_menus unsafe_menus_defect achievement achievement_metadata update linux_appimage linux_appimage_defect clipboard_sdl crash_report crash_dump lifecycle title_thread_shutdown
  physical_heap_stress gpu_register_wake gpu_fence_wait input_source_latency d3d12_transfer_short_circuit d3d12_sampler_memo d3d12_async_submission
  graphics_adapter window_host window_placement dpi netplay_online_game_socket online_connection relaunch launcher_lifecycle log_path log_filter
  active_log diagnostics guest_clock dispatch_shutdown runtime_modules log_digest audio_output audio_driver audio_worker file_dialog file_picker
@@ -1854,6 +1859,10 @@ step package_security "release-050-package-security: AppImage read without start
 while IFS='|' read -r name what; do
   step "package_security_--defect=$name" "release-050-package-security: counterproof: $what is caught" "$A_PKG" 600 0 "package_fixture,package_security" "" package_security "--defect=$name"
 done < <(bash "$ROOT/tools/test-package-security.sh" --list-defects)
+step package_integrity "release-050-package-integrity: file modes and dates of the copied sources, launcher patches, publication, runtime, download cache, keys, CMake helper order" "$A_PKG" 300 0 "" "" package_integrity
+while IFS='|' read -r name what; do
+  step "package_integrity_--defect=$name" "release-050-package-integrity: counterproof: $what is caught" "$A_PKG" 300 0 "package_integrity" "" package_integrity "--defect=$name"
+done < <(bash "$ROOT/tools/test-package-integrity.sh" --list-defects)
 
 # ---- Selection -------------------------------------------------------------------------------------------------------
 

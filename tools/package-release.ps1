@@ -8,6 +8,8 @@
   the Release files built from this branch's ReXGlue patches, stages exactly the files the program needs, checks the
   staging folder with check-release-folder.ps1, then writes dist\SSF2THDRemix-v<version>-windows-x64.zip and its
   .sha256 file. The ZIP is extracted again and checked, so the artifact itself is verified, not only the staging folder.
+  Everything is made in out\package-windows and replaces what dist\ holds only after the last check; a failure keeps the
+  earlier package.
   The update helper, trg-updater.exe, is built with MSYS2 CLANG64 by build-updater.ps1; its debug information,
   trg-updater.debug, goes to dist\SSF2THDRemix-v<version>-windows-x64-symbols\, which is not packaged. The program and
   its PDB go there too: a crash dump of this release can only be read with that exact pair.
@@ -21,6 +23,7 @@
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
   .\tools\package-release.ps1 -VerifyOnly dist\SSF2THDRemix-v0.3.0-windows-x64.zip   # check a staged folder or a ZIP
+  .\tools\package-release.ps1 -CheckRecords   # both packages in dist, their hashes and manifests, and the documents that name them
   .\tools\package-release.ps1 -WriteManifest dist\SSF2THDRemix-v0.5.0-windows-x64.zip -Commit d4407b0
                                            # for a ZIP made before manifests existed: compare it with the build and the commit first
 #>
@@ -30,7 +33,8 @@ param(
     [switch]$SkipBuild,
     [string]$VerifyOnly,  # only check a staged folder or a release ZIP, then exit
     [string]$WriteManifest,
-    [string]$Commit
+    [string]$Commit,
+    [switch]$CheckRecords  # only check that dist and the release notes name the same packages, then exit
 )
 $ErrorActionPreference = 'Stop'
 
@@ -41,6 +45,7 @@ $Packaging = Join-Path $Root 'packaging'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
 . (Join-Path $PSScriptRoot 'package-verify.ps1')
+. (Join-Path $PSScriptRoot 'package-publish.ps1')
 $Runtime = Get-RuntimeLayout 'Release'
 $RuntimeDlls = @(Get-RuntimeDllNames $Runtime)
 
@@ -139,10 +144,18 @@ if ($cmake -notmatch '(?m)^\s*project\(\s*ssf2t_hd_remix\s+VERSION\s+(\d+\.\d+\.
 $Version = $Matches[1]
 $Name = "SSF2THDRemix-v$Version-windows-x64"
 $Dist = Join-Path $Root 'dist'
-$Stage = Join-Path $Dist $Name
-$Symbols = Join-Path $Dist "$Name-symbols"
-$Zip = Join-Path $Dist "$Name.zip"
-$ShaFile = Join-Path $Dist "$Name.sha256"
+$Made = Join-Path $Root 'out\package-windows'
+$Stage = Join-Path $Made $Name
+$Symbols = Join-Path $Made "$Name-symbols"
+$Zip = Join-Path $Made "$Name.zip"
+$ShaFile = Join-Path $Made "$Name.sha256"
+
+if ($CheckRecords) {
+    $problems = @(Test-ReleaseRecords $Dist (Join-Path $Root ".github\release-notes-v$Version.md") $Version)
+    if ($problems.Count) { Write-Problems $problems; exit 1 }
+    Write-Host "The packages of $Version in dist, their hashes and manifests, and the documents agree"
+    return
+}
 
 Write-Host ''
 Write-Host "Super Street Fighter II Turbo HD Remix PC port $Version - Windows release package (local only)"
@@ -181,8 +194,7 @@ foreach ($file in $Updater, $UpdaterDebug, $ProgramPdb) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file (run without -SkipBuild)" }
 }
 
-New-Item -ItemType Directory -Force $Dist | Out-Null
-foreach ($old in $Stage, $Symbols) { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force } }
+if (Test-Path -LiteralPath $Made) { Remove-Item -LiteralPath $Made -Recurse -Force }
 New-Item -ItemType Directory $Stage, (Join-Path $Stage 'licenses'), $Symbols | Out-Null
 Copy-Item -LiteralPath $UpdaterDebug, $ProgramPdb, (Join-Path $ReleaseBuild 'ssf2t_hd_remix.exe') $Symbols
 
@@ -239,7 +251,6 @@ if ($helperText.IndexOf('.debug_', [StringComparison]::Ordinal) -ge 0 -or $helpe
 if (-not (Invoke-FolderCheck $Stage)) { throw 'The staging folder holds files that must not be released' }
 
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-if (Test-Path -LiteralPath $Zip) { Remove-Item -LiteralPath $Zip }
 $files = Get-ChildItem -LiteralPath $Stage -Recurse -File | Sort-Object { $_.FullName.Substring($Stage.Length + 1).Replace('\', '/') }
 $stream = [IO.File]::Open($Zip, [IO.FileMode]::CreateNew)
 try {
@@ -268,18 +279,18 @@ try {
 Assert-PackageSource $Root $BuiltFrom  # nothing changed while it was built
 $hash = Get-FileSha256 $Zip
 [IO.File]::WriteAllText($ShaFile, "$hash  $Name.zip`n", $Utf8NoBom)
-$ManifestFile = Join-Path $Dist "$Name.manifest"
-Write-PackageManifest $ManifestFile $Zip $Stage $BuiltFrom
+Write-PackageManifest (Join-Path $Made "$Name.manifest") $Zip $Stage $BuiltFrom
+Publish-Package $Made $Dist (Join-Path $Root 'out\publish-windows') @("$Name.zip", "$Name.sha256", "$Name.manifest", "$Name-symbols")
 
 Write-Host ''
 Write-Host '===================================================='
 Write-Host ' RELEASE PACKAGE READY (nothing was published)'
 Write-Host '===================================================='
-Write-Host "  ZIP:       $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1)) MB)"
+Write-Host "  ZIP:       $Dist\$Name.zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1)) MB)"
 Write-Host "  SHA-256:   $hash"
-Write-Host "  Hash file: $ShaFile"
-Write-Host "  Manifest:  $ManifestFile (source $BuiltFrom)"
-Write-Host "  Symbols:   $Symbols (not in the package)"
+Write-Host "  Hash file: $Dist\$Name.sha256"
+Write-Host "  Manifest:  $Dist\$Name.manifest (source $BuiltFrom)"
+Write-Host "  Symbols:   $Dist\$Name-symbols (not in the package)"
 Write-Host "  Runtime:   $(Get-RuntimeSummary $Runtime), commit $($Runtime.Baseline['SDK_COMMIT'].Substring(0, 12))"
 Write-Host "  Contents (inside $Name/):"
 foreach ($entry in $entries) { Write-Host "    $entry" }

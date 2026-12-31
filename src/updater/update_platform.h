@@ -11,6 +11,8 @@ std::vector<std::string> CurrentProcessArguments();
 std::filesystem::path CurrentExecutablePath();
 
 bool HasOriginalAppImage(std::filesystem::path& path);
+// Fails when the folder exists. On Linux only this user can open it.
+bool CreatePrivateFolder(const std::filesystem::path& folder);
 bool LaunchApplication(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
                        const std::filesystem::path& working_directory, std::string& error,
                        bool clear_update_test_environment = false);

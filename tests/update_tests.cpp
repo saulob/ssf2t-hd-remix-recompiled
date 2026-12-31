@@ -11,12 +11,14 @@
 #include <vector>
 
 #include "update_restart_arguments.h"
+#include "updater/child_environment.h"
 #include "updater/github_release.h"
 #include "updater/install_transaction.h"
 #include "updater/sha256.h"
 #include "updater/third_party/miniz/miniz.h"
 #include "updater/update_job.h"
 #include "updater/update_paths.h"
+#include "updater/update_platform.h"
 #include "updater/update_zip.h"
 #include "updater/url_policy.h"
 #include "updater/version.h"
@@ -663,6 +665,34 @@ void TestAppImageTarget() {
   CHECK(!IsRunningAppImage(appimage, root / "not-a-mount", program));
 }
 
+void TestEnvironmentOutsideMount() {
+  std::printf("a program started from an AppImage does not keep the folder of its mount\n");
+  using Entries = std::vector<std::string>;
+  const auto cleaned = [](const char* libraries, const char* app_dir) {
+    const char* const environment[] = {"HOME=/home/x", libraries, "APPDIR=/tmp/.mount_a", nullptr};
+    return EnvironmentOutsideMount(environment, app_dir);
+  };
+  const Entries without = {"HOME=/home/x", "APPDIR=/tmp/.mount_a"};
+  CHECK(cleaned("LD_LIBRARY_PATH=/tmp/.mount_a/usr/lib", "/tmp/.mount_a") == without);
+  CHECK(cleaned("LD_LIBRARY_PATH=/tmp/.mount_a/usr/lib:/opt/x:/tmp/.mount_ab", "/tmp/.mount_a") ==
+        (Entries{"HOME=/home/x", "LD_LIBRARY_PATH=/opt/x:/tmp/.mount_ab", "APPDIR=/tmp/.mount_a"}));
+  CHECK(cleaned("LD_LIBRARY_PATH=/opt/x:", nullptr) ==
+        (Entries{"HOME=/home/x", "LD_LIBRARY_PATH=/opt/x:", "APPDIR=/tmp/.mount_a"}));
+  CHECK(EnvironmentOutsideMount(nullptr, "/tmp/.mount_a").empty());
+}
+
+void TestPrivateFolder() {
+  std::printf("the update folder is new and only for this user\n");
+  const TempDir temp;
+  const std::filesystem::path folder = temp.path / "update";
+  CHECK(CreatePrivateFolder(folder) && std::filesystem::is_directory(folder));
+  CHECK(!CreatePrivateFolder(folder));
+#if !defined(_WIN32)
+  CHECK((std::filesystem::status(folder).permissions() & (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) ==
+        std::filesystem::perms::none);
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -680,6 +710,8 @@ int main() {
   TestUrlPolicy();
   TestPaths();
   TestAppImageTarget();
+  TestEnvironmentOutsideMount();
+  TestPrivateFolder();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -12,7 +12,9 @@ The launcher deletes the ReXGlue 0.10 modules an update from v0.4.0 leaves next 
     pwsh -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1 -Clean     # clean Release build first
     pwsh -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1 -VerifyOnly dist\<name>.zip
 
-It builds `build-release\` (Release), requires `tools\rexglue\<version>\win-amd64` to hold the Release modules built from `patches\rexglue-sdk` (`rexruntime-patch-Release.txt`; stock, stale, missing or mixed files are refused, see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), stages the allowlisted files into `dist\SSF2THDRemix-v<version>-windows-x64\`, runs `tools\check-release-folder.ps1` on it, writes the ZIP and `.sha256` next to it, then extracts the ZIP and checks it again.
+It builds `build-release\` (Release), requires `tools\rexglue\<version>\win-amd64` to hold the Release modules built from `patches\rexglue-sdk` (`rexruntime-patch-Release.txt`; stock, stale, missing or mixed files are refused, see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), stages the allowlisted files into `out\package-windows\SSF2THDRemix-v<version>-windows-x64\`, runs `tools\check-release-folder.ps1` on it, writes the ZIP and `.sha256` next to it, then extracts the ZIP and checks it again. Only then the package replaces the one in `dist`.
+
+Both packagers copy the finished files, compare them and put them in `dist` together. When anything fails, or a run is cut short, `dist` gets the earlier package back. `dist` holds only the release: `tools/package-linux.sh --out-dir` refuses every folder inside it, such as `dist/rebuild`. `tools\package-release.ps1 -CheckRecords` checks that both packages in `dist`, their `.sha256` and `.manifest` files, the release notes and the documents in `dist` name the same hashes.
 
 Both packagers only build a release from a commit. They stop when a source file differs from `HEAD`; line endings and file permissions do not count, because a Windows checkout has CRLF files and a Windows drive shows every file as executable in WSL. The `.manifest` written next to each package names the commit and every file with its SHA-256. `-VerifyOnly` (Windows) and `--verify-only` (Linux) check a finished package against its `.sha256`, the release rules and, when it exists, its `.manifest`; they read the package and start nothing in it. Players do not need the `.manifest`.
 
@@ -46,7 +48,7 @@ symbols here: their frames show as module and offset, which compare with the sam
 RelWithDebInfo build has its own `ssf2t_hd_remix.pdb` in its build folder. On Linux there is no dump: resolve the addresses of
 the log's crash section with the `.debug` file of the Linux symbols folder and `llvm-symbolizer`.
 
-`tools\test-release-check.ps1` (part of `tools\test.ps1`) runs the scanner against staged folders that each add one forbidden item. `tools\test.ps1 -Filter release-050-package-security` runs every packaging check on both systems.
+`tools\test-release-check.ps1` (part of `tools\test.ps1`) runs the scanner against staged folders that each add one forbidden item. `tools\test.ps1 -Filter release-050-package-security` runs every packaging check on both systems, and `-Filter release-050-package-integrity` only the checks of publication, records, copied sources, runtime, download cache and the files the updater and the online identity leave.
 
 ## Antivirus detections
 

@@ -137,6 +137,18 @@ build_runtime() {  # out work
   write_manifest "$out" "$work"
 }
 
+# An unreviewed build is neither started nor put in the place of the runtime in use.
+install_runtime() {  # built out
+  local actual
+  actual="$(sha256sum "$1" | cut -d' ' -f1)"
+  [ "$actual" = "$RUNTIME_SHA256" ] ||
+    fail "the runtime built here has SHA-256 $actual, not the reviewed $RUNTIME_SHA256. It was not started or used and stays at $1. Alpine no longer serves the reviewed packages, so restore the reviewed runtime from the shared store (docs/linux.md); do not change the pin to accept this build."
+  check_runtime "$1"
+  mkdir -p "$(dirname "$2")"
+  mv -f "$1.manifest" "$2.manifest"
+  mv -f "$1" "$2"
+}
+
 write_manifest() {  # runtime work
   local patch
   {
@@ -178,14 +190,10 @@ case "${1:-}" in
     if runtime_current; then
       echo "AppImage runtime: current ($(fingerprint))"
     else
-      rm -f "$STAMP"
-      build_runtime "$OUT" "$WORK"
-      check_runtime "$OUT"
-      BUILT="$(sha256sum "$OUT" | cut -d' ' -f1)"
-      [ "$BUILT" = "$RUNTIME_SHA256" ] ||
-        fail "the runtime built here has SHA-256 $BUILT, not the reviewed $RUNTIME_SHA256 (patches/appimage-runtime/baseline.env). If the Alpine packages changed, review the new build and update RUNTIME_SHA256."
+      build_runtime "$WORK/built/$(basename "$OUT")" "$WORK"
+      install_runtime "$WORK/built/$(basename "$OUT")" "$OUT"
       fingerprint > "$STAMP"
-      echo "AppImage runtime: built ($(fingerprint)), sha256 $BUILT"
+      echo "AppImage runtime: built ($(fingerprint)), sha256 $RUNTIME_SHA256"
     fi
     keep_runtime "$OUT"
     ;;

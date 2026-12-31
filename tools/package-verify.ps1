@@ -53,6 +53,33 @@ function Test-PackageManifest([string]$Manifest, [string]$Package, [string]$Fold
     }
 }
 
+# The hash a package has in its .sha256 and .manifest must be its own, and the documents must name no other package as the download.
+function Test-ReleaseRecords([string]$Dist, [string]$Notes, [string]$Version) {
+    $hashes = foreach ($leaf in "SSF2THDRemix-v$Version-windows-x64.zip", "SSF2THDRemix-v$Version-x86_64.AppImage") {
+        $package = Join-Path $Dist $leaf
+        if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { "missing $package"; continue }
+        Test-PackageSum $package
+        $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifest = [IO.Path]::ChangeExtension($package, '.manifest')
+        if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { "missing $manifest" }
+        elseif (@(Get-Content -LiteralPath $manifest -TotalCount 2)[1] -cne "sha256 $hash") { "$manifest is the manifest of another package" }
+        [pscustomobject]@{ Leaf = $leaf; Hash = $hash }
+    }
+    $hashes | Where-Object { $_ -is [string] }
+    $current = @($hashes | Where-Object { $_ -isnot [string] })
+    $documents = @($Notes) + @(Get-ChildItem -LiteralPath $Dist -File | Where-Object { $_.Name -match "-v$([regex]::Escape($Version))\.(md|json)$" } | ForEach-Object FullName)
+    foreach ($document in $documents) {
+        $text = [IO.File]::ReadAllText($document)
+        $named = @([regex]::Matches($text, '(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])') | ForEach-Object { $_.Value.ToLowerInvariant() })
+        foreach ($package in $current) { if ($text.Contains($package.Leaf) -and $named -cnotcontains $package.Hash) { "$document does not name the SHA-256 of $($package.Leaf)" } }
+        # An analysis request also lists earlier packages and the tools they were made with.
+        if ((Split-Path $document -Leaf) -like 'microsoft-analysis-request-*') { continue }
+        foreach ($hash in $named | Sort-Object -Unique) { if ($current.Hash -cnotcontains $hash) { "$document names a file that is not a current package: $hash" } }
+    }
+    Get-ChildItem -LiteralPath $Dist -Directory | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Include '*.zip', '*.AppImage' } |
+        ForEach-Object { "a package outside the release folder: $($_.FullName)" }
+}
+
 # "<name>.sha256" is the file the updater reads.
 function Test-PackageSum([string]$Package) {
     $sums = [IO.Path]::ChangeExtension($Package, '.sha256')

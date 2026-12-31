@@ -1,12 +1,15 @@
 // Online identity persistence, the temporary identity of a second instance, and the instance lock. Headless.
 // Run: ssf2t_online_identity_tests
+//      ssf2t_online_identity_defect_tests --defect=<name>   (Linux)
 
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 
+#include "defect_proof.h"
 #include "online/identity.h"
 #include "online/instance.h"
 
@@ -17,12 +20,14 @@ namespace {
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
@@ -67,6 +72,23 @@ void TestExistingIdentityIsReadWithoutCreatingOne() {
   CHECK(ReadFile(dir / kIdentityFileName) == "token=nothex\n");
   fs::remove_all(dir);
 }
+
+#if !defined(_WIN32)
+void TestOnlyTheOwnerCanReadTheIdentity() {
+  constexpr fs::perms kOwnerOnly = fs::perms::owner_read | fs::perms::owner_write;
+  const fs::path dir = FreshDir("ssf2t_online_identity_private");
+  const fs::path file = dir / kIdentityFileName;
+  const std::string token = LoadOrCreateIdentity(dir).token;
+  CHECK(fs::status(file).permissions() == kOwnerOnly);
+  fs::permissions(file, kOwnerOnly | fs::perms::group_read | fs::perms::others_read);
+  CHECK(LoadOrCreateIdentity(dir).token == token);
+  CHECK(kOwnerOnly == fs::status(file).permissions());
+  fs::permissions(file, kOwnerOnly | fs::perms::others_read);
+  CHECK(LoadExistingIdentity(dir).token == token);
+  CHECK(kOwnerOnly == fs::status(file).permissions());
+  fs::remove_all(dir);
+}
+#endif
 
 void TestDamagedIdentityIsReportedNotReplaced() {
   const fs::path dir = FreshDir("ssf2t_online_identity_b");
@@ -136,11 +158,26 @@ void TestOnlineNameCleaning() {
   CHECK(CleanOnlineName("0123456789ABCDEFGHIJ") == "0123456789ABCDEF");
 }
 
+int RunDefect(const std::string& option) {
+#ifdef SSF2T_HAS_DEFECTS
+  const ssf2t::test::DefectProof proof = {"open_identity_kept", {"kOwnerOnly == fs::status(file).permissions()"}};
+  if (option == "--defect=" + std::string(proof.name)) {
+    return ssf2t::test::ProveDefect(proof, TestOnlyTheOwnerCanReadTheIdentity, g_failed);
+  }
+#endif
+  std::printf("unknown option %s\n", option.c_str());
+  return 2;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1) return RunDefect(argv[1]);
   TestIdentityIsCreatedOnceAndKept();
   TestExistingIdentityIsReadWithoutCreatingOne();
+#if !defined(_WIN32)
+  TestOnlyTheOwnerCanReadTheIdentity();
+#endif
   TestDamagedIdentityIsReportedNotReplaced();
   TestEphemeralIdentityIsNeverWritten();
   TestSecondInstanceCannotTakeTheLock();

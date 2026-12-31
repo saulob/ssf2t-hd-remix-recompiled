@@ -26,7 +26,17 @@ Identity FromToken(const std::string& token) {
   return id;
 }
 
+void KeepPrivate(const fs::path& file) {
+#if !defined(_WIN32)
+  std::error_code ec;
+  fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write, ec);
+#else
+  (void)file;
+#endif
+}
+
 Identity Read(const fs::path& file) {
+  KeepPrivate(file);
   std::ifstream in(file, std::ios::binary);
   if (!in) {
     Identity id;
@@ -74,6 +84,7 @@ Identity LoadOrCreateIdentity(const fs::path& user_dir) {
   const fs::path temp = user_dir / (std::string(kIdentityFileName) + ".new" + RandomHex(3));
   {
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+    KeepPrivate(temp);
     out << "; Online identity of this installation. Keep it private: anyone with this file can play as you.\n"
         << "token=" << token << "\n";
     if (!out) {

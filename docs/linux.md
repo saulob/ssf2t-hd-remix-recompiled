@@ -135,9 +135,13 @@ Releases are built on Ubuntu 20.04 (glibc 2.31); the script stops on a newer mac
 glibc above 2.31. `tools/setup-linux-build-env.sh` prepares a clean Ubuntu 20.04 machine as root (clang 20, the GCC 13
 runtime, CMake 3.31.8, libdecor and PipeWire headers).
 
+A Windows drive shows every file as executable, so the copy sets the modes itself (644, and 755 for the scripts) instead
+of keeping them; otherwise `git apply` warns about the launcher patches (`has type 100755, expected 100644`). Files are
+compared by contents and get a new date when they change, so that ninja also rebuilds for an older source put back.
+
 The script copies the sources to `/var/lib/ubuntu-build/work/ssf2t/release` in `UbuntuBuild` (`~/ssf2t-linux-build` where
 `ub-run` does not exist; `SSF2T_WORK` overrides both), downloads the pinned ReXGlue SDK and
-appimagetool with SHA-256 checks (kept in the shared download cache `UB_DL_CACHE` when set), builds the patched ReXGlue
+appimagetool with SHA-256 checks (kept in the shared download cache `UB_DL_CACHE` when set; a damaged entry is replaced), builds the patched ReXGlue
 libraries when the patches changed (`tools/build-patched-rexruntime.sh`, recorded like the Windows modules; stock, stale,
 missing or mixed libraries are refused),
 builds the `linux-amd64-release` preset, checks that the AppDir holds exactly the allow-listed files and no game files,
@@ -164,7 +168,8 @@ The AppImage runtime is built from the pinned upstream AppImage/type2-runtime co
 `patches/appimage-runtime` (`tools/build-appimage-runtime.sh`), so that an AppImage whose FUSE mount fails falls back to
 extract-and-run instead of stopping.
 
-The reviewed runtime has the SHA-256 in `patches/appimage-runtime/baseline.env`; the build refuses any other result. The
+The reviewed runtime has the SHA-256 in `patches/appimage-runtime/baseline.env`; any other result is refused before it is started
+or put in place of the one in use. The
 pinned Alpine packages are no longer served, so that runtime cannot be rebuilt: when `UB_RUNTIME_STORE` is set,
 `tools/build-appimage-runtime.sh` first takes `<RUNTIME_SHA256>/runtime-x86_64` (and `runtime.manifest`) from that store, still
 checks it against the pinned SHA-256 and the version string, and keeps a verified runtime there with the same layout.

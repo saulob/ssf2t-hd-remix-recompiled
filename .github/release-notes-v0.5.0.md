@@ -101,4 +101,4 @@ The SHA-256 of each file is published with the release as `SSF2THDRemix-v0.5.0-w
 | File | SHA-256 |
 | --- | --- |
 | `SSF2THDRemix-v0.5.0-windows-x64.zip` | `0c7bb044be79e745e6354c7e1603c2248c7adb1862fb48d9d3257586cf3b8a63` |
-| `SSF2THDRemix-v0.5.0-x86_64.AppImage` | `ef4a33f7ed71cdb9441a731bae798edf8d54cec6bbd746944a798ce181dd89c8` |
+| `SSF2THDRemix-v0.5.0-x86_64.AppImage` | `79562f12cce294fa12cb5873062bbdab07468d75f45cb5d08f8055a0fd5470d9` |

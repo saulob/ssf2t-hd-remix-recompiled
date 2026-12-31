@@ -759,6 +759,19 @@ foreach ($case in @(
             -Stage 'Scripts and Worker' -Areas 'Packaging structure' -File $Pwsh -Directory $Root -Timeout 300 -Data @{ Requires = @() } `
             -Arguments (@('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-package-security.ps1')) + @($defect | Where-Object { $_ })))
 }
+foreach ($case in @(
+        @('', 'publication keeps the earlier package, records and documents name the current packages'),
+        @('failure_not_undone', 'counterproof: a failed publication that loses the earlier package is caught'),
+        @('cut_short_forgotten', 'counterproof: an earlier package lost after a run that was cut short is caught'),
+        @('damaged_copy_published', 'counterproof: a damaged copy that is published is caught'),
+        @('old_hash_in_documents', 'counterproof: a document that names an earlier package is caught'),
+        @('other_manifest', 'counterproof: the manifest of another package is caught'),
+        @('second_package_unseen', 'counterproof: a second package in a folder of dist is caught'))) {
+    $defect, $title = $case
+    Add-Step (New-ValidationStep -Id "windows/package_integrity$(if ($defect) { "_--defect=$defect" })" -Name "release-050-package-integrity: $title" `
+            -Stage 'Scripts and Worker' -Areas 'Packaging structure' -File $Pwsh -Directory $Root -Timeout 300 -Data @{ Requires = @() } `
+            -Arguments (@('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-package-integrity.ps1')) + @($defect | Where-Object { $_ })))
+}
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
 Add-ScriptStep 'windows/online_instances' 'online-instances: two profiles, the official service, linked and held profiles, and which process is each player''s' @('Player Match', 'Online protocol', 'Saves / user data') 'test-online-instances.ps1'
@@ -2301,7 +2314,7 @@ $ResolveSymbols = {
 
 # Never taken from an earlier run: builds, what makes files for other steps, and scripts whose tools and SDK are not hashed.
 $AlwaysRuns = 'windows/build', 'windows/runner_log_producer', 'windows/release_updater_build', 'windows/update_helper_release', 'windows/codegen_verify', 'windows/guest_code',
-    'windows/rexglue_*', 'windows/release_check', 'windows/package_security*', 'windows/character_packages_script', 'linux/*', 'cross/wire_*'
+    'windows/rexglue_*', 'windows/release_check', 'windows/package_security*', 'windows/package_integrity*', 'windows/character_packages_script', 'linux/*', 'cross/wire_*'
 
 function Get-StepKeyRequest($Step) {
     foreach ($pattern in $AlwaysRuns) { if ($Step.Id -like $pattern) { return } }

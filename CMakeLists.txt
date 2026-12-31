@@ -741,6 +741,54 @@ target_link_libraries(ssf2t_netplay_setting_tests PRIVATE trg::launcher)
 target_compile_definitions(ssf2t_netplay_setting_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_dependencies(ssf2t_runtime_tests ssf2t_netplay_setting_tests)
 
+# Copies src/<source> into mutants/<mutant>, with `old` replaced by `new` when given.
+function(ssf2t_mutant_source mutant source old new)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
+    if(NOT old STREQUAL "")
+        string(FIND "${_text}" "${old}" _at)
+        if(_at EQUAL -1)
+            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${old}")
+        endif()
+        string(REPLACE "${old}" "${new}" _text "${_text}")
+    endif()
+    if(ARGC GREATER 5)
+        string(FIND "${_text}" "${ARGV4}" _at)
+        if(_at EQUAL -1)
+            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${ARGV4}")
+        endif()
+        string(REPLACE "${ARGV4}" "${ARGV5}" _text "${_text}")
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${mutant}/${source}" CONTENT "${_text}" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
+endfunction()
+
+# Copies src/<source> into mutants/<directory> with every "old" "new" pair replaced. The copies hold several defects, which
+# DEFECT(name) of tests/defect_switch.h turns on one at a time.
+function(ssf2t_defective_source directory source)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
+    math(EXPR _last "${ARGC} - 1")
+    foreach(_old_at RANGE 2 ${_last} 2)
+        math(EXPR _new_at "${_old_at} + 1")
+        set(_old "${ARGV${_old_at}}")
+        set(_new "${ARGV${_new_at}}")
+        string(FIND "${_text}" "${_old}" _first)
+        string(FIND "${_text}" "${_old}" _again REVERSE)
+        if(_first EQUAL -1 OR NOT _first EQUAL _again)
+            message(FATAL_ERROR "defects of ${directory}: src/${source} must hold this once: ${_old}")
+        endif()
+        string(REPLACE "${_old}" "${_new}" _text "${_text}")
+    endforeach()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${directory}/${source}" CONTENT "${_text}" @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
+endfunction()
+
+# Force-includes tests/defect_switch.h, so that the target's copies of ssf2t_defective_source can turn a defect on.
+function(ssf2t_enable_defects target)
+    target_compile_definitions(${target} PRIVATE SSF2T_HAS_DEFECTS)
+    target_compile_options(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
+endfunction()
+
 # Netplay foundation: packets, rollback core, session, UDP loopback and the guest bindings. Headless; the UDP test
 # binds 127.0.0.1 only.
 foreach(_test packet rollback session guest input state online_game_socket)
@@ -766,6 +814,20 @@ foreach(_test protocol identity service rendezvous connection integration)
     target_link_libraries(${_name} PRIVATE ${SSF2T_ONLINE_LIBS})
     add_dependencies(ssf2t_runtime_tests ${_name})
 endforeach()
+
+if(NOT WIN32)
+    ssf2t_defective_source(online_identity online/identity.cpp
+        "KeepPrivate(file);" "if (!DEFECT(open_identity_kept)) KeepPrivate(file);")
+    set(_sources ${SSF2T_ONLINE_SOURCES})
+    list(REMOVE_ITEM _sources src/online/identity.cpp)
+    add_executable(ssf2t_online_identity_defect_tests EXCLUDE_FROM_ALL tests/online_identity_tests.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/mutants/online_identity/online/identity.cpp" ${_sources})
+    target_include_directories(ssf2t_online_identity_defect_tests PRIVATE src tests)
+    target_compile_options(ssf2t_online_identity_defect_tests PRIVATE -Wall -Wextra)
+    target_link_libraries(ssf2t_online_identity_defect_tests PRIVATE ${SSF2T_ONLINE_LIBS})
+    ssf2t_enable_defects(ssf2t_online_identity_defect_tests)
+    add_dependencies(ssf2t_runtime_tests ssf2t_online_identity_defect_tests)
+endif()
 
 # Bug reports: the log scrubber, the report and its preview, My reports and the service calls over a scripted channel.
 # Headless; nothing opens a window.
@@ -836,54 +898,6 @@ target_include_directories(ssf2t_game_license_tests PRIVATE src)
 target_compile_definitions(ssf2t_game_license_tests PRIVATE SSF2T_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 ssf2t_link_test_runtime(ssf2t_game_license_tests)
 add_dependencies(ssf2t_runtime_tests ssf2t_game_license_tests)
-
-# Copies src/<source> into mutants/<mutant>, with `old` replaced by `new` when given.
-function(ssf2t_mutant_source mutant source old new)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
-    if(NOT old STREQUAL "")
-        string(FIND "${_text}" "${old}" _at)
-        if(_at EQUAL -1)
-            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${old}")
-        endif()
-        string(REPLACE "${old}" "${new}" _text "${_text}")
-    endif()
-    if(ARGC GREATER 5)
-        string(FIND "${_text}" "${ARGV4}" _at)
-        if(_at EQUAL -1)
-            message(FATAL_ERROR "mutant ${mutant}: src/${source} no longer contains: ${ARGV4}")
-        endif()
-        string(REPLACE "${ARGV4}" "${ARGV5}" _text "${_text}")
-    endif()
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${mutant}/${source}" CONTENT "${_text}" @ONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
-endfunction()
-
-# Copies src/<source> into mutants/<directory> with every "old" "new" pair replaced. The copies hold several defects, which
-# DEFECT(name) of tests/defect_switch.h turns on one at a time.
-function(ssf2t_defective_source directory source)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}" _text)
-    math(EXPR _last "${ARGC} - 1")
-    foreach(_old_at RANGE 2 ${_last} 2)
-        math(EXPR _new_at "${_old_at} + 1")
-        set(_old "${ARGV${_old_at}}")
-        set(_new "${ARGV${_new_at}}")
-        string(FIND "${_text}" "${_old}" _first)
-        string(FIND "${_text}" "${_old}" _again REVERSE)
-        if(_first EQUAL -1 OR NOT _first EQUAL _again)
-            message(FATAL_ERROR "defects of ${directory}: src/${source} must hold this once: ${_old}")
-        endif()
-        string(REPLACE "${_old}" "${_new}" _text "${_text}")
-    endforeach()
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mutants/${directory}/${source}" CONTENT "${_text}" @ONLY)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${source}")
-endfunction()
-
-# Force-includes tests/defect_switch.h, so that the target's copies of ssf2t_defective_source can turn a defect on.
-function(ssf2t_enable_defects target)
-    target_compile_definitions(${target} PRIVATE SSF2T_HAS_DEFECTS)
-    target_compile_options(${target} PRIVATE
-        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/tests/defect_switch.h\" -Wno-invalid-constexpr>")
-endfunction()
 
 # Every page of the real launcher in every size its window opens in. Headless; the sources are the program's own.
 if(SSF2T_TITLE_UPDATE_IMAGE_BUILT)
@@ -3252,17 +3266,26 @@ add_dependencies(ssf2t_runtime_tests ssf2t_game_files_base_only_tests)
 
 # AppImage paths and the Linux self-updater, run against real folders. Headless: the "restarted" program is a script.
 if(UNIX AND NOT APPLE)
-    add_executable(ssf2t_linux_appimage_tests EXCLUDE_FROM_ALL tests/linux_appimage_tests.cpp
-        src/log_path.cpp src/port_folder.cpp src/user_data.cpp
-        src/updater/sha256.cpp src/updater/update_paths.cpp src/updater/update_platform.cpp)
-    target_include_directories(ssf2t_linux_appimage_tests PRIVATE src)
-    target_include_directories(ssf2t_linux_appimage_tests SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include" "${_trg_dir}/include")
-    target_compile_definitions(ssf2t_linux_appimage_tests PRIVATE
-        SSF2T_PORT_VERSION="${PROJECT_VERSION}"
-        SSF2T_BUILD_CONFIG="RelWithDebInfo")
-    target_link_libraries(ssf2t_linux_appimage_tests PRIVATE trg::launcher Threads::Threads ${CMAKE_DL_LIBS})
-    ssf2t_link_test_runtime(ssf2t_linux_appimage_tests)
-    add_dependencies(ssf2t_runtime_tests ssf2t_linux_appimage_tests)
+    ssf2t_defective_source(linux_appimage updater/update_platform.cpp
+        "error = \"Cannot write the updated AppImage next to the installed one.\";"
+        "error = \"Cannot write the updated AppImage next to the installed one.\"; if (DEFECT(partial_update_left)) std::filesystem::copy_file(downloaded, temporary, ec);"
+        "EnvironmentOutsideMount(environ, std::getenv(\"APPDIR\"))"
+        "EnvironmentOutsideMount(environ, DEFECT(old_mount_kept) ? nullptr : std::getenv(\"APPDIR\"))"
+        "mkdir(folder.c_str(), S_IRWXU)" "mkdir(folder.c_str(), DEFECT(open_update_folder) ? 0755 : S_IRWXU)")
+    add_executable(ssf2t_linux_appimage_tests EXCLUDE_FROM_ALL tests/linux_appimage_tests.cpp src/updater/update_platform.cpp)
+    add_executable(ssf2t_linux_appimage_defect_tests EXCLUDE_FROM_ALL tests/linux_appimage_tests.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/mutants/linux_appimage/updater/update_platform.cpp")
+    foreach(_name ssf2t_linux_appimage_tests ssf2t_linux_appimage_defect_tests)
+        target_sources(${_name} PRIVATE src/log_path.cpp src/port_folder.cpp src/user_data.cpp
+            src/updater/sha256.cpp src/updater/update_paths.cpp)
+        target_include_directories(${_name} PRIVATE src tests)
+        target_include_directories(${_name} SYSTEM PRIVATE "${SSF2T_SDK_DIR}/include" "${_trg_dir}/include")
+        target_compile_definitions(${_name} PRIVATE SSF2T_PORT_VERSION="${PROJECT_VERSION}" SSF2T_BUILD_CONFIG="RelWithDebInfo")
+        target_link_libraries(${_name} PRIVATE trg::launcher Threads::Threads ${CMAKE_DL_LIBS})
+        ssf2t_link_test_runtime(${_name})
+        add_dependencies(ssf2t_runtime_tests ${_name})
+    endforeach()
+    ssf2t_enable_defects(ssf2t_linux_appimage_defect_tests)
 endif()
 
 # The Linux clipboard against SDL's offscreen video driver.
@@ -3300,7 +3323,7 @@ foreach(_localized_test ssf2t_clipboard_tests ssf2t_friend_field_tests ssf2t_onl
         ssf2t_player_match_net_tests ssf2t_player_match_tests ssf2t_player_match_online_off_mutant_tests
         ssf2t_keyboard_tests ssf2t_online_connection_tests
         ssf2t_online_identity_tests ssf2t_online_protocol_tests ssf2t_online_rendezvous_tests ssf2t_online_service_tests
-        ssf2t_online_service_defect_tests)
+        ssf2t_online_service_defect_tests ssf2t_online_identity_defect_tests)
     if(TARGET ${_localized_test})
         target_sources(${_localized_test} PRIVATE
             src/localization/game_text.cpp src/localization/pt_br_game_text.cpp src/localization/pt_br_ui_text.cpp src/localization/ui_text.cpp)

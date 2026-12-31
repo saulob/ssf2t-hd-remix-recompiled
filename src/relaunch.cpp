@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "relaunch_command.h"
+#include "updater/child_environment.h"
 #endif
 
 #include <rex/logging/log_category.h>
@@ -82,8 +83,14 @@ std::optional<ProcessId> RelaunchSelf(std::wstring_view extra_args) {
     argv.push_back(arg.data());
   }
   argv.push_back(nullptr);
+  std::vector<std::string> environment = trg::update::EnvironmentOutsideMount(environ, std::getenv("APPDIR"));
+  std::vector<char*> envp;
+  for (std::string& entry : environment) {
+    envp.push_back(entry.data());
+  }
+  envp.push_back(nullptr);
   pid_t pid = 0;
-  if (const int error = posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), environ);
+  if (const int error = posix_spawn(&pid, command->executable.c_str(), nullptr, nullptr, argv.data(), envp.data());
       error != 0) {
     REXLOG_ERROR("Relaunch failed ({})", error);
     CancelSessionLogHandoff();

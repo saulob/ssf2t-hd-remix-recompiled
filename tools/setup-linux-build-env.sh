@@ -13,6 +13,7 @@ fi
 CMAKE_VERSION=3.31.8
 CMAKE_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
 MESON_VERSION=1.3.2
+MESON_SHA256=0ba4a71fbc060c44721c7b674807598c5af9ea51335073cae7a3e9a95b375c89
 LIBDECOR_TAG=0.2.2
 LIBDECOR_COMMIT=7807ae3480f5c6a37c5e8505d94af1e764aaf704
 PIPEWIRE_TAG=0.3.48
@@ -32,14 +33,19 @@ apt-get update
 apt-get install -y --no-install-recommends ca-certificates curl gnupg git
 
 echo "== LLVM 20 and GCC 13 runtime repositories"
+# The key file must hold one primary key, the expected one: apt trusts every key in it.
+only_key() {  # fingerprint; reads gpg --with-colons
+  awk -F: -v wanted="$1" '$1 == "pub" {keys++; primary = 1} $1 == "sub" {primary = 0}
+    $1 == "fpr" && primary {found = $10; primary = 0} END {exit !(keys == 1 && found == wanted)}'
+}
 install_key() {  # name fingerprint source-command
   local ring="/usr/share/keyrings/$1.gpg" tmp
   tmp="$(mktemp)"
   eval "$3" > "$tmp"
   gpg --dearmor --yes -o "$ring" "$tmp"
   rm -f "$tmp"
-  gpg --no-default-keyring --keyring "$ring" --list-keys --with-colons | grep -q "^fpr:::::::::$2:" ||
-    fail "the $1 signing key does not have fingerprint $2"
+  gpg --no-default-keyring --keyring "$ring" --list-keys --with-colons | only_key "$2" ||
+    { rm -f "$ring"; fail "the $1 signing key is not exactly the key $2"; }
 }
 install_key llvm "$LLVM_KEY_FINGERPRINT" "curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key"
 install_key ubuntu-toolchain-r "$TOOLCHAIN_KEY_FINGERPRINT" \
@@ -67,7 +73,10 @@ mkdir -p /opt/cmake
 tar -xzf "${TMPDIR:-/tmp}/$CMAKE_TAR" -C /opt/cmake --strip-components=1
 ln -sf /opt/cmake/bin/cmake /opt/cmake/bin/ctest /opt/cmake/bin/cpack /usr/local/bin/
 rm -f "${TMPDIR:-/tmp}/$CMAKE_TAR"
-pip3 install --no-cache-dir "meson==$MESON_VERSION"
+MESON_PIN="$(mktemp)"
+echo "meson==$MESON_VERSION --hash=sha256:$MESON_SHA256" > "$MESON_PIN"
+pip3 install --no-cache-dir --no-deps --only-binary :all: --require-hashes -r "$MESON_PIN"
+rm -f "$MESON_PIN"
 
 build_from_git() {  # name url tag commit meson-options...
   local name="$1" url="$2" tag="$3" commit="$4" src

@@ -32,10 +32,20 @@
 extern char** environ;
 #endif
 
+#include "updater/child_environment.h"
 #include "updater/sha256.h"
 #include "updater/update_paths.h"
 
 namespace trg::update {
+
+bool CreatePrivateFolder(const std::filesystem::path& folder) {
+#if defined(_WIN32)
+  std::error_code ec;
+  return std::filesystem::create_directory(folder, ec) && !ec;
+#else
+  return mkdir(folder.c_str(), S_IRWXU) == 0;
+#endif
+}
 
 unsigned long CurrentProcessId() {
 #if defined(_WIN32)
@@ -290,29 +300,22 @@ bool LaunchApplication(const std::filesystem::path& executable, const std::vecto
     argv.push_back(argument.data());
   }
   argv.push_back(nullptr);
-  std::vector<std::string> environment;
-  std::vector<char*> envp;
-  char** child_environment = environ;
+  std::vector<std::string> environment = EnvironmentOutsideMount(environ, std::getenv("APPDIR"));
   if (clear_update_test_environment) {
-    for (char** entry = environ; entry && *entry; ++entry) {
-      const std::string_view text(*entry);
-      const size_t equals = text.find('=');
-      const std::string_view name = text.substr(0, equals);
-      if (name == "SSF2T_UPDATE_TEST" || name == "SSF2T_UPDATE_TEST_CURRENT_VERSION" ||
-          name == "SSF2T_UPDATE_TEST_RELEASE_JSON" || name == "SSF2T_UPDATE_TEST_ASSET_SHA256") {
-        continue;
-      }
-      environment.emplace_back(text);
-    }
-    envp.reserve(environment.size() + 1);
-    for (std::string& entry : environment) {
-      envp.push_back(entry.data());
-    }
-    envp.push_back(nullptr);
-    child_environment = envp.data();
+    std::erase_if(environment, [](const std::string& entry) {
+      const std::string_view name = std::string_view(entry).substr(0, entry.find('='));
+      return name == "SSF2T_UPDATE_TEST" || name == "SSF2T_UPDATE_TEST_CURRENT_VERSION" ||
+             name == "SSF2T_UPDATE_TEST_RELEASE_JSON" || name == "SSF2T_UPDATE_TEST_ASSET_SHA256";
+    });
   }
+  std::vector<char*> envp;
+  envp.reserve(environment.size() + 1);
+  for (std::string& entry : environment) {
+    envp.push_back(entry.data());
+  }
+  envp.push_back(nullptr);
   pid_t pid = 0;
-  const int result = posix_spawn(&pid, storage.front().c_str(), nullptr, nullptr, argv.data(), child_environment);
+  const int result = posix_spawn(&pid, storage.front().c_str(), nullptr, nullptr, argv.data(), envp.data());
   if (result != 0) {
     error = "Could not start the program (" + std::to_string(result) + ").";
     return false;
@@ -373,6 +376,7 @@ bool ApplyAppImageUpdate(const std::filesystem::path& downloaded, const std::fil
 
   std::filesystem::copy_file(downloaded, temporary, std::filesystem::copy_options::overwrite_existing, ec);
   if (ec) {
+    std::filesystem::remove(temporary, ec);
     error = "Cannot write the updated AppImage next to the installed one.";
     return false;
   }
@@ -409,6 +413,7 @@ bool ApplyAppImageUpdate(const std::filesystem::path& downloaded, const std::fil
   }
   if (!linked) {
     std::filesystem::remove(temporary, ec);
+    std::filesystem::remove(backup, ec);
     error = "Cannot back up the installed AppImage.";
     return false;
   }

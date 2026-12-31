@@ -2,20 +2,25 @@
 // runs from a read-only mount or from an extract-and-run folder, and what the Linux self-updater does to the installed
 // AppImage. Nothing starts the game; the "restarted" AppImage is a shell script that records how it was started.
 // Run: ssf2t_linux_appimage_tests
+//      ssf2t_linux_appimage_defect_tests --defect=<name>
 
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "defect_proof.h"
 #include "log_path.h"
 #include "platform.h"
 #include "updater/update_paths.h"
@@ -28,12 +33,14 @@ namespace {
 
 int g_failures = 0;
 int g_checks = 0;
+std::set<std::string> g_failed;
 
 #define CHECK(cond)                                                 \
   do {                                                              \
     ++g_checks;                                                     \
     if (!(cond)) {                                                  \
       ++g_failures;                                                 \
+      g_failed.insert(#cond);                                       \
       std::printf("  FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond); \
     }                                                               \
   } while (0)
@@ -228,15 +235,84 @@ void TestUpdateKeepsTheInstalledMode() {
   unsetenv("SSF2T_APPIMAGE_MARKER");
 }
 
+void TestAFullDiskLeavesNothingBehind() {
+  std::printf("an update that cannot be written leaves neither a part of itself nor a changed AppImage\n");
+  Install install("full");
+  const std::string original = Read(install.appimage);
+  const fs::path downloaded = install.root / "download" / "SSF2THDRemix-v0.3.0-x86_64.AppImage";
+  Write(downloaded, std::string(256 * 1024, 'x'));
+  rlimit before{};
+  CHECK(getrlimit(RLIMIT_FSIZE, &before) == 0);
+  const rlimit small{64 * 1024, before.rlim_max};
+  const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+  CHECK(setrlimit(RLIMIT_FSIZE, &small) == 0);
+  std::string error;
+  const bool updated = trg::update::ApplyAppImageUpdate(downloaded, install.appimage, {}, error);
+  setrlimit(RLIMIT_FSIZE, &before);
+  std::signal(SIGXFSZ, handler);
+  CHECK(!updated && !error.empty());
+  CHECK(Read(install.appimage) == original);
+  CHECK(Leftovers(install.root).empty());
+}
+
+void TestTheNewProgramDoesNotUseTheOldMount() {
+  std::printf("the program started after an update does not look for libraries in the mount it replaces\n");
+  Install install("libraries");
+  const fs::path mount = install.root / ".mount_SSF2TaBcDeF";
+  const fs::path downloaded = install.root / "download" / "SSF2THDRemix-v0.3.0-x86_64.AppImage";
+  Write(downloaded, "#!/bin/sh\nprintf 'libraries=%s' \"$LD_LIBRARY_PATH\" > \"$SSF2T_APPIMAGE_MARKER\"\n");
+  setenv("SSF2T_APPIMAGE_MARKER", install.marker.c_str(), 1);
+  setenv("APPDIR", mount.c_str(), 1);
+  setenv("LD_LIBRARY_PATH", ((mount / "usr" / "lib").string() + ":/ssf2t-player-folder").c_str(), 1);
+  std::string error;
+  CHECK(trg::update::ApplyAppImageUpdate(downloaded, install.appimage, {}, error));
+  CHECK(WaitFor(install.marker));
+  CHECK(Read(install.marker) == "libraries=/ssf2t-player-folder");
+  unsetenv("LD_LIBRARY_PATH");
+  unsetenv("APPDIR");
+  unsetenv("SSF2T_APPIMAGE_MARKER");
+}
+
+void TestOtherUsersCannotOpenTheUpdateFolder() {
+  std::printf("the folder an update is downloaded to is closed to other users\n");
+  Install install("private");
+  struct stat status {};
+  CHECK(trg::update::CreatePrivateFolder(install.root / "update"));
+  CHECK(stat((install.root / "update").c_str(), &status) == 0 && (status.st_mode & 0777) == 0700);
+}
+
+int RunDefect(const std::string& option) {
+#ifdef SSF2T_HAS_DEFECTS
+  const struct {
+    ssf2t::test::DefectProof proof;
+    void (*caught_by)();
+  } defects[] = {
+      {{"partial_update_left", {"Leftovers(install.root).empty()"}}, TestAFullDiskLeavesNothingBehind},
+      {{"old_mount_kept", {"Read(install.marker) == \"libraries=/ssf2t-player-folder\""}}, TestTheNewProgramDoesNotUseTheOldMount},
+      {{"open_update_folder", {"stat((install.root / \"update\").c_str(), &status) == 0 && (status.st_mode & 0777) == 0700"}},
+       TestOtherUsersCannotOpenTheUpdateFolder},
+  };
+  for (const auto& each : defects) {
+    if (option == "--defect=" + std::string(each.proof.name)) return ssf2t::test::ProveDefect(each.proof, each.caught_by, g_failed);
+  }
+#endif
+  std::printf("unknown option %s\n", option.c_str());
+  return 2;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1) return RunDefect(argv[1]);
   TestUserDataBesideTheAppImage();
   TestOriginalAppImageIsTheTarget();
   TestUpdateReplacesAndRestarts();
   TestUpdateRefusals();
   TestUpdateRollsBackWhenItCannotStart();
   TestUpdateKeepsTheInstalledMode();
+  TestAFullDiskLeavesNothingBehind();
+  TestTheNewProgramDoesNotUseTheOldMount();
+  TestOtherUsersCannotOpenTheUpdateFolder();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures ? 1 : 0;
 }

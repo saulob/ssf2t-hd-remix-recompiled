@@ -107,6 +107,7 @@ void TestWiring() {
   const std::string platform = ReadFile(std::string(SSF2T_SRC_DIR) + "/relaunch.cpp");
   CHECK(Has(platform, "MakeRelaunchCommand(std::move(args), std::getenv(\"APPIMAGE\")"));
   CHECK(Has(platform, "posix_spawn(&pid, command->executable.c_str()"));  // no shell, no command string
+  CHECK(Has(platform, "EnvironmentOutsideMount(environ, std::getenv(\"APPDIR\"))") && !Has(platform, "argv.data(), environ)"));
   CHECK(Has(platform, "BeginSessionLogHandoff();"));
   CHECK(Has(platform, "CancelSessionLogHandoff();"));
   CHECK(!Has(platform, "system("));
