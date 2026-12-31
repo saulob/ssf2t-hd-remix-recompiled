@@ -101,4 +101,15 @@ The SHA-256 of each file is published with the release as `SSF2THDRemix-v0.5.0-w
 | File | SHA-256 |
 | --- | --- |
 | `SSF2THDRemix-v0.5.0-windows-x64.zip` | `0c7bb044be79e745e6354c7e1603c2248c7adb1862fb48d9d3257586cf3b8a63` |
-| `SSF2THDRemix-v0.5.0-x86_64.AppImage` | `79562f12cce294fa12cb5873062bbdab07468d75f45cb5d08f8055a0fd5470d9` |
+| `SSF2THDRemix-v0.5.0-x86_64.AppImage` | `0039feaefd63ca99926630162288996f61e3590924f2b20e27b8feb9fbc4fc92` |
+
+## VirusTotal
+
+Both release packages were scanned on December 31, 2026. No security vendors flagged either file at the time of verification.
+
+| Platform | Detection ratio | Report |
+| --- | --- | --- |
+| Windows x64 ZIP | 0/65 | [View VirusTotal report](https://www.virustotal.com/gui/file/0c7bb044be79e745e6354c7e1603c2248c7adb1862fb48d9d3257586cf3b8a63) |
+| Linux x86_64 AppImage | 0/65 | [View VirusTotal report](https://www.virustotal.com/gui/file/0039feaefd63ca99926630162288996f61e3590924f2b20e27b8feb9fbc4fc92) |
+
+These reports correspond to the exact downloadable files listed in the checksums above.
