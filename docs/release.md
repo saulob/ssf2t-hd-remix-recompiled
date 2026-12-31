@@ -14,6 +14,8 @@ The launcher deletes the ReXGlue 0.10 modules an update from v0.4.0 leaves next 
 
 It builds `build-release\` (Release), requires `tools\rexglue\<version>\win-amd64` to hold the Release modules built from `patches\rexglue-sdk` (`rexruntime-patch-Release.txt`; stock, stale, missing or mixed files are refused, see [rexglue-runtime-patch.md](rexglue-runtime-patch.md)), stages the allowlisted files into `dist\SSF2THDRemix-v<version>-windows-x64\`, runs `tools\check-release-folder.ps1` on it, writes the ZIP and `.sha256` next to it, then extracts the ZIP and checks it again.
 
+Both packagers only build a release from a commit. They stop when a source file differs from `HEAD`; line endings and file permissions do not count, because a Windows checkout has CRLF files and a Windows drive shows every file as executable in WSL. The `.manifest` written next to each package names the commit and every file with its SHA-256. `-VerifyOnly` (Windows) and `--verify-only` (Linux) check a finished package against its `.sha256`, the release rules and, when it exists, its `.manifest`; they read the package and start nothing in it. Players do not need the `.manifest`.
+
 The ZIP holds one folder, `SSF2THDRemix-v<version>-windows-x64`, with `ssf2t_hd_remix.exe`, `trg-updater.exe`, the 18 ReXGlue modules (`rex*.dll`) and `SDL3.dll`, `ssf2t_hd_remix.toml`, `README.txt`, `LICENSE`, `licenses\ReXGlue-LICENSE.txt`, `licenses\THIRD-PARTY-LICENSES.txt`, the launcher art and the 16 character packages in `assets\characters`. Nothing else: no `rexruntime.dll` or `rexgpu-xenos.dll` of ReXGlue 0.10, no Debug or RelWithDebInfo module, no game files, `default.xex` or `default.xexp` in any casing or any other `*.xex` or `*.xexp`, `user_data`, logs, dumps, symbols, RenderDoc or Vulkan layers, developer paths or `DEBUG_SAULO` text.
 
 The character packages of Evil Ryu and Violent Ken come from `assets\characters`, a local folder git ignores, and must match `src\character\character_packages.h`. `package-release.ps1` refuses to start without all of them; the scanner refuses a missing, stale or unknown package. See [ultra-fighters.md](ultra-fighters.md#package-lifecycle).
@@ -44,7 +46,11 @@ symbols here: their frames show as module and offset, which compare with the sam
 RelWithDebInfo build has its own `ssf2t_hd_remix.pdb` in its build folder. On Linux there is no dump: resolve the addresses of
 the log's crash section with the `.debug` file of the Linux symbols folder and `llvm-symbolizer`.
 
-`tools\test-release-check.ps1` (part of `tools\test.ps1`) runs the scanner against staged folders that each add one forbidden item.
+`tools\test-release-check.ps1` (part of `tools\test.ps1`) runs the scanner against staged folders that each add one forbidden item. `tools\test.ps1 -Filter release-050-package-security` runs every packaging check on both systems.
+
+## Antivirus detections
+
+Compare the SHA-256 of the scanned file with the package first. Then run the two verify commands and compare the package with the last clean release: runtime, file list, libraries, imports. A detection is not a false positive because other engines disagree. Never pack, obfuscate or alter a program to avoid one, and never ask players to add an exclusion.
 
 ## Release notes
 
@@ -55,6 +61,6 @@ the log's crash section with the `.debug` file of the Linux symbols folder and `
     tools/package-linux.sh            # on Ubuntu 20.04 or WSL; incremental Release build, then package
     tools/package-linux.sh --verify-only dist/SSF2THDRemix-v<version>-x86_64.AppImage
 
-It builds the patched ReXGlue Linux libraries when the patches changed, builds the `linux-amd64-release` preset, stages an allow-listed AppDir, checks every library's RPATH, unresolved libraries, the glibc 2.31 baseline, that the program and the libraries use the same C++ headers, local paths, forbidden files and the character packages in `usr/bin/assets/characters`, builds the AppImage with the pinned runtime (`patches/appimage-runtime`), extracts it again and checks it, and writes `dist/SSF2THDRemix-v<version>-x86_64.AppImage` and `.sha256`. The program's debug information goes to `dist/SSF2THDRemix-v<version>-x86_64-symbols/`, outside the AppImage. See [linux.md](linux.md).
+It builds the patched ReXGlue Linux libraries when the patches changed, builds the `linux-amd64-release` preset, stages an allow-listed AppDir, checks every library's RPATH, unresolved libraries, the glibc 2.31 baseline, that the program and the libraries use the same C++ headers, local paths, forbidden files and the character packages in `usr/bin/assets/characters`, builds the AppImage with the pinned runtime (`patches/appimage-runtime`), reads it back with `unsquashfs`, compares it with the AppDir and the build, and writes `dist/SSF2THDRemix-v<version>-x86_64.AppImage`, `.sha256` and `.manifest`. A build that fails leaves the previous package in `dist`. The program's debug information goes to `dist/SSF2THDRemix-v<version>-x86_64-symbols/`, outside the AppImage. See [linux.md](linux.md).
 
 `tools\stamp-release-hashes.ps1` fills the Checksums table of the release notes with both artifacts' hashes.

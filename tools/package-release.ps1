@@ -12,6 +12,8 @@
   trg-updater.debug, goes to dist\SSF2THDRemix-v<version>-windows-x64-symbols\, which is not packaged. The program and
   its PDB go there too: a crash dump of this release can only be read with that exact pair.
   The ZIP holds one top-level folder named after it, written with PowerShell 7's .NET ZIP support.
+  A package is only made from a commit: a source file that differs from HEAD stops it. The .manifest file next to the ZIP
+  names the commit and every file with its SHA-256; -VerifyOnly checks a ZIP against its .sha256 and, when there is one, its .manifest.
   The version is the project VERSION in CMakeLists.txt.
 
 .EXAMPLE
@@ -19,12 +21,16 @@
   .\tools\package-release.ps1 -Clean       # clean Release build first
   .\tools\package-release.ps1 -SkipBuild   # package the existing build-release\ output
   .\tools\package-release.ps1 -VerifyOnly dist\SSF2THDRemix-v0.3.0-windows-x64.zip   # check a staged folder or a ZIP
+  .\tools\package-release.ps1 -WriteManifest dist\SSF2THDRemix-v0.5.0-windows-x64.zip -Commit d4407b0
+                                           # for a ZIP made before manifests existed: compare it with the build and the commit first
 #>
 #Requires -Version 7.0
 param(
     [switch]$Clean,
     [switch]$SkipBuild,
-    [string]$VerifyOnly  # only check a staged folder or a release ZIP, then exit
+    [string]$VerifyOnly,  # only check a staged folder or a release ZIP, then exit
+    [string]$WriteManifest,
+    [string]$Commit
 )
 $ErrorActionPreference = 'Stop'
 
@@ -34,6 +40,7 @@ $UpdaterBuild = Join-Path $ReleaseBuild 'trg-updater-clang64'
 $Packaging = Join-Path $Root 'packaging'
 . (Join-Path $PSScriptRoot 'rexruntime-patch.ps1')
 . (Join-Path $PSScriptRoot 'character-packages.ps1')
+. (Join-Path $PSScriptRoot 'package-verify.ps1')
 $Runtime = Get-RuntimeLayout 'Release'
 $RuntimeDlls = @(Get-RuntimeDllNames $Runtime)
 
@@ -81,11 +88,45 @@ function Get-ZipContentRoot([string]$Folder) {
     return $Folder
 }
 
+# The program files of the package are the ones in build-release.
+function Test-BuildOutput([string]$Folder) {
+    foreach ($leaf in $ProgramFiles + 'trg-updater.exe') {
+        $built = Join-Path $(if ($leaf -eq 'trg-updater.exe') { $UpdaterBuild } else { $ReleaseBuild }) $leaf
+        if (-not (Test-Path -LiteralPath $built) -or (Get-FileSha256 $built) -ne (Get-FileSha256 (Join-Path $Folder $leaf))) { "not the build output: $leaf" }
+    }
+    Test-PatchedRuntime $Runtime
+    Test-StagedRuntime $Runtime $ReleaseBuild
+}
+
+function Invoke-ZipCheck([string]$Zip, [string]$ManifestCommit) {
+    $manifest = [IO.Path]::ChangeExtension($Zip, '.manifest')
+    $problems = @(Test-PackageSum $Zip)
+    $folder = Expand-ReleaseZip $Zip
+    try {
+        $content = Get-ZipContentRoot $folder
+        if (-not (Invoke-FolderCheck $content)) { return $false }
+        if ($ManifestCommit) {
+            $source = Get-PackageCommit $Root $ManifestCommit
+            Assert-PackageSource $Root $source
+            $problems += @(Test-BuildOutput $content)
+            if (-not $problems.Count) { Write-PackageManifest $manifest $Zip $content $source }
+        }
+        if (Test-Path -LiteralPath $manifest) { $problems += @(Test-PackageManifest $manifest $Zip $content) }
+    } finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($problems.Count) { Write-Problems $problems; return $false }
+    Write-Host "Verified $Zip$(if (Test-Path -LiteralPath $manifest) { " with its manifest ($((Get-Content -LiteralPath $manifest)[2]))" } else { ', no manifest beside it' })"
+    return $true
+}
+
+if ($WriteManifest) {
+    if (-not $Commit) { throw '-WriteManifest needs -Commit' }
+    if (-not (Invoke-ZipCheck (Resolve-Path -LiteralPath $WriteManifest).Path $Commit)) { exit 1 }
+    return
+}
 if ($VerifyOnly) {
     $path = (Resolve-Path -LiteralPath $VerifyOnly).Path
     if (Test-Path -LiteralPath $path -PathType Leaf) {
-        $folder = Expand-ReleaseZip $path
-        try { $ok = Invoke-FolderCheck (Get-ZipContentRoot $folder) } finally { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+        $ok = Invoke-ZipCheck $path
     } else {
         $ok = Invoke-FolderCheck $path
     }
@@ -105,6 +146,10 @@ $ShaFile = Join-Path $Dist "$Name.sha256"
 
 Write-Host ''
 Write-Host "Super Street Fighter II Turbo HD Remix PC port $Version - Windows release package (local only)"
+
+$BuiltFrom = Get-PackageCommit $Root
+Assert-PackageSource $Root $BuiltFrom
+Write-Host "Source: $BuiltFrom"
 
 # Fails before the long build: a release holds every character package or none is made.
 $characterProblems = @(Test-CharacterPackages $CharacterInputs $CharacterPackages)
@@ -220,8 +265,11 @@ try {
     if (-not (Invoke-FolderCheck $content)) { throw 'The ZIP holds files that must not be released' }
 } finally { Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction SilentlyContinue }
 
+Assert-PackageSource $Root $BuiltFrom  # nothing changed while it was built
 $hash = Get-FileSha256 $Zip
 [IO.File]::WriteAllText($ShaFile, "$hash  $Name.zip`n", $Utf8NoBom)
+$ManifestFile = Join-Path $Dist "$Name.manifest"
+Write-PackageManifest $ManifestFile $Zip $Stage $BuiltFrom
 
 Write-Host ''
 Write-Host '===================================================='
@@ -230,6 +278,7 @@ Write-Host '===================================================='
 Write-Host "  ZIP:       $Zip ($([math]::Round((Get-Item $Zip).Length / 1MB, 1)) MB)"
 Write-Host "  SHA-256:   $hash"
 Write-Host "  Hash file: $ShaFile"
+Write-Host "  Manifest:  $ManifestFile (source $BuiltFrom)"
 Write-Host "  Symbols:   $Symbols (not in the package)"
 Write-Host "  Runtime:   $(Get-RuntimeSummary $Runtime), commit $($Runtime.Baseline['SDK_COMMIT'].Substring(0, 12))"
 Write-Host "  Contents (inside $Name/):"

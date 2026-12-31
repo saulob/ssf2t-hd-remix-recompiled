@@ -18,15 +18,16 @@ $Packages = Get-CharacterPackages (Join-Path $Root 'src\character\character_pack
 $FirstPackage = "assets\characters\$($Packages[0].File)"
 
 # A minimal 64-bit PE whose one section holds an import or delay import table naming $Imports.
-function New-PeBytes([string[]]$Imports, [switch]$Delayed) {
+function New-PeBytes([string[]]$Imports, [switch]$Delayed, [int]$Protection = 0x160, [long]$SectionFlags = 0x40000040) {
     $bytes = New-Object byte[] 0x600
     $put = { param($At, $Value, $Size) [Array]::Copy([BitConverter]::GetBytes([uint64]$Value), 0, $bytes, $At, $Size) }
     & $put 0 0x5A4D 2; & $put 0x3C 0x40 4; & $put 0x40 0x4550 4
     & $put 0x44 0x8664 2; & $put 0x46 1 2; & $put 0x54 240 2
-    & $put 0x58 0x20B 2; & $put (0x58 + 108) 16 4
+    & $put 0x58 0x20B 2; & $put (0x58 + 108) 16 4; & $put (0x58 + 70) $Protection 2
     $index, $stride, $nameAt = if ($Delayed) { 13, 32, 4 } else { 1, 20, 12 }
     & $put (0x58 + 112 + 8 * $index) 0x1000 4
     $section = 0x58 + 240
+    & $put ($section + 36) $SectionFlags 4
     & $put ($section + 8) 0x400 4; & $put ($section + 12) 0x1000 4; & $put ($section + 16) 0x400 4; & $put ($section + 20) 0x200 4
     $text = $stride * ($Imports.Count + 1)
     for ($i = 0; $i -lt $Imports.Count; $i++) {
@@ -102,6 +103,11 @@ $Cases = [ordered]@{
     'delayed imports in the package' = @{ Path = 'rexkernel.dll'; Accept = $true; Bytes = New-PeBytes 'rexbase.dll' -Delayed }
     'import left out'           = @{ Path = 'rexkernel.dll'; Bytes = New-PeBytes 'rexbase.dll', 'ssf2t-absent-library.dll' }
     'delayed import left out'   = @{ Path = 'ssf2t_hd_remix.exe'; Bytes = New-PeBytes 'ssf2t-absent-library.dll' -Delayed }
+    'program without ASLR'      = @{ Path = 'rexkernel.dll'; Bytes = New-PeBytes 'rexbase.dll' -Protection 0x100 }
+    'program without DEP'       = @{ Path = 'trg-updater.exe'; Bytes = New-PeBytes 'KERNEL32.dll' -Protection 0x40 }
+    'writable code'             = @{ Path = 'rexkernel.dll'; Bytes = New-PeBytes 'rexbase.dll' -SectionFlags 0xE0000020L }
+    'access token'              = @{ Path = 'ssf2t_hd_remix.toml'; Bytes = [Text.Encoding]::ASCII.GetBytes('x = "ghp_' + 'a' * 36 + '"') }
+    'private key'               = @{ Path = 'rexkernel.dll'; Bytes = [Text.Encoding]::ASCII.GetBytes('x -----BEGIN RSA ' + 'PRIVATE KEY----- x') }
     'broken program file'       = @{ Path = 'rexkernel.dll'; Bytes = (New-PeBytes 'rexbase.dll')[0..0x20F] }
 }
 foreach ($dll in $RuntimeDlls) { $Cases["missing $dll"] = @{ Path = $dll; Delete = $true } }

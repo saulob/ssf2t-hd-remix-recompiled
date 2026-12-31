@@ -9,6 +9,9 @@ POLICY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$POLICY_ROOT/tools/rexglue-stack.sh"
 MAX_GLIBC=2.31
 BIN_NAME=ssf2t_hd_remix
+# Both are also refused by tools/check-release-folder.ps1.
+SECRET_PATTERN='(ghp_|gho_)[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ADMIN_TOKEN|CLOUDFLARE_API_TOKEN|CF_API_TOKEN'
+LOCAL_PATH_PATTERN='[A-Za-z]:[\\/]Users[\\/][^\\/"<>|*?[:space:][:cntrl:]]+|[\\/]VisualStudio[\\/]repos|/mnt/[a-z]/|/home/[A-Za-z0-9._-]+/|/var/lib/ubuntu-build/'
 
 RUNTIME_LIBS="$(rexglue_staged_names "$POLICY_ROOT/patches/rexglue-sdk/baseline.env" Release)"  # the ReXGlue libraries of a release
 
@@ -73,7 +76,7 @@ check_character_packages() {  # folder table
 
 # Checks a staged or extracted AppDir; extra_paths are build or home folders that must not appear in any file.
 scan_appdir() {  # appdir label [extra_paths...]
-  local appdir="$1" label="$2" item rel base path utf16 f glibc missing rpath problems=0
+  local appdir="$1" label="$2" item rel base path utf16 f glibc lib rpath mode wanted problems=0
   shift 2
   problem() { echo "  $*" >&2; problems=$((problems + 1)); }
   while IFS= read -r -d '' item; do
@@ -88,7 +91,14 @@ scan_appdir() {  # appdir label [extra_paths...]
     case "${base,,}" in
       *renderdoc* | *vklayer* | tracyclient* | *.json | implicit_layer.d | explicit_layer.d) problem "RenderDoc, Tracy or Vulkan layer file: $rel" ;;
     esac
-    [ -L "$item" ] && problem "symbolic link: $rel"
+    if [ -L "$item" ]; then
+      problem "symbolic link: $rel"
+    else
+      wanted=644
+      if [ -d "$item" ] || [ "$rel" = AppRun ] || [ "$rel" = "usr/bin/$BIN_NAME" ]; then wanted=755; fi
+      mode="$(stat -c %a "$item")"
+      [ "$mode" = "$wanted" ] || problem "unsafe permissions ($mode, not $wanted): $rel"
+    fi
     if [ -f "$item" ]; then
       case "$(head -c 4 "$item" | tr -d '\0')" in LIVE | PIRS | "CON " | XEX2) problem "Xbox 360 package or executable: $rel" ;; esac
       for path in "$@"; do
@@ -96,6 +106,8 @@ scan_appdir() {  # appdir label [extra_paths...]
         utf16="$(printf '%s' "$path" | od -An -tx1 | tr -d ' \n' | sed 's/../\\x&\\x00/g')"
         LC_ALL=C grep -qaP "$utf16" "$item" && problem "UTF-16 local path in file: $rel ($path)"
       done
+      LC_ALL=C grep -qaE -e "$LOCAL_PATH_PATTERN" "$item" && problem "local path in file: $rel"
+      LC_ALL=C grep -qaE -e "$SECRET_PATTERN" "$item" && problem "secret or token in file: $rel"
       grep -qaF DEBUG_SAULO "$item" && problem "DEBUG_SAULO in file: $rel"
       [ "$(head -c 2 "$item")" = MZ ] && problem "Windows binary: $rel"
     fi
@@ -103,6 +115,7 @@ scan_appdir() {  # appdir label [extra_paths...]
   local actual
   actual="$(cd "$appdir" && find . ! -type d | sed 's|^\./||' | LC_ALL=C sort)"
   [ "$actual" = "$EXPECTED" ] || { problem "unexpected AppDir contents:"; diff <(echo "$EXPECTED") <(echo "$actual") >&2 || true; }
+  while IFS= read -r item; do problem "empty folder: ${item#"$appdir"/}"; done < <(find "$appdir" -mindepth 1 -type d -empty)
   grep -qxF "StartupWMClass=$APP_ID" "$appdir/$APP_ID.desktop" || problem "StartupWMClass in $APP_ID.desktop is not $APP_ID"
   grep -qxF "Exec=$BIN_NAME" "$appdir/$APP_ID.desktop" || problem "Exec in $APP_ID.desktop is not $BIN_NAME"
   grep -qaF "$APP_ID" "$appdir/usr/bin/$BIN_NAME" || problem "the program does not contain the application id $APP_ID"
@@ -116,8 +129,13 @@ scan_appdir() {  # appdir label [extra_paths...]
       *) case "$rpath" in '' | '$ORIGIN' | '$ORIGIN:$ORIGIN/../lib') ;; *) problem "$f RPATH/RUNPATH is '$rpath'" ;; esac ;;
     esac
   done
-  missing="$(LD_LIBRARY_PATH="$appdir/usr/lib" ldd "$appdir/usr/bin/$BIN_NAME" | grep 'not found' || true)"
-  [ -z "$missing" ] || problem "unresolved libraries: $missing"
+  # ldd would start the dynamic loader on the program.
+  for f in usr/bin/$BIN_NAME $(sed 's|^|usr/bin/|' <<<"$RUNTIME_LIBS") usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
+    [ -f "$appdir/$f" ] || continue
+    for lib in $(readelf -d "$appdir/$f" | elf_needed_text); do
+      case "$ALLOWED_NEEDED$DISPLAY_LIBS" in *" $lib "*) ;; *) problem "$f needs $lib, neither packaged nor a library of the system" ;; esac
+    done
+  done
   [ "$problems" = 0 ] || fail "the $label holds files that must not be released"
   echo "  $label clean"
   for f in usr/bin/$BIN_NAME $(sed 's|^|usr/bin/|' <<<"$RUNTIME_LIBS") usr/lib/libstdc++.so.6 usr/lib/libgcc_s.so.1; do
@@ -179,6 +197,7 @@ stage_appdir() {  # appdir bin_dir symbols_dir source_tree
     "$appdir/usr/bin/$BIN_NAME.toml" "$appdir/usr/bin/assets/launcher/header-art.png" "$appdir/usr/bin/assets/launcher/sponsor-heart.png" \
     "$appdir/usr/bin/assets/characters/"* "$appdir/usr/lib/"* "$doc/"*
   find "$theme" -type f -exec chmod 644 {} +
+  find "$appdir" -type d -exec chmod 755 {} +
 }
 
 # ---- ELF checks: they read `readelf` output, so canned output can stand in for a binary --------------------------------
@@ -214,6 +233,7 @@ check_elf_rpath() {  # label rpath_value
 
 # Libraries a program of this project may name. libssl and libcrypto are loaded at run time and must never appear.
 ALLOWED_NEEDED=' libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2 '"$(tr '\n' ' ' <<<"$RUNTIME_LIBS")"
+DISPLAY_LIBS=' libX11.so.6 libX11-xcb.so.1 libxcb.so.1 libwayland-client.so.0 '  # needed by the GPU modules
 check_elf_needed() {  # label needed_list extra_allowed
   local lib bad=0
   for lib in $2; do

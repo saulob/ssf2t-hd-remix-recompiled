@@ -143,8 +143,8 @@ missing or mixed libraries are refused),
 builds the `linux-amd64-release` preset, checks that the AppDir holds exactly the allow-listed files and no game files,
 saves, logs, local paths (ASCII and UTF-16), checks the RPATH, unresolved libraries and glibc symbols of the program and
 every library, builds
-the AppImage, extracts it again and runs the same checks on the result. It writes
-`dist/SSF2THDRemix-v<version>-x86_64.AppImage` and its `.sha256`, and publishes nothing. The packaged program is built
+the AppImage, reads it back with `unsquashfs` and runs the same checks on the result, which must hold exactly the staged
+files. It writes `dist/SSF2THDRemix-v<version>-x86_64.AppImage`, its `.sha256` and its `.manifest`, and publishes nothing. The packaged program is built
 without its debug sections; they go to `dist/SSF2THDRemix-v<version>-x86_64-symbols/ssf2t_hd_remix.debug`, outside the
 AppImage.
 

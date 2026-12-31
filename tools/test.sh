@@ -207,6 +207,7 @@ scripts_parse() {
 rexglue_stack() { bash "$SRC/tools/test-rexglue-stack.sh"; }
 rexglue_counterproofs() { bash "$SRC/tools/test-sdk-counterproofs.sh"; }
 rexglue_0161() { bash "$SRC/tools/test-rexglue-0161.sh"; }
+package_security() { bash "$SRC/tools/test-package-security.sh" "$APPDIR_FIXTURE" "$@"; }
 appimage_pins() { bash "$SRC/tools/test-appimage-release.sh" "$SRC"; }
 
 runner_log() { bash "$ROOT/tools/test-runner-log.sh" "$@"; }
@@ -1849,6 +1850,10 @@ step package_fixture "fixture AppDir staged by the packaging script's own stagin
 step appdir_policy "release policy accepts the staged fixture AppDir (layout, licenses, README, desktop file, icons, AppRun, RUNPATH, glibc, no local paths)" "$A_PKG;$A_GLIBC;$A_RPATH" 900 0 "package_fixture" "" appdir_policy
 step forbidden_policy "release policy rejects every forbidden kind of content, absolute RUNPATH and local path" "$A_PKG;$A_RPATH" 900 0 "package_fixture" "" forbidden_policy
 step appimage_fixture "fixture AppImage: pinned runtime, extract-and-run, original AppImage path, external user_data, FUSE fallback" "$A_PKG;$A_DATA" 1800 1 "package_fixture" "" appimage_fixture
+step package_security "release-050-package-security: AppImage read without starting it: runtime, hash, manifest, contents, permissions, secrets, sources of the commit" "$A_PKG;$A_DEPS" 600 0 "package_fixture" "" package_security
+while IFS='|' read -r name what; do
+  step "package_security_--defect=$name" "release-050-package-security: counterproof: $what is caught" "$A_PKG" 600 0 "package_fixture,package_security" "" package_security "--defect=$name"
+done < <(bash "$ROOT/tools/test-package-security.sh" --list-defects)
 
 # ---- Selection -------------------------------------------------------------------------------------------------------
 

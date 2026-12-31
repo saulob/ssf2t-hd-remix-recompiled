@@ -747,6 +747,18 @@ Add-ScriptStep 'windows/rexglue_runtime' 'ReXGlue SDK rules (version, mixed or i
 Add-ScriptStep 'windows/rexglue_counterproofs' 'ReXGlue SDK rules counterproofs (old, mixed and stock runtime, fingerprint, module, patches, generator, guest code)' @('Core runtime', 'Packaging structure', 'Hooks and patches') 'test-sdk-counterproofs.ps1'
 Add-ScriptStep 'windows/rexglue_0161' 'rexglue-0161: the pinned generator, the game code of both images against 0.16.0, nothing of 0.16.0 accepted, and counterproofs' @('Core runtime', 'Base013', 'TU023', 'Hooks and patches') 'test-rexglue-0161.ps1'
 Add-ScriptStep 'windows/release_check' 'release folder check cases' @('Packaging structure', 'Windows platform paths') 'test-release-check.ps1'
+foreach ($case in @(
+        @('', 'ZIP hash, manifest, sources of the commit, line endings'),
+        @('sum_unchecked', 'counterproof: a wrong .sha256 that is accepted is caught'),
+        @('manifest_unchecked', 'counterproof: a file that is not the built one is caught'),
+        @('line_endings_are_changes', 'counterproof: a clean checkout called changed is caught'),
+        @('added_source_unseen', 'counterproof: an uncommitted file nobody reports is caught'),
+        @('change_unseen', 'counterproof: a changed source file nobody reports is caught'))) {
+    $defect, $title = $case
+    Add-Step (New-ValidationStep -Id "windows/package_security$(if ($defect) { "_--defect=$defect" })" -Name "release-050-package-security: $title" `
+            -Stage 'Scripts and Worker' -Areas 'Packaging structure' -File $Pwsh -Directory $Root -Timeout 300 -Data @{ Requires = @() } `
+            -Arguments (@('-NoProfile', '-NonInteractive', '-File', (Join-Path $PSScriptRoot 'test-package-security.ps1')) + @($defect | Where-Object { $_ })))
+}
 Add-ScriptStep 'windows/character_packages_script' 'character packages (list, staging, consumers, release scripts, documents)' @('Packaging structure') 'test-character-packages.ps1'
 Add-ScriptStep 'windows/online_instance' 'online instance script' @('Online protocol') 'test-online-instance.ps1'
 Add-ScriptStep 'windows/online_instances' 'online-instances: two profiles, the official service, linked and held profiles, and which process is each player''s' @('Player Match', 'Online protocol', 'Saves / user data') 'test-online-instances.ps1'
@@ -2289,7 +2301,7 @@ $ResolveSymbols = {
 
 # Never taken from an earlier run: builds, what makes files for other steps, and scripts whose tools and SDK are not hashed.
 $AlwaysRuns = 'windows/build', 'windows/runner_log_producer', 'windows/release_updater_build', 'windows/update_helper_release', 'windows/codegen_verify', 'windows/guest_code',
-    'windows/rexglue_*', 'windows/release_check', 'windows/character_packages_script', 'linux/*', 'cross/wire_*'
+    'windows/rexglue_*', 'windows/release_check', 'windows/package_security*', 'windows/character_packages_script', 'linux/*', 'cross/wire_*'
 
 function Get-StepKeyRequest($Step) {
     foreach ($pattern in $AlwaysRuns) { if ($Step.Id -like $pattern) { return } }

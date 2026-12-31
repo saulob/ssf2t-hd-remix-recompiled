@@ -252,6 +252,11 @@
       "*/audio_worker", "*/runtime_modules", "*/online_service", "*/log_scrubber", "*/file_browser", "*/launcher_handover", "*/launcher_renderer",
       "*/launcher_quit"
     ],
+    "release-050-package-security": [
+      "windows/package_security", "windows/package_security_--defect=*", "windows/release_check", "windows/character_packages_script",
+      "linux/package_security", "linux/package_security_--defect=*", "linux/policy_self_test", "linux/scripts_parse", "linux/appimage_pins",
+      "linux/package_fixture", "linux/appdir_policy", "linux/forbidden_policy", "linux/appimage_fixture", "*/platform_parity"
+    ],
     "release-050-run163-fix": [
       "*/player_ending", "*/player_ending_--defect=*", "*/step_keys", "*/step_keys_--defect=*", "windows/validation_runner",
       "linux/gate_self_test", "linux/select_safety", "linux/select_safety_defect_*", "linux/d3d12_async_submission",

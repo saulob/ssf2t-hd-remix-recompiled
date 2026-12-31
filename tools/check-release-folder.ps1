@@ -32,6 +32,9 @@ $ForbiddenPatterns = @('*.xex', '*.xexp', '*.iso', '*.fpg', '*.log', '*.dmp', '*
 $PackageMagic = @('LIVE', 'PIRS', 'CON ', 'XEX2')
 $Markers = @('DEBUG_SAULO')
 
+# The same as SECRET_PATTERN in tools/linux-policy.sh.
+$SecretRegex = [regex]::new('(ghp_|gho_)[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|ADMIN_TOKEN|CLOUDFLARE_API_TOKEN|CF_API_TOKEN')
+
 $Latin1 = [Text.Encoding]::GetEncoding(28591)
 function Get-Needles([string[]]$Text) {
     foreach ($item in $Text) {
@@ -84,6 +87,19 @@ function Get-PeImports([byte[]]$Bytes) {
     }
 }
 
+# ASLR and DEP on, and no section both writable and executable.
+function Test-PeProtection([byte[]]$Bytes) {
+    if ($Bytes.Length -lt 0x40 -or $Bytes[0] -ne 0x4D -or $Bytes[1] -ne 0x5A) { return }
+    $optional = [BitConverter]::ToInt32($Bytes, 0x3C) + 24
+    $flags = [BitConverter]::ToUInt16($Bytes, $optional + 70)
+    if (($flags -band 0x140) -ne 0x140) { 'program file without ASLR or DEP' }
+    $table = $optional + [BitConverter]::ToUInt16($Bytes, $optional - 4)
+    for ($i = 0; $i -lt [BitConverter]::ToUInt16($Bytes, $optional - 18); $i++) {
+        $section = [BitConverter]::ToUInt32($Bytes, $table + 40 * $i + 36)
+        if (($section -band 0x20000000) -and ($section -band 2147483648L)) { 'writable and executable section' }
+    }
+}
+
 function Test-SystemLibrary([string]$Name) {
     $Name -like 'api-ms-win-*' -or $Name -like 'ext-ms-*' -or (Test-Path -LiteralPath (Join-Path ([Environment]::SystemDirectory) $Name))
 }
@@ -111,12 +127,14 @@ function Test-ReleaseFolder([string]$Dir) {
                             $problems.Add("library not in the package: $import, needed by $relative")
                         }
                     }
+                    foreach ($problem in @(Test-PeProtection $bytes)) { $problems.Add("${problem}: $relative") }
                 } catch { $problems.Add("unreadable program file: $relative") }
             }
             $text = $Latin1.GetString($bytes)
             foreach ($path in $LocalPaths) {
                 if ($text.IndexOf($path, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $problems.Add("local path in file: $relative"); break }
             }
+            if ($SecretRegex.IsMatch($text)) { $problems.Add("secret or token in file: $relative") }
             $stripped = $text.Replace([string][char]0, '')
             foreach ($regex in $LocalPathRegexes) {
                 if ($regex.IsMatch($stripped)) { $problems.Add("user or repository path in file: $relative"); break }

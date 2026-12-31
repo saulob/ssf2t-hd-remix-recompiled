@@ -68,7 +68,9 @@ Check ((Read-Tracked 'tools\check-release-folder.ps1').Contains('Test-CharacterP
 $policy = Read-Tracked 'tools\linux-policy.sh'
 Check ($policy.Contains('usr/bin/assets/characters/%s')) 'linux-policy.sh does not expect the packages in the AppDir'
 Check ($policy.Contains('cp "$bin/assets/characters/$package" "$appdir/usr/bin/assets/characters/"')) 'linux-policy.sh does not stage the packages'
-Check (([regex]::Matches((Read-Tracked 'tools\package-linux.sh'), 'check_character_packages ')).Count -ge 4) 'package-linux.sh does not check inputs, AppDir, AppImage and --verify-only'
+Check (([regex]::Matches((Read-Tracked 'tools\package-linux.sh'), 'check_character_packages ')).Count -ge 2) 'package-linux.sh does not check inputs and AppDir'
+Check (([regex]::Matches((Read-Tracked 'tools\package-linux.sh'), '(?m)^\s*verify_image ')).Count -ge 2 -and
+    (Read-Tracked 'tools\package-verify.sh').Contains('check_character_packages "$folder')) 'package-linux.sh does not check the AppImage and --verify-only'
 $app = Read-Tracked 'src\ssf2t_hd_remix_app.h'
 Check ($app.Contains('character::CharacterPackageFolder(rex::platform::GetExecutableFolder())')) 'the program does not read the packages from its own folder'
 Check ($app -notmatch 'character::Set\w+Directory\(game_data_root\(\)\)') 'a package consumer still reads the game folder'
